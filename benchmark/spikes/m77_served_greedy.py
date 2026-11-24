@@ -9,6 +9,10 @@ counters; and the worker's TQ4 route counters before and after. `--compare A B` 
 
   m77_served_greedy.py --arm-registry <arm>/main_models.yaml --corpus-root <tree> --out <json>
   m77_served_greedy.py --compare <a.json> <b.json>
+
+S29 (C393 (2), the old-vs-new stack carry-over check): `--prompts-file <json>` adds fixed prompts (a list of {id, text}: A1-like
+math, tg1-like coding first turns) and `--lengths` sets the code-prompt character lengths (default 30000,120000; add e.g. 500000 ≈
+131K tokens for A5's range). Rows are keyed by id, so `--compare` pairs them across two stacks.
 """
 
 import argparse
@@ -43,12 +47,20 @@ def run(args):
     one("Say OK.", 8, args.timeout)  # warm-up: the router loads the worker on demand (no /health before it)
     before, mode = worker_counts()
     rows = []
-    for i, n in enumerate(LENGTHS):
+    lengths = tuple(int(x) for x in args.lengths.split(",")) if args.lengths else LENGTHS
+    for item in (json.loads(Path(args.prompts_file).read_text()) if args.prompts_file else []):
+        a = one(item["text"], args.max_tokens, args.timeout)
+        b = one(item["text"], args.max_tokens, args.timeout)
+        rows.append(dict(id=item["id"], first=a, repeat=b, repeat_identical=a["text"] == b["text"]))
+        print(f"{item['id']}: finish {a['finish']} tokens {a['usage'].get('completion_tokens')} "
+              f"repeat identical {a['text'] == b['text']}", flush=True)
+    for i, n in enumerate(lengths):
         for seed in range(args.prompts):
             prompt = code_prompt(args.corpus_root, n, 7700 + 10 * i + seed)
             a = one(prompt, args.max_tokens, args.timeout)
             b = one(prompt, args.max_tokens, args.timeout)
-            rows.append(dict(chars=n, seed=seed, first=a, repeat=b, repeat_identical=a["text"] == b["text"]))
+            rows.append(dict(id=f"code-{n}-{seed}", chars=n, seed=seed, first=a, repeat=b,
+                             repeat_identical=a["text"] == b["text"]))
             print(f"chars {n} seed {seed}: finish {a['finish']} tokens {a['usage'].get('completion_tokens')} "
                   f"repeat identical {a['text'] == b['text']}", flush=True)
     after, mode2 = worker_counts()
@@ -60,13 +72,19 @@ def run(args):
 def compare(a, b):
     A, B = json.loads(Path(a).read_text()), json.loads(Path(b).read_text())
     same = 0
-    for ra, rb in zip(A["rows"], B["rows"]):
+    rid = lambda r: r.get("id") or f"code-{r['chars']}-{r['seed']}"
+    bmap = {rid(r): r for r in B["rows"]}
+    if sorted(bmap) != sorted(rid(r) for r in A["rows"]):
+        print(json.dumps(dict(error="the two files do not hold the same prompt ids")))
+        return 2
+    for ra in A["rows"]:
+        rb = bmap[rid(ra)]
         eq = ra["first"]["text"] == rb["first"]["text"]
         same += eq
         if not eq:
             ta, tb = ra["first"]["text"], rb["first"]["text"]
             k = next((i for i, (x, y) in enumerate(zip(ta, tb)) if x != y), min(len(ta), len(tb)))
-            print(f"chars {ra['chars']} seed {ra['seed']}: DIFFER at char {k}: {ta[k:k+40]!r} vs {tb[k:k+40]!r}")
+            print(f"{rid(ra)}: DIFFER at char {k}: {ta[k:k+40]!r} vs {tb[k:k+40]!r}")
     ctl = all(r["repeat_identical"] for r in A["rows"] + B["rows"])
     print(json.dumps(dict(identical=same, of=len(A["rows"]), repeat_controls_identical=ctl)))
     return 0 if same == len(A["rows"]) and ctl else 1
@@ -81,6 +99,8 @@ def main():
     ap.add_argument("--max-tokens", type=int, default=256)
     ap.add_argument("--timeout", type=int, default=1800)
     ap.add_argument("--compare", nargs=2)
+    ap.add_argument("--prompts-file", help="S29: JSON list of {id, text} fixed prompts")
+    ap.add_argument("--lengths", help="S29: comma list of code-prompt character lengths (default 30000,120000)")
     args = ap.parse_args()
     if args.compare:
         return compare(*args.compare)
