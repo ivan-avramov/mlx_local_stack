@@ -16,11 +16,13 @@ recommendation (an UNDECIDED A8 reads by C379 (2), pre-registered).
 
 ## FIRST
 
-1. **Stage 3b readout PROVISIONAL (S29-P23): A8 tg2 PASS** (−0.6 pp [−7.5, +6.2], loss bound 7.5 pp). Decider complete (8 legs VALID);
-   evidence pushed (`evidence` `162f5a584`); `main` holds the data (`acaca05cc`), the rule 3.6 fix (`58625569a`, S29-P21, four-eyes
-   record `docs/reviews/s29-a8-frozen-record/`), the goldens fix (`0cf54ef00`) and the readout (`3dcd2ba34`). Gate PASS on `7ec91f97c`
-   (receipt `…-18038ff7e402`); PUSHED `main` `14eca7b44..7ec91f97c` (C387, used). Next: the subjective panel
-   (C161: A2 completion + A8-s1 / A8-s2, two families, both orders), then the ship recommendation to the operator.
+1. **PLAN M85 phase 1 DONE and pushed** (`main` `096a41a33`, gate `…-ee514674f361`; rebased onto the 2026-11-20 fork sync —
+   mlx-vlm `2e374e05`, mlx-serve `0555b2f`, C393): the testable tg2 harness (new identity), K1, K2, V1. The first A8 decider
+   (S29-P23 PASS) is SUPERSEDED (cpp untestable, S29-P26). **Phase 2 running:** new-stack arms `$STACK_WORKDIR/worktrees/m76-g3-{n16,x}`
+   (`096a41a33` / `add3a0467`, built by `p475_kv.prepare`, f45 edits); the C393 (2) carry-over check (old `m76-g2-*` vs new
+   `m76-g3-*`, greedy, `$STACK_WORKDIR/m76/carry-over/`). Next: positives on g3 (incl. the pre-registered real-engine test /
+   lookup check, S29-P29) → rehearsal → v8 → pilot → decider; then the C392 readout rules; the panel; phase 4 (operator).
+   Local unpushed: `9745e6bcf` (the carry-over instrument + prompts) and later docs.
 2. **Run-time autonomy granted for session 29 (C383, widened by C388: the designer decides for the rest of session 29)**; ask again next session: reruns of a leg INVALID before any item, holds,
    continue / pause calls under C353.
 3. Check processes by pid / port / pid file only — never a pattern your own command carries (S28-P28). Power 140 W / 28 V;
