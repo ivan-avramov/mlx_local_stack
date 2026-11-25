@@ -20,8 +20,9 @@ recommendation (an UNDECIDED A8 reads by C379 (2), pre-registered).
    mlx-vlm `2e374e05`, mlx-serve `0555b2f`, C393): the testable tg2 harness (new identity), K1, K2, V1. The first A8 decider
    (S29-P23 PASS) is SUPERSEDED (cpp untestable, S29-P26). **Phase 2 running:** new-stack arms `$STACK_WORKDIR/worktrees/m76-g3-{n16,x}`
    (`096a41a33` / `add3a0467`, built by `p475_kv.prepare`, f45 edits); the C393 (2) carry-over check (old `m76-g2-*` vs new
-   `m76-g3-*`, greedy, `$STACK_WORKDIR/m76/carry-over/`). Next: positives on g3 (incl. the pre-registered real-engine test /
-   lookup check, S29-P29) → rehearsal → v8 → pilot → decider; then the C392 readout rules; the panel; phase 4 (operator).
+   `m76-g3-*`, greedy, `$STACK_WORKDIR/m76/carry-over/`). Carry-over: IDENTICAL (S29-P34) → A1 / A5 / A7 carry. Positives PASS `82ff93bf` (S29-P35), rehearsal
+   `20261125a`, v8 `8a259dbf` (build s4); the decider chain RUNNING since 02:06Z (sequencer pid in `$STACK_WORKDIR/m76/p426/wave2.tg2/sequencer.pid`).
+   Then the C392 readout rules; the panel (A8 members build s4 first, S29-P36); phase 4 (operator).
    Local unpushed: `9745e6bcf` (the carry-over instrument + prompts) and later docs.
 2. **Run-time autonomy granted for session 29 (C383, widened by C388: the designer decides for the rest of session 29)**; ask again next session: reruns of a leg INVALID before any item, holds,
    continue / pause calls under C353.
