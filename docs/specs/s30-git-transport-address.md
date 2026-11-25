@@ -4,6 +4,11 @@ v1.1 — design review round 1 (Sol, GLM) adopted, not re-reviewed: transport-sh
 separators (Sol P2); one predicate for both paths and the operator check before it (GLM F2, F4); the term defined (GLM F5); a
 non-reserved operator fixture (Sol P4, GLM F3); test directory and consumer suites named (Sol P5).
 
+v1.2 — change review (strict verify, Sol, GLM), one fix round: transport syntax narrowed so prose and other-scheme URLs stay
+addresses (Sol P6, GLM hazard: `git@gmail.com: thanks`, `https://git@gmail.com/x`). Declined as residuals: escape-lookalikes in
+plain text (`C:\ngit@corp.io:x`, Sol P5); JSON-escaped delimiters (`ssh:\/\/git@…`, `\u003a`) still refuse — fail closed, no
+encoder the harness uses emits them (Sol P7).
+
 ## Goal
 
 The harvest gate (`benchmark/bench/p426_harvest.py`, `Gate`) keeps personal email addresses off the public `main` branch: a
@@ -21,15 +26,19 @@ refuse whatever their local part.
 A **git transport identity** is an occurrence of `git@<host>` (local part exactly `git`, compared case-insensitively) in
 transport syntax:
 
-- scp-like: immediately followed by `:` (`git@github.com:exercism/cpp.git`), or
-- URL userinfo: immediately preceded by `://` (`ssh://git@gitlab.com/x/y.git`, `git+ssh://git@host/r.git`).
+- scp-like: immediately followed by `:` and then a path character `[A-Za-z0-9._~/-]` (`git@github.com:exercism/cpp.git`,
+  `git@host:~u/r`, `git@host:/srv/r.git`), or
+- URL userinfo: immediately preceded by `ssh://`, `git+ssh://` or `ssh+git://`, the scheme compared case-insensitively
+  (`ssh://git@gitlab.com/x/y.git`, `git+ssh://git@host/r.git`).
 
 The `git` local part must start at a boundary: the start of the text, a character outside `[A-Za-z0-9._%+-]`, or right after a
 JSON string escape (`\n`, `\t`, `\r`, `\b`, `\f`, `\"`, `\\`, `\/`, `\uXXXX`) — so `"a\ngit clone git@github.com:x/y.git"`,
 serialized in JSON, contains a transport identity although a plain scan reads its local part as `ngit` / `u0020git`.
 
 Anything else is an address as today: `git@gmail.com` (in a JSON string, prose, followed by `"`, `,`, `.`, space or end),
-`foo.git@host:`, `alice+git@host:`, `gitter@host:`, `tgit@corp.io`, `deploy@host:repo`, `hg@host:`.
+`foo.git@host:`, `alice+git@host:`, `gitter@host:`, `tgit@corp.io`, `deploy@host:repo`, `hg@host:`, and prose or other
+schemes: `git@gmail.com: thanks`, `git@gmail.com:` at the end of the text, `git@gmail.com:"`, `https://git@gmail.com/x`,
+`http://git@host.io/`, `ftp://git@host.io/`.
 
 ## Scope
 
@@ -65,12 +74,15 @@ Anything else is an address as today: `git@gmail.com` (in a JSON string, prose, 
 ## Acceptance criteria
 
 1. `main`-bound, no `email` kind and the harvest `VALID`, for each of: `git@github.com:exercism/cpp.git`,
-   `ssh://git@gitlab.com/x/y.git`, `git+ssh://git@host.io/r.git`, `GIT@GitHub.com:x/y`, a JSON record whose string value is
+   `ssh://git@gitlab.com/x/y.git`, `git+ssh://git@host.io/r.git`, `SSH://GIT@GitHub.com/x/y.git`, `GIT@GitHub.com:x/y`,
+   `git@host.io:~u/r`, `git@host.io:/srv/r.git`, a JSON record whose string value is
    `git clone git@bitbucket.org:team/repo.git`, and JSON-serialized strings where the identity follows `\n`, `\t`, `\r` or
    ` ` (`json.dumps("a\ngit clone git@github.com:x/y.git")` etc.).
 2. `main`-bound, `email` kind, file quarantined, harvest fails, address not echoed (as today), for each of: `someone@gmail.com`,
    `git@gmail.com` (bare, in a JSON string), `git@corp.io.` / `git@corp.io,` / `git@corp.io` at end of text, `foo.git@gmail.com:x`,
-   `alice+git@corp.io:x`, `gitter@corp.io:x`, `git.alice@corp.io`, `xgit@corp.io:x`, `tgit@corp.io`, `deploy@corp.io:r.git`.
+   `alice+git@corp.io:x`, `gitter@corp.io:x`, `git.alice@corp.io`, `xgit@corp.io:x`, `tgit@corp.io`, `deploy@corp.io:r.git`, `git@gmail.com: thanks`, `git@gmail.com:` (end of text),
+   `https://git@gmail.com/x`, `http://git@corp.io/`, and in raw JSON `x\\ngit@corp.io:x` (an escaped backslash, then a literal
+   `ngit`).
 3. A file carrying both a transport identity and a personal address refuses (`main`) / lists the personal one only (`evidence`).
 4. Operator fixture `op.erator@opcorp.io` (not RFC 2606 reserved): `git@opcorp.io:r.git`, `git@sub.opcorp.io:r.git`,
    `ssh://git@opcorp.io/r.git` → `OPERATOR_KIND` in kinds, in `main` and `evidence` files.
