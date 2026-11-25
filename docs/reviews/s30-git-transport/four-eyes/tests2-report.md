@@ -1,0 +1,3 @@
+That notification was only a finished background waiter for the baseline run I had already read, so nothing has changed. `git apply .s30a-material/candidate.diff` still needs your approval, and I have not applied the candidate.
+
+Once you approve it, I'll rerun the same 73 suite files plus `s30a_frozen`. I'll compare the failing ids with the baseline (57 failed, 2223 passed, 2 skipped; id-set md5 `6ed009493149e48f7e1ad35bb91990ce`) and give the verdict. The candidate's own results aren't in yet, so my review so far is static only. <!-- allow-shorthand: "static" is the English word, not a model -->
