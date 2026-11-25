@@ -26,6 +26,10 @@ EXPECTED_BUILDS = {  # in code, not in the record: a self-consistent record of a
     # M76 B3: the stage-3 base's gitlinks (89205085: fork 34a21208, M76 B2) and B0's production ref
     "s3": dict(mlx_vlm="34a212080d28953406ae446ab86505a964677a8d", mlx_serve="3b02e4cbd669b2f4ecb2cb8dabac4ef906e70afc",
                production_ref="f9bf743f284f45ce8d8a3c9902f0701de92c0931", mlx="0.32.4"),
+    # S29 (C393): the stack after the 2026-11-20 fork sync (stack 096a41a33): the new-identity A8 rerun's build; the production
+    # ref is the pinned fork commit itself (the fork sync made it the production fork)
+    "s4": dict(mlx_vlm="2e374e05f86e1347b78a346b06a63db842e504c8", mlx_serve="0555b2fe9637f6b01b2bd5acc834add79841aab7",
+               production_ref="2e374e05f86e1347b78a346b06a63db842e504c8", mlx="0.32.4"),
 }
 VENVS = (".venv", ".venv-bench")
 VENV_PACKAGES = ("mlx", "mlx-metal", "transformers", "huggingface-hub", "datasets", "mlx-audio")
@@ -421,7 +425,7 @@ KV_ARMS = {"n16": {"kv_bits": 0, "tq4_attention": None},                 # the s
 KV_ARM_NOTE = {"n16": None, "x": "# PROVISIONAL M76 arm X", "v": "# PROVISIONAL M76 arm V"}
 KV_REF = "n16"
 KV_PAIRS = (("n16", "x"), ("x", "v"), ("n16", "v"))                       # (reference, treatment): X − N16, V − X, V − N16
-KV_BUILDS = ("s3",)
+KV_BUILDS = ("s3", "s4")                                                # S29 (C393): s4 = the A8 rerun on the synced stack
 KV_NS = "m76"
 M76_RESULTS = Path("benchmark") / "results" / "m76"
 _NOTE_RE = re.compile(r"^\s*# PROVISIONAL M76 arm \S+\s*$")
