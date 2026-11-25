@@ -1,8 +1,8 @@
 # Handoff — 2026-11-25 (session 30, in flight: PLAN M85 phase 2 — the new-identity A8 decider RUNNING (s1 →))
 
 THE one handoff. Read this, then `docs/PLAN.md` row **M85** and M76, then `docs/open-questions.md` top entries (newest first:
-C395, S30-P5 … S30-P1, C394). Model names: FULL registry names only. Review rounds: 3 per artifact. Label points `S30-P<n>` (next
-S30-P6). Decisions: session 30 ruled C394, C395 (next **C396**).
+S30-P6, C395, S30-P5 … S30-P1, C394). Model names: FULL registry names only. Review rounds: 3 per artifact. Label points `S30-P<n>` (next
+S30-P7). Decisions: session 30 ruled C394, C395 (next **C396**).
 
 Operator stance (C385, C390, C394): bias for quality; declarative, intent-oriented solutions; the designer decides everything within
 its authority as recorded lead calls; the operator sees only blockers and push points. Every push needs its own word.
@@ -23,7 +23,7 @@ build s4. Readout rules pre-registered: C379 (A8 verdict) + C392 (per-language f
 
 1. The decider is running: sequencer `wave2.tg2/sequencer.pid`, launched by `wave2.tg2/launch_s30.sh` (strips interactive-session
    env, S30-P2; ALWAYS relaunch with it, never `launch_decider.sh`). Legs ≈ 5 h each (s1 n16 started 09:53Z, ETA ×0.94 of pred).
-2. Re-check s1 will likely stop (rc 5) outside the grid: acknowledge with
+2. DONE (S30-P6): re-check s1 acknowledged 20:33Z; s2 running (X first). Earlier form of the ack, for reference:
    `launch_s30.sh --recheck-ack <sha> --recheck-ack-by designer --recheck-ack-ruling C394` (K2).
 3. The end-of-run run-file publication WILL stop rc 4 (`positives.json: email`) until `s30/harvest-git-transport` is merged; after
    the decider: merge `s30/harvest-git-transport` (76ba73b9b) and `s30/panel-build` (6d9da5c55) into `main`, gate, then rerun the
