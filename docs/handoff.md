@@ -1,8 +1,8 @@
 # Handoff — 2026-11-25 (session 30, in flight: PLAN M85 phase 2 — the new-identity A8 decider RUNNING (s1 →))
 
 THE one handoff. Read this, then `docs/PLAN.md` row **M85** and M76, then `docs/open-questions.md` top entries (newest first:
-S30-P5 … S30-P1, C394). Model names: FULL registry names only. Review rounds: 3 per artifact. Label points `S30-P<n>` (next
-S30-P6). Decisions: session 30 ruled C394 (next **C395**).
+C395, S30-P5 … S30-P1, C394). Model names: FULL registry names only. Review rounds: 3 per artifact. Label points `S30-P<n>` (next
+S30-P6). Decisions: session 30 ruled C394, C395 (next **C396**).
 
 Operator stance (C385, C390, C394): bias for quality; declarative, intent-oriented solutions; the designer decides everything within
 its authority as recorded lead calls; the operator sees only blockers and push points. Every push needs its own word.
@@ -13,11 +13,11 @@ Certify `Qwen3.8-27B-Fable-Distill-OptiQ-4.5bpw-mixed` on TQ4 KV + `tq4_attentio
 (−13 GB at 256K). A1 / A5 / A7 PASS (stage 3a) and carry to the new stack (S29-P34). A8 (tg2) reruns on the testable harness,
 build s4. Readout rules pre-registered: C379 (A8 verdict) + C392 (per-language floor; any language < −5 pp → PROVISIONAL, flagged).
 
-## Open with the operator
+## Ruled this session
 
-- **S30-P1:** the operator's `release/0.7.0` perf work (all three repos, forked 2026-10-27) is NOT in this run; the designer's
-  recommendation: certify X on s4, measure serial prefix reuse as its own lever after M76. Asked whether the operator expected it
-  in this ship decision — no answer yet. If yes: stop the chain, merge the lines, rerun (≈ 1 day).
+- **C395:** `release/0.7.0` perf work stays out of the decider; after M76: reconcile it into the fork mains → pre-registered
+  carry-over identity check (features OFF, vs s4) → serial prefix reuse as its own lever on X → daily-driver enablement is the
+  operator's call.
 
 ## FIRST (in order)
 
