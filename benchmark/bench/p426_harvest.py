@@ -399,22 +399,66 @@ def _plain_dir(path):
 
 
 # -------------------------------------------------------------------------------------------- the secret / email / scrub gate
-def _emails(text):
-    """Email-shaped addresses of `text` (anchored on `@`, bounded scans: linear on long lines)."""
+_LOCAL = frozenset("ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789._%+-")
+
+
+def _occurrences(text):
+    """(address, transport) for each email-shaped address of `text` (anchored on `@`, bounded scans: linear on long lines);
+    `transport` is `_is_transport` of that occurrence."""
     found, at = [], text.find("@")
-    allowed = set("ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789._%+-")
     while at != -1:
         i = at
-        while i > 0 and at - i < 64 and text[i - 1] in allowed:
+        while i > 0 and at - i < 64 and text[i - 1] in _LOCAL:
             i -= 1
         m = _DOMAIN.match(text, at + 1)
         if i < at and m:
-            found.append(text[i:m.end()])
+            found.append((text[i:m.end()], _is_transport(text, at, m.end())))
         at = text.find("@", at + 1)
     return found
 
 
+def _emails(text):
+    """Email-shaped addresses of `text`."""
+    return [a for a, _ in _occurrences(text)]
+
+
 _DOMAIN = re.compile(r"[A-Za-z0-9-]{1,63}(?:\.[A-Za-z0-9-]{1,63}){0,8}\.[A-Za-z]{2,}")
+_JSON_ESCAPES = frozenset('ntrbf"\\/')
+_HEX = frozenset("0123456789abcdefABCDEF")
+
+
+def _escape_ends_at(text, j):
+    """True when a JSON string escape (`\\n`, `\\t`, `\\r`, `\\b`, `\\f`, `\\"`, `\\\\`, `\\/`, `\\uXXXX`) ends right before `j`:
+    its backslash is preceded by an even run of backslashes (it is not itself escaped)."""
+    def unescaped_backslash(k):
+        if k < 0 or text[k] != "\\":
+            return False
+        n = 0
+        while k - n >= 0 and text[k - n] == "\\":
+            n += 1
+        return n % 2 == 1
+    if j >= 2 and text[j - 1] in _JSON_ESCAPES and unescaped_backslash(j - 2):
+        return True
+    return (j >= 6 and text[j - 5] == "u" and all(c in _HEX for c in text[j - 4:j]) and unescaped_backslash(j - 6))
+
+
+def _is_transport(text, at, end):
+    """Git's SSH transport identity: the `git@<host>` whose `@` is at `at` and host ends at `end` — local part exactly `git`
+    (any case) starting at a boundary (start of text, a non-local-part character, or right after a JSON string escape), and
+    either followed by `:` and a path character (scp-like) or preceded by `ssh://`, `git+ssh://` or `ssh+git://`, any case (URL
+    userinfo)."""
+    g = at - 3
+    if g < 0 or text[g:at].lower() != "git":
+        return False
+    if not (g == 0 or text[g - 1] not in _LOCAL or _escape_ends_at(text, g)):
+        return False
+    if end + 1 < len(text) and text[end] == ":" and text[end + 1] in _PATH:
+        return True
+    return text[max(g - 10, 0):g].lower().endswith(_SSH_SCHEMES)
+
+
+_PATH = frozenset("ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789._~/-")
+_SSH_SCHEMES = ("ssh://", "git+ssh://", "ssh+git://")
 
 
 def _operator_domains(emails):
@@ -459,14 +503,15 @@ class Gate:
             kinds.add(f.kind)
         for f in self.sec.exact_hits(text, self.secrets):
             kinds.add(f.kind)
-        for a in _emails(text):
-            addrs.add(a)
+        for a, transport in _occurrences(text):     # address -> True when any occurrence is not a git transport identity
+            addrs[a] = addrs.get(a, False) or not transport
 
     def check(self, source, data, dest=None):
         """(scrubbed bytes, sorted refusal kinds). Foreign addresses are recorded under `source`; in a file bound for `main`
         (`dest == "main"`) a foreign address other than an RFC 2606 reserved name is a refusal kind (a public `main` carries no
-        address), in an `evidence` file it goes to the review list."""
-        kinds, addrs = set(), set()
+        address), in an `evidence` file it goes to the review list. An address whose every occurrence is a git transport identity
+        (`_is_transport`) is neither, unless it is the operator's."""
+        kinds, addrs = set(), {}
         try:
             text, errors = data.decode("utf-8"), "strict"
         except UnicodeDecodeError:                 # not valid UTF-8: scrubbed and scanned through surrogateescape, recorded lossy
@@ -479,9 +524,11 @@ class Gate:
             self._scan(out, kinds, addrs)
         if errors != "strict" and any(m and m in scrubbed for m in self.scrub.raw_markers()):      # what the scrub could not remove
             kinds.add("pii_marker")
-        for a in addrs:
+        for a, personal in addrs.items():
             if _is_operator(a, self.operator, self.domains):
                 kinds.add(OPERATOR_KIND)
+            elif not personal:                      # only git transport identities (`git@host:`, `://git@host`): no address
+                continue
             elif dest == "main":
                 if not _is_reserved(a):
                     kinds.add(FOREIGN_KIND)
