@@ -1,89 +1,81 @@
-# Handoff — 2026-11-22 (session 28 → 29: all code gated and pushed (`main` @ `14eca7b44`); the A8 tg2 decider is LIVE at X s1 a3)
+# Handoff — 2026-11-25 (session 29 → 30: PLAN M85 phase 2 — the new-identity A8 chain STOPPED at the X pilot (pair gate: interpreters differ))
 
-THE one handoff. Read this, then `docs/PLAN.md` rows M76, M83, then `docs/open-questions.md` top entries (newest first: C382 … C374,
-S28-P32 … S28-P1). Model names: FULL registry names only. Review rounds: 3 per artifact. Operator stance:
-guardrails prevent wrong data or wasted time, not ceremony; GPU time is the binding resource; run-time calls are the designer's
-(C353); all work on this box (C350); **intent over mechanism (S28-P5)**. Run-time autonomy (C374) was session 28's only — ask again. Label points
-`S29-P<n>`.
+THE one handoff. Read this, then `docs/PLAN.md` row **M85** (the phased plan) and M76, then `docs/open-questions.md` top entries
+(newest first: S29-P37 … S29-P1, C393 … C383). Model names: FULL registry names only. Review rounds: 3 per artifact. Label points
+`S30-P<n>`. Decisions: session 29 ruled C383–C393 (next **C394**).
 
-Decisions: session 28 ruled C374–C382; session 29 C383–C393 (next **C394**).
+Operator stance (C385, C390): bias for quality; declarative, intent-oriented solutions; **the designer decides everything within its
+authority (design calls, four-eyes Go / Accept, run-time calls, reruns, holds, acks) as recorded lead calls; bring the operator only
+blockers and push points.** Every push needs its own word. Run-time grants were session-scoped (C383 / C388): confirm C390 carries
+into session 30 in the first reply.
 
 ## Goal
 
-Certify `Qwen3.8-27B-Fable-Distill-OptiQ-4.5bpw-mixed` on TQ4 KV + `tq4_attention: m72_exact` + MTP ON as the shipped default (−13 GB at
-256K). Stage 1 ✔, stage 2 ✔, stage 3a ✔. Remaining: stage 3b A8 (tg2) decider — COMPLETE — then B8-A8, signals, the A8 panel and the ship
-recommendation (an UNDECIDED A8 reads by C379 (2), pre-registered).
+Certify `Qwen3.8-27B-Fable-Distill-OptiQ-4.5bpw-mixed` on TQ4 KV + `tq4_attention: m72_exact` + MTP ON (X) as the shipped default
+(−13 GB at 256K). A1 / A5 / A7 PASS (stage 3a) and **carry to the new stack** (S29-P34: old vs new greedy-identical). A8 (tg2) is
+RERUN on a harness where the agent can test (the first A8 PASS is SUPERSEDED: cpp could not build / run tests, S29-P26). Readout rules
+pre-registered: C379 (A8 verdict) + **C392** (per-language floor printed; any language < −5 pp → PROVISIONAL, flagged, operator; then a
+conditional 2-session extension of that language).
 
-## FIRST
+## FIRST (in order)
 
-1. **PLAN M85 phase 1 DONE and pushed** (`main` `096a41a33`, gate `…-ee514674f361`; rebased onto the 2026-11-20 fork sync —
-   mlx-vlm `2e374e05`, mlx-serve `0555b2f`, C393): the testable tg2 harness (new identity), K1, K2, V1. The first A8 decider
-   (S29-P23 PASS) is SUPERSEDED (cpp untestable, S29-P26). **Phase 2 running:** new-stack arms `$STACK_WORKDIR/worktrees/m76-g3-{n16,x}`
-   (`096a41a33` / `add3a0467`, built by `p475_kv.prepare`, f45 edits); the C393 (2) carry-over check (old `m76-g2-*` vs new
-   `m76-g3-*`, greedy, `$STACK_WORKDIR/m76/carry-over/`). Carry-over: IDENTICAL (S29-P34) → A1 / A5 / A7 carry. Positives PASS `82ff93bf` (S29-P35), rehearsal
-   `20261125a`, v8 `8a259dbf` (build s4); the decider chain RUNNING since 02:06Z (sequencer pid in `$STACK_WORKDIR/m76/p426/wave2.tg2/sequencer.pid`).
-   Then the C392 readout rules; the panel (A8 members build s4 first, S29-P36); phase 4 (operator).
-   Local unpushed: `9745e6bcf` (the carry-over instrument + prompts) and later docs.
-2. **Run-time autonomy granted for session 29 (C383, widened by C388: the designer decides for the rest of session 29)**; ask again next session: reruns of a leg INVALID before any item, holds,
-   continue / pause calls under C353.
-3. Check processes by pid / port / pid file only — never a pattern your own command carries (S28-P28). Power 140 W / 28 V;
-   `env -u CLAUDE_CODE_CHILD_NOTES_DIR` for legs / gates. If a leg dies before any item on the vmmap census again, check
-   `vmmap -w <small pid>` (< 30 s) and look for a root filesystem scan; a further rerun uses `--rerun-attempt N` (C381).
-4. Pushed: `main` = `14eca7b44` (gate PASS `d9ec9ec8b`, receipt `…-18038ff7e402`). Local `evidence` = `b909ceb72` (pilot pair + s1 N16
-   + X s1 a1 / a2 evidence), NOT pushed: one data-only push of all A8 evidence after the decider (C382 — the designer's timing).
+1. **Fix the X pilot stop (S29-P37).** `tg2-m76-x-pilot.a1` INVALID after 6 min: `CHAIN ABORT: pair gate: interpreters: the
+   interpreters' paths, content inventories or editable source trees differ` (RUNLOG under `$STACK_WORKDIR/m76/p426/wave2.tg2/`).
+   N16 pilot VALID. Likely cause: the new arms `m76-g3-{n16,x}` got their venvs from `p475_kv.prepare` (`uv sync --frozen` per
+   worktree); session 28 built the g2 arms' venvs by the shared procedure in `$STACK_WORKDIR/m76/p426/g2-venvs/` (`g2-venvs.log`:
+   "venvs ok"). Rebuild the g3 venvs that way, verify the pair gate's interpreter inventory, rerun the X pilot
+   (`--rerun tg2-m76-x-pilot --rerun-reason …`: INVALID before any item reached a result = a harness setup fault).
+2. **Fix the run-file publication refusal.** The same stop logged `run files NOT published: HarvestError: quarantined positives.json:
+   email`. NOT the operator's address (0 hits): find the email-shaped string the scrub matched in
+   `$STACK_WORKDIR/m76/p426/wave2.tg2/run/positives.json` (the new S29 `testable` record? model output?), decide by intent, fix
+   test-first if it is a harness gap.
+3. Then let the chain run: pilot gate → amendment → s1 / s2 / reload (≈ 1 day). Re-check s1 will likely stop outside the grid:
+   acknowledge with the K2 flags, e.g. `--recheck-ack <sha> --recheck-ack-by designer --recheck-ack-ruling C390`.
+4. Power 140 W / 28 V; `env -u CLAUDE_CODE_CHILD_NOTES_DIR` for legs / gates; never two docker test suites at once; a quiet box (no
+   Homebrew upgrade while the chain runs, though C384 only records it); check processes by pid / port only.
 
-## Next, in order
+## State
 
-1. After the decider: harvest; publish `run/exec_latency.json` (sealed, from
-   `$STACK_WORKDIR/m76/p426/exec-latency/exec_latency.jsonl`, rows now carry `t_epoch` / `t_utc`); commit its evidence (as `b909ceb72`).
-2. B8 (`bench.p426_verify --lever kv all --pair n16,x`) → B8-A8 → signals (A8 verdict by `axis_verdict`; the pre-registered UNDECIDED
-   reading C379 (2)) → the A8 panel (two families, both orders, a judge context never holds both orders) → the ship recommendation.
-3. With the next gated change: the `RE-CHECK … acknowledged by the operator` log wording + an actor in the ack (S29-P13), Y10 / S29-P9.
-4. S26-P19 KV vision rubric fix before the next KV panel; C357 PII hook; Y10 conftest LIFO (S28-P18, with the next gated change); the
-   vmmap-census bound as a measured precondition (S28-P24 follow-up).
+- `main` pushed at `096a41a33` (phase 1: testable tg2 harness = new identity, K1 race as accounting, K2 ack actor, V1 vision rubric;
+  rebased onto the 2026-11-20 upstream fork sync: mlx-vlm `2e374e05`, mlx-serve `0555b2fe`; `../mlx-vlm` fast-forwarded to it).
+  **Local, unpushed** (needs a gate + the operator's word; real-record tests fail until the rerun's data lands, because B8-A8 / SIGNALS
+  still point at the moved records): `9745e6bcf` carry-over instrument, `30e7c1c92` carry-over data, `c129dc449` KV build s4,
+  `4a7481b95` the superseded A8 records → `benchmark/results/m76/wave2.tg2-s28-cpp-untestable/`, plus docs.
+- New identity: positives PASS `82ff93bf` (`m76/p426/tg2-s29/run/`); rehearsal `20261125a`; v8 `8a259dbf` (build s4); frozen prompt
+  date `Wed Nov 25 2026`; launch `m76/p426/wave2.tg2/launch_decider.sh`; latency logger `m76/p426/exec-latency-s29/` (pid file; stop
+  after the decider and seal `run/exec_latency.json` as in session 29, converting box-local times with America/Los_Angeles).
+- `evidence` (pushed `162f5a584`) holds the superseded A8 evidence at `benchmark/results/m76/wave2.tg2/…`: move those paths to
+  `wave2.tg2-s28-cpp-untestable/` on the evidence branch BEFORE committing the rerun's evidence (same paths would collide).
 
-## State (session 28)
+## Next, after the decider
 
-- S27 bundle accepted (C378), gated twice (the second with its own gate code, S28-P17); B4b-2 built four-eyes strict (r1–r3 + fix
-  rounds 1–4; the last two real-record findings T1 / T2 only visible on the new-identity pilot).
-- New-identity A8 chain: positives PASS `486ebbfa` (interrupt in flight), rehearsal `20261121a`, v8 `ba4d6b27`, pilot pair VALID,
-  sizing `docs/reviews/m76-s3b-sizing/SIZING-s28.md` (decider 8.5 / 11.9 / 12.0 h per arm). Old-identity records moved to
-  `benchmark/results/m76/wave2.tg2-old-identity/`.
+1. Harvest; seal exec latency; B8 / B8-A8 → signals with C392's rules → README (the superseded A8 row replaced; cpp with its
+   ≈ 16.8 pp floor).
+2. Before the panel: the panel's A8 members must carry build s4 (`p426_panel.KV_PANEL_BUILD = "s3"` stamps every KV member;
+   S29-P36) — small four-eyes light. Then the subjective panel (C161: A2's missing verdict, A8-s1 / A8-s2, two families, both orders;
+   re-export on the new data).
+3. Phase 4: the ship recommendation → the operator. Phase 5: stage 4 (V) run or skip → the operator.
+4. Phase 6 (CPU, interleave): M68 / P503 + S29-P9 + Y10; vmmap census bound (S28-P24); C357 PII hook; tg1 carrier audit for over-broad
+   denies; G3, C149, P478, P402.
 
 ## Worktrees and scratch (each: resolution)
 
-- `$STACK_WORKDIR/worktrees/m76-g2-{n16,x}`: the NEW tg2 arms (@ `72e5626a5` / `026ef4557`) — keep until the A8 readout. Old arms are
-  branches `archive/m76-g2-{n16,x}-old-identity`.
-- `$STACK_WORKDIR/fe-s29c/`: the PLAN M85 phase 1 four-eyes build (harness fix) — harvest to `docs/reviews/s29-tg2-testable/`, then remove.
-- `$STACK_WORKDIR/fe-s27/`, `fe-b4b2/`: four-eyes build copies — records harvested to `docs/reviews/s27-robustness/` and
-  `docs/reviews/m76-b4b2/four-eyes/`; remove.
-- `m76-w2-{n16,x}`, `m76-q-{n16,x}`, `m76-f45-*`: keep until the stage 4 decision.
-- Scratch keep until the A8 readout: `m76/p426/{wave2.tg2,wave2.tg2-old-identity,tg2-s28,rehearsal.tg2}/`, `m76/p426/exec-latency/`.
-- Branch `archive/main-pre-s27-rebuild`: the pre-rebuild main (C378) — delete after the push.
+- `worktrees/m76-g3-{n16,x}`: the phase 2 arms — keep until the A8 readout.
+- `worktrees/m76-g2-{n16,x}`: old-stack arms (the carry-over baseline) — remove after the A8 readout.
+- `m76-w2-*`, `m76-q-*`, `m76-f45-*`: keep until the stage 4 decision.
+- Scratch, keep until the readout: `m76/p426/{wave2.tg2,wave2.tg2-s28-cpp-untestable,tg2-s29,rehearsal.tg2,exec-latency-s29}/`,
+  `m76/carry-over/`, `s29-cpp-read/`. The `fe-s29*` copies are removed (records under `docs/reviews/s29-*`).
 
-## Rules learned (session 28)
+## Rules learned (session 29)
 
-- A pass rule widened after seeing data goes to the operator even when the designer check was pre-registered (S28-P4 → C375).
-- Intent over mechanism (S28-P5): specs = goal + must-never invariants + scenarios; tests assert outcomes; exact only where data
-  validity depends on it (S28-P6).
-- Four-eyes copies need the submodules and `.venv-bench` (else hundreds of tests mask); `claude -p` JSON `result` holds only the
-  last message — have helpers write their report to a file.
-- The gate is the suite check; no separate candidate full run (S28-P8).
-- Four-eyes copies: link the polyglot corpus into the redirected `STACK_WORKDIR` and put OrbStack's docker on the helpers' PATH; compare the copy's skip count with the gate's before gating (S28-P11).
-- Results-first sequencing: nothing that can block a leg runs while legs remain; quality first when they conflict (C381).
-- Real-record acceptance on the CURRENT records before a gate: synthetic worlds cannot show record facts (S28-P30, T1 / T2).
-- When verifying a reviewer's claim by grep, search every write form (`ctx[...] =` and `ctx.update(...)`) before adopting (X5).
-
-## Rules learned (sessions 18–27, condensed; full text in git history of this file)
-
-- A guard checks what the harness owns; noise is measured, enforced only when it can change the outcome; a harness fault reruns
-  the item, never the leg; rerun only before the outcome (C370, C372). No pytest while a sequencer / positives run is live
-  (S27-P8). Unset `CLAUDE_CODE_CHILD_NOTES_DIR` for gates and legs. A borrowed proof is bound to the code it relies on. Test every
-  language's own tooling path on the real box before a long leg. Inject positives measure compliance. A judge context never holds
-  both orders. Check arms with the gate's inventory digest. Four-eyes implementers run named tests only. After a reboot start
-  OrbStack before any gate.
+- Host / toolchain changes are recorded, never blocking (C384); harvests list unrecognised files, never refuse (S29-P6).
+- A guard that refuses correct records gets fixed, not overridden; rerunning a whole leg after its outcome is the operator's.
+- Real-record acceptance before a gate: decider records exposed consumer bugs synthetic worlds could not (S29-P21, P22).
+- Before a push, re-read what it publishes (S29-P27). Another workstream may push to `main` meanwhile: fetch, rebase, re-gate (C393).
+- Measure before planning a fix (the cpp build deny: 39 / 40 sessions; all four languages shipped mostly-disabled tests).
+- Per-language bounds have an item floor (≈ 16.8 pp at 20 items) no session count lowers (C392).
+- zsh: `${=VAR}` to split; never pipe a command whose exit code matters; one docker suite at a time.
 
 ## Archives (local, no push)
 
-- `$STACK_WORKDIR/archive/tg2-universe-ff76573b/`, `archive/s26-dot-gradle-20261117/`, `m72/superseded-instrument-v{1,2}/`,
-  `archive/p475-base-*`, `archive/session18-worktrees/`; branches `archive/*`.
+Unchanged from session 28 (`$STACK_WORKDIR/archive/*`, branches `archive/*`).
