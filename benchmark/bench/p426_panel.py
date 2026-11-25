@@ -1262,6 +1262,40 @@ def kv_rubric(member):
     return "code" if member.startswith(("A7-", "A8-")) else KV_MEMBER_RUBRIC[member]
 
 
+def kv_member_build(member, b8_a8=None):
+    """S30-P5: the build a member's compared outputs ran on. Wave 1 / A7: `KV_PANEL_BUILD` (s3). A8: the one `p426_plan.KV_BUILDS`
+    build whose `EXPECTED_BUILDS` (mlx_vlm, mlx_serve) pins equal B8-A8's `v8_base.gitlinks`; none or several → refused."""
+    if not str(member).startswith("A8-"):
+        return KV_PANEL_BUILD
+    from bench.p426_plan import EXPECTED_BUILDS, KV_BUILDS
+
+    v8 = b8_a8.get("v8_base") if isinstance(b8_a8, dict) else None
+    links = v8.get("gitlinks") if isinstance(v8, dict) else None
+    got = {k: (links or {}).get(k) if isinstance(links, dict) else None for k in ("mlx_vlm", "mlx_serve")}
+    hits = [b for b in KV_BUILDS if b in EXPECTED_BUILDS and all(EXPECTED_BUILDS[b][k] == got[k] for k in got)]
+    if len(hits) != 1:
+        raise _refusal(f"{member}: B8-A8 v8_base.gitlinks (mlx_vlm {got['mlx_vlm']!r}, mlx_serve {got['mlx_serve']!r}) match "
+                       f"{'no' if not hits else 'more than one'} KV build {list(KV_BUILDS)}{'' if not hits else f' ({hits})'}")
+    return hits[0]
+
+
+def _kv_frozen_b8_a8(out, doc, b8_a8_path=None):
+    """The B8-A8 record an A8 member's FROZEN is bound to: `b8_a8_path`, else `B8-A8.json` beside the panel root
+    (`<root>/<member>/` → `<root>/../B8-A8.json`); its file sha256 must be FROZEN's `b8_sha256`."""
+    from bench.p426_verify import RefusalError
+
+    path = Path(b8_a8_path) if b8_a8_path is not None else Path(out).resolve().parent.parent / "B8-A8.json"
+    try:
+        b8_a8, got = _kv_b8_a8(path)
+    except RefusalError:
+        raise _refusal(f"panel {out.name}: the B8-A8.json it is bound to is missing or unreadable ({path.name} beside the "
+                       "panel root)") from None
+    if got != doc.get("b8_sha256"):
+        raise _refusal(f"panel {out.name}: B8-A8.json ({got[:16]}) is not the record FROZEN.json is bound to "
+                       f"({str(doc.get('b8_sha256'))[:16]})")
+    return b8_a8
+
+
 def kv_a8_member_sessions(b8_a8):
     """The A8 members' sessions of a B8-A8 record: its confirmatory sessions B8-A8 accepted (in plan order)."""
     if not isinstance(b8_a8, dict):
@@ -1602,7 +1636,14 @@ def kv_freeze(out_dir, meta, judges, rubric, single_family=None):
     counts = dict(items=len(items), packet_files=len(rows), planned_verdicts=len(items) * len(judges) * len(jp.ORDERS),
                   identical=len(meta.get("identical") or []),
                   excluded={k: len(v) for k, v in sorted((meta.get("excluded") or {}).items())})
-    doc = dict(meta, version=KV_PANEL_VERSION, lever="kv", build=KV_PANEL_BUILD, rubric=rubric, rubric_sha256=rubric_sha(rubric),
+    member = str(meta.get("member"))
+    build = meta.get("build", None if member.startswith("A8-") else KV_PANEL_BUILD)   # S30-P5: A8's build comes from B8-A8
+    from bench.p426_plan import KV_BUILDS
+
+    if (build not in KV_BUILDS) if member.startswith("A8-") else (build != KV_PANEL_BUILD):
+        raise _refusal(f"freeze: {member}: build {build!r} is not the build of its compared outputs (A8: one of "
+                       f"{list(KV_BUILDS)} derived from B8-A8; Wave 1 / A7: {KV_PANEL_BUILD!r})")
+    doc = dict(meta, version=KV_PANEL_VERSION, lever="kv", build=build, rubric=rubric, rubric_sha256=rubric_sha(rubric),
                judges=judges_rec, single_family=single_family, files=files, counts=counts)
     (out / FROZEN_NAME).write_text(json.dumps(doc, sort_keys=True, indent=1) + "\n", encoding="utf-8")
     return out / FROZEN_NAME
@@ -1621,10 +1662,11 @@ def _kv_frozen_set(out, rows):
     return sorted(set(paths) | set(extra))
 
 
-def kv_check_frozen(out_dir):
+def kv_check_frozen(out_dir, b8_a8_path=None):
     """A KV member's FROZEN.json: present, every frozen file unchanged, the frozen set exactly the manifest's, the manifest's
     rows consistent with the frozen items (treatment slot, keys, judges x both orders), the KV pair / build / rubric; else
-    RefusalError. Returns FROZEN."""
+    RefusalError. Returns FROZEN. S30-P5: the build is the member's derived build (`kv_member_build`); an A8 member's from the
+    B8-A8 record it is bound to (`b8_a8_path`, else `B8-A8.json` beside the panel root; its sha = FROZEN `b8_sha256`)."""
     out = Path(out_dir)
     try:
         doc = json.loads((out / FROZEN_NAME).read_text(encoding="utf-8"))
@@ -1642,7 +1684,8 @@ def kv_check_frozen(out_dir):
     rows = _read_manifest(out)
     if sorted(files) != _kv_frozen_set(out, rows):
         raise _refusal(f"panel {out.name}: the frozen file set != README + manifest + the manifest packets / attachments")
-    _kv_check_manifest(doc, rows, out.name, _sha(out / FROZEN_NAME))
+    b8_a8 = _kv_frozen_b8_a8(out, doc, b8_a8_path) if out.name.startswith("A8-") else None
+    _kv_check_manifest(doc, rows, out.name, _sha(out / FROZEN_NAME), build=kv_member_build(out.name, b8_a8))
     _kv_check_inputs(doc, rows, out, out.name)
     return doc
 
@@ -1655,14 +1698,17 @@ def _kv_rubric_ok(member, rubric, sha, frozen_sha=None):
     return rubric == kv_rubric(member) or (rubric, sha, frozen_sha) in KV_FROZEN_RUBRICS.get(member, ())
 
 
-def _kv_check_manifest(doc, rows, name, frozen_sha=None):
+def _kv_check_manifest(doc, rows, name, frozen_sha=None, build=None):
     def bad(msg):
         return _refusal(f"panel {name}: {FROZEN_NAME} and manifest.jsonl disagree: {msg}")
 
     from bench.p426_plan import check_kv_pair
 
-    if doc.get("lever") != "kv" or doc.get("build") != KV_PANEL_BUILD or doc.get("version") != KV_PANEL_VERSION:
-        raise bad("not a KV panel record (lever / build / version)")
+    build = build if build is not None else kv_member_build(name)    # A8 without its B8-A8: refused (no build derivable)
+    if doc.get("lever") != "kv" or doc.get("version") != KV_PANEL_VERSION:
+        raise bad("not a KV panel record (lever / version)")
+    if doc.get("build") != build:
+        raise bad(f"build {doc.get('build')!r} != {build!r}, the build of the member's compared outputs")
     try:
         ref, test = check_kv_pair(*(doc.get("pair") or ()))
     except (TypeError, ValueError):
@@ -2129,6 +2175,7 @@ def kv_export(rows_root, b8_path, judges_path, out_dir, prompts=None, *, members
         if dest.exists() or partial.exists():
             raise _refusal(f"{member} exists (or a partial export): packets are exported once into a fresh directory")
         judges, single = kv_judges(judges_path, "image" if member == "A3" else "text", single_family_label)
+        build = None if member.startswith("A8-") else kv_member_build(member)   # S30-P5: A8 below, from the verified B8-A8
         if member.startswith("A7-"):
             if not a7_inputs:
                 raise _refusal(f"{member}: the A7 packets need --results-root / --evidence-ref / --repo / --polyglot-root / "
@@ -2161,6 +2208,7 @@ def kv_export(rows_root, b8_path, judges_path, out_dir, prompts=None, *, members
             if a8_ctx is None:
                 a8_ctx = kv_a8_context(a8_inputs["results_root"], b8_a8, b8_sha, V.STACK_REPO)
                 a8_corpus_ = a8_corpus(a8_inputs["polyglot_root"], a8_inputs.get("polyglot_sha"), a8_inputs.get("universe"))
+            build = kv_member_build(member, b8_a8)   # S30-P5: B8-A8 verified; before any packet, no single KV build refuses
             if session not in a8_ctx["atts"]:
                 raise _refusal(f"{member}: session {session} is not a B8-A8-accepted confirmatory session")
             top = V.repo_top(a8_inputs["repo"])
@@ -2196,7 +2244,7 @@ def kv_export(rows_root, b8_path, judges_path, out_dir, prompts=None, *, members
             excluded = dict(excluded, rule=[KV_A5_RULE])
         the_pairs = kv_make_pairs(items, ref, test)
         test_tune = kv_tunes(ref, test)[1]
-        meta = dict(member=member, pair=[ref, test], b8_sha256=b8_a8_sha if member.startswith("A8-") else b8_sha,
+        meta = dict(member=member, pair=[ref, test], b8_sha256=b8_a8_sha if member.startswith("A8-") else b8_sha, build=build,
                     identical=sorted(identical), excluded=excluded,
                     items=[dict(item=p["item_id"], test_slot="A" if f"@{test_tune}::" in p["a_key"] else "B",
                                 len_ref=lengths[p["item_id"]][0], len_test=lengths[p["item_id"]][1]) for p in the_pairs],
@@ -2211,7 +2259,7 @@ def kv_export(rows_root, b8_path, judges_path, out_dir, prompts=None, *, members
             if partial.exists():
                 shutil.rmtree(partial)
             raise
-        done[member] = kv_check_frozen(dest)
+        done[member] = kv_check_frozen(dest, b8_a8_path if member.startswith("A8-") else None)
     return done
 
 
