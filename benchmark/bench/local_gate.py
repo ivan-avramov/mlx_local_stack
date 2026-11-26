@@ -192,20 +192,21 @@ def marked_from_junit(path, marker=SIBLING_MARKER):
 
 def nodeid_to_junit(nodeid):
     """`a/b/test_x.py::C::test_y[p]` → `a.b.test_x.C::test_y[p]` (pytest's junit classname::name); None if not a test node id."""
-    if "::" not in nodeid:
+    match = re.fullmatch(r"([^\s:][^:\r\n]*\.py)::(\w+(?:::\w+)*)(\[.*\])?", nodeid)
+    if not match:
         return None
-    path, *rest = nodeid.split("::")
-    if not path.endswith(".py") or not rest:
-        return None
+    path, names, params = match.groups()
     mod = path[:-3].replace("/", ".").replace("\\", ".")
-    return f"{'.'.join([mod, *rest[:-1]])}::{rest[-1]}"
+    *classes, name = names.split("::")
+    return f"{'.'.join([mod, *classes])}::{name}{params or ''}"
 
 
 def marked_from_listing(output):
     """M80: junit ids from a `pytest --collect-only -q -m <marker>` listing (one node id per line; summary lines ignored).
     GateError when the listing cannot be read as node ids: per-file counts (`-qq`) or a collected count that differs."""
-    ids = sorted({j for j in (nodeid_to_junit(line.strip()) for line in output.splitlines()) if j})
-    if any(re.fullmatch(r"\S+\.py: \d+", line.strip()) for line in output.splitlines()):
+    listing = re.split(r"^=+ warnings summary =+$", output, maxsplit=1, flags=re.MULTILINE)[0]
+    ids = sorted({j for j in (nodeid_to_junit(line) for line in listing.splitlines()) if j})
+    if any(re.fullmatch(r"\S+\.py: \d+", line.strip()) for line in listing.splitlines()):
         raise GateError(f"{SIBLING_MARKER} listing holds per-file counts, not test ids (extra -q?)")
     m = re.search(r"^(\d+)(?:/\d+)? tests? collected", output, re.MULTILINE)
     if m and int(m.group(1)) != len(ids):
