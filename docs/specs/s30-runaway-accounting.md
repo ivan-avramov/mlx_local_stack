@@ -95,7 +95,8 @@ F15); one kind name (GLM F12).
    `tool_call_runaway` row (`T` 102000, `M` 102400, `I` 500), no abort, and no call into `p426_dnf_eligible` / `dnf_problems`.
 2. No false credit: the same client events with a worker log showing `T < M − I`, with no correlated request, with two open
    requests, with no failure line, or with the log window withheld → never `tool_call_runaway`; one item rerun (second fault →
-   `harness_fault_dnf`).
+   `harness_fault_dnf`). (v1.2 note: at the chain level a worker log that is absent or never settles is an integrity / systemic
+   fault under the systemic carve-out — never a credit; "withheld" holds at the proof level.)
 3. Every other shape and outcome behaves exactly as before: other `provider.invalid-output` bodies and counts, generic
    `dropped_stream` DNFs, `context_overflow`, `client_inactivity`, `compaction_failed`, kill outcomes and their precedence,
    harness-fault routes, every existing refusal.
