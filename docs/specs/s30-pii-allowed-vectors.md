@@ -1,5 +1,10 @@
 # S30-P10 — harness test vectors in published run records (four-eyes strict)
 
+v1.1 — design review r1 (Sol, GLM) adopted, not re-reviewed: span containment (GLM F1, Sol P1); literal = evaluated string
+constant on a comment-marked line, raw or JSON-escaped occurrence, fail closed (GLM F2, Sol P3); `main`-bound scans only (GLM F3);
+the real positive named (GLM F4, Sol P2); mDNS class only (GLM F5); hook untouched, one helper at every site, escaped and
+per-run cases (GLM F6, Sol P4, SR1, SR2).
+
 ## Goal
 
 The harvest gate (`benchmark/bench/p426_harvest.py`, its `piicheck.violations` scans of `main`-bound files at ≈ lines 110, 1189
@@ -20,14 +25,20 @@ NOT in such a marked source line still refuses.
 
 ## Settled constraints (designer)
 
-- The exemption is derived from recorded facts: the committed source at the harvest's `main` checkout (its git `HEAD` tree, not
-  the working tree), lines carrying `allow-pii-pattern`, the string literals on those lines. A match is exempt only when its
-  matched text occurs inside one of those literals AND the literal occurs verbatim in the scanned file.
-- Only PII-pattern matches (`piicheck`) are affected; credential scans, exact-secret hits, the operator address / domain checks,
-  the email gate (S30-P3) and the scrub are unchanged.
-- The exempt set is bounded: only the files the harness owns as vector sources (`benchmark/bench/tg2_testable.py` today; a
-  closed list in code), never "any marked line anywhere".
-- Mechanism free otherwise.
+- **Which vector:** the refused match is `ls exercism.local` (the mDNS rule needs a word boundary before the name; <!-- allow-pii-pattern -->
+  `-Dexercism.local=true` does not match and is the no-match control). <!-- allow-pii-pattern -->
+- **Exempt literals, from recorded facts:** recomputed for every harvest from the harvest `main` checkout's git `HEAD` tree (never
+  the working tree, never cached across runs): in each file of a closed list in code (`benchmark/bench/tg2_testable.py` today),
+  the evaluated values of the Python string constants whose physical line carries a comment token containing `allow-pii-pattern`
+  (a marker inside a string does not count). An extraction error (file absent at HEAD, unparseable) fails closed: no exemption.
+- **Span containment:** a `piicheck` match is exempt only when its exact span lies inside one occurrence, in the scanned text, of
+  an exempt literal's value or of its JSON-escaped form (as `json.dumps` writes the value, without the quotes). Two matches with
+  the same text are judged independently by position.
+- **Class:** only the `mDNS hostname` class is exempt; every other PII class refuses as today even inside an exempt literal.
+- **Where:** only scans of `main`-bound files; every evidence-bound scan (including the PII-after-scrub backstop for non-`main`
+  files) is unchanged. One shared helper serves every `main`-bound scan site.
+- Credential scans, exact-secret hits, the operator / email gates and the scrub are unchanged; the commit hook keeps reading the
+  staged diff with its own line marker and never calls the new helper.
 
 ## Supported conditions and data
 
@@ -42,12 +53,17 @@ NOT in such a marked source line still refuses.
 
 ## Acceptance criteria
 
-1. The real 2026-11-26 `positives.json` (and the other run files of that run) pass every `main`-bound PII scan.
-2. A `main`-bound file carrying a `.local` name, a home path or a secret-shaped token that is not inside a marked vector literal
-   refuses exactly as today (each pattern class tested), including a file that carries both a marked vector and such a match.
-3. A vector literal present on a marked line of a file outside the closed source list does not exempt.
-4. A marked literal that is edited in the working tree but not committed does not exempt (HEAD tree only).
-5. Every existing test of the harvest gate and `piicheck` passes unchanged; the commit hook's behaviour is unchanged.
+1. The real 2026-11-26 `positives.json` and the other run files of that run pass every `main`-bound PII scan.
+2. At EVERY `main`-bound scan site: a file with only the vector passes; the vector plus `"host": "exercism.local"` outside it, <!-- allow-pii-pattern -->
+   `foo.exercism.local` that is not inside a literal occurrence, a different `.local` name, a home path or a secret-shaped token <!-- allow-pii-pattern -->
+   refuses exactly as today.
+3. A literal on a marked line of a file outside the closed list, a literal on an unmarked line, and a marker inside a string do
+   not exempt.
+4. A marked literal edited or added in the working tree but not committed does not exempt (HEAD only); a missing or unparseable
+   source fails closed.
+5. A vector whose value needs JSON escaping (a quote or backslash) is exempt in its JSON-escaped occurrence (test fixture vector).
+6. A non-mDNS class match inside an exempt literal still refuses.
+7. Evidence-bound scans and the commit hook behave exactly as before; every existing harvest / `piicheck` test passes unchanged.
 
 ## Non-goals
 
