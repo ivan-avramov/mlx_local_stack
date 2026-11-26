@@ -1,8 +1,8 @@
 # Handoff — 2026-11-25 (session 30, in flight: PLAN M85 phase 2 — the new-identity A8 decider RUNNING (s1 →))
 
 THE one handoff. Read this, then `docs/PLAN.md` row **M85** and M76, then `docs/open-questions.md` top entries (newest first:
-S30-P6, C395, S30-P5 … S30-P1, C394). Model names: FULL registry names only. Review rounds: 3 per artifact. Label points `S30-P<n>` (next
-S30-P7). Decisions: session 30 ruled C394, C395 (next **C396**).
+C396, S30-P6, C395, S30-P5 … S30-P1, C394). Model names: FULL registry names only. Review rounds: 3 per artifact. Label points `S30-P<n>` (next
+S30-P7). Decisions: session 30 ruled C394, C395, C396 (next **C397**).
 
 Operator stance (C385, C390, C394): bias for quality; declarative, intent-oriented solutions; the designer decides everything within
 its authority as recorded lead calls; the operator sees only blockers and push points. Every push needs its own word.
@@ -18,6 +18,9 @@ build s4. Readout rules pre-registered: C379 (A8 verdict) + C392 (per-language f
 - **C395:** `release/0.7.0` perf work stays out of the decider; after M76: reconcile it into the fork mains → pre-registered
   carry-over identity check (features OFF, vs s4) → serial prefix reuse as its own lever on X → daily-driver enablement is the
   operator's call.
+- **C396:** ship X subject to the A8 readout (PASS → the designer prepares the registry / client change as one push point; C392 flag →
+  PROVISIONAL; HOLD / FAIL → the operator). Stage 4 (V vs X) RUNS after the ship decision on s4 (X reruns on A1 / A5 / A7 by the
+  sentinel, ≈ 2 GPU-days) during the C395 CPU window; trend report + continue / stop-early rec at each axis boundary.
 
 ## FIRST (in order)
 
@@ -52,7 +55,8 @@ build s4. Readout rules pre-registered: C379 (A8 verdict) + C392 (per-language f
 1. Merge the two S30 branches → gate → publish run files (FIRST 3); harvest; seal exec latency; B8 / B8-A8 → signals with C392 → README.
 2. The subjective panel (C161: A2's missing verdict, A8-s1 / A8-s2 — now build s4 via S30-P5; two families, both orders), exported
    in place under `benchmark/results/m76/panel/` beside `B8-A8.json` (the S30-P5 default lookup).
-3. Phase 4: the ship recommendation → the operator. Phase 5: stage 4 (V) run or skip → the operator.
+3. Phase 4: per C396 — A8 PASS → prepare the ship change (registry CERTIFIED, four carriers, clients, publish, README) → push point.
+   Phase 5: stage 4 RUNS (C396) on s4 after the ship decision; trend calls to the operator at each axis boundary.
 4. Phase 6 (CPU): M68 / P503 + S29-P9 + Y10; vmmap census bound (S28-P24); C357 PII hook; tg1 carrier audit; G3, C149, P478, P402;
    new: arm prep checks the pair's inventory digest + the gate treats interactive-session env as volatile (next identity, S30-P2);
    `test_a_real_p426_leg_harvests_without_a_scrub_refusal` fails in worktree copies (username in pytest temp path, S30-P4).
