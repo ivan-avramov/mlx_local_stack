@@ -2,7 +2,7 @@
 
 THE one handoff. Read this, then `docs/PLAN.md` row **M85** and M76, then `docs/open-questions.md` top entries (newest first:
 C397, S30-P7, C396, S30-P6, C395, S30-P5 … S30-P1, C394). Model names: FULL registry names only. Review rounds: 3 per artifact.
-Label points `S30-P<n>` (next S30-P8). Decisions: session 30 ruled C394 – C397 (next **C398**).
+Label points `S30-P<n>` (next S30-P8). Decisions: session 30 ruled C394 – C398 (next **C399**).
 
 Operator stance (C385, C390, C394): bias for quality; declarative, intent-oriented solutions; the designer decides everything within
 its authority as recorded lead calls; the operator sees only blockers and push points. Every push needs its own word.
@@ -26,8 +26,7 @@ model runaways as item outcomes (C397), build s4. Readout rules pre-registered: 
 
 ## Open with the operator
 
-- Whether stage 4's A1 / A5 / A7 legs (V + the sentinel's X reruns; independent of the tg2 harness) may run on the idle GPU during
-  the C397 build (only reorders C396) — asked 2026-11-26, no answer yet.
+Nothing. C398: process calls (review rounds within the cap, tests, four-eyes logistics) are the designer's; stop only for major calls.
 
 ## FIRST (in order)
 
