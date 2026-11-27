@@ -19,6 +19,13 @@ POLICY = dict(
 # C147 §3: a cooperative runner cancel is reconciled exactly like a gate stop but is never a nonconv kind. S27 §4.5 (C373):
 # `interrupt` is the deterministic interrupt positive's harness-issued stop (positives runs only; never a nonconv kind).
 KILL_OUTCOMES = ("looping", "hard_ceiling", "stalled", "exec_timeout", "client_resource", "runner_cancel", "interrupt")
+# S30 (C397): a model runaway inside a streamed tool call. The server ends the stream with `{"error": INCOMPLETE_TOOL_CALL}`
+# once `max_tokens` is spent inside an unclosed tool call. The probe never decides the runaway: on the registered shape
+# (`runaway_candidate_evidence`) it ends the item as RUNAWAY_CANDIDATE (never a scored kind); only the `p426_continue` chain
+# promotes it to TOOL_CALL_RUNAWAY from the worker log. Every other consumer keeps the transport abort.
+INCOMPLETE_TOOL_CALL = "Generation ended with an incomplete tool call."
+RUNAWAY_CANDIDATE = "tool_call_runaway_candidate"
+TOOL_CALL_RUNAWAY = "tool_call_runaway"
 PRECEDENCE = (
     "looping",
     "hard_ceiling",
@@ -28,6 +35,7 @@ PRECEDENCE = (
     "context_overflow",
     "client_inactivity",
     "compaction_failed",
+    RUNAWAY_CANDIDATE,
     "budget_hit",
 )
 # C154 (P280): pinned 2.0.20 `run` interrupts an execution after 60 min without a durable session event (hard-coded
@@ -312,6 +320,11 @@ class EventStream:
         self.last_event = time.monotonic()
         self.event_types_seen = {}
         self.torn_tail = False
+        # S30: part id -> (message id, tool, input, gate tool state before the charge, tool_events length, gate tool state
+        # after the charge) of every errored tool part, so that the registered runaway shape's never-executed part can be
+        # un-charged at reconcile
+        self.errored_tools = {}
+        self.runaway_candidate = None   # S30: the client evidence of the registered shape (set by `reconcile`)
 
     def feed(self, data):
         self.buffer += data
@@ -394,9 +407,14 @@ class EventStream:
                     raise TransportAbort("malformed tool name")
                 inputs = tool_completion_input(part["state"])
                 command = inputs.get("command")
+                if part["state"]["status"] == "error":
+                    self.errored_tools[part["id"]] = (mid, part["tool"], inputs, _gate_tool_state(self.gate),
+                                                      len(self.tool_events))
                 self.tool_events.append((len(self.gate.request_usage) + 1, part["id"], part["tool"],
                                          command if isinstance(command, str) else ""))
                 self.gate.tool(part["tool"], inputs)
+                if part["id"] in self.errored_tools:      # S30: the state the charge left (what un-charging takes back)
+                    self.errored_tools[part["id"]] += (_gate_tool_state(self.gate),)
             except (KeyError, TypeError, ValueError):
                 raise TransportAbort("malformed tool completion") from None
         if kind == "step_finish":
@@ -499,9 +517,109 @@ def failed_compaction_export(export):
             and isinstance(tail[0], dict) and tail[0].get("type") == "idle" and tail[0].get("outcome") == "failed")
 
 
-def reconcile(stream, export, rc, outcome=None, *, compaction_failed=False):
+_GATE_TOOL_FIELDS = ("previous_tool", "identical_run", "max_identical_run_live", "stop_reason", "first_crossing_request",
+                     "output_at_crossing", "decision_backlog_max")
+
+
+def _gate_inputs(gate):
+    """What the gate's `check` reads besides the tool fields: a later event that changed any of it re-derives the verdict."""
+    return (len(gate.request_usage), frozenset(gate.pending), len(gate.trajectory), gate.best, gate.last_progress_boundary)
+
+
+def _gate_tool_state(gate):
+    """What `TokenTurnGate.tool` (and the check it runs) can change, copied; plus the check's other inputs at that moment."""
+    state = {k: getattr(gate, k) for k in _GATE_TOOL_FIELDS}
+    state.update(flags=set(gate.flags), stall_wait=None if gate.stall_wait is None else set(gate.stall_wait),
+                 inputs=_gate_inputs(gate))
+    return state
+
+
+def registered_runaway_error(error):
+    """S30: the ONE error event of the registered shape: `provider.invalid-output`, status 200, response exactly
+    `{"body": <JSON {"error": INCOMPLETE_TOOL_CALL}>}`, a string message, no other key."""
+    if not (isinstance(error, dict) and set(error) == {"type", "message", "status", "response"}):
+        return False
+    if error["type"] != "provider.invalid-output" or type(error["status"]) is not int or error["status"] != 200:
+        return False
+    response = error["response"]
+    if not isinstance(error["message"], str) or not (isinstance(response, dict) and set(response) == {"body"}
+                                                     and isinstance(response["body"], str)):
+        return False
+    try:
+        body = json.loads(response["body"], parse_constant=lambda x: (_ for _ in ()).throw(ValueError(x)))
+    except ValueError:
+        return False
+    return body == {"error": INCOMPLETE_TOOL_CALL}
+
+
+def runaway_candidate_evidence(stream, export, rc, outcome):
+    """S30 Definitions, the registered shape (pinned 2.0.20): no kill and no own signal, exit 1, exactly ONE error event
+    (`registered_runaway_error`), the in-flight message without a step_finish whose LAST tool event is its one errored tool
+    part with an empty input, and in the export that message last, `finish` error, the same error, no usage, its last content
+    part that tool part (status error, input `{}`, the same error). -> the client evidence | None (anything else)."""
+    if outcome is not None or rc != 1 or stream.signal_offset is not None or len(stream.errors) != 1:
+        return None
+    error = stream.errors[0]
+    if not registered_runaway_error(error):
+        return None
+    active = stream.active
+    if not isinstance(active, str) or active in stream.gate.usage or not stream.tool_events:
+        return None
+    part_id = stream.tool_events[-1][1]
+    errored = stream.errored_tools.get(part_id)
+    if errored is None or errored[0] != active or errored[2] != {} or errored[4] != len(stream.tool_events) - 1:
+        return None
+    if [p for p, e in stream.errored_tools.items() if e[0] == active] != [part_id]:
+        return None
+    try:
+        assistants = [m for m in export["messages"] if isinstance(m, dict) and m.get("type") == "assistant"]
+    except (KeyError, TypeError):
+        return None
+    last = assistants[-1] if assistants else None
+    if not (isinstance(last, dict) and last.get("id") == active and last.get("finish") == "error" and last.get("error") == error
+            and last.get("tokens") is None and isinstance(last.get("content"), list) and last["content"]):
+        return None
+    tools = [c for c in last["content"] if isinstance(c, dict) and c.get("type") == "tool"]
+    failed = [c for c in tools if isinstance(c.get("state"), dict) and c["state"].get("status") == "error"]
+    part = last["content"][-1]
+    if len(failed) != 1 or failed[0] is not part or part.get("id") != part_id:
+        return None
+    if part["state"].get("input") != {} or part["state"].get("error") != error:
+        return None
+    return dict(message_id=active, tool_part_id=part_id, tool=errored[1], error=dict(error), rc=rc,
+                requests_started=len(stream.starts))
+
+
+def _uncharge_tool(stream, part_id):
+    """S30: the registered shape's errored, never-executed tool part is not the gate's tool / loop accounting: the gate's tool
+    state before its charge is restored whole (every field the charge can change: the tool / loop fields, crossing and stall
+    metadata, the flags it added, the stop reason) and its `tool_events` entry dropped (it is the stream's last tool event).
+    What a later event changed stays (a flag the charge did not add, e.g. a watchdog `exec_timeout`); when a later event
+    changed a restored field or the check's other inputs (a grade, a capture), the restored state is re-checked so that the
+    verdict is what those events alone support."""
+    _mid, _tool, _inputs, pre, index, post = stream.errored_tools[part_id]
+    gate = stream.gate
+    later = _gate_inputs(gate) != post["inputs"]
+    for key in _GATE_TOOL_FIELDS:
+        if getattr(gate, key) == post[key]:
+            setattr(gate, key, pre[key])
+        else:
+            later = True
+    if gate.stall_wait == post["stall_wait"]:
+        gate.stall_wait = None if pre["stall_wait"] is None else set(pre["stall_wait"])
+    else:
+        later = True
+    gate.flags -= post["flags"] - pre["flags"]
+    if later:
+        gate.check()
+    del stream.tool_events[index:]
+
+
+def reconcile(stream, export, rc, outcome=None, *, compaction_failed=False, runaway_candidate=False):
     """Match native IDs before normalization, then charge permitted missing completions. `compaction_failed`: the
-    configuration runs compaction, so the registered failed-compaction shape is a scored outcome instead of an abort."""
+    configuration runs compaction, so the registered failed-compaction shape is a scored outcome instead of an abort.
+    `runaway_candidate` (S30: a `p426_continue` probe only): the registered tool-call runaway shape ends the item as the
+    RUNAWAY_CANDIDATE outcome (its client evidence in `stream.runaway_candidate`) instead of the transport abort."""
     stream.finish(killed=outcome in KILL_OUTCOMES or outcome == "client_exit_hang")
     gate = stream.gate
     exit_hang = outcome == "client_exit_hang"
@@ -521,12 +639,18 @@ def reconcile(stream, export, rc, outcome=None, *, compaction_failed=False):
         elif (compaction_failed and rc == 1 and len(stream.errors) == 1 and outcome is None
               and stream.errors[0] == COMPACTION_FAILED_ERROR and failed_compaction_export(export)):
             outcome = "compaction_failed"
+        elif runaway_candidate and runaway_candidate_evidence(stream, export, rc, outcome) is not None:
+            stream.runaway_candidate = runaway_candidate_evidence(stream, export, rc, outcome)
+            _uncharge_tool(stream, stream.runaway_candidate["tool_part_id"])
+            outcome = RUNAWAY_CANDIDATE
         else:
             raise TransportAbort("error event / Step.Failed")
     killed = outcome in KILL_OUTCOMES
     if outcome is not None and not killed and outcome not in ("context_overflow", "client_inactivity",
-                                                              "compaction_failed"):
+                                                              "compaction_failed", RUNAWAY_CANDIDATE):
         raise TransportAbort("unknown terminal outcome")
+    if outcome == RUNAWAY_CANDIDATE and stream.runaway_candidate is None:
+        raise TransportAbort("unknown terminal outcome")          # S30: a candidate only from the registered shape
     if not killed and not outcome and rc != 0:
         raise TransportAbort("unexpected exit")
     if outcome:
@@ -558,6 +682,8 @@ def reconcile(stream, export, rc, outcome=None, *, compaction_failed=False):
                 (killed and error.get("type") == "aborted")
                 or (outcome == "context_overflow" and context_overflow(error))
                 or (outcome == "client_inactivity" and error == INACTIVITY_TRAILING_ERROR
+                    and m.get("finish") == "error" and mid == stream.active)
+                or (outcome == RUNAWAY_CANDIDATE and error == stream.runaway_candidate["error"]
                     and m.get("finish") == "error" and mid == stream.active)
             )
             if not allowed:

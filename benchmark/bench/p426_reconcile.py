@@ -42,6 +42,20 @@ _TELEMETRY = re.compile(r"^(?P<stamp>\d{4}-\d\d-\d\d \d\d:\d\d:\d\d,\d{3})\b.*?S
                         r"rolling_tps=(?P<rolling>\d+(?:\.\d+)?) \| avg_tps=(?P<avg>\d+(?:\.\d+)?) \| elapsed=(?P<elapsed>\d+(?:\.\d+)?)s"
                         r"(?: \|.*)?\s*$")
 _STAMP = re.compile(r"^\d{4}-\d\d-\d\d \d\d:\d\d:\d\d,\d{3}")
+# S30 (C397): the server's record of a tool-call runaway — the `Request failed` error the fork logs when a generation ends
+# inside an unclosed tool call, the `Generation queued` line that opens the request (its id and queued `max_tokens`), and the
+# check / case names of the candidate's promotion proof (`runaway_proof`).
+INCOMPLETE_TOOL_CALL = "Generation ended with an incomplete tool call."
+RUNAWAY_CHECK = "runaway_proof"
+RUNAWAY_CHECKS = (RUNAWAY_CHECK,)
+# the window checks that read the candidate's own trailing request (its start / failure lines, the worker's failed count): on a
+# candidate their failure is the proof absent or ambiguous (a rerun), never an integrity fault of the leg
+RUNAWAY_WINDOW_CHECKS = ("serial", "worker_deltas", "started_terminated")
+RUNAWAY_CASE = "tool_call_runaway"
+RUNAWAY_UNPROVEN_CASE = "tool_call_runaway_unproven"
+_QUEUED_MARK = "Generation queued:"
+_QUEUED = re.compile(r"Generation queued: request=(?P<req>[0-9a-fA-F]+)(?=\s)(?P<rest>.*)$")
+_QUEUED_MAX = re.compile(r"(?:^|\s)max_tokens=(?P<max>\d+)(?=\s|$)")
 
 
 class LogParseError(ValueError):
@@ -91,15 +105,91 @@ class ItemReport:
     order: str | None = None                 # S27 §4.2: step_before_count | step_after_count | unpublished (kill boundaries)
     signal_order: str | None = None          # S27 §4.2: before_signal | after_signal | no_signal (the offset shape)
     late_record: dict | None = None          # S27 §4.2: the facts the late-record case was accepted on
+    runaway: dict | None = None              # S30: the server-record facts a tool_call_runaway candidate was proven on
 
 
 def fault_class(checks) -> str | None:
-    """S27 §5.9: None when every check holds; `accounting` when the failed checks are all in `ACCOUNTING_CHECKS`; else
-    `integrity` (closed table: anything not listed is integrity)."""
+    """S27 §5.9: None when every check holds; `accounting` when the failed checks are all in `ACCOUNTING_CHECKS`; S30 (only a
+    candidate's reconciliation runs `RUNAWAY_CHECK`): `unproven` when its failed checks are all accounting, runaway or
+    `RUNAWAY_WINDOW_CHECKS` (the candidate's pre-outcome harness fault); else `integrity` (closed table: anything not listed
+    is integrity)."""
     failed = {name for name, c in (checks or {}).items() if not (isinstance(c, dict) and c.get("ok"))}
     if not failed:
         return None
-    return "accounting" if failed <= set(ACCOUNTING_CHECKS) else "integrity"
+    if failed <= set(ACCOUNTING_CHECKS):
+        return "accounting"
+    if RUNAWAY_CHECK in (checks or {}) and failed <= set(ACCOUNTING_CHECKS) | set(RUNAWAY_CHECKS) | set(RUNAWAY_WINDOW_CHECKS):
+        return "unproven"
+    return "integrity"
+
+
+def runaway_proof(lines, data, interval):
+    """S30 Definitions, the server's record of a tool_call_runaway candidate's last request, from the item's reconciled window
+    (`lines` = `parse_log(data)`): exactly one `Request failed` line, the window's last lifecycle line, with error
+    `INCOMPLETE_TOOL_CALL`; the request is the single open one — opened by the window's last `Request started` (no lifecycle
+    line between) and exactly ONE `Generation queued: request=<hex> ... max_tokens=M` line between the two; every `Stream
+    Telemetry` line between them names `uid=int(<hex>, 16)` with strictly increasing counts, the last `T`; `interval` `I` > 0;
+    and `T >= M - I`. -> (facts, None) or (None, why). `T` is a recorded lower bound of the request's generated tokens."""
+    if data is None:
+        return None, "no server record: the item's worker-log window is withheld"
+    if not (type(interval) is int and interval > 0):
+        return None, f"the telemetry interval I is unknown ({interval!r})"
+    failed = [x for x in lines if x.kind == "failed"]
+    if len(failed) != 1 or not lines or lines[-1] is not failed[0]:
+        return None, f"no single trailing Request failed line ({len(failed)} failed line(s))"
+    fail = failed[0]
+    if fail.fields["error"].strip() != INCOMPLETE_TOOL_CALL:
+        return None, f"the request failed with {fail.fields['error'][:120]!r}, not {INCOMPLETE_TOOL_CALL!r}"
+    starts = [x for x in lines if x.kind == "started" and x.offset < fail.offset]
+    if not starts:
+        return None, "the failed request has no Request started line in the window"
+    start = starts[-1]
+    if any(start.offset < x.offset < fail.offset for x in lines):
+        return None, "a lifecycle line lies between the failed request's start and its failure"
+    open_ = 0                                      # Sol P13: exactly one request open at the failure (the failed one)
+    for x in lines:
+        if x is fail:
+            break
+        if x.kind == "started":
+            open_ += 1
+        elif open_:
+            open_ -= 1
+    if open_ != 1:
+        return None, f"{open_} requests open at the failure (exactly one: the failed request)"
+    seg = data[start.offset:fail.offset]
+    queued = []
+    for raw in seg.split(b"\n"):
+        text = raw.decode("utf-8", "replace")
+        if _QUEUED_MARK not in text:
+            continue
+        m = _QUEUED.search(text)
+        mt = _QUEUED_MAX.search(m.group("rest")) if m else None
+        if mt is None:
+            return None, f"an unparseable Generation queued line: {text[-160:]!r}"
+        queued.append((m.group("req"), int(mt.group("max"))))
+    if len(queued) != 1:
+        return None, f"no single correlated request: {len(queued)} Generation queued line(s) while the request was open"
+    req, budget = queued[0]
+    uid = int(req, 16)
+    try:
+        tel = parse_telemetry(seg)
+    except LogParseError as exc:
+        return None, f"the request's telemetry does not parse ({exc})"
+    if not tel:
+        return None, f"no Stream Telemetry line of request {req} (uid {uid})"
+    other = sorted({t.uid for t in tel if t.uid != uid})
+    if other:
+        return None, f"telemetry of another stream (uid {other[:3]}) while request {req} (uid {uid}) was open"
+    if any(b.tokens <= a.tokens for a, b in zip(tel, tel[1:])):
+        return None, f"the telemetry counts of request {req} are not strictly increasing"
+    last = tel[-1].tokens
+    if budget <= 0:
+        return None, f"the queued max_tokens {budget} is not positive"
+    if last < budget - interval:
+        return None, f"T = {last} < M - I = {budget} - {interval} = {budget - interval}: the budget is not proven spent"
+    return dict(request_id=req, request_uid=uid, tokens_at_last_telemetry=last, max_tokens=budget, telemetry_interval=interval,
+                telemetry_lines=len(tel), error=INCOMPLETE_TOOL_CALL, started_offset=start.offset,
+                failed_offset=fail.offset), None
 
 
 def late_facts(row) -> dict:
@@ -482,10 +572,12 @@ def _trailing_failed_at_kill(late, *, C, F, S, lines, session=None):
 
 
 def _reconcile(*, usage, session, lines, before, after, kind, killed, expected, inflight_possible, client_abort=None,
-               late=None):
+               late=None, runaway=None):
     """`kind` = 'completed' | 'kill' | 'dnf'; `expected` = the boundary request count the evidence states. `client_abort`
     (P586) = `check(variant)`: the five `client_abort_*` checks that replace the in-flight evidence of a probe kill. `late`
-    (S27 §4.2, `late_facts(row)`): the facts that reconcile a kill-boundary late record in either order."""
+    (S27 §4.2, `late_facts(row)`): the facts that reconcile a kill-boundary late record in either order. `runaway` (S30, a
+    completed tool_call_runaway candidate row): `{data, interval}` — its trailing failed request must be proven the model's
+    budget-spent tool call (`runaway_proof`) instead of the `failed_lines` check."""
     check = _Checks()
     C = [x for x in lines if x.kind == "completed"]
     F = [x for x in lines if x.kind == "failed"]
@@ -503,7 +595,16 @@ def _reconcile(*, usage, session, lines, before, after, kind, killed, expected, 
         if kind == "kill" and client_abort is None else None
     unaccounted = len(C) == n + 1 and not F and (kind != "completed")
     inflight_failed = len(F) == 1 and kind != "completed"
-    if found is not None:
+    proof = None
+    if runaway is not None and kind == "completed":
+        # S30: the candidate's one failed request is its last, open when the client reported the error; never a §4.3 DNF
+        proof, why = runaway_proof(lines, runaway.get("data"), runaway.get("interval"))
+        case = RUNAWAY_CASE if proof is not None else RUNAWAY_UNPROVEN_CASE
+        check(RUNAWAY_CHECK, proof is not None, why or (f"request {proof['request_id']}: T {proof['tokens_at_last_telemetry']} >= "
+                                                        f"M {proof['max_tokens']} - I {proof['telemetry_interval']}"))
+        check("boundary_count", len(C) == n == expected,
+              f"|C|={len(C)}, len(request_usage)={n}, the evidence states {expected}")
+    elif found is not None:
         case, (order, signal_order, late_record) = LATE_RECORD, found
         if late_record.get("trailing_failed"):
             check("failed_line", True, "one trailing failed line: the client had started the next request")
@@ -567,7 +668,7 @@ def _reconcile(*, usage, session, lines, before, after, kind, killed, expected, 
                   accepted=sum(r["draft_n_accepted"] for r in done if _is_int(r["draft_n_accepted"])),
                   proposed=sum(r["draft_n"] for r in done if _is_int(r["draft_n"])))
     return ItemReport(ok=not check.problems, case=case, problems=check.problems, requests=requests, totals=totals,
-                      checks=check.checks, order=order, signal_order=signal_order, late_record=late_record)
+                      checks=check.checks, order=order, signal_order=signal_order, late_record=late_record, runaway=proof)
 
 
 def _last_assistant(export):
@@ -689,9 +790,10 @@ def _client_abort_block(export, client, lines):
                 telemetry_interval_tokens=TELEMETRY_INTERVAL_TOKENS, cap_s=CLIENT_STEP_CAP_S, cap_source=CLIENT_STEP_CAP_SOURCE)
 
 
-def reconcile_item(row, lines, before, after, *, client=None) -> ItemReport:
+def reconcile_item(row, lines, before, after, *, client=None, runaway=None) -> ItemReport:
     """One item's window against its row (spec 4.3): `row` carries `session_id`, `request_usage`, the outcome fields. `client`
-    (`ClientEvidence`, built by the done hook for a `client_inactivity` row) enables the client-abort cases of P586."""
+    (`ClientEvidence`, built by the done hook for a `client_inactivity` row) enables the client-abort cases of P586. `runaway`
+    (S30, `{data, interval}`, passed by the done hook for a tool_call_runaway candidate row) enables its promotion proof."""
     gate = row.get("gate") or {}
     term = row.get("termination") if isinstance(row.get("termination"), dict) else {}
     at_kill = gate.get("requests_completed_at_kill")
@@ -711,7 +813,8 @@ def reconcile_item(row, lines, before, after, *, client=None) -> ItemReport:
              if client is not None and row.get("nonconv_kind") == "client_inactivity" else None)
     report = _reconcile(usage=usage, session=row.get("session_id"), lines=lines, before=before, after=after,
                         kind="kill" if killed else "completed", killed=killed, expected=expected,
-                        inflight_possible=inflight_possible, client_abort=abort, late=late_facts(row) if killed else None)
+                        inflight_possible=inflight_possible, client_abort=abort, late=late_facts(row) if killed else None,
+                        runaway=runaway if not killed else None)
     if report.ok and report.case in ("kill_client_aborted", "kill_client_aborted_completed_unaccounted"):
         report.client_abort = _client_abort_block(client.export, client, lines)
     return report

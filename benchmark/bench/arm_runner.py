@@ -71,6 +71,30 @@ def inject_stall_problem(a, names):
     return None
 
 
+def inject_runaway_problem(a, names):
+    """S30 R4 rehearsal: the refusal text of an incomplete or misplaced `--inject-runaway-item` / `--inject-runaway-max-tokens`,
+    else None. Both or neither; only with `--evidence p426`; a positive budget; the item must be one of this invocation's items."""
+    item, budget = getattr(a, "inject_runaway_item", None), getattr(a, "inject_runaway_max_tokens", None)
+    if item is None and budget is None:
+        return None
+    if item is None or budget is None:
+        return "--inject-runaway-item and --inject-runaway-max-tokens are given together"
+    if getattr(a, "evidence", None) != "p426":
+        return "--inject-runaway-item / --inject-runaway-max-tokens need --evidence p426 (a rehearsal-only injection)"
+    if type(budget) is not int or budget <= 0:
+        return "--inject-runaway-max-tokens must be a positive integer"
+    if item not in {f"{a.lang}/{n}" for n in names}:
+        return f"--inject-runaway-item {item!r} is not among this invocation's items"
+    return None
+
+
+def request_max_tokens_for(a, item):
+    """S30 R4: the lowered request `max_tokens` of the one injected item (its seed overlay carries it), None for every other."""
+    if getattr(a, "inject_runaway_item", None) == item and getattr(a, "inject_runaway_max_tokens", None) is not None:
+        return a.inject_runaway_max_tokens
+    return None
+
+
 def silence_limit_s(a, item):
     """The client-silence (stall) limit of `item` (`<lang>/<name>`): the lowered rehearsal limit for the one injected item, the
     policy's `silence_s` for every other."""
@@ -895,6 +919,9 @@ def _run_item(p, adapter, *, corpus, prepared, model, prompt, env, binary, evide
             tool_windows=adapter.tool_windows(stream, final=True),
             **resources,
         )
+        if rec.extra.get("runaway_candidate") is not None:
+            # S30: the registered runaway shape's client evidence; the row is a CANDIDATE until the chain promotes it
+            result["tool_call_runaway_candidate"] = dict(rec.extra["runaway_candidate"])
         if compaction:
             result["compaction"] = dict(
                 count=rec.compaction_count, completion_tokens=rec.compaction_completion_tokens,
@@ -1200,7 +1227,7 @@ def main(p, adapter, a, *, template, evidence, corpus, receipts=None):
         if a.limit <= 0:
             sys.exit("REFUSED: limit must be positive")
         names = names[: a.limit]
-    stall = inject_stall_problem(a, names)
+    stall = inject_stall_problem(a, names) or inject_runaway_problem(a, names)
     if stall:
         sys.exit("REFUSED: " + stall)
     if a.sampling_profile not in (None, "deployed"):
@@ -1392,7 +1419,9 @@ def _main(p, adapter, a, names, *, template, evidence, corpus, receipts):
                 work = prepared.work
                 attempt = wr.AttemptContext.make(item, attempt_n, attempt_rerun)       # R3: before the env is generated
                 header_ctx = attempt if receipts_required and adapter.supports_attempt_header else None
-                overlay = adapter.seed_overlay(a.model, seed_of(item), attempt=header_ctx)
+                lowered = request_max_tokens_for(a, item)          # S30 R4: the one injected item only
+                overlay = adapter.seed_overlay(a.model, seed_of(item), attempt=header_ctx,
+                                               **({"max_tokens": lowered} if lowered is not None else {}))
                 item_evidence = evidence_dir / (a.lang + "__" + name)
                 env = adapter.build_env(run_dir, work, overlay,
                                         receipts=item_evidence.with_suffix(".datefreeze.jsonl"), frozen_date=frozen,
@@ -1468,6 +1497,11 @@ def _main(p, adapter, a, names, *, template, evidence, corpus, receipts):
                     token_accounting=accounting,
                     cleanup_status=ctx.get("cleanup_status"),      # S27 §3.6: foreign_new + killed escapees, per item
                 )
+                if lowered is not None:
+                    row["inject_runaway_max_tokens"] = lowered       # S30 R4: the item's requests ran with this max_tokens
+                if row.get("tool_call_runaway_candidate") is not None and not barrier.enabled:
+                    # S30: only the `p426_continue` chain (at the item barrier) promotes a candidate; without it, the abort
+                    raise tg.TransportAbort("error event / Step.Failed (a tool_call_runaway candidate needs the p426 chain)")
                 rows.append(json.loads(p._scrub_pii(json.dumps(row))))
                 ctx["boundary_after"] = item
                 ctx["stage"] = "done"                      # S27 §5.8: the item has an outcome (its row is committed)

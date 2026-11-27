@@ -277,8 +277,12 @@ INJECT_STALL_S = 30             # spec 16.8: the lowered stall limit of the rehe
 INJECT_LANGS = dict(r2="go", r3="python")      # the rehearsal injections' target language (R2 mismatch, R3 kill); tg2: Rust
 
 
+INJECT_RUNAWAY = "tool-call-runaway"   # S30 R4 rehearsal: the known positive of a tool_call_runaway (one item, lowered budget)
+INJECT_RUNAWAY_MAX_TOKENS = 4096       # S30 R4: the injected item's request max_tokens (thinking clamp 0.8 leaves ~800 to write)
+
+
 def build_cmd(py, probe, leg, step, receipt, cancel, ack, *, scaffold, universe=None, frozen=None, out=None, attempt=None,
-              rerun_index=None, epoch=None, nonce=None, evidence=None, inject_stall=None):
+              rerun_index=None, epoch=None, nonce=None, evidence=None, inject_stall=None, inject_runaway=None):
     ids =[f"{leg['lang']}/{n}" for n in step["names"]]
     cmd = [str(py), str(probe), "--model", leg["model"], "--items", ",".join(step["names"]), "--lang", leg["lang"],
            "--seed-base", str(leg["seed_base"]), "--out", str(out if out is not None else leg["out"]),
@@ -300,6 +304,8 @@ def build_cmd(py, probe, leg, step, receipt, cancel, ack, *, scaffold, universe=
         cmd += ["--evidence", evidence]
     if inject_stall:                                # B2 spec 16.8: `--inject stall-kill`: (`<lang>/<item>`, seconds), one item only
         cmd += ["--inject-stall-item", inject_stall[0], "--inject-stall-s", str(inject_stall[1])]
+    if inject_runaway:                              # S30 R4: `--inject tool-call-runaway`: (`<lang>/<item>`, max_tokens), one item
+        cmd += ["--inject-runaway-item", inject_runaway[0], "--inject-runaway-max-tokens", str(inject_runaway[1])]
     return cmd
 
 
@@ -1231,6 +1237,28 @@ class Chain:
                       if l["lang"] == lang and l["full_names"]), None)
         return (f"{lang}/{first}", INJECT_STALL_S) if first is not None and first in step["names"] else None
 
+    def p426_runaway_target(self, leg):
+        """S30 R4 (`--inject tool-call-runaway`, rehearsal only): `<lang>/<item>` of the first item of the R4 target language
+        (the R3 one) of the rehearsal schedule, when this leg is of that language; else None."""
+        langs = getattr(self, "inject_langs", INJECT_LANGS)
+        lang = langs.get("r4", langs["r3"])
+        if not (self.p426 and getattr(self.a, "inject", None) == INJECT_RUNAWAY and leg.get("lang") == lang):
+            return None
+        first = next((l["full_names"][0] for b in (self.schedule or {}).get("blocks", []) for l in b["legs"]
+                      if l["lang"] == lang and l["full_names"]), None)
+        return f"{lang}/{first}" if first is not None else None
+
+    def p426_inject_runaway(self, leg, step):
+        """S30 R4: the probe flags go to the ONE invocation holding the target item (its requests carry the lowered max_tokens,
+        so the model spends the budget inside its write tool call); every other invocation runs without them."""
+        target = self.p426_runaway_target(leg)
+        return (target, INJECT_RUNAWAY_MAX_TOKENS) if target and target.split("/", 1)[1] in step["names"] else None
+
+    def p426_runaway_overlay(self, leg):
+        """S30 R4: `{item id: max_tokens}` of the injected item's seed overlay (the row validation's expected overlay)."""
+        target = self.p426_runaway_target(leg)
+        return {target: INJECT_RUNAWAY_MAX_TOKENS} if target else {}
+
     def occurrence_records(self):
         """The make-up leg's occurrences (JSON lines, spec 16.7); an unreadable file aborts before anything launches."""
         try:
@@ -2072,7 +2100,7 @@ class Chain:
                         epoch=self.epoch_arg(), nonce=nonce,
                         # B2's expression (pinned by a source-text test) extended to every P426 config (M76 B4b-1, G3)
                         evidence="p426" if self.config.config_id == run_config.P426_CONFIG_ID else None or self.p426_evidence(),
-                        inject_stall=self.p426_inject_stall(leg, step))
+                        inject_stall=self.p426_inject_stall(leg, step), inject_runaway=self.p426_inject_runaway(leg, step))
         att = dict(attempt=n, step=inv["phase"], stem=leg["stem"], argv=cmd, cancel=str(cancel), ack=str(ack),
                    log=str(logp), worker=dict(load["worker"]), started=co.utc_stamp(), rc=None,
                    cleanup_status=None, run_id=None, probe_pid=None, probe_create_time=None, outcome=None)
@@ -2108,7 +2136,7 @@ class Chain:
         expect_ids = ids if not hook else (ids[:hook["k"]] if hook["kind"] == "before" else ids[:hook["k"] + 1])
         vleg = dict(session=leg["session"], model=leg["model"], lang=leg["lang"], seed_base=leg["seed_base"],
                     expected_ids=expect_ids, out=str(out), rc=att["rc"], draft_kind=leg.get("draft_kind", "off"),
-                    arm_identity_sha256=self.arms.get(self.arm_key(leg)))
+                    arm_identity_sha256=self.arms.get(self.arm_key(leg)), inject_overlay=self.p426_runaway_overlay(leg))
         why = co.validate_leg(vleg, self.pinned_for(arm), self.ops.wd, policy_sha=self.policy_for(arm),
                               frozen_prompt_date=self.frozen, spec=self.spec_of(arm), **self.flat_label_kw(arm))
         if self.per_arm:
@@ -2679,11 +2707,11 @@ class Chain:
             raise co.ChainAbort(f"harness-fault rerun of {slot}: the settle check failed ({'; '.join(problems)}); systemic")
         self.log(f"RERUN {slot}: cache session reset, settle ok")
 
-    def p426_record_fault(self, slot, rindex, stage, reason, rec, load, *, kind_on_second="harness_fault_dnf"):
+    def p426_record_fault(self, slot, rindex, stage, reason, rec, load, *, kind_on_second="harness_fault_dnf", extra=None):
         """§5.2: a PRE-outcome harness fault of `slot`'s attempt `rindex`. The first is a `harness_fault` attempt (the slot reruns
         once); the second is the slot's terminal `harness_fault_dnf`. Returns "rerun" | "dnf" (and holds at the cap)."""
         att = dict(slot=slot, rerun_index=rindex, disposition="harness_fault", reason=reason, stage=stage,
-                   load=load["idx"], load_gen=rec["load_gen"], invocation=rec["file"], at=co.utc_stamp())
+                   load=load["idx"], load_gen=rec["load_gen"], invocation=rec["file"], at=co.utc_stamp(), **(extra or {}))
         self.progress["slot_attempts"].append(att)
         if rindex < cr.MAX_P426_RERUN_INDEX:
             self.p426_faults.append(dict(slot=slot, rerun_index=rindex, stage=stage, reason=reason, invocation=rec["file"],
@@ -3058,7 +3086,7 @@ class Chain:
         epoch, snapshot and the row schema. Anything wrong there is not an incident."""
         vleg = dict(session=leg["session"], model=leg["model"], lang=leg["lang"], seed_base=leg["seed_base"],
                     expected_ids=list(ids), out=str(out), rc=0, draft_kind=leg.get("draft_kind", "off"),
-                    arm_identity_sha256=self.arms.get(self.arm_key(leg)))
+                    arm_identity_sha256=self.arms.get(self.arm_key(leg)), inject_overlay=self.p426_runaway_overlay(leg))
         bad = [w for w in co.validate_leg(vleg, self.pinned_for(leg["arm"]), self.ops.wd,
                                           policy_sha=self.policy_for(leg["arm"]), frozen_prompt_date=self.frozen,
                                           spec=self.spec_of(leg["arm"]), **self.flat_label_kw(leg["arm"]))
@@ -3180,7 +3208,8 @@ class Chain:
         web = self.web_record(row, self.web_rules(view["arm"]),
                               path.with_name(path.stem + ".web.jsonl") if path is not None else None)
         done = dict(done, web_evidence=web)
-        accounting = pause_reason = None
+        accounting = pause_reason = runaway = None
+        candidate = cr.is_runaway_candidate(row)                 # S30: a tool_call_runaway candidate (only p426 promotes it)
         if self.p426:
             tomb = (dict(slot=slot, rerun_index=bar["rindex"], path=web["path"], sha256=web["sha256"])
                     if isinstance(web, dict) and "path" in web else None)           # P588: the extraction the invalid slot leaves
@@ -3192,6 +3221,11 @@ class Chain:
                 reason = f"hook infrastructure error at done: {exc.cause}"
                 if exc.not_evaluated:
                     reason += f" (not evaluated: {', '.join(exc.not_evaluated)}; the next ready re-checks)"
+                if candidate:
+                    # S30: a candidate is never kept unproven: its server record could not be reconciled -> one rerun
+                    self.p426_barrier_harness_fault(bar, slot, name, cr.RUNAWAY_STAGE,
+                                                    f"tool_call_runaway candidate not proven: {reason}", web=web)
+                    return
                 if not self.p426_write_accounting(slot, bar["rindex"], row, None, [reason],
                                                   not_evaluated=list(exc.not_evaluated)):
                     pause_reason = f"{reason}; the accounting sidecar cannot be written"
@@ -3199,6 +3233,19 @@ class Chain:
             if disp.kind == "invalidate":
                 self.p426_invalidate(bar, slot, name, "done", disp.reason, web_evidence=tomb)
                 return
+            if candidate:
+                # S30: promotion — the done hook proved the candidate from the server's record (its sealed item record holds
+                # the facts); a proven candidate with an accounting fault is promoted with the §5.3 marking (below); anything
+                # else discards it and the item reruns once (a second fault: its harness_fault_dnf)
+                why = disp.reason if disp.kind not in ("accept", "accounting_fault") else None
+                if why is None:
+                    runaway, why = self.p426_runaway_facts(slot, bar["rindex"],
+                                                           accounting=disp.kind == "accounting_fault")
+                if why is not None:
+                    self.p426_barrier_harness_fault(bar, slot, name, cr.RUNAWAY_STAGE,
+                                                    why if why.startswith("tool_call_runaway") else
+                                                    f"tool_call_runaway candidate not proven: {why}", web=web)
+                    return
             if disp.kind == "accounting_fault":
                 # S27 §5.3: the outcome is kept, the sealed sidecar is written (by the hook), the settle check runs before
                 # `.continue`; a failed settle is never continued on (PAUSED for the designer)
@@ -3210,6 +3257,9 @@ class Chain:
                                                  sidecar=f"items/{self.p426_record_name(slot, bar['rindex'], 'accounting.json')}",
                                                  at=co.utc_stamp()))
         else:
+            if candidate:
+                # S30: only a `p426_continue` chain promotes a tool_call_runaway candidate; every other chain refuses it
+                raise co.ChainAbort(f"{slot}: a tool_call_runaway candidate row outside a p426_continue chain (refused)")
             disp = self.hooks.run_after(slot, done)
         rindex = bar["rindex"]
         if disp.kind not in ("accept", "accounting_fault") and not self.per_arm:
@@ -3224,6 +3274,10 @@ class Chain:
             att_rec["reason"] = disp.reason
         if accounting is not None:
             att_rec["accounting_fault"] = True
+        if runaway is not None:
+            att_rec[cr.TOOL_CALL_RUNAWAY] = runaway             # S30: the promotion, persisted before `.continue`
+            self.log(f"PROMOTED {slot}: {cr.TOOL_CALL_RUNAWAY} (request {runaway['request_id']}, T "
+                     f"{runaway['tokens_at_last_telemetry']} >= M {runaway['max_tokens']} - I {runaway['telemetry_interval']})")
         self.progress["slot_attempts"].append(att_rec)
         self.write_json("slot-disposition")
         if disposition in ("accepted", "exhausted"):
@@ -3268,10 +3322,38 @@ class Chain:
         except Exception:  # noqa: BLE001 — an unwritable sidecar PAUSES the leg (§5.3)
             return False
 
-    def p426_barrier_harness_fault(self, bar, slot, name, stage, reason):
+    def p426_runaway_facts(self, slot, rindex, *, accounting=False):
+        """S30: `(facts, None)` — the promotion facts of a tool_call_runaway candidate from this attempt's sealed item record
+        (the done hook's reconciliation of the server's record: verdict reconciled — or, `accounting` (the hook's §5.3
+        accounting fault), invalid with fault class `accounting` and a passing `runaway_proof` — case `tool_call_runaway`, facts
+        proving `T >= M - I`) with the record's self-hash — or `(None, why)`."""
+        from bench import p426_hooks as ph
+        from bench import p426_reconcile as prc
+        rec = ph.read_item_record(self.out_root / ph.ITEMS_DIR / ph.record_name(slot, rindex, "json"))
+        if not (isinstance(rec, dict) and ph.sealed_ok(rec)):
+            return None, "the item record is missing, unreadable or not self-sealed"
+        if rec.get("case") != prc.RUNAWAY_CASE:
+            return None, f"the item record is {rec.get('verdict')!r} / case {rec.get('case')!r}, not {prc.RUNAWAY_CASE}"
+        if accounting:
+            proof = (rec.get("checks") or {}).get(prc.RUNAWAY_CHECK)
+            if not (rec.get("verdict") == "invalid" and rec.get("fault_class") == "accounting"
+                    and isinstance(proof, dict) and proof.get("ok") is True):
+                return None, (f"an accounting fault on a candidate whose item record is {rec.get('verdict')!r} / fault class "
+                              f"{rec.get('fault_class')!r} without a passing {prc.RUNAWAY_CHECK}")
+        elif rec.get("verdict") != "reconciled":
+            return None, f"the item record is {rec.get('verdict')!r} / case {rec.get('case')!r}, not reconciled {prc.RUNAWAY_CASE}"
+        facts = rec.get(cr.TOOL_CALL_RUNAWAY)
+        bad = cr.runaway_fact_problems(facts)
+        if bad:
+            return None, "; ".join(bad)
+        return dict(facts, item_record_sha256=rec["sha256"]), None
+
+    def p426_barrier_harness_fault(self, bar, slot, name, stage, reason, web=None):
         """§5.2 at a barrier: record the fault (or, on the rerun, the harness_fault_dnf), then `.stop` the probe
-        (`harness_fault`: cleanup-only exit, the prefix accepted); the leg loop reruns the item next."""
-        self.p426_record_fault(slot, bar["rindex"], stage, reason, bar["rec"], bar["load"])
+        (`harness_fault`: cleanup-only exit, the prefix accepted); the leg loop reruns the item next. S30: at `done` (a discarded
+        tool_call_runaway candidate) the attempt keeps the barrier's web evidence record."""
+        self.p426_record_fault(slot, bar["rindex"], stage, reason, bar["rec"], bar["load"],
+                               extra=dict(web_evidence=web) if web is not None else None)
         if isinstance(bar.get("rec"), dict):
             bar["rec"]["hook_disposition"] = "harness_fault"
         self.write_json("harness-fault-stop")
@@ -3377,6 +3459,9 @@ class Chain:
             if a.get("invocation") == rec["file"] and a.get("disposition") == "harness_fault" \
                     and a.get("status") != "archived" and a.get("stage") == "ready":
                 return "before", a["slot"], "harness_fault"           # S27 §5.2: a ready-stage harness-fault stop
+            if a.get("invocation") == rec["file"] and a.get("disposition") == "harness_fault" \
+                    and a.get("status") != "archived" and a.get("stage") == cr.RUNAWAY_STAGE:
+                return "after", a["slot"], "harness_fault"            # S30: a discarded candidate (its row written) stopped
         for p in self.progress["pre_spawn"]:
             if p.get("invocation") == rec["file"] and p.get("status") != "archived":
                 return "before", p["slot"], None

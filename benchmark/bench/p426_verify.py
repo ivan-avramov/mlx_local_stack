@@ -198,15 +198,26 @@ def _is_dnf_file(path):
     return ".dnf." in Path(path).name
 
 
-def session_rows(reader, sdir, session, where):
+def session_rows(reader, sdir, session, where, chain=None):
     """{id: row} from `<sdir>/*.jsonl` (excluding `*.dnf.*`), parsed by `bench.chain_rows.read_rows` (the one chain-row reader:
-    torn-file and row-shape rules, P617); refuses on a missing directory, a bad row, a duplicate key."""
+    torn-file and row-shape rules, P617); refuses on a missing directory, a bad row, a duplicate key. S30: an id with a
+    tool_call_runaway candidate row or with more than one row is read from the chain's slot inventory (`session_slots`)."""
+    return session_slots(reader, sdir, session, where, chain=chain)[0]
+
+
+def session_slots(reader, sdir, session, where, chain=None):
+    """`(rows, slots)`: `rows` as `session_rows`; `slots` {id: {slot, index, reruns}} of every id resolved through the chain's
+    slot inventory (`chain_rows.load_slots`, `chain` = the attempt's chain.json, else `<sdir>/../chain.json`). S30: an id is
+    resolved there when one of its rows is a tool_call_runaway candidate or it has more than one row (a discarded candidate's
+    row beside its rerun's): its row is the scored slot's (the accepted attempt; a promoted candidate as promoted), every
+    other row of the id must be the row of a superseded harness-fault attempt of that slot; anything the inventory does not
+    explain refuses (a true duplicate, an unpromoted candidate). Ids with one plain row read exactly as before."""
     if not sdir.is_dir():
         raise RefusalError(f"{where}: session directory {reader._safe_rel(sdir)} is missing")
     files = [f for f in sorted(sdir.glob("*.jsonl")) if not _is_dnf_file(f)]
     if not files:
         raise RefusalError(f"{where}: no row files in {reader._safe_rel(sdir)}")
-    rows = {}
+    occurrences = {}
     for f in files:
         rel = reader.rel(f)
         reader.read_bytes(f, f"{where} rows")                 # records the input sha256 (B8 staleness)
@@ -221,10 +232,24 @@ def session_rows(reader, sdir, session, where):
             seed = row.get("sampler_seed")
             if not isinstance(seed, int) or isinstance(seed, bool):
                 raise RefusalError(f"{where}: {rel}: row {rid} has no integer sampler_seed")
-            if rid in rows:
-                raise RefusalError(f"{where}: duplicate row key ({session}, {rid})")
+            occurrences.setdefault(rid, []).append((rel, f, row))
+    rows = {rid: occ[0][2] for rid, occ in occurrences.items()}
+    hd_ids = set()                                     # S30: the harness_fault_dnf slots chain.json records (when given)
+    for r in (chain.get("p426_harness_dnf") or []) if isinstance(chain, dict) else []:
+        if isinstance(r, dict) and isinstance(r.get("slot"), str) and _slot_session(r["slot"]) == session:
+            hd_ids.add(_slot_iid(r["slot"]))
+    resolve = sorted(rid for rid, occ in occurrences.items()
+                     if len(occ) > 1 or rid in hd_ids or any(cr.is_runaway_candidate(r) for _rel, _f, r in occ))
+    if not resolve:
+        return rows, {}
+    slots = _inventory_rows(reader, sdir, chain, session, {rid: occurrences[rid] for rid in resolve}, where)
+    for rid, s in slots.items():
+        row = s.pop("row")
+        if row is None:                                # a harness DNF slot: no row (its record is the DNF)
+            rows.pop(rid, None)
+        else:
             rows[rid] = row
-    return rows
+    return rows, slots
 
 
 def load_dnf(chain, rows, session, where):
@@ -257,14 +282,50 @@ def check_planned(rows, dnf, schedule, where):
     return count, ids
 
 
-def load_items(reader, idir, session, rows, dnf, where):
+_SIDECAR_SUFFIXES = (".harness_dnf.json", ".accounting.json")
+
+
+def p426_sidecars(reader, path, chain, session, rows, dnf, where):
+    """S30: the accounting (`<slot>[.r<i>].accounting.json`) and harness-DNF (`<slot>.harness_dnf.json`) sidecars of an attempt,
+    verified exactly as the A8 loader verifies them: the slot inventory (`_a8_inventory`: each harness DNF's sidecar sealed and
+    equal to chain.json's record) and the accounting record (`_a8_accounting`: list entry + sidecar, markers, the shared
+    validator; an orphan refuses). None when the attempt holds neither (no sidecar file, no `p426_harness_dnf` /
+    `p426_accounting_faults` entry): the reader stays as before. Else `dict(harness_dnf {id: record}, accounting {id: {...}})`;
+    the flat rows must be the inventory's rows, a harness-DNF sidecar of no harness-DNF slot of this session refuses."""
+    idir = path / "items"
+    files = sorted(f.name for f in idir.glob("*.json") if f.name.endswith(_SIDECAR_SUFFIXES)) if idir.is_dir() else []
+    if not files and not chain.get("p426_harness_dnf") and not chain.get("p426_accounting_faults"):
+        return None
+    inv_rows, _files, _tdnf, hdnf, slots, reasons = _a8_inventory(reader, path, chain, session, where)
+    if reasons:
+        raise RefusalError(f"{where}: the chain.json slot inventory: " + "; ".join(reasons))
+    if inv_rows != rows:
+        diff = sorted(i for i in set(inv_rows) | set(rows) if inv_rows.get(i) != rows.get(i))
+        raise RefusalError(f"{where}: the rows on disk are not the chain.json slot inventory's rows: {diff}")
+    want = {f"{cr.slot_file(r['slot'])}.harness_dnf.json" for r in hdnf.values()}
+    stray = sorted(n for n in files if n.endswith(".harness_dnf.json") and n not in want)
+    if stray:
+        raise RefusalError(f"{where}: harness DNF sidecar(s) of no harness-DNF slot of session {session}: {stray}")
+    accounting = _a8_accounting(reader, path, chain, rows, dict(dnf, **hdnf), slots, where)
+    return dict(harness_dnf=hdnf, accounting=accounting)
+
+
+def load_items(reader, idir, session, rows, dnf, where, slots=None, sidecars=None):
     """{id: item record}. Every row needs exactly one record whose `slot` names (session, language, item) and whose file
     name ends `__<session>__<language>__<item>.json`; a missing, duplicate or mis-slotted record refuses. A DNF slot needs
-    none."""
+    none. S30: an id the slot inventory resolved (`slots`, from `session_slots`) takes its accepted attempt's record
+    (`<slot>.json` / `<slot>.r<i>.json`); a record of one of its superseded harness-fault attempts is read and ignored.
+    `sidecars` (`p426_sidecars`, verified): its accounting / harness-DNF sidecar files are skipped (as the A8 loader skips
+    them) and an accounting-fault row whose sidecar stands for it needs no item record; without it a sidecar refuses."""
+    from bench import p426_hooks as ph
+
+    slots = slots or {}
+    accounting = (sidecars or {}).get("accounting") or {}
+    skip = (".ready.json",) + (_SIDECAR_SUFFIXES if sidecars is not None else ())
     items = {}
     files = []
     if idir.is_dir():
-        files = [f for f in sorted(idir.glob("*.json")) if not f.name.endswith(".ready.json") and not _is_dnf_file(f)]
+        files = [f for f in sorted(idir.glob("*.json")) if not f.name.endswith(skip) and not _is_dnf_file(f)]
     for f in files:
         rel = reader.rel(f)
         rec = reader.read_json(f, f"{where} item record")
@@ -275,14 +336,22 @@ def load_items(reader, idir, session, rows, dnf, where):
         iid = f"{s_lang}/{s_item}"
         if s_session != session:
             raise RefusalError(f"{where}: item record {rel} is mis-slotted: slot session {s_session!r} != {session!r}")
-        if not f.name.endswith(f"__{s_session}__{s_lang}__{s_item}.json"):
+        resolved = slots.get(iid)
+        if resolved is not None and slot == resolved["slot"]:
+            k = next((i for i in [resolved["index"], *resolved["reruns"]]
+                      if i is not None and f.name == ph.record_name(slot, i, "json")), None)
+            if k is None:
+                raise RefusalError(f"{where}: item record {rel} is mis-slotted: file name names no attempt of slot {slot!r}")
+            if k != resolved["index"]:
+                continue                                 # a superseded harness-fault attempt's record: read, not used
+        elif not f.name.endswith(f"__{s_session}__{s_lang}__{s_item}.json"):
             raise RefusalError(f"{where}: item record {rel} is mis-slotted: file name does not match slot {slot!r}")
         if iid not in rows and iid not in dnf:
             raise RefusalError(f"{where}: item record {rel} is mis-slotted: ({session}, {iid}) is not a planned slot")
         if iid in items:
             raise RefusalError(f"{where}: duplicate item record for ({session}, {iid})")
         items[iid] = rec
-    missing = sorted(set(rows) - set(items))
+    missing = sorted(set(rows) - set(items) - set(accounting))
     if missing:
         raise RefusalError(f"{where}: no item record for row(s) {missing}")
     return items
@@ -310,13 +379,24 @@ def load_attempt(reader, name, session, where):
     for doc, what in ((leg, "leg.json"), (chain, "chain.json"), (harvest, "HARVEST.json"), (schedule, "schedule.json")):
         if not isinstance(doc, dict):
             raise RefusalError(f"{where}: {what} is not an object")
-    rows = session_rows(reader, path / session, session, where)
+    rows, slots = session_slots(reader, path / session, session, where, chain=chain)
     dnf = load_dnf(chain, rows, session, where)
+    sidecars = p426_sidecars(reader, path, chain, session, rows, dnf, where)
+    dnf.update((sidecars or {}).get("harness_dnf") or {})
     count, ids = check_planned(rows, dnf, schedule, where)
-    items = load_items(reader, path / "items", session, rows, dnf, where)
+    items = load_items(reader, path / "items", session, rows, dnf, where, slots=slots, sidecars=sidecars)
+    _a8_runaway_check(rows, items, where)              # S30: a promoted row stands on its accepted attempt's item record
     schedule_sha = reader.inputs[reader.rel(path / "schedule.json")]
     return dict(name=name, path=path, leg=leg, chain=chain, harvest=harvest, schedule=schedule, rows=rows, dnf=dnf,
-                items=items, planned=count, planned_ids=ids, schedule_sha256=schedule_sha)
+                items=items, planned=count, planned_ids=ids, schedule_sha256=schedule_sha,
+                **_sidecar_fields(sidecars))
+
+
+def _sidecar_fields(sidecars):
+    """The attempt fields of `p426_sidecars` (absent: as before)."""
+    if sidecars is None:
+        return {}
+    return dict(harness_dnf=sorted(sidecars["harness_dnf"]), accounting=sidecars["accounting"])
 
 
 ARM_SCHEDULE_FIELDS = ("predictor", "blocks[].legs[].draft_kind")
@@ -2293,12 +2373,16 @@ def _kv_load_attempt(reader, name, session, where, namespace=WAVE):
     for doc, what in ((leg, "leg.json"), (chain, "chain.json"), (harvest, "HARVEST.json"), (schedule, "schedule.json")):
         if not isinstance(doc, dict):
             raise RefusalError(f"{where}: {what} is not an object")
-    rows = session_rows(reader, path / session, session, where)
+    rows, slots = session_slots(reader, path / session, session, where, chain=chain)
     dnf = load_dnf(chain, rows, session, where)
+    sidecars = p426_sidecars(reader, path, chain, session, rows, dnf, where)
+    dnf.update((sidecars or {}).get("harness_dnf") or {})
     count, ids = check_planned(rows, dnf, schedule, where)
-    items = load_items(reader, path / "items", session, rows, dnf, where)
+    items = load_items(reader, path / "items", session, rows, dnf, where, slots=slots, sidecars=sidecars)
+    _a8_runaway_check(rows, items, where)              # S30: a promoted row stands on its accepted attempt's item record
     att = dict(name=name, path=path, leg=leg, chain=chain, harvest=harvest, schedule=schedule, rows=rows, dnf=dnf, items=items,
-               planned=count, planned_ids=ids, schedule_sha256=reader.inputs[reader.rel(path / "schedule.json")])
+               planned=count, planned_ids=ids, schedule_sha256=reader.inputs[reader.rel(path / "schedule.json")],
+               **_sidecar_fields(sidecars))
     att["discarded_runs"] = discarded_runs(reader, att)
     return att
 
@@ -2668,7 +2752,10 @@ def _a8_accounting(reader, path, chain, rows, dnf, slots, where):
             doc = None
         ipath = path / "items" / ph.record_name(slot, k, "json")
         item = ph.read_item_record(ipath)
-        problems = ph.accounting_problems(doc, slot, k, row=rows.get(iid), item_record=item)
+        row = rows.get(iid)
+        if isinstance(row, dict) and _is_promoted_runaway(row):
+            row = _probe_row(chain, path, slot, k, where)   # S30: the hook sealed the sidecar on the probe's (candidate) row
+        problems = ph.accounting_problems(doc, slot, k, row=row, item_record=item)
         if problems:
             raise RefusalError(f"{where}: {iid}: the accounting-fault sidecar does not stand: " + "; ".join(problems))
         out[iid] = dict(rerun_index=k, failed_checks=list(doc.get("failed_checks") or []))
@@ -2678,6 +2765,18 @@ def _a8_accounting(reader, path, chain, rows, dnf, slots, where):
     if orphans:
         raise RefusalError(f"{where}: accounting record(s) of no accounting-fault row: {orphans}")
     return out
+
+
+def _probe_row(chain, path, slot, k, where):
+    """S30: the probe's own row (the raw candidate, before promotion) of `slot`'s attempt `k`, from the chain's slot inventory;
+    None when the inventory holds no candidate row for it."""
+    try:
+        table = cr.load_slots(chain, path, check_unregistered=False)
+    except cr.ChainRowsError as exc:
+        raise RefusalError(f"{where}: chain.json slot inventory: {exc}") from None
+    att = next((a for a in table.attempts.get(slot, []) if a.rerun_index == k), None)
+    raw = att.row if att is not None else None
+    return raw if cr.is_runaway_candidate(raw) else None
 
 
 def _a8_tampered(rows):
@@ -2692,6 +2791,127 @@ def _a8_tampered(rows):
             out[rid] = dict({k: last.get(k) for k in ("seq", "boundary", "final", "outcome")},
                             artifacts={n: (a or {}).get("sha256") for n, a in sorted(arts.items()) if isinstance(a, dict)})
     return out
+
+
+_RUNAWAY_RECORD_KEYS = ("request_id", "request_uid", "tokens_at_last_telemetry", "max_tokens", "telemetry_interval")
+
+
+def _is_promoted_runaway(row):
+    return row.get("nonconv_kind") == cr.TOOL_CALL_RUNAWAY or isinstance(row.get(cr.TOOL_CALL_RUNAWAY), dict)
+
+
+def _runaway_promotion_check(iid, row, rec, where):
+    """S30: one promoted `tool_call_runaway` row (the slot inventory's view) is non-converged and stands on its accepted
+    attempt's sealed item record `rec` — case `tool_call_runaway`, the same request id / uid / T / M / I; else refuses."""
+    from bench import p426_hooks as ph
+
+    facts = row.get(cr.TOOL_CALL_RUNAWAY)
+    if row.get("converged") is not False or not isinstance(facts, dict):
+        raise RefusalError(f"{where}: {iid}: a tool_call_runaway row that is converged or carries no promotion facts")
+    if not (isinstance(rec, dict) and ph.sealed_ok(rec) and rec.get("case") == cr.TOOL_CALL_RUNAWAY
+            and isinstance(rec.get(cr.TOOL_CALL_RUNAWAY), dict)
+            and all(rec[cr.TOOL_CALL_RUNAWAY].get(k) == facts.get(k) for k in _RUNAWAY_RECORD_KEYS)
+            and facts.get("item_record_sha256") == rec.get("sha256")):
+        raise RefusalError(f"{where}: {iid}: the tool_call_runaway promotion does not stand on its sealed item record")
+
+
+def _a8_runaway_check(rows, items, where):
+    """S30: every promoted `tool_call_runaway` row stands on its accepted attempt's sealed item record."""
+    for iid, row in sorted(rows.items()):
+        if _is_promoted_runaway(row):
+            _runaway_promotion_check(iid, row, items.get(iid), where)
+
+
+def _what_of(rid, occ, session):
+    """The refusal wording of an id the flat read cannot take as one row: a candidate, else a duplicate (today's text)."""
+    if any(cr.is_runaway_candidate(r) for _rel, _f, r in occ):
+        return f"{occ[0][0]}: row {rid} is a tool_call_runaway candidate"
+    return f"duplicate row key ({session}, {rid})"
+
+
+def _inventory_rows(reader, sdir, chain, session, occurrences, where):
+    """S30 (F1, Sol P10): {id: {row, slot, index, reruns}} of the ids `occurrences` {id: [(rel, row file, row)]} the flat read
+    could not take as one plain row, from the chain's slot inventory (`chain_rows.load_slots`: the accepted attempt; a promoted
+    candidate as promoted). Each id's scored slot is a row slot of this session whose rows file holds exactly one of the id's
+    rows (the probe's row, or the candidate it promoted); every other row of the id is the row of one of that slot's superseded
+    harness-fault attempts (the inventory's own attempt row, from its own file). Anything else refuses."""
+    attempt = sdir.parent
+    first = sorted(occurrences)[0]
+    if chain is None and (attempt / "chain.json").is_file():
+        chain = reader.read_json(attempt / "chain.json", f"{where} chain.json")
+    if not isinstance(chain, dict):
+        raise RefusalError(f"{where}: " + _what_of(first, occurrences[first], session)
+                           + " and no chain.json slot inventory explains it")
+    try:
+        table = cr.load_slots(chain, attempt, check_unregistered=False)
+    except cr.ChainRowsError as exc:
+        raise RefusalError(f"{where}: " + _what_of(first, occurrences[first], session)
+                           + f" the chain.json slot inventory does not explain: {exc}") from None
+
+    def same(file, f):
+        return file is not None and cr._resolve(attempt, file).resolve() == Path(f).resolve()
+
+    out = {}
+    for rid, occ in sorted(occurrences.items()):
+        what = _what_of(rid, occ, session)
+        hits = [s for slot, s in table.scored.items() if s.source == "row" and _slot_session(slot) == session
+                and _slot_iid(slot) == rid]
+        hdnf = [s for slot, s in table.scored.items() if s.source == "harness_dnf" and _slot_session(slot) == session
+                and _slot_iid(slot) == rid]
+        if not hits and len(hdnf) == 1:                 # a harness_fault_dnf slot: every row is one of its harness faults'
+            s = hdnf[0]
+            faults = [a for a in table.attempts.get(s.slot, []) if a.disposition == "harness_fault"]
+            for o in occ:
+                if not any(same(a.file, o[1]) and a.row == o[2] for a in faults):
+                    raise RefusalError(f"{where}: {o[0]}: row {rid} is no harness-fault attempt's row of the harness DNF slot "
+                                       f"{s.slot}")
+            out[rid] = dict(row=None, slot=s.slot, index=None, reruns=sorted(a.rerun_index for a in faults), harness_dnf=True)
+            continue
+        if len(hits) != 1:
+            raise RefusalError(f"{where}: {what} and the chain.json slot inventory scores no row slot of it")
+        s = hits[0]
+        mine = [o for o in occ if same(s.file, o[1])]
+        if len(mine) != 1:
+            raise RefusalError(f"{where}: {what}: the scored slot's rows file holds {len(mine)} row(s) of it")
+        raw = mine[0][2]
+        facts = s.row.get(cr.TOOL_CALL_RUNAWAY) if cr.is_runaway_candidate(raw) else None
+        if cr.is_runaway_candidate(raw):
+            if not (isinstance(facts, dict) and s.row == cr.promoted_row(raw, facts)):
+                raise RefusalError(f"{where}: {mine[0][0]}: row {rid} is a tool_call_runaway candidate the chain did not "
+                                   f"promote")
+        elif s.row != raw:
+            raise RefusalError(f"{where}: {what}: the row on disk is not the slot inventory's row")
+        faults = [a for a in table.attempts.get(s.slot, []) if a.disposition == "harness_fault"
+                  and a.rerun_index < s.rerun_index]
+        for o in occ:
+            if o is mine[0]:
+                continue
+            if not any(same(a.file, o[1]) and a.row == o[2] for a in faults):
+                raise RefusalError(f"{where}: duplicate row key ({session}, {rid}): {o[0]} holds a row of no superseded "
+                                   f"harness-fault attempt of {s.slot}")
+        out[rid] = dict(row=s.row, slot=s.slot, index=s.rerun_index, reruns=sorted(a.rerun_index for a in faults))
+    return out
+
+
+def promoted_records_check(reader, attempt, rows, slots, where):
+    """S30: every promoted `tool_call_runaway` row (`session_slots`) stands on its accepted attempt's sealed item record
+    (`<attempt>/items/<slot>[.r<i>].json`); for readers that do not load the item records themselves."""
+    from bench import p426_hooks as ph
+
+    for rid, row in sorted(rows.items()):
+        if _is_promoted_runaway(row):
+            s = slots.get(rid)
+            if s is None:
+                raise RefusalError(f"{where}: {rid}: a tool_call_runaway row the slot inventory did not resolve")
+            rec = reader.read_json(Path(attempt) / ph.ITEMS_DIR / ph.record_name(s["slot"], s["index"], "json"),
+                                   f"{where} item record")
+            _runaway_promotion_check(rid, row, rec, where)
+
+
+def a8_runaway_items(atts):
+    """S30: {arm: {id: kind}} of the promoted `tool_call_runaway` rows (B8-A8's per-item kinds of the new outcome)."""
+    return {arm: {i: r.get("nonconv_kind") for i, r in sorted(a["rows"].items()) if r.get("nonconv_kind") == cr.TOOL_CALL_RUNAWAY}
+            for arm, a in sorted(atts.items())}
 
 
 def _a8_load_attempt(reader, name, session, where):
@@ -2712,6 +2932,7 @@ def _a8_load_attempt(reader, name, session, where):
     count, ids = check_planned(rows, all_dnf, docs["schedule"], where)
     accounting = _a8_accounting(reader, path, chain, rows, all_dnf, slots, where)     # r3 E2: sets each slot's recorded fact
     items = _a8_load_items(reader, path / "items", session, rows, all_dnf, slots, where)
+    _a8_runaway_check(rows, items, where)
     att = dict(name=name, path=path, leg=docs["leg"], chain=chain, harvest=docs["HARVEST"], schedule=docs["schedule"], rows=rows,
                row_files=files, dnf=all_dnf, transport_dnf=sorted(dnf), harness_dnf=sorted(hdnf), items=items, planned=count,
                planned_ids=ids, slots=slots, slot_reasons=slot_reasons, accounting=accounting,
@@ -3009,6 +3230,9 @@ def _a8_session(reader, seq, v8, v8_reasons, session, draw, ref, test, amendment
                                reruns=atts[a]["reruns"], accounting_faults=sorted(atts[a]["accounting"]))
                        for a in (ref, test)},
                tampered={a: _a8_tampered(atts[a]["rows"]) for a in (ref, test)})
+    runaways = a8_runaway_items(atts)
+    if any(runaways.values()):                 # S30: listed by kind when the pair holds one (other records stay byte-identical)
+        rec["nonconv_kinds"] = runaways
     return rec, atts
 
 
