@@ -5,6 +5,10 @@ but each of three review rounds found another way its new stateful diff parser r
 synthesized headers, combined diffs); the records need one fixed name exempted, so v2 exempts that name and leaves the parser alone.
 Candidate 4 is archived unmerged (`$STACK_WORKDIR/fe-s30e/`).
 
+v2.1 — design review r1 (Sol, GLM) adopted, not re-reviewed: a right boundary as well as the left (Sol P1, GLM F1 / F4); criterion 2
+split into still-reported and still-not-reported (Sol P2, GLM F3); the real records named by path and hash (Sol P3); the boundary
+is read on the scanned string (GLM F5); the residual stated at the constant (GLM F2).
+
 ## Goal
 
 The commit-time PII hook (`benchmark/bench/piicheck.py`, `diff_violations` / `_main`) refuses committing every tg2 run's
@@ -21,9 +25,11 @@ not an mDNS finding; everything else the scanner reports today it still reports,
 ## Settled constraints (designer)
 
 - **The rule:** an `mDNS hostname` match is not a violation exactly when its matched text is `exercism.local` AND the complete <!-- allow-pii-pattern -->
-  hostname is that text: the character immediately before the match is none of `.`, `-`, a Unicode letter, mark or decimal digit,
-  or `_` (start of the scanned line counts as a boundary). One named constant (a frozenset of exactly that one name), next to
-  `PLACEHOLDER_USERS` and in the same idiom.
+  hostname is that text: neither the character immediately before the match nor the one immediately after it is `.`, `-`, `_`, a
+  Unicode letter, mark or decimal digit (start / end of the scanned string counts as a boundary; any other character, e.g. a quote,
+  space, `:` or `/`, is a boundary). The boundary is read on the string the pattern scan scans (for `diff_violations`, the added
+  line without its leading `+`). One named constant (a frozenset of exactly that one name), next to `PLACEHOLDER_USERS` and in the
+  same idiom, with a comment naming the residual (a real host of that name would pass).
 - Only the mDNS class; every other pattern, the `allow-pii-pattern` marker, `EXEMPT_PATHS`, the path-scoped home exemptions, the
   diff parser, line numbering and the hook's entry point are unchanged. All paths (no `benchmark/results/` scoping: the name is
   safe anywhere, and path scoping is what needed the parser changes).
@@ -45,11 +51,16 @@ not an mDNS finding; everything else the scanner reports today it still reports,
 
 ## Acceptance criteria
 
-1. The real run files (`positives.json` and the others of `benchmark/results/m76/wave2.tg2-s30-runaway-unaccounted/run/` and of the
-   C397-identity run) staged under `benchmark/results/` pass the hook (`diff_violations` on their staged diff).
-2. Refused exactly as on the baseline: `corp.exercism.local`, `my-exercism.local`, `-exercism.local` preceded by a hyphen, a <!-- allow-pii-pattern -->
-   combining mark or Unicode letter glued before the name, `exercism.locals`, any other `.local` name, on the same line as the <!-- allow-pii-pattern -->
-   exempt name or not; home paths, dash-flattened home paths and tokens on the exempt name's line.
+1. The real run files pass the hook when staged under `benchmark/results/` (`diff_violations` on their staged diff): every file of
+   `benchmark/results/m76/wave2.tg2-s30-runaway-unaccounted/run/` (its `positives.json` sha256 `aaba61b2577e9dc9…`) and of
+   `$STACK_WORKDIR/m76/p426/wave2.tg2/run/` (the C397-identity run; its `positives.json` sha256 `e80cc8a8f61c48f4…`). On the baseline
+   each `positives.json` reports exactly one finding (the mDNS match on the `ls` vector line) and every other file none
+   (designer-checked on the real files); the tests use the two vector lines as fixtures.
+2. Still reported (the baseline reports each): `corp.exercism.local`, `my-exercism.local`, the name preceded by `-` or a <!-- allow-pii-pattern -->
+   combining mark, the name followed by `.`, `-` or a combining mark (e.g. `exercism.local.example`), every other `.local` name <!-- allow-pii-pattern -->
+   the baseline reports, on the same line as the exempt name or not; home paths, dash-flattened home paths and tokens on the
+   exempt name's line. Still not reported (the baseline pattern never matches them): the name with `_` or a Unicode letter glued
+   on either side, `exercism.locals`, `-Dexercism.local`; and `exercism.local:8080` is exempt (`:` ends a hostname). <!-- allow-pii-pattern -->
 3. Differential invariant (seeded, reproducible): over generated inputs (lines and staged-diff shapes mixing the name in and out of
    boundary context, other `.local` names, home paths, tokens, Unicode, line separators, CR / CRLF, combined-diff headers), the
    candidate's findings equal the baseline's (`piicheck.py` at the recorded baseline commit) minus exactly the mDNS findings the rule
