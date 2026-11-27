@@ -139,11 +139,16 @@ class Violation:
         return f"{self.path}:{self.line}: {self.why} — {self.match}"
 
 
-def violations(text: str, *, path: str = "<text>", line: int = 0) -> list[Violation]:
-    """PII findings in `text`. `line` is the number of its FIRST line (0 for a bare string)."""
-    out: list[Violation] = []
+def violation_spans(text: str, *, path: str = "<text>", line: int = 0) -> list[tuple[Violation, int, int]]:
+    """`violations`, each with the [start, end) span of its match in `text`."""
+    out: list[tuple[Violation, int, int]] = []
     home_exempt = _is_guest_os_home_exempt(path)
-    for offset, raw in enumerate(text.splitlines() or [text]):
+    lines = text.splitlines() or [text]
+    starts, pos = [], 0
+    for kept in text.splitlines(keepends=True) or [text]:
+        starts.append(pos)
+        pos += len(kept)
+    for offset, (raw, base) in enumerate(zip(lines, starts)):
         if ALLOW_MARKER in raw:
             continue
         for rx, why in _COMPILED:
@@ -152,8 +157,13 @@ def violations(text: str, *, path: str = "<text>", line: int = 0) -> list[Violat
             for m in rx.finditer(raw):
                 if m.groups() and m.group(1) in PLACEHOLDER_USERS:
                     continue
-                out.append(Violation(path, line + offset, why, m.group(0)))
+                out.append((Violation(path, line + offset, why, m.group(0)), base + m.start(), base + m.end()))
     return out
+
+
+def violations(text: str, *, path: str = "<text>", line: int = 0) -> list[Violation]:
+    """PII findings in `text`. `line` is the number of its FIRST line (0 for a bare string)."""
+    return [v for v, _, _ in violation_spans(text, path=path, line=line)]
 
 
 def diff_violations(diff: str) -> list[Violation]:

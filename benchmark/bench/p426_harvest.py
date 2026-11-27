@@ -95,9 +95,86 @@ def _sha(b):
     return hashlib.sha256(b).hexdigest()
 
 
-def _publish(src_bytes, rel, scrub, compressible=False):
+# S30-P10: harness test vectors published in reviewed source under the `allow-pii-pattern` comment marker. Only these files
+# (repo-relative, read from the harvest `main` checkout's HEAD tree) supply them, and only the mDNS class is exempted.
+PII_VECTOR_SOURCES = ("benchmark/bench/tg2_testable.py",)
+VECTOR_EXEMPT_CLASS = "mDNS hostname"
+
+
+def _marked_literals(source):
+    """The evaluated str constants of `source` on one physical line that carries a comment token containing the marker
+    (f-string fragments excluded). Raises on unparseable source."""
+    import ast
+    import io
+    import tokenize
+    tree = ast.parse(source)
+    marked = {t.start[0] for t in tokenize.generate_tokens(io.StringIO(source).readline)
+              if t.type == tokenize.COMMENT and piicheck.ALLOW_MARKER in t.string}
+    fragments = {id(v) for n in ast.walk(tree) if isinstance(n, ast.JoinedStr) for v in ast.walk(n)}
+    return {n.value for n in ast.walk(tree)
+            if isinstance(n, ast.Constant) and isinstance(n.value, str) and n.value and id(n) not in fragments
+            and n.lineno == n.end_lineno and n.lineno in marked}
+
+
+def exempt_vectors(main_root):
+    """The exempt literals, recomputed from `main_root`'s git HEAD tree (never the working tree). `main_root` must be the
+    checkout's top level; every source must be a regular blob at HEAD. Any error: an empty set (no exemption)."""
+    import subprocess
+    root = Path(main_root)
+    env = {k: v for k, v in os.environ.items() if not k.startswith("GIT_")}
+
+    def git(*args):
+        r = subprocess.run(["git", "-C", str(root), *args], capture_output=True, env=env, timeout=60,
+                           stdin=subprocess.DEVNULL)
+        if r.returncode != 0:
+            raise HarvestError(f"git {args[0]}: rc {r.returncode}")
+        return r.stdout
+
+    try:
+        top = git("rev-parse", "--show-toplevel").decode("utf-8").strip()
+        if not top or Path(top).resolve() != root.resolve():
+            return frozenset()
+        out = set()
+        for rel in PII_VECTOR_SOURCES:
+            entry = git("ls-tree", "-z", "HEAD", "--", rel).decode("utf-8").rstrip("\0")
+            meta, _, name = entry.partition("\t")
+            mode, kind, sha = (meta.split(" ") + ["", "", ""])[:3]
+            if name != rel or kind != "blob" or mode not in ("100644", "100755"):
+                return frozenset()
+            out |= _marked_literals(git("cat-file", "blob", sha).decode("utf-8"))
+        return frozenset(out)
+    except Exception:                                    # fail closed: absent, unreadable or unparseable -> no exemption
+        return frozenset()
+
+
+def _main_pii(text, path, vectors=frozenset()):
+    """`piicheck.violations` of a `main`-bound file, less each mDNS match whose span lies inside one occurrence in `text` of an
+    exempt literal (raw or JSON-escaped)."""
+    spans = []
+    for v in vectors:
+        for form in {v, json.dumps(v)[1:-1], json.dumps(v, ensure_ascii=False)[1:-1]}:
+            i = text.find(form)
+            while i >= 0:
+                spans.append((i, i + len(form)))
+                i = text.find(form, i + 1)
+    import bisect
+    spans.sort()
+    starts = [a for a, _ in spans]
+    reach = []                                           # reach[k]: the largest end among spans[0..k] (prefix maximum)
+    for _, b in spans:
+        reach.append(max(b, reach[-1]) if reach else b)
+
+    def contained(s, e):
+        k = bisect.bisect_right(starts, s) - 1           # the last span starting at or before s
+        return k >= 0 and reach[k] >= e
+
+    return [v for v, s, e in piicheck.violation_spans(text, path=path, line=1)
+            if not (v.why == VECTOR_EXEMPT_CLASS and contained(s, e))]
+
+
+def _publish(src_bytes, rel, scrub, compressible=False, vectors=frozenset()):
     """(published rel, scrubbed bytes, published bytes, problems) for one file; a compressible file over COMPRESS_BYTES is
-    published as `<rel>.xz` of its scrubbed bytes."""
+    published as `<rel>.xz` of its scrubbed bytes. `vectors` = `exempt_vectors` of the `main` checkout (main-bound only)."""
     try:
         text = src_bytes.decode("utf-8")
     except UnicodeDecodeError:
@@ -107,7 +184,7 @@ def _publish(src_bytes, rel, scrub, compressible=False):
         out = scrub.text(text)
         scrubbed = out.encode("utf-8")
         problems = [f"{rel}: PII after scrub: {v.path}:{v.line}: {v.why}"            # never the match (S24-P17: it is published)
-                    for v in piicheck.violations(out, path=rel, line=1)]
+                    for v in _main_pii(out, rel, vectors)]
     published = scrubbed
     if compressible and len(scrubbed) > COMPRESS_BYTES:
         rel, published = f"{rel}.xz", lzma.compress(scrubbed)
@@ -156,8 +233,10 @@ def _harvest(name, plan, *, main_root, receipts, stdout, log_slice, scrub, build
     problems, staged = [], []
     if (main_root / dossier).exists():
         problems.append(f"{dossier} exists (a leg is harvested once)")
+    vectors = exempt_vectors(main_root)
     for rel, src, data in _sources(name, plan, receipts, stdout, log_slice, dossier):
-        rel, scrubbed, published, found = _publish(data, str(rel), scrub, compressible=Path(rel).is_relative_to(dossier))
+        rel, scrubbed, published, found = _publish(data, str(rel), scrub, compressible=Path(rel).is_relative_to(dossier),
+                                                   vectors=vectors)
         if (main_root / rel).exists():
             problems.append(f"{rel} exists")
         problems += found
@@ -186,10 +265,11 @@ def harvest_run_files(paths, *, main_root, scrub, overwrite=(), build="s", lever
     wave1 = wave1_dir(build, lever)
     run = Path(main_root) / wave1 / "run"
     staged, problems = [], []
+    vectors = exempt_vectors(main_root)
     for p in paths:
         p = Path(p)
         rel = str(wave1 / "run" / p.name)
-        _, _, published, found = _publish(p.read_bytes(), rel, scrub)
+        _, _, published, found = _publish(p.read_bytes(), rel, scrub, vectors=vectors)
         problems += found
         dest = run / p.name
         if dest.exists() and p.name not in overwrite and dest.read_bytes() != published:
@@ -1157,6 +1237,7 @@ def harvest_wave2(leg_root, *, main_root, evidence_stage, scrub, secrets=None, w
         raise HarvestError(_problem_text(problems), problems)
 
     gate = Gate(scrub, secrets)
+    vectors = exempt_vectors(main_root)
     entries = _fold_private_state(sorted(inv.values(), key=lambda e: e.source))
     stages = {"main": (main_root, main_stage), "evidence": (evidence_stage, ev_stage)}
     for _, stage in stages.values():                     # a stage of THIS attempt left by an interrupted run is never reused
@@ -1186,7 +1267,7 @@ def harvest_wave2(leg_root, *, main_root, evidence_stage, scrub, secrets=None, w
                 if scrubbed != data:
                     problems.append(f"{e.source}: the scrub would change this main record (not portable at creation)")
                     continue
-                problems += [f"{e.source}: PII: {v.why}" for v in piicheck.violations(data.decode("utf-8", "replace"), path=e.source, line=1)]
+                problems += [f"{e.source}: PII: {v.why}" for v in _main_pii(data.decode("utf-8", "replace"), e.source, vectors)]
                 published = data
             else:
                 published = scrubbed
@@ -1260,6 +1341,7 @@ def _publish_records(paths, *, main_root, scrub, sub, require_self_hash, may_adv
     ns = namespace_root(namespace, lever)
     gate = Gate(scrub, scrub.secrets)                        # the same exact in-memory credential values as the leg harvest
     main_root = Path(main_root)
+    vectors = exempt_vectors(main_root)
     pending, published, problems = [], [], []
     for p in paths:
         p = Path(p)
@@ -1288,7 +1370,7 @@ def _publish_records(paths, *, main_root, scrub, sub, require_self_hash, may_adv
         if scrubbed != data:
             problems.append(f"{p.name}: the scrub would change this record (not portable at creation)")
             continue
-        problems += [f"{p.name}: PII: {v.why}" for v in piicheck.violations(data.decode("utf-8", "replace"), path=rel, line=1)]
+        problems += [f"{p.name}: PII: {v.why}" for v in _main_pii(data.decode("utf-8", "replace"), rel, vectors)]
         dest = main_root / rel
         if os.path.lexists(dest):
             same = os.path.isfile(dest) and not os.path.islink(dest) and dest.read_bytes() == data
