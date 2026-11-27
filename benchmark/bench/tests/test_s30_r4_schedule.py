@@ -23,3 +23,20 @@ def test_r4_is_a_tg2_p426_leg_that_runs_s1s_first_rust_item():
 
 def test_the_pinned_draw_is_unchanged():
     assert schedules.draw_sha256_of(_draw()) == schedules.TG2_DRAW_SHA256
+
+
+# S30 (C397 AC5) R4 calibration, from the recorded 2026-11-27 R4 run (rehearsal 20261127b, a2, X, s1's first rust item `say`,
+# seeded): per-turn output tokens 127, 161, 680 (a single `write`, its arguments spanning ≈ tokens 200–680), 313, 221, 313, 476,
+# 116, 186 — under 4096 nothing ran away. The injected budget must (a) be at least the worker's stream-telemetry interval
+# (default 500), or the server record can never show `T >= M - I` and the candidate is never provable; (b) lie above the first two
+# turns and below the 680-token write turn, so the generation is cut inside that open tool call.
+FORK_TELEMETRY_INTERVAL_DEFAULT = 500
+R4_TURNS_BEFORE_THE_WRITE = (127, 161)
+R4_WRITE_TURN_TOKENS = 680
+
+
+def test_the_r4_budget_is_provable_and_cuts_the_recorded_write_turn():
+    from bench import chain_core
+    m = chain_core.INJECT_RUNAWAY_MAX_TOKENS
+    assert m >= FORK_TELEMETRY_INTERVAL_DEFAULT
+    assert max(R4_TURNS_BEFORE_THE_WRITE) < m < R4_WRITE_TURN_TOKENS
