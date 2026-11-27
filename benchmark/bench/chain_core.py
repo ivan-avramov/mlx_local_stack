@@ -278,7 +278,7 @@ INJECT_LANGS = dict(r2="go", r3="python")      # the rehearsal injections' targe
 
 
 INJECT_RUNAWAY = "tool-call-runaway"   # S30 R4 rehearsal: the known positive of a tool_call_runaway (one item, lowered budget)
-INJECT_RUNAWAY_MAX_TOKENS = 4096       # S30 R4: the injected item's request max_tokens (thinking clamp 0.8 leaves ~800 to write)
+INJECT_RUNAWAY_MAX_TOKENS = 560        # S30 R4: the injected item's request max_tokens — calibrated on the seeded R4 run (test_s30_r4_schedule): >= the 500 telemetry interval, cuts the 680-token write turn
 
 
 def build_cmd(py, probe, leg, step, receipt, cancel, ack, *, scaffold, universe=None, frozen=None, out=None, attempt=None,
