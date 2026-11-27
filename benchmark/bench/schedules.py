@@ -61,6 +61,7 @@ TG2_P426_LEGS = {
     "reload": ("reload", 1001, TG2_LANGS, 5),
     "r2": ("s1", 1001, ("rust",), 1),
     "r3": ("s1", 1001, ("rust",), 1),
+    "r4": ("s1", 1001, ("rust",), 1),          # S30 (C397 AC5): the tool_call_runaway positive runs s1's slot like r2 / r3
 }
 
 
