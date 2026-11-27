@@ -1,8 +1,8 @@
-# Handoff — 2026-11-26 (session 30, in flight: C397 — runaway accounting build, then a NEW tg2 identity and the A8 decider rerun)
+# Handoff — 2026-11-27 (session 30, in flight: the C397-identity A8 decider RUNNING)
 
 THE one handoff. Read this, then `docs/PLAN.md` row **M85** and M76, then `docs/open-questions.md` top entries (newest first:
 C397, S30-P7, C396, S30-P6, C395, S30-P5 … S30-P1, C394). Model names: FULL registry names only. Review rounds: 3 per artifact.
-Label points `S30-P<n>` (next S30-P8). Decisions: session 30 ruled C394 – C398 (next **C399**).
+Label points `S30-P<n>` (next S30-P18). Decisions: session 30 ruled C394 – C398 (next **C399**).
 
 Operator stance (C385, C390, C394): bias for quality; declarative, intent-oriented solutions; the designer decides everything within
 its authority as recorded lead calls; the operator sees only blockers and push points. Every push needs its own word.
@@ -30,27 +30,23 @@ Nothing. C398: process calls (review rounds within the cap, tests, four-eyes log
 
 ## FIRST (in order)
 
-1. **C397 ACCEPTED and on `main`** (`49a0b3c84`; record `docs/reviews/s30-runaway-accounting/`). The new arms: `m76-g3-n16` @
-   `d7e5cb266` (= `096a41a33` + C397 cherry-picked; S29 pattern: the arm sits on the last gated commit before the S29 data move,
-   whose real-record tests pass) and `m76-g3-x` @ `4a4dccd64` (+ the X registry commit). Venvs unchanged (same pins), inventory
-   `.venv-bench` `0e958558…`, `.venv` `8f21180f…` — re-verify with the gate's own `_inventory` before the pilots.
-2. The full gate of `d7e5cb266` is RUNNING (`$STACK_WORKDIR/m76/p426/s30-gate/run_gate.sh`, log `gate-d7e5cb266.log`, receipt under
-   `$STACK_WORKDIR/gate/`). v8 binds its PASS receipt. A FAIL → read it before anything else.
-3. S30-P10 (mDNS false positive) — merge into `main` BEFORE the positives (every harvest of the new run then uses it); its last
-   test delivery is running in `fe-s30d/tests`.
-4. Then, all launched with interactive-session env stripped (as `launch_s30.sh` does): positives on `m76-g3-n16` (main-clone at
-   `d7e5cb266`) → rehearsal incl. the new R4 (`run_tg2_chain.py --rehearsal r4`, X arm; PASS = RUNLOG `PROMOTED …
-   tool_call_runaway`) → v8 (build s4, the new gate receipt) → decider (a new `wave2.tg2/launch_*.sh` from `launch_s30.sh`).
-5. Power 140 W / 28 V; one docker suite at a time; processes by pid / port only.
+1. **The C397-identity A8 decider is RUNNING** (launched 2026-11-27 15:06Z by `$STACK_WORKDIR/m76/p426/wave2.tg2/launch_s30.sh`;
+   sequencer pid in `wave2.tg2/sequencer.pid`). Arms N16 `6ab9ea24b`, X `b63ccb7fd`; v8 `6455e296…`; positives `bdd259db…`; rehearsal
+   manifest `20261127d` (R4 PROMOTED). Relaunch only with `launch_s30.sh` (never from a raw shell: session env splits pairs; never
+   with BUSY strings in the command line).
+2. Expected stops: the re-check at s1 (ack with `--recheck-ack <sha> --recheck-ack-by designer --recheck-ack-ruling C398`). A leg
+   with a model runaway now continues (`PROMOTED … tool_call_runaway` in its RUNLOG).
+3. Never run helper test suites beside a gate or a leg (S30-P16). Power 140 W / 28 V; one docker suite at a time.
+4. S30-P12 (the commit hook's exemption): candidate 4 green on its 607 frozen tests; its round-3 verify and Accept, then merge AFTER the
+   decider (it tightens the harvest gate too). Needed to commit the run's records.
 
 ## State
 
-- `main` pushed at `096a41a33`. Local, unpushed: S29 + S30 commits through `5f94d3b19` (C397, S30-P3, S30-P5, docs, data moves).
-- The stopped S29-identity run is committed under `benchmark/results/m76/wave2.tg2-s30-runaway-unaccounted/`; its scratch moved to
-  `$STACK_WORKDIR/m76/p426/wave2.tg2-s30-runaway-unaccounted/`; its `run/` files are not yet published (publish into that results
-  namespace by hand once S30-P10 is merged, after its gate check passes).
+- `main` pushed at `096a41a33`. Local, unpushed: S29 + S30 commits (C397, S30-P3 / P5 / P10, the R4 fixes, docs, data moves).
+- Superseded: `benchmark/results/m76/wave2.tg2-s30-runaway-unaccounted/` (the stopped S29-identity run; its `run/` files are in the working
+  tree, uncommitted until S30-P12 lands).
 - Host: Homebrew upgrade 2026-11-25 05:13Z (node _4, rg 16.0, uv 0.13.10; the probe pins opencode 2.0.20).
-- Latency logger `m76/p426/exec-latency-s29/` still running; seal per run window as in S29.
+- Latency logger `m76/p426/exec-latency-s29/` running; seal per run window.
 - `evidence` (pushed `162f5a584`): move superseded A8 evidence paths before committing new evidence.
 
 ## Next, after the new decider
