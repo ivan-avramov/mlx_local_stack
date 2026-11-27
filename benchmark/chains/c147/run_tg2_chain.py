@@ -4,6 +4,7 @@
   run_tg2_chain.py --leg pilot|s1|s2|reload --p426 --lever kv --kv-arm <arm> --models <entry> --predictor mtp --out-root R
                    --probe-code-sha S --policy-sha S --frozen-prompt-date D --campaign-core C --frozen-record F [--pair-receipt P]
   run_tg2_chain.py --rehearsal r2|r3 ...      the R2 (reconciliation mismatch, on X) / R3 (probe kill, on N16) rehearsal legs
+  run_tg2_chain.py --rehearsal r4 ...         S30: the tool_call_runaway known positive (on X; the first Rust item)
 
 `--leg pilot` is the shared core's `pilot` mode (no sessions, record `p426_v8_base`); `--leg s1|s2|reload` its `chain` mode with
 that one session (record `p426_timeout_amendment`); `--rehearsal` its `chain s1` rehearsal (record `p426_rehearsal`, the R2 / R3
@@ -31,8 +32,10 @@ Timers, Refused = core.Timers, core.Refused
 SCAFFOLD = rc.SCAFFOLD_TG2
 LANGS = ("rust", "javascript", "java", "cpp")
 LEGS = ("pilot", "s1", "s2", "reload")
-REHEARSALS = {"r2": dict(inject="reconcile-mismatch", arm="x"), "r3": dict(inject="stall-kill", arm="n16")}
-INJECT_LANGS = dict(r2="rust", r3="rust")             # the R2 / R3 injections fire on the first Rust item
+REHEARSALS = {"r2": dict(inject="reconcile-mismatch", arm="x"), "r3": dict(inject="stall-kill", arm="n16"),
+              # S30 R4: the tool_call_runaway known positive (the first Rust item at a lowered max_tokens; promoted, leg continues)
+              "r4": dict(inject=core.INJECT_RUNAWAY, arm="x")}
+INJECT_LANGS = dict(r2="rust", r3="rust")             # the R2 / R3 injections fire on the first Rust item (R4: R3's language)
 DEFAULT_DRAW = REPO / "benchmark/m65/tg2_draw.json"
 REHEARSAL_DIR = ("m76", "p426", "rehearsal.tg2")
 _HERE = "/".join(("benchmark", "chains", "c147"))          # in parts: this module reads no chain rows (test_p371_chain_rows)

@@ -1299,8 +1299,12 @@ def malformed_identity(man, spec=None):
     return bad
 
 
-def seed_overlay_sha(model, seed):
-    overlay = {"providers": {"mlx-local": {"models": {model: {"body": {"seed": int(seed)}}}}}}
+def seed_overlay_sha(model, seed, max_tokens=None):
+    """sha256 of the per-item seed overlay; `max_tokens` (S30 R4 rehearsal: the one injected item) adds its lowered budget."""
+    body = {"seed": int(seed)}
+    if max_tokens is not None:
+        body["max_tokens"] = int(max_tokens)
+    overlay = {"providers": {"mlx-local": {"models": {model: {"body": body}}}}}
     return hashlib.sha256(json.dumps(overlay, sort_keys=True).encode()).hexdigest()
 
 
@@ -1396,7 +1400,7 @@ def validate_leg(leg, pinned, workdir=None, policy_sha=None, frozen_prompt_date=
         exp = rowschema.sample_seed(rid, 0, leg["seed_base"])
         if r.get(ROW_SEED_FIELD) != exp:
             why.append(f"row_sample_seed: {rid} {r.get(ROW_SEED_FIELD)} != {exp}")
-        want = seed_overlay_sha(leg["model"], exp)
+        want = seed_overlay_sha(leg["model"], exp, (leg.get("inject_overlay") or {}).get(rid))      # S30 R4: the injected item
         if r.get("generation_identity_sha256") != rt.get("generation_identity_sha256"):
             why.append(f"row_generation_identity: {rid} differs from the manifest")
         if r.get("arm_identity_sha256") != rt.get("arm_identity_sha256") or not _hex(r.get("arm_identity_sha256"), 64):

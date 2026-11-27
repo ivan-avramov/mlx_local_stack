@@ -29,6 +29,9 @@ STATUS = "PROVISIONAL — A7 only"
 ITERS = 10000
 SEED = 426
 TAX_CATEGORIES = ("budget_hit", "turn_cap", "exec_timeout", "client_inactivity", "looping", "stalled")
+# S30 (C397): a promoted tool-call runaway is a runaway-tax item by its kind; the category is listed only when an item has it
+# (the sheets of legs without one stay byte-identical)
+RUNAWAY_TAX = "tool_call_runaway"
 NOISE_NAMESPACE = "wave2.v8-4104c7fc"
 FAMILY_LABEL = "PROVISIONAL: family incomplete (A1 pending)"
 WASH_LABEL = "WASH — directional (not a shown difference)"
@@ -116,7 +119,22 @@ def _categories(row):
         return []
     flags = row.get("nonconv_flags") or []
     kind = row.get("nonconv_kind")
-    return [c for c in TAX_CATEGORIES if c in flags or kind == c]
+    return [c for c in TAX_CATEGORIES + (RUNAWAY_TAX,) if c in flags or kind == c]
+
+
+def _is_harness_dnf(att, i):
+    rec = att["dnf"].get(i) if isinstance(att["dnf"], dict) else None
+    return isinstance(rec, dict) and rec.get("harness_dnf") is True
+
+
+def _dnf_kind(att, i):
+    """S30: the kind of a DNF slot (no row): a harness DNF's own record kind (`harness_fault_dnf` / `grade_fault`), else
+    `transport_dnf`; None when the slot is no DNF."""
+    if i not in att["dnf"]:
+        return None
+    if _is_harness_dnf(att, i):
+        return str(att["dnf"][i].get("kind") or "harness_fault_dnf")
+    return "transport_dnf"
 
 
 def _arm_quality(att):
@@ -128,10 +146,12 @@ def _arm_quality(att):
     kinds = {}
     for i in ids:
         row = att["rows"].get(i)
-        kind = "transport_dnf" if row is None and i in att["dnf"] else (row or {}).get("nonconv_kind")
+        kind = _dnf_kind(att, i) if row is None else row.get("nonconv_kind")
         if kind is not None:
             kinds[str(kind)] = kinds.get(str(kind), 0) + 1
-    return dict(attempt=att["name"], planned=planned, rows=len(att["rows"]), transport_dnf=sorted(att["dnf"]),
+    hdnf = sorted(i for i in att["dnf"] if _is_harness_dnf(att, i))
+    return dict(attempt=att["name"], planned=planned, rows=len(att["rows"]),
+                transport_dnf=sorted(i for i in att["dnf"] if i not in hdnf),
                 strict=strict, lenient=lenient, converged=conv,
                 acc_strict_at_budget=strict / planned if planned else None, acc=lenient / planned if planned else None,
                 conv_pct=100.0 * conv / planned if planned else None, nonconv_kinds=dict(sorted(kinds.items())))
@@ -153,7 +173,7 @@ def _tax(att):
         row = att["rows"][i]
         hit = _categories(row)
         for c in hit:
-            cats[c].append(i)
+            cats.setdefault(c, []).append(i)
         if hit:
             union.append(i)
         if "client_inactivity" in hit:
@@ -332,10 +352,13 @@ def _plain_attempt(reader, adir, session):
     schedule = reader.read_json(adir / "schedule.json", f"{where} schedule.json")
     if not isinstance(chain, dict) or not isinstance(schedule, dict):
         raise RefusalError(f"{where}: chain.json or schedule.json is not an object")
-    rows = V.session_rows(reader, adir / session, session, where)
+    rows, slots = V.session_slots(reader, adir / session, session, where, chain=chain)
+    V.promoted_records_check(reader, adir, rows, slots, where)       # S30: on the accepted attempt's sealed item record
     dnf = V.load_dnf(chain, rows, session, where)
+    sidecars = V.p426_sidecars(reader, adir, chain, session, rows, dnf, where)   # S30: harness DNFs, validated
+    dnf.update((sidecars or {}).get("harness_dnf") or {})
     _count, ids = V.check_planned(rows, dnf, schedule, where)
-    return dict(name=adir.name, rows=rows, planned_ids=ids)
+    return dict(name=adir.name, rows=rows, dnf=dnf, planned_ids=ids)
 
 
 def _noise_floor(results_root, atts, by_session, v8_sha):
@@ -444,7 +467,7 @@ FLAG_TOL = 1e-9
 def _ending(att, rid):
     row = att["rows"].get(rid)
     if row is None:
-        return dict(passed=False, converged=False, nonconv_kind="transport_dnf" if rid in att["dnf"] else None)
+        return dict(passed=False, converged=False, nonconv_kind=_dnf_kind(att, rid))
     return dict(passed=row.get("passed") is True, converged=row.get("converged") is True,
                 nonconv_kind=row.get("nonconv_kind"))
 

@@ -90,6 +90,10 @@ def _parser():
                     help="B2 rehearsal (with --evidence p426): the one item that runs with the lowered stall limit")
     ap.add_argument("--inject-stall-s", type=int, metavar="SECONDS",
                     help="B2 rehearsal: the lowered stall (client silence) limit of --inject-stall-item, in seconds")
+    ap.add_argument("--inject-runaway-item", metavar="LANG/ITEM",
+                    help="S30 R4 rehearsal (with --evidence p426): the one item whose requests carry a lowered max_tokens")
+    ap.add_argument("--inject-runaway-max-tokens", type=int, metavar="TOKENS",
+                    help="S30 R4 rehearsal: the request max_tokens of --inject-runaway-item (the tool_call_runaway positive)")
     ap.add_argument("--print-identity", action="store_true", help="print the probe identity JSON and exit")
     # Legacy v2 flags: parsed only so that the core refuses them with its own message.
     for flag, kind in (("--extra-deny-file", Path), ("--rerun-of", str), ("--rerun-index", int), ("--tick-s", int),
