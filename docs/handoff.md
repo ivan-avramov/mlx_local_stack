@@ -30,24 +30,27 @@ Nothing. C398: process calls (review rounds within the cap, tests, four-eyes log
 
 ## FIRST (in order)
 
-1. C397 build in flight in `$STACK_WORKDIR/fe-s30c/{impl,tests}` (implementer Claude Opus 5.5, test-writer Claude Sonnet 5.5;
-   panel Sol + GLM; design review r1 adopted → v1.1). Next: freeze the tests when delivery 1 returns (BEFORE revealing the
-   candidate), second delivery, strict verify, Accept, merge. Real records of the failed item: `fe-s30c/*/.s30c-material/reference/`.
-2. Then the new identity on `m76-g3-{n16,x}` rebuilt at the merged head: positives (incl. the new real-engine runaway positive,
-   AC5) → rehearsal → v8 → pilot pair → s1 / s2 / reload. Launch ONLY via a `launch_s30.sh`-style launcher (strips session env).
-   The 4 docker-touching suites held back by S30-P3 + any docker suite of the C397 build: one at a time, never during a leg.
-3. Power 140 W / 28 V; check processes by pid / port only.
+1. **C397 ACCEPTED and on `main`** (`49a0b3c84`; record `docs/reviews/s30-runaway-accounting/`). The new arms: `m76-g3-n16` @
+   `d7e5cb266` (= `096a41a33` + C397 cherry-picked; S29 pattern: the arm sits on the last gated commit before the S29 data move,
+   whose real-record tests pass) and `m76-g3-x` @ `4a4dccd64` (+ the X registry commit). Venvs unchanged (same pins), inventory
+   `.venv-bench` `0e958558…`, `.venv` `8f21180f…` — re-verify with the gate's own `_inventory` before the pilots.
+2. The full gate of `d7e5cb266` is RUNNING (`$STACK_WORKDIR/m76/p426/s30-gate/run_gate.sh`, log `gate-d7e5cb266.log`, receipt under
+   `$STACK_WORKDIR/gate/`). v8 binds its PASS receipt. A FAIL → read it before anything else.
+3. S30-P10 (mDNS false positive) — merge into `main` BEFORE the positives (every harvest of the new run then uses it); its last
+   test delivery is running in `fe-s30d/tests`.
+4. Then, all launched with interactive-session env stripped (as `launch_s30.sh` does): positives on `m76-g3-n16` (main-clone at
+   `d7e5cb266`) → rehearsal incl. the new R4 (`run_tg2_chain.py --rehearsal r4`, X arm; PASS = RUNLOG `PROMOTED …
+   tool_call_runaway`) → v8 (build s4, the new gate receipt) → decider (a new `wave2.tg2/launch_*.sh` from `launch_s30.sh`).
+5. Power 140 W / 28 V; one docker suite at a time; processes by pid / port only.
 
 ## State
 
-- `main` pushed at `096a41a33`. Local, unpushed: S29's commits + S30 (docs, S30-P3 `49f6df2db`, S30-P5 `08e3695fd` merged, the C397
-  spec). Real-record tests fail until the rerun's data lands.
-- The S29-identity decider is STOPPED: pilots `tg2-m76-n16-pilot.a2` / `tg2-m76-x-pilot.a3` VALID, s1 pair VALID (dossier PASS,
-  re-check acknowledged S30-P6), `tg2-m76-x-s2.a1` INVALID (the runaway). All superseded by the C397 identity; keep as records
-  (move to a `wave2.tg2-s30-runaway-unaccounted/` namespace before the new identity uses `wave2.tg2/`, as S29-P26 did).
-- The run files of the stopped run were never published (the email refusal, now fixed on `main`).
+- `main` pushed at `096a41a33`. Local, unpushed: S29 + S30 commits through `5f94d3b19` (C397, S30-P3, S30-P5, docs, data moves).
+- The stopped S29-identity run is committed under `benchmark/results/m76/wave2.tg2-s30-runaway-unaccounted/`; its scratch moved to
+  `$STACK_WORKDIR/m76/p426/wave2.tg2-s30-runaway-unaccounted/`; its `run/` files are not yet published (publish into that results
+  namespace by hand once S30-P10 is merged, after its gate check passes).
 - Host: Homebrew upgrade 2026-11-25 05:13Z (node _4, rg 16.0, uv 0.13.10; the probe pins opencode 2.0.20).
-- Latency logger `m76/p426/exec-latency-s29/` (pid file): stop and seal as in S29 when the namespace moves.
+- Latency logger `m76/p426/exec-latency-s29/` still running; seal per run window as in S29.
 - `evidence` (pushed `162f5a584`): move superseded A8 evidence paths before committing new evidence.
 
 ## Next, after the new decider
@@ -62,7 +65,8 @@ Nothing. C398: process calls (review rounds within the cap, tests, four-eyes log
 
 - `worktrees/m76-g3-{n16,x}`: phase 2 arms — rebuild at the C397 head; keep until the A8 readout.
 - `worktrees/m76-g2-{n16,x}`: old-stack arms — remove after the A8 readout.
-- `fe-s30c/{impl,tests}` (worktrees): the C397 build — remove after Accept + records in `docs/reviews/s30-runaway-accounting/`.
+- `fe-s30c/{impl,tests}` (worktrees): C397 accepted, records committed — remove (`unlink` the src symlinks first).
+- `fe-s30d/{impl,tests}` (worktrees): S30-P10 build — merge, records to `docs/reviews/s30-pii-allowed-vectors/`, remove.
 - `m76-w2-*`, `m76-q-*`, `m76-f45-*`: keep until stage 4 is done.
 - Scratch, keep until the readout: `m76/p426/{wave2.tg2,wave2.tg2-s28-cpp-untestable,tg2-s29,rehearsal.tg2,exec-latency-s29}/`,
   `m76/carry-over/`, `s29-cpp-read/`, `fe-s30a/`, `fe-s30b/`.
