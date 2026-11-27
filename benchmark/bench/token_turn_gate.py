@@ -555,8 +555,8 @@ def registered_runaway_error(error):
 def runaway_candidate_evidence(stream, export, rc, outcome):
     """S30 Definitions, the registered shape (pinned 2.0.20): no kill and no own signal, exit 1, exactly ONE error event
     (`registered_runaway_error`), the in-flight message without a step_finish whose LAST tool event is its one errored tool
-    part with an empty input, and in the export that message last, `finish` error, the same error, no usage, its last content
-    part that tool part (status error, input `{}`, the same error). -> the client evidence | None (anything else)."""
+    part with an empty input, and in the export that message last, `finish` error, the same error, no usage, its last TOOL part
+    that tool part (status error, input `{}`, the same error) — non-tool parts (reasoning, the raw text) may follow it. -> the client evidence | None (anything else)."""
     if outcome is not None or rc != 1 or stream.signal_offset is not None or len(stream.errors) != 1:
         return None
     error = stream.errors[0]
@@ -581,8 +581,8 @@ def runaway_candidate_evidence(stream, export, rc, outcome):
         return None
     tools = [c for c in last["content"] if isinstance(c, dict) and c.get("type") == "tool"]
     failed = [c for c in tools if isinstance(c.get("state"), dict) and c["state"].get("status") == "error"]
-    part = last["content"][-1]
-    if len(failed) != 1 or failed[0] is not part or part.get("id") != part_id:
+    part = tools[-1] if tools else None        # S30 R4: the engine may append the raw `<tool_call>` text part after it
+    if part is None or len(failed) != 1 or failed[0] is not part or part.get("id") != part_id:
         return None
     if part["state"].get("input") != {} or part["state"].get("error") != error:
         return None
