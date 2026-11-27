@@ -1,7 +1,7 @@
 """CLI: run the BFCL tool-calling adapter against the live mlx-serve endpoint.
 
-  # with bfcl-eval installed and mlx-serve serving <model> at :8000:
-  cd benchmark && uv run python -m bench.run_bfcl --model Qwen3.6-27B-UD-MLX-6bit
+  # With mlx-serve serving the model at :8000 and its tokenizer configured:
+  cd benchmark && ../.venv-bfcl/bin/python -m bench.run_bfcl --model Qwen3.6-27B-OptiQ-4bit
 
 Writes benchmark/results/<model>/bfcl.json."""
 import argparse
@@ -63,4 +63,7 @@ def main(argv=None) -> int:
 
 
 if __name__ == "__main__":
+    from .bfcl_runtime import use_bfcl_python
+
+    use_bfcl_python(__spec__.name)
     raise SystemExit(main())

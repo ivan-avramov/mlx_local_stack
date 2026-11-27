@@ -97,6 +97,9 @@ import json
 import os
 import shutil
 import subprocess
+from pathlib import Path
+
+from .bfcl_runtime import BFCL_BIN, LEGACY_SHIM
 
 # v4 single-turn non-live AST categories (python set). "simple" -> "simple_python".
 AST_CATEGORIES = ("simple_python", "multiple", "parallel", "parallel_multiple")
@@ -195,7 +198,7 @@ def find_poisoned_rows(result_dir: str, model: str) -> dict:
 
 
 def bfcl_available() -> bool:
-    return shutil.which("bfcl") is not None
+    return shutil.which(str(BFCL_BIN / "bfcl")) is not None
 
 
 # Per-category sizes of the v4 AST files (BFCL_v4_<cat>.json), used only when bfcl_eval's
@@ -257,7 +260,7 @@ def _cli(phase, model, categories, result_dir, score_dir, limit):
     rely on the caller having written test_case_ids_to_generate.json under
     BFCL_PROJECT_ROOT; we still pass --test-category (ignored by generate under
     --run-ids, but required/used by evaluate)."""
-    cmd = ["bfcl", phase, "--model", model,
+    cmd = [str(BFCL_BIN / "bfcl"), phase, "--model", model,
            "--test-category", ",".join(categories)]
     if phase == "generate":
         cmd += ["--num-threads", "1", "--backend", "vllm", "--skip-server-setup",
@@ -283,21 +286,21 @@ def run_bfcl(model, categories=AST_CATEGORIES, endpoint="localhost", port=8000,
     weights on :<port> are whatever mlx-serve loaded; bfcl only uses `model` to pick the
     handler/template and tokenizer.
 
-    `result_dir`/`score_dir` are passed to bfcl as-is; bfcl resolves them against
-    BFCL_PROJECT_ROOT (absolute paths win the join, so absolute is safe). When `limit`
-    is set we set BFCL_PROJECT_ROOT to the result_dir's parent so the run-ids file is
-    found, and write that file with the first `limit` ids per category."""
+    Output paths are absolute when passed to bfcl. BFCL_PROJECT_ROOT points at the
+    result directory's parent to keep the grader's bookkeeping out of its install.
+    With `limit`, we write the first `limit` IDs per category under that root."""
     base = {"model": model, "axis": "tool_calling", "categories": list(categories)}
     if not bfcl_available():
         return {**base, "acc": None, "n": 0, "skipped": True,
-                "note": "bfcl CLI not found; pip install bfcl-eval where BFCL runs (see README)"}
-    env = {**os.environ, "LOCAL_SERVER_ENDPOINT": endpoint, "LOCAL_SERVER_PORT": str(port)}
+                "note": "bfcl CLI not found in .venv-bfcl; run scripts/bootstrap_machine.sh"}
+    result_dir, score_dir = map(os.path.abspath, (result_dir, score_dir))
+    project_root = str(Path(result_dir).parent)
+    pythonpath = os.pathsep.join(filter(None, (str(LEGACY_SHIM), os.environ.get("PYTHONPATH"))))
+    env = {**os.environ, "LOCAL_SERVER_ENDPOINT": endpoint, "LOCAL_SERVER_PORT": str(port),
+           "BFCL_PROJECT_ROOT": project_root, "PYTHONPATH": pythonpath}
 
     if limit is not None:
-        # bfcl reads test_case_ids_to_generate.json from BFCL_PROJECT_ROOT; root it at
-        # the dir holding result/ so absolute result/score dirs still resolve correctly.
-        project_root = os.path.dirname(os.path.abspath(result_dir)) or "."
-        env["BFCL_PROJECT_ROOT"] = project_root
+        # bfcl reads the IDs from BFCL_PROJECT_ROOT even when the output paths are absolute.
         try:
             _write_run_ids_file(project_root, categories, limit)
         except OSError as e:

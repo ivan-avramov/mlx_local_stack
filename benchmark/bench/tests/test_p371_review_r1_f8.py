@@ -5,11 +5,11 @@ from __future__ import annotations
 
 import hashlib
 import json
+import subprocess
 from pathlib import Path
 
 import pytest
 
-from bench import toolchain
 from bench.tests.p371_baseline import compare as cmp_mod
 from bench.tests.p371_baseline import new_side, normalize, runner
 from bench.tests.test_p371_baseline import chain_sample, sample
@@ -31,13 +31,18 @@ def test_the_normalizer_keeps_the_interpreter_identity():
     assert "interpreter" not in normalize.VOLATILE_KEYS
 
 
-def test_the_goldens_pin_the_interpreter_this_box_runs():
+def test_the_goldens_pin_the_actual_historical_interpreter():
+    identity = subprocess.check_output(
+        [runner.historical_python(), "-c",
+         "from bench.toolchain import interpreter_version; print(interpreter_version())"],
+        cwd=REPO / "benchmark", text=True, timeout=10,
+    ).strip()
     for name in runner.scenario_names():
         golden = runner.load_golden(name)
         if golden["kind"] != "item":
             continue
         got = golden["runs"][0]["manifest"]["runtime"]["policy"]["toolchain"]["interpreter"]
-        assert got == toolchain.interpreter_version(), f"{name}: regenerate the goldens (`runner regen`) on this interpreter"
+        assert got == identity, f"{name}: historical fixture interpreter drift"
 
 
 def test_a_changed_interpreter_between_the_sides_is_a_difference():

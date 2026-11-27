@@ -32,6 +32,7 @@ import pytest
 
 from . import normalize as norm_mod
 from . import scenario as scn
+from .runner import historical_python
 
 REPO = Path(__file__).resolve().parents[4]
 GENERATION_DATA = ("benchmark/opencode_plugins/toolbounds.js", "benchmark/opencode_plugins/noretry.js",
@@ -70,7 +71,7 @@ def derive(manifest, binary):
 
 
 def _run_item_scenario(sc, tmp_path, monkeypatch):
-    from bench import structured_grade as sg, token_turn_gate as tg
+    from bench import structured_grade as sg, token_turn_gate as tg, toolchain
     from bench.tests.p371_baseline import driver
     from bench.tests.test_tg1_integration import fake_receipts, tg_fixture
     from bench.tests.test_token_turn_gate import event, tool_state, usage
@@ -78,6 +79,8 @@ def _run_item_scenario(sc, tmp_path, monkeypatch):
 
     monkeypatch.setenv("STACK_WORKDIR", str(tmp_path))
     monkeypatch.delenv("MLX_SERVE_CONFIG", raising=False)
+    # Keep this differential on the S′ toolchain identity recorded by the historical comparison.
+    monkeypatch.setattr(toolchain, "LOCK", FROZEN_BENCH_LOCK)
     probe = importlib.import_module("run_tg1_probe")
     f = tg_fixture(probe, monkeypatch, tmp_path)
     client = scn.client_of(sc)
@@ -196,7 +199,7 @@ def run_item_new_side(scenario, timeout=170):
         sfile.write_text(json.dumps(scenario))
         env = {k: v for k, v in os.environ.items() if not k.startswith(("PYTEST", "P371_"))}
         env.update(P371_SCENARIO=str(sfile), P371_RESULT=str(rfile))
-        got = subprocess.run([sys.executable, "-m", "pytest", str(driver), "-p", "no:cacheprovider", "-q", "-x", "-s",
+        got = subprocess.run([historical_python(), "-m", "pytest", str(driver), "-p", "no:cacheprovider", "-q", "-x", "-s",
                               "-o", "addopts=", "-k", "test_run_scenario"], cwd=str(REPO / "benchmark"), env=env,
                              capture_output=True, text=True, timeout=timeout, stdin=subprocess.DEVNULL)
         if got.returncode:
@@ -328,7 +331,7 @@ def run_chain_new_side(scenario, timeout=170):
         sfile.write_text(json.dumps(scenario))
         env = {k: v for k, v in os.environ.items() if not k.startswith(("PYTEST", "P371_"))}
         env.update(P371_SCENARIO=str(sfile), P371_RESULT=str(rfile))
-        got = subprocess.run([sys.executable, "-m", "pytest", str(driver), "-p", "no:cacheprovider", "-q", "-x", "-s",
+        got = subprocess.run([historical_python(), "-m", "pytest", str(driver), "-p", "no:cacheprovider", "-q", "-x", "-s",
                               "-o", "addopts=", "-k", "test_run_chain_scenario"], cwd=str(REPO / "benchmark"), env=env,
                              capture_output=True, text=True, timeout=timeout, stdin=subprocess.DEVNULL)
         if got.returncode:
@@ -374,6 +377,7 @@ def _closure_members():
             for p in ic.python_closure(REPO / LIFECYCLE_NAMED["runner"], REPO)}
 
 
+FROZEN_BENCH_LOCK = Path(__file__).with_name("requirements-bench.s2.lock")
 TOOLCHAIN_LOCK_OLD = "ecd97da3ba64b482fda9e8bc91e36794231d34d9bfe63af84b1c2f7f20e73bcf"  # the value the goldens hold
 TOOLCHAIN_LOCK_NEW = "46612efe44cdbf4563479cfedadcd943d2320a97a7c4fe2801d253335adfb380"  # sha256 of the S′ bench lock
 # P607: P604's grader bump, the one pinned pair per key (both literals). The fixture universe (`test_tg1_integration.tg_fixture`)
@@ -390,7 +394,7 @@ def rederive(result):
     """The hook for `compare(..., rederive=)`: a changed value is accepted only when it equals the independently
     re-derived one of the same run. Policy VALUE changes (`/runtime/policy/*`) are never accepted — except the toolchain's
     lock hash, for exactly one pinned pair (P426 T3 / P507): the goldens' `ecd97da3…` (`TOOLCHAIN_LOCK_OLD`) → the sha256 of
-    the committed S′ `benchmark/requirements-bench.lock` (`TOOLCHAIN_LOCK_NEW`, `46612efe…`), both literals; any other old or
+    the committed S′ `requirements-bench.s2.lock` fixture (`TOOLCHAIN_LOCK_NEW`, `46612efe…`), both literals; any other old or
     new value is a difference, and a later lock change fails here until a reviewed pair replaces this one. P607: likewise
     `grader_version` `m62-structured-v2` → `m62-structured-v3` and the fixture's `universe_sha256` `417f3620…` → `f34d148a…`
     (P604), one pinned pair each."""

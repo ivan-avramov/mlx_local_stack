@@ -131,18 +131,16 @@ tier samples 30, `heavy` runs all 541).
 ### BFCL (tool-calling)
 
 `bench/run_bfcl.py` measures single-turn function-calling by driving the official Berkeley
-Function Calling Leaderboard harness against the running mlx-serve endpoint. `bfcl-eval` is an
-optional dependency — install it where you run the probe:
+Function Calling Leaderboard harness against the running mlx-serve endpoint. Bootstrap installs
+the pinned BFCL grader in `.venv-bfcl`. These standalone probes use the model already serving
+on the specified endpoint.
 
 ```bash
-pip install bfcl-eval==2025.12.17
-```
+# Legacy completions path. The driver configures the local model shim and tokenizer.
+benchmark/run_bfcl_h2h.sh qwen
 
-It is a **standalone probe**, not part of the `generate`/`grade` tier pipeline. Run it with:
-
-```bash
-# mlx-serve serving <model> at :8000, bfcl-eval installed:
-cd benchmark && uv run python -m bench.run_bfcl --model Qwen3.6-27B-UD-MLX-6bit
+# Native tool calls over the chat-completions endpoint.
+cd benchmark && ../.venv-bfcl/bin/python -m bench.run_bfcl_fc --model Qwen3.6-27B-OptiQ-4bit
 ```
 
 The probe runs the four AST single-turn categories — `simple`, `multiple`, `parallel`,
@@ -150,10 +148,9 @@ The probe runs the four AST single-turn categories — `simple`, `multiple`, `pa
 scores calls structurally; no tool execution happens. Results go to
 `results/<model>/bfcl.json` with per-category accuracy and a count-weighted overall `acc`.
 
-If `bfcl-eval` is not installed, the probe writes `skipped: true` with a note and exits cleanly
-— it never crashes the broader harness. The `--model` handler (which controls prompt format and
-decode settings) is resolved on the box where `bfcl-eval` runs; confirm the handler mapping on
-first real run.
+Both module entry points select `.venv-bfcl` from the current checkout. The legacy adapter
+starts that environment's `bfcl` console script with the model-registration shim. The native
+adapter sends messages and tools to mlx-serve's `/v1/chat/completions` endpoint.
 
 ### opencode 1.18 probe — FROZEN
 
@@ -808,13 +805,31 @@ scripts/bootstrap_machine.sh --box <label>        # e.g. --box m5max-128; add --
 It generates `${XDG_CONFIG_HOME:-$HOME/.config}/mlx_local_stack/config.sh` (STACK_WORKDIR defaults to a
 sibling `<checkout>_workdir`; `MLX_BOX` is the provenance label — quality rows pair across boxes with the same chip and GPU (C153: M5 Max 40-core GPU at 64 GB and 128 GB), latency/thermal/capacity rows never pair across boxes),
 checks out the corpus at `7e0611e`, downloads the nltk data, installs the sha-pinned opencode 2.0.20 and
-builds `.venv-bench` from `benchmark/requirements-bench.lock` (exact pins of the venv behind the green
-suite; `mlx`/`mlx-metal` equal `uv.lock`). Idempotent; each step verifies its pin. Then:
+builds `.venv-bench` for the general benchmark suite and EvalPlus and `.venv-bfcl` for the
+BFCL grader. Bootstrap checks both environments and verifies the general benchmark runtime
+versions against the Apple Silicon serving lock. `uv sync` sets up the separate serving
+environment in `.venv`. Bootstrap and the gate also prepare a small `.venv-p371` with the exact
+CPython 3.12.15 used to reproduce the frozen differential. Its subprocesses report the actual
+running interpreter. The general benchmark and BFCL environments accept managed Python 3.12.
+
+The stack gate runs both suites and a two-item BFCL loopback HTTP smoke check. To run the
+suites directly after bootstrap:
+
+```bash
+. "${XDG_CONFIG_HOME:-$HOME/.config}/mlx_local_stack/config.sh"
+cd benchmark
+bfcl_tests=(bench/tests/test_bfcl{,_failure_robustness,_handler}.py bench/tests/test_run_bfcl_guard.py)
+NLTK_DATA="$NLTK_DATA" ../.venv-bench/bin/python -m pytest -q -p no:cacheprovider bench/tests/ "${bfcl_tests[@]/#/--ignore=}"
+NLTK_DATA="$NLTK_DATA" ../.venv-bfcl/bin/python -m pytest -q -p no:cacheprovider "${bfcl_tests[@]}"
+```
+
+To regenerate the locks on an Apple Silicon Mac from the stack root with both source
+submodules checked out, update the serving pins in `benchmark/requirements-bench.in` when
+`uv.lock` changes, then run:
 
 ```sh
-uv sync                                            # serving venv (.venv) from uv.lock
-cd benchmark && NLTK_DATA="$(. "${XDG_CONFIG_HOME:-$HOME/.config}/mlx_local_stack/config.sh" && echo "$NLTK_DATA")" \
-  ../.venv-bench/bin/python -m pytest -q -p no:cacheprovider bench/tests/   # NLTK_DATA: else the IFEval nltk test skips
+uv pip compile --python-version 3.12 --no-header --no-annotate benchmark/requirements-bench.in -o benchmark/requirements-bench.lock
+uv pip compile --python-version 3.12 --no-header --no-annotate benchmark/requirements-bfcl.in -o benchmark/requirements-bfcl.lock
 ```
 
 Still manual: `npm install --prefix "$STACK_WORKDIR/opencode-1.18.30" opencode-ai@1.18.30` (frozen 1.18 probe

@@ -232,10 +232,13 @@ def test_stack_steps_build_the_scratch_venv_and_assert_imports_inside_it(tmp_pat
     monkeypatch.setenv("STACK_WORKDIR", str(tmp_path / "wd"))
     steps = G.steps_for("stack", tmp_path / "s", parity=None)
     names = [s.name for s in steps]
-    assert names[:4] == ["clone", "submodules", "venv", "venv-sync"] and "imports" in names and names[-1] == "pytest"
-    pytest_step = steps[-1]
-    assert pytest_step.cwd == tmp_path / "s" / "benchmark" and "bench/tests/" in pytest_step.argv
-    assert pytest_step.env.get("STACK_WORKDIR")  # P445: kept set
+    assert names[:4] == ["clone", "submodules", "venv", "venv-sync"] and "imports" in names
+    assert names[-3:] == ["bfcl-pytest", "bfcl-smoke", "pytest"]
+    bfcl_step, _, pytest_step = steps[-3:]
+    assert pytest_step.cwd == bfcl_step.cwd == tmp_path / "s" / "benchmark"
+    assert "bench/tests/" in pytest_step.argv
+    for step in (pytest_step, bfcl_step):
+        assert step.env.get("STACK_WORKDIR")  # P445: kept set
 
 
 def test_fork_steps_order_and_audits(tmp_path):

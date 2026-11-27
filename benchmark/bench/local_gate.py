@@ -88,6 +88,10 @@ MLX_VLM_UPSTREAM_SCAN_EXCEPTIONS = {
 AUDITS = ("check_upstream_parity.py", "check_upstream_symbols.py", "check_upstream_deletions.py", "check_fork_markers.py",
           "check_dead_helpers.py", "check_body_divergence.py", "check_upstream_registries.py", "check_call_arguments.py")
 GITLINKS = {"src/mlx-vlm": "mlx-vlm", "src/mlx-serve": "mlx-serve"}
+BFCL_TESTS = tuple(f"bench/tests/{name}.py" for name in (
+    "test_bfcl", "test_bfcl_failure_robustness", "test_bfcl_handler", "test_run_bfcl_guard",
+))
+BFCL_JUNIT = ".gate-bfcl-junit.xml"
 EVIDENCE_REF = "refs/heads/evidence"  # P447
 SEMVER_TAG = re.compile(r"^v(\d+)\.(\d+)\.(\d+)$")  # P448: stack releases
 FORK_EXTRAS = ("pytest-subtests", "pytest-asyncio", "cryptography>=43.0.0", "psutil")  # psutil: P452 topology tests
@@ -243,16 +247,33 @@ def steps_for(repo, scratch, parity, audits=None, pushed_base=None):
     junit = f"--junitxml={s / '.gate-junit.xml'}"
     if repo == "stack":
         py = str(s / ".venv-bench" / "bin" / "python")
+        bfcl = str(s / ".venv-bfcl" / "bin" / "python")
+        historical = str(s / ".venv-p371" / "bin" / "python")
+        venv = ["uv", "venv", "--python", "3.12", "--python-preference", "only-managed"]
+        pytest = ["-m", "pytest", "-q", "-p", "no:cacheprovider"]
+        env = {"STACK_WORKDIR": _workdir_or_placeholder(), "NLTK_DATA": os.environ.get("NLTK_DATA", ""),
+               PUSHED_BASE_ENV: pushed_base, **PYTEST_ENV_DROP}
         return [
             Step("clone", [], s),
             Step("submodules", [], s),
-            Step("venv", ["uv", "venv", "--python", "3.12", "--python-preference", "only-managed", str(s / ".venv-bench")], s),
+            Step("venv", [*venv, str(s / ".venv-bench")], s),
             Step("venv-sync", ["uv", "pip", "sync", "--python", py, "benchmark/requirements-bench.lock"], s),
+            Step("venv-check", ["uv", "pip", "check", "--python", py], s),
+            Step("serving-lock-alignment", [py, "scripts/check_benchmark_lock.py"], s),
             Step("imports", [py, "-c", "import mlx_vlm, mlx_serve; print(mlx_vlm.__file__, mlx_serve.__file__)"], s,
                  check="imports"),
-            Step("pytest", [py, "-m", "pytest", "-q", "-p", "no:cacheprovider", junit, "bench/tests/"], s / "benchmark",
-                 env={"STACK_WORKDIR": _workdir_or_placeholder(), "NLTK_DATA": os.environ.get("NLTK_DATA", ""),
-                      PUSHED_BASE_ENV: pushed_base, **PYTEST_ENV_DROP}),
+            Step("p371-venv", ["uv", "venv", "--python", "3.12.15", "--python-preference", "only-managed",
+                               str(s / ".venv-p371")], s),
+            Step("p371-venv-sync", ["uv", "pip", "sync", "--python", historical, "benchmark/requirements-p371.lock"], s),
+            Step("p371-venv-check", ["uv", "pip", "check", "--python", historical], s),
+            Step("bfcl-venv", [*venv, str(s / ".venv-bfcl")], s),
+            Step("bfcl-venv-sync", ["uv", "pip", "sync", "--python", bfcl, "benchmark/requirements-bfcl.lock"], s),
+            Step("bfcl-venv-check", ["uv", "pip", "check", "--python", bfcl], s),
+            Step("bfcl-pytest", [bfcl, *pytest, f"--junitxml={s / BFCL_JUNIT}", *BFCL_TESTS], s / "benchmark",
+                 env={**env, "BFCL_PROJECT_ROOT": str(s / ".gate-bfcl-unit")}),
+            Step("bfcl-smoke", [bfcl, "benchmark/bfcl_http_smoke.py"], s),
+            Step("pytest", [py, *pytest, junit, "bench/tests/", *(f"--ignore={p}" for p in BFCL_TESTS)],
+                 s / "benchmark", env=env),
         ]
     if repo == "mlx-vlm":
         py = str(s / ".venv" / "bin" / "python")
@@ -502,6 +523,24 @@ def _junit_ids(path):
     return {f"{tc.get('classname')}::{tc.get('name')}" for tc in ET.parse(path).getroot().iter("testcase")}
 
 
+def _bfcl_junit_problems(path):
+    try:
+        passed = ran_and_passed_from_junit(path)
+        skipped = skipped_from_junit(path)
+    except ET.ParseError as exc:
+        return [f"BFCL pytest junit unreadable: {exc}"], 0
+    if passed is None or skipped is None:
+        return ["BFCL pytest junit not written"], 0
+    modules = {p[:-3].replace("/", ".") for p in BFCL_TESTS}
+    observed = {name.split("::", 1)[0].removeprefix("benchmark.") for name in passed}
+    missing = sorted(module for module in modules if not any(
+        candidate == module or candidate.startswith(module + ".") for candidate in observed))
+    problems = [f"BFCL pytest had no passing tests in: {missing}"] if missing else []
+    if skipped:
+        problems.append(f"BFCL pytest skipped tests: {skipped}")
+    return problems, len(passed)
+
+
 def uses_marker(scratch, marker=SIBLING_MARKER):
     """M80: the fork's test sources (`mlx_vlm/tests/**/*.py`) mention the marker."""
     tests = Path(scratch) / "mlx_vlm" / "tests"
@@ -558,7 +597,10 @@ def run(repo, sha, *, live, gate_dir, baselines, runner=_real_runner, busy=_real
     if repo == "stack":
         receipt["pushed_base"] = base
     last = None          # (step name, full output) of the last step that ran — kept on FAIL (M75)
-    junit_bytes = None
+    junit_files = {".junit.xml": scratch / ".gate-junit.xml"}
+    if repo == "stack":
+        junit_files[".bfcl.junit.xml"] = scratch / BFCL_JUNIT
+    junit_artifacts = []
     try:
         for step in steps_for(repo, scratch, parity, audits, pushed_base=base):
             if busy():
@@ -598,7 +640,11 @@ def run(repo, sha, *, live, gate_dir, baselines, runner=_real_runner, busy=_real
                 receipt["problems"].append(f"{step.name} left tracked files modified")
                 break
         else:
-            junit = scratch / ".gate-junit.xml"
+            if repo == "stack":
+                problems, n_passed = _bfcl_junit_problems(scratch / BFCL_JUNIT)
+                receipt["bfcl_tests_passed"] = n_passed
+                receipt["problems"] += problems
+            junit = junit_files[".junit.xml"]
             skipped = skipped_from_junit(junit)
             passed_ids = ran_and_passed_from_junit(junit)
             receipt["skipped_tests"] = skipped or []
@@ -633,10 +679,11 @@ def run(repo, sha, *, live, gate_dir, baselines, runner=_real_runner, busy=_real
     except (GateError, subprocess.CalledProcessError, OSError) as exc:
         receipt["problems"].append(f"{type(exc).__name__}: {exc}"[:600])
     finally:
-        try:
-            junit_bytes = (scratch / ".gate-junit.xml").read_bytes()
-        except OSError:
-            junit_bytes = None
+        for suffix, junit_file in junit_files.items():
+            try:
+                junit_artifacts.append((suffix, junit_file.read_bytes()))
+            except OSError:
+                pass
         shutil.rmtree(run_dir, ignore_errors=True)
     receipt["verdict"] = "PASS" if not receipt["problems"] and len(receipt["steps"]) == len(steps_for(repo, scratch, parity, audits)) \
         else "FAIL"
@@ -645,7 +692,7 @@ def run(repo, sha, *, live, gate_dir, baselines, runner=_real_runner, busy=_real
     receipt["failure_artifacts"] = []
     if receipt["verdict"] == "FAIL":
         keep = [(f".{last[0]}.log", last[1].encode())] if last and last[1] else []
-        keep += [(".junit.xml", junit_bytes)] if junit_bytes is not None else []
+        keep += junit_artifacts
         for suffix, data in keep:
             side = path.with_name(path.stem + suffix)
             try:

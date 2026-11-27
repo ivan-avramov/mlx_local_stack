@@ -160,7 +160,10 @@ class EnvRunner:
             self.base_in_scratch = subprocess.run(["git", "-C", str(Path(cwd).parent), "cat-file", "-t", str(base)],
                                                   capture_output=True, text=True).stdout.strip()
             xml = next(a.split("=", 1)[1] for a in argv if a.startswith("--junitxml="))
-            Path(xml).write_text("<testsuites><testsuite></testsuite></testsuites>")
+            cases = "".join(
+                f'<testcase classname="benchmark.{path[:-3].replace("/", ".")}" name="test_contract"/>' for path in argv
+                if path.startswith("bench/tests/test_") and path.endswith(".py"))
+            Path(xml).write_text(f"<testsuites><testsuite>{cases}</testsuite></testsuites>")
         return 0, ""
 
 
@@ -174,6 +177,7 @@ def test_a_stack_run_records_the_pushed_base_and_exports_it_present_in_the_scrat
     doc = json.loads(Path(_run(live, r)).read_text())
     assert doc["verdict"] == "PASS", doc["problems"]
     assert doc["pushed_base"] == live["pushed"]
+    assert doc["bfcl_tests_passed"] == 4
     assert r.pytest_env[G.PUSHED_BASE_ENV] == live["pushed"]
     assert r.base_in_scratch == "commit"
 

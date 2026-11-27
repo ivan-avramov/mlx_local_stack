@@ -1,6 +1,6 @@
 """Run a scenario on the isolated bundle (old side), load scenarios / goldens, and the new-side stub.
 
-CLI (from `benchmark/`): `../.venv-bench/bin/python -m bench.tests.p371_baseline.runner regen [name ...]` rewrites the
+CLI (from `benchmark/`): `../.venv-p371/bin/python -m bench.tests.p371_baseline.runner regen [name ...]` rewrites the
 golden outputs from a freshly built bundle (deterministic; the test asserts regenerated == stored)."""
 from __future__ import annotations
 
@@ -70,7 +70,17 @@ def write_golden(name, result):
     (GOLDEN_DIR / f"{name}.json").write_text(json.dumps(result, indent=1, sort_keys=True) + "\n")
 
 
-def install_driver(bundle):
+def historical_python():
+    """Run both sides under the real CPython version recorded by the goldens."""
+    if sys.version_info[:3] == (3, 12, 15):
+        return sys.executable
+    python = HERE.parents[3] / ".venv-p371" / "bin" / "python"
+    if not python.is_file():
+        raise DriverError("CPython 3.12.15 for the P371 fixture is missing. Run scripts/bootstrap_machine.sh.")
+    return str(python)
+
+
+def install_driver(bundle, python):
     tests = Path(bundle) / "benchmark/bench/tests"
     for src, dst in DRIVER_COPIES.items():
         data = (HERE / src).read_bytes()
@@ -78,10 +88,10 @@ def install_driver(bundle):
         if not target.exists() or target.read_bytes() != data:
             target.write_bytes(data)
     # The archived grader code hard-wires `<repo>/.venv-bench/bin/python`; the bundle has no venv, so it gets a symlink
-    # to the interpreter environment that runs this harness (never a copy of the current source tree).
+    # to the interpreter environment selected for the archived fixture.
     venv = Path(bundle) / ".venv-bench"
     if not venv.is_symlink():
-        venv.symlink_to(Path(sys.prefix).resolve(), target_is_directory=True)
+        venv.symlink_to(Path(python).parent.parent.resolve(), target_is_directory=True)
     return tests / DRIVER_COPIES["driver.py"]
 
 
@@ -89,11 +99,12 @@ def run_old_side(bundle, scenario, *, plant=None, timeout=150):
     """Execute `scenario` on the BUNDLE's own code in a subprocess (`python -I -B`, cwd = bundle) and return the
     normalized result dict (with the driver's `_audit`)."""
     bundle = Path(bundle).resolve()
-    driver = install_driver(bundle)
+    python = historical_python()
+    driver = install_driver(bundle, python)
     with tempfile.TemporaryDirectory(prefix="p371-run-") as scratch:
         sfile, rfile = Path(scratch) / "scenario.json", Path(scratch) / "result.json"
         sfile.write_text(json.dumps(scenario))
-        cmd = [sys.executable, "-I", "-B", str(driver), "--bundle", str(bundle), "--scenario", str(sfile),
+        cmd = [python, "-I", "-B", str(driver), "--bundle", str(bundle), "--scenario", str(sfile),
                "--out", str(rfile)]
         if plant:
             cmd += ["--plant", str(plant)]

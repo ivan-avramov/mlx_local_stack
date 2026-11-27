@@ -142,18 +142,36 @@ def test_the_real_runner_removes_variables_given_as_none(tmp_path, monkeypatch):
     assert rc == 0 and out.strip() == "['KEEP']"
 
 
-def _today_stack(s, wd):
+def _expected_stack(s, wd):
     py = str(s / ".venv-bench" / "bin" / "python")
-    junit = f"--junitxml={s / '.gate-junit.xml'}"
+    bfcl = str(s / ".venv-bfcl" / "bin" / "python")
+    historical = str(s / ".venv-p371" / "bin" / "python")
+    venv = ["uv", "venv", "--python", "3.12", "--python-preference", "only-managed"]
+    pytest = ["-m", "pytest", "-q", "-p", "no:cacheprovider"]
+    bfcl_tests = ["bench/tests/test_bfcl.py", "bench/tests/test_bfcl_failure_robustness.py",
+                  "bench/tests/test_bfcl_handler.py", "bench/tests/test_run_bfcl_guard.py"]
+    env = dict(STACK_WORKDIR=wd, NLTK_DATA=os.environ.get("NLTK_DATA", ""), GATE_PUSHED_BASE=None,
+               PYTEST_ADDOPTS=None, PYTEST_PLUGINS=None)
     return [
         G.Step("clone", [], s), G.Step("submodules", [], s),
-        G.Step("venv", ["uv", "venv", "--python", "3.12", "--python-preference", "only-managed", str(s / ".venv-bench")], s),
+        G.Step("venv", [*venv, str(s / ".venv-bench")], s),
         G.Step("venv-sync", ["uv", "pip", "sync", "--python", py, "benchmark/requirements-bench.lock"], s),
+        G.Step("venv-check", ["uv", "pip", "check", "--python", py], s),
+        G.Step("serving-lock-alignment", [py, "scripts/check_benchmark_lock.py"], s),
         G.Step("imports", [py, "-c", "import mlx_vlm, mlx_serve; print(mlx_vlm.__file__, mlx_serve.__file__)"], s,
                check="imports"),
-        G.Step("pytest", [py, "-m", "pytest", "-q", "-p", "no:cacheprovider", junit, "bench/tests/"], s / "benchmark",
-               env=dict(STACK_WORKDIR=wd, NLTK_DATA=os.environ.get("NLTK_DATA", ""), GATE_PUSHED_BASE=None,
-                       PYTEST_ADDOPTS=None, PYTEST_PLUGINS=None)),  # S25-P10
+        G.Step("p371-venv", ["uv", "venv", "--python", "3.12.15", "--python-preference", "only-managed",
+                             str(s / ".venv-p371")], s),
+        G.Step("p371-venv-sync", ["uv", "pip", "sync", "--python", historical, "benchmark/requirements-p371.lock"], s),
+        G.Step("p371-venv-check", ["uv", "pip", "check", "--python", historical], s),
+        G.Step("bfcl-venv", [*venv, str(s / ".venv-bfcl")], s),
+        G.Step("bfcl-venv-sync", ["uv", "pip", "sync", "--python", bfcl, "benchmark/requirements-bfcl.lock"], s),
+        G.Step("bfcl-venv-check", ["uv", "pip", "check", "--python", bfcl], s),
+        G.Step("bfcl-pytest", [bfcl, *pytest, f"--junitxml={s / '.gate-bfcl-junit.xml'}", *bfcl_tests],
+               s / "benchmark", env={**env, "BFCL_PROJECT_ROOT": str(s / ".gate-bfcl-unit")}),
+        G.Step("bfcl-smoke", [bfcl, "benchmark/bfcl_http_smoke.py"], s),
+        G.Step("pytest", [py, *pytest, f"--junitxml={s / '.gate-junit.xml'}", "bench/tests/",
+                          *(f"--ignore={path}" for path in bfcl_tests)], s / "benchmark", env=env),
     ]
 
 
@@ -170,10 +188,10 @@ def _today_serve(s):
 
 
 @pytest.mark.parametrize("name", ["s", "mlx-vlm"])   # even a scratch named like the fork clone changes nothing
-def test_stack_and_mlx_serve_step_lists_are_identical_to_today(tmp_path, monkeypatch, name):
+def test_stack_has_split_suite_steps_and_mlx_serve_step_list_is_unchanged(tmp_path, monkeypatch, name):
     monkeypatch.setenv("STACK_WORKDIR", str(tmp_path / "wd"))
     s = tmp_path / name
-    assert G.steps_for("stack", s, None) == _today_stack(s, str(tmp_path / "wd"))
+    assert G.steps_for("stack", s, None) == _expected_stack(s, str(tmp_path / "wd"))
     assert G.steps_for("mlx-serve", s, None) == _today_serve(s)
 
 

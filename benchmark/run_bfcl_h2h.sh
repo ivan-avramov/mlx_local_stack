@@ -28,11 +28,15 @@ case "$WHICH" in
   *) echo "unknown model selector '$WHICH' (gemma|qwen|distill)"; exit 2 ;;
 esac
 
-export PYTHONPATH="benchmark:benchmark/bfcl_shim"
+export PYTHONPATH="$PWD/benchmark"
 export REMOTE_OPENAI_BASE_URL="http://localhost:8000/v1"
 export REMOTE_OPENAI_TOKENIZER_PATH="$TOK"
 export HF_HUB_OFFLINE=1
-export PATH="$PWD/.venv-bench/bin:$PATH"   # so the `bfcl` console script resolves to .venv-bench
+BFCL_PY="$PWD/.venv-bfcl/bin/python"
+if [ ! -x "$BFCL_PY" ]; then
+  echo "BFCL environment is missing. Run scripts/bootstrap_machine.sh first." >&2
+  exit 1
+fi
 
 echo "[bfcl-h2h] model=$MODEL tokenizer=$TOK  (must be the model loaded on :8000)"
-exec .venv-bench/bin/python -m bench.run_bfcl --model "$MODEL" "$@"
+exec "$BFCL_PY" -m bench.run_bfcl --model "$MODEL" "$@"

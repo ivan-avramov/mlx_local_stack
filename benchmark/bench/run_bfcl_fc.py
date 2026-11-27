@@ -8,7 +8,7 @@ confound that motivates keeping them distinct rather than editing the existing o
 place. Both remain available; an architect call on whether to retire the older path is
 open (flagged, not resolved, in this session's report).
 
-  cd benchmark && ../.venv-bench/bin/python -m bench.run_bfcl_fc \\
+  cd benchmark && ../.venv-bfcl/bin/python -m bench.run_bfcl_fc \\
       --model Qwen3.6-27B-Opus-Distill-OptiQ-4bit \\
       --test-category simple_python,multiple --limit 5 --out /tmp/bfcl_fc_smoke
 
@@ -119,7 +119,7 @@ def main(argv=None) -> int:
     # os.getenv("BFCL_PROJECT_ROOT", ...) at that first import (verified: a bare
     # `import bfcl_eval` with the env var unset creates result/score/.file_locks/ dirs
     # inside bfcl_eval's OWN site-packages install — already happened once in this repo's
-    # .venv-bench). Reassigning the env var after that first import has no effect.
+    # environment). Reassigning the env var after that first import has no effect.
     os.environ["BFCL_PROJECT_ROOT"] = out_root
 
     categories = tuple(c.strip() for c in args.test_category.split(",") if c.strip())
@@ -127,7 +127,7 @@ def main(argv=None) -> int:
     if not H.bfcl_eval_available():
         result = {"model": args.model, "axis": "tool_calling", "categories": list(categories),
                    "acc": None, "n": 0, "skipped": True,
-                   "note": "bfcl-eval not importable; pip install bfcl-eval where this runs"}
+                   "note": "bfcl-eval not importable; run scripts/bootstrap_machine.sh"}
         print(f"[bfcl_fc] SKIPPED: {result['note']}", flush=True)
         _write_result(out_root, result)
         return 0
@@ -207,4 +207,7 @@ def main(argv=None) -> int:
 
 
 if __name__ == "__main__":
+    from .bfcl_runtime import use_bfcl_python
+
+    use_bfcl_python(__spec__.name)
     raise SystemExit(main())

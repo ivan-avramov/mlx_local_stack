@@ -158,22 +158,32 @@ def test_the_remaining_mlx_vlm_steps_keep_their_relative_order_and_count_of_audi
     assert rest == ["clone", "upstream", "sync", "extras", "pre-commit", *[f"audit:{i}" for i in range(8)], "pytest"]
 
 
-# (c) byte-identical stack / mlx-serve step lists (expected values copied from the baseline code)
-def test_stack_steps_are_unchanged(tmp_path, monkeypatch):
+# (c) The stack runs both suites from its cloned scratch directory.
+def test_stack_steps_route_each_suite_to_its_environment(tmp_path, monkeypatch):
     monkeypatch.setenv("STACK_WORKDIR", "/wd")
     monkeypatch.setenv("NLTK_DATA", "/nl")
     s = tmp_path / "s"
     py = str(s / ".venv-bench" / "bin" / "python")
-    got = [(x.name, x.argv, x.cwd, x.env, x.check) for x in G.steps_for("stack", s, parity=None)]
-    assert got == [
-        ("clone", [], s, {}, None),
-        ("submodules", [], s, {}, None),
-        ("venv", ["uv", "venv", "--python", "3.12", "--python-preference", "only-managed", str(s / ".venv-bench")], s, {}, None),
-        ("venv-sync", ["uv", "pip", "sync", "--python", py, "benchmark/requirements-bench.lock"], s, {}, None),
-        ("imports", [py, "-c", "import mlx_vlm, mlx_serve; print(mlx_vlm.__file__, mlx_serve.__file__)"], s, {}, "imports"),
-        ("pytest", [py, "-m", "pytest", "-q", "-p", "no:cacheprovider", f"--junitxml={s / '.gate-junit.xml'}", "bench/tests/"],
-         s / "benchmark", dict(STACK_WORKDIR="/wd", NLTK_DATA="/nl", GATE_PUSHED_BASE=None, PYTEST_ADDOPTS=None, PYTEST_PLUGINS=None), None),  # S25-P10
+    bfcl = str(s / ".venv-bfcl" / "bin" / "python")
+    steps = G.steps_for("stack", s, parity=None)
+    assert [step.name for step in steps] == [
+        "clone", "submodules", "venv", "venv-sync", "venv-check", "serving-lock-alignment", "imports",
+        "p371-venv", "p371-venv-sync", "p371-venv-check",
+        "bfcl-venv", "bfcl-venv-sync", "bfcl-venv-check", "bfcl-pytest", "bfcl-smoke", "pytest",
     ]
+    bfcl_tests = ["bench/tests/test_bfcl.py", "bench/tests/test_bfcl_failure_robustness.py",
+                  "bench/tests/test_bfcl_handler.py", "bench/tests/test_run_bfcl_guard.py"]
+    bfcl_step, smoke, general = steps[-3:]
+    assert bfcl_step.argv[0] == smoke.argv[0] == bfcl
+    assert general.argv[0] == py
+    assert bfcl_step.argv[-4:] == bfcl_tests
+    assert general.argv[-5:] == ["bench/tests/", *(f"--ignore={path}" for path in bfcl_tests)]
+    for step in (general, bfcl_step):
+        assert step.cwd == s / "benchmark"
+        assert step.env["STACK_WORKDIR"] == "/wd"
+        assert step.env["NLTK_DATA"] == "/nl"
+        assert step.env["GATE_PUSHED_BASE"] is None
+        assert step.env["PYTEST_ADDOPTS"] is step.env["PYTEST_PLUGINS"] is None
 
 
 # (c)

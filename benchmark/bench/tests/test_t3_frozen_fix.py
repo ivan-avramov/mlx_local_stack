@@ -27,8 +27,12 @@ def _golden_lock():
 
 
 def _committed_lock():
-    """The sha256 of this tree's committed `benchmark/requirements-bench.lock` (on the candidate: the S′ bench lock)."""
-    return T.sha256_file(T.REPO / "benchmark" / "requirements-bench.lock")
+    """The SHA-256 of the archived S′ benchmark lock bytes."""
+    from bench.tests.p371_baseline import new_side
+
+    digest = T.sha256_file(new_side.FROZEN_BENCH_LOCK)
+    assert digest == new_side.TOOLCHAIN_LOCK_NEW
+    return digest
 
 
 def _hook():

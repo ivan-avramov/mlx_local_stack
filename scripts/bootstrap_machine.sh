@@ -12,7 +12,7 @@
 #   --config-dir   Where config.sh lives. Default: ${XDG_CONFIG_HOME:-$HOME/.config}/mlx_local_stack.
 #   --with-evidence  Also restore the raw-evidence branch into $STACK_WORKDIR (optional, large).
 #   --with-agentbench  Also build the AgentBench OS images (docker, slow).
-#   --skip-venv    Do not create/sync .venv-bench (CI or a box without uv's python downloads).
+#   --skip-venv    Do not create/sync the benchmark environments (CI or a box without uv's python downloads).
 set -euo pipefail
 
 REPO="$(cd "$(dirname "$0")/.." && pwd)"
@@ -141,20 +141,36 @@ say "tg2 prerequisite (not run here): (cd benchmark && ../.venv-bench/bin/python
 # --- 6. bench venv from the exact pins ----------------------------------------------------------
 if [ "$SKIP_VENV" = 0 ]; then
   VENV="$REPO/.venv-bench"
-  [ -x "$VENV/bin/python" ] || uv venv --python 3.12 --python-preference only-managed "$VENV" >/dev/null
+  BFCL_VENV="$REPO/.venv-bfcl"
+  P371_VENV="$REPO/.venv-p371"
+  [ -x "$P371_VENV/bin/python" ] || uv venv --python 3.12.15 --python-preference only-managed "$P371_VENV" >/dev/null
+  "$P371_VENV/bin/python" -c 'import sys; sys.exit(sys.version_info[:3] != (3, 12, 15))' \
+    || die "$P371_VENV requires CPython 3.12.15 for the frozen differential"
+  for v in "$VENV" "$BFCL_VENV"; do
+    [ -x "$v/bin/python" ] || uv venv --python 3.12 --python-preference only-managed "$v" >/dev/null
+  done
   # P267: a macOS framework Python re-execs into Python.app on spawn, so a child's ps identity changes
   # within milliseconds and every spawn-time process-identity check fails. Refuse; never repair in place.
-  for v in "$VENV" "$REPO/.venv"; do
+  for v in "$VENV" "$BFCL_VENV" "$REPO/.venv"; do
     [ -x "$v/bin/python" ] || continue
     "$v/bin/python" -c 'import sys, sysconfig; sys.exit(1 if sysconfig.get_config_var("PYTHONFRAMEWORK") else 0)' \
       || die "$v runs on a macOS framework Python; remove it (/bin/rm -rf $v) and re-run (serving venv: uv sync)"
   done
   (cd "$REPO" && uv pip sync --python "$VENV/bin/python" benchmark/requirements-bench.lock >/dev/null)
+  (cd "$REPO" && uv pip sync --python "$BFCL_VENV/bin/python" benchmark/requirements-bfcl.lock >/dev/null)
+  (cd "$REPO" && uv pip sync --python "$P371_VENV/bin/python" benchmark/requirements-p371.lock >/dev/null)
+  uv pip check --python "$P371_VENV/bin/python"
+  uv pip check --python "$VENV/bin/python"
+  uv pip check --python "$BFCL_VENV/bin/python"
+  "$VENV/bin/python" "$REPO/scripts/check_benchmark_lock.py"
   "$VENV/bin/python" -c "import mlx.core, mlx_vlm, mlx_serve, pytest" || die ".venv-bench does not import mlx/mlx_vlm/mlx_serve/pytest"
+  [ -x "$BFCL_VENV/bin/bfcl" ] || die ".venv-bfcl is missing its bfcl console script"
   # P434 / P435: machine-local hook shims for all three repos (naming / PII on commit, the local gate on push)
   PYTHONPATH="$REPO/benchmark" "$VENV/bin/python" -m bench.local_gate install-hooks || die "hook install failed"
   say "hooks: core.hooksPath = the P434 shims (stack + both forks)"
   say ".venv-bench synced from benchmark/requirements-bench.lock (mlx $("$VENV/bin/python" -c 'import mlx.core as m; print(m.__version__)'))"
+  say ".venv-bfcl synced from benchmark/requirements-bfcl.lock"
+  say ".venv-p371 synced for the frozen differential (CPython 3.12.15)"
   if [ "${NLTK_DEFERRED:-0}" = 1 ]; then
     # shellcheck disable=SC2086
     "$VENV/bin/python" -m nltk.downloader -d "$NLTK_DATA" $missing >/dev/null
@@ -175,7 +191,8 @@ fi
 # --- 8. summary -----------------------------------------------------------------------------------
 say "done. config=$CONFIG"
 say "  STACK_WORKDIR=$STACK_WORKDIR  MLX_BOX=$(sed -n 's/^export MLX_BOX="\{0,1\}\([^"]*\)"\{0,1\}.*/\1/p' "$CONFIG" | head -1)"
-say "  tests: cd benchmark && NLTK_DATA=$NLTK_DATA ../.venv-bench/bin/python -m pytest -q -p no:cacheprovider bench/tests/"
+say "  general tests: cd benchmark && NLTK_DATA=$NLTK_DATA ../.venv-bench/bin/python -m pytest -q -p no:cacheprovider bench/tests/ --ignore-glob='bench/tests/test_bfcl*.py' --ignore=bench/tests/test_run_bfcl_guard.py"
+say "  BFCL tests: cd benchmark && NLTK_DATA=$NLTK_DATA ../.venv-bfcl/bin/python -m pytest -q -p no:cacheprovider bench/tests/test_bfcl*.py bench/tests/test_run_bfcl_guard.py"
 say "  serving venv is separate: uv sync (uv.lock; pyproject pins uv-managed Python); model weights download from the hub on first load"
 # P201 web auditor is per box and never installed here (C158): codex gpt-6-astra where codex exists, else Cursor
 # gpt-5.6-sol-high. Scoring accepts either by its RECORDED version (P299); this only reports what the box can run.
