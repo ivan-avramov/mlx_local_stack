@@ -122,7 +122,7 @@ def parse_args(argv):
     ap = RefusingParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     which = ap.add_mutually_exclusive_group(required=True)
     which.add_argument("--leg", choices=LEGS, help="the tg2 leg (table of spec §2)")
-    which.add_argument("--rehearsal", choices=sorted(REHEARSALS), help="R2 (on X) / R3 (on N16): s1's first Rust item")
+    which.add_argument("--rehearsal", choices=sorted(REHEARSALS), help="R2 (on X) / R3 (on N16) / R4 (on X: the tool_call_runaway positive, a lowered max_tokens): s1's first Rust item")
     ap.add_argument("--p426", action="store_true", required=True)
     ap.add_argument("--models", required=True, metavar="NAME")
     ap.add_argument("--predictor", choices=["off", "mtp"], default="off")
