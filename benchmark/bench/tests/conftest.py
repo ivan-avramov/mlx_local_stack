@@ -361,6 +361,23 @@ def _declared_auditor_probes_absent(monkeypatch):
     monkeypatch.setattr(_web_audit_cursor, "cursor_version", absent)
 
 
+
+@pytest.fixture(autouse=True, scope="session")
+def _bound_fixture_git_discovery(tmp_path_factory):
+    """Synthetic fixture directories must not inherit an enclosing checkout's identity."""
+    import os
+    import tempfile
+    from pathlib import Path
+
+    roots = [str(Path(tempfile.gettempdir()).resolve()), str(tmp_path_factory.getbasetemp().resolve())]
+    existing = os.environ.get("GIT_CEILING_DIRECTORIES")
+    if existing:
+        roots.append(existing)
+    with pytest.MonkeyPatch.context() as patch:
+        patch.setenv("GIT_CEILING_DIRECTORIES", os.pathsep.join(roots))
+        yield
+
+
 # --------------------------------------------------------------------------- P311-lite: no docker in unit tests
 @pytest.fixture(autouse=True, scope="session")
 def _fixed_grader_image():

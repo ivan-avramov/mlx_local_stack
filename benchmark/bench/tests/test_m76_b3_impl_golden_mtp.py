@@ -16,6 +16,8 @@ from pathlib import Path
 
 import pytest
 
+from bench.tests import published_runtime
+
 from bench import p426_leg as L
 from bench import p426_plan as P
 from bench import p426_receipt as pr
@@ -165,7 +167,8 @@ def _run(module, args):
     env = {"PYTHONPATH": str(BENCH), "PATH": "/usr/bin:/bin:/usr/local/bin:/opt/homebrew/bin",
            "MLX_BENCH_RESULTS": str(BENCH / "results"), "HOME": str(BENCH / "results"), "GIT_CONFIG_NOSYSTEM": "1",
            "GIT_CONFIG_GLOBAL": os.devnull}
-    return subprocess.run([sys.executable, "-m", module, *map(str, args)], cwd=BENCH, capture_output=True, text=True,
+    python = published_runtime.python() if module == "bench.p426_signals" else sys.executable
+    return subprocess.run([python, "-m", module, *map(str, args)], cwd=BENCH, capture_output=True, text=True,
                           timeout=3000, env=env)
 
 

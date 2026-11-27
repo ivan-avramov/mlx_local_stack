@@ -8,10 +8,13 @@ from __future__ import annotations
 import dataclasses
 import json
 import os
+import subprocess
 import sys
 from pathlib import Path
 
 import pytest
+
+from bench.tests import published_runtime
 
 from bench import chain_core as core
 from bench import p426_freeze as fz
@@ -208,8 +211,12 @@ def tg1_row_facts(monkeypatch, tmp_path):
                 final_tree=dict(files=row["final_tree"]["files"], missing=row["final_tree"]["missing"])), closure
 
 
-def _facts(monkeypatch, tmp_path):
-    row, closure = tg1_row_facts(monkeypatch, tmp_path / "row")
+def _facts(tmp_path):
+    from bench import toolchain
+    result = tmp_path / "row-facts.json"
+    subprocess.run([published_runtime.python(), "-m", "bench.tests.test_m76_b4b1_impl_golden_tg1",
+                    str(tmp_path / "row"), str(result), toolchain.grader_image_id()], cwd=BENCH, check=True)
+    row, closure = json.loads(result.read_text())
     facts = json.loads(json.dumps(dict(chain=_norm(chain_facts()), wave2=_norm(wave2_facts(tmp_path)),
                                        harvest=harvest_facts(), b8=b8_signals_facts(tmp_path), row=row), default=str))
     return facts, closure
@@ -222,9 +229,9 @@ def recorded():
     return json.loads(FIXTURE.read_text())
 
 
-def test_regen_or_compare(monkeypatch, tmp_path):
+def test_regen_or_compare(tmp_path):
     (tmp_path / "row").mkdir()
-    facts, closure = _facts(monkeypatch, tmp_path)
+    facts, closure = _facts(tmp_path)
     if os.environ.get("M76_B4B1_REGEN") or not FIXTURE.is_file():         # recorded once, on the unchanged baseline
         FIXTURE.parent.mkdir(parents=True, exist_ok=True)
         FIXTURE.write_text(json.dumps(dict(facts=facts, closure=closure), indent=1, sort_keys=True) + "\n")
@@ -259,3 +266,14 @@ def test_closure_identity_fields_rotate(monkeypatch, tmp_path, recorded):
     was = recorded["closure"]
     assert closure["runtime"]["probe_code_sha256"] != was["runtime"]["probe_code_sha256"]
     assert closure["runtime"]["composite_fixed_exe"] != was["runtime"]["composite_fixed_exe"]
+
+
+if __name__ == "__main__":
+    from bench import toolchain
+
+    directory, output = map(Path, sys.argv[1:3])
+    grader_image = sys.argv[3]
+    with pytest.MonkeyPatch.context() as patch:
+        patch.setattr(toolchain, "LOCK", published_runtime.archived_lock())
+        patch.setattr(toolchain, "grader_image_id", lambda: grader_image)
+        output.write_text(json.dumps(tg1_row_facts(patch, directory)))

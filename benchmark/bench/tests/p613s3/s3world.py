@@ -219,7 +219,7 @@ JUDGES = {"box": "test-box", "ruling": "test", "text": [CLAUDE_JUDGE, CURSOR_JUD
 
 
 # ----------------------------------------------------------------------------------------------------------------- CLI
-def run_cli(module, args, *, cwd=BENCH_DIR, path_prefix=None, env_extra=None, home=None):
+def run_cli(module, args, *, cwd=BENCH_DIR, path_prefix=None, env_extra=None, home=None, python=None):
     path = "/usr/bin:/bin:/usr/local/bin:/opt/homebrew/bin"
     if path_prefix:
         path = f"{path_prefix}:{path}"
@@ -228,7 +228,7 @@ def run_cli(module, args, *, cwd=BENCH_DIR, path_prefix=None, env_extra=None, ho
     args = list(args)
     if args and args[0] == "a7-export" and "--results-root" in args:     # d4: a7-export regrades A1 via bench.grade (fix report P1)
         env.setdefault("MLX_BENCH_RESULTS", str(Path(args[args.index("--results-root") + 1]).parent))
-    return subprocess.run([sys.executable, "-m", module, *map(str, args)], cwd=cwd, capture_output=True, text=True,
+    return subprocess.run([python or sys.executable, "-m", module, *map(str, args)], cwd=cwd, capture_output=True, text=True,
                           timeout=1800, env=env)
 
 

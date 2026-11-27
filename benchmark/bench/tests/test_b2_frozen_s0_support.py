@@ -320,9 +320,24 @@ def test_the_fixture_secrets_are_found_by_a_plain_search(tmp_path):
 def test_the_frozen_runner_and_serving_pin_identities_of_the_base_commit():
     for rel, sha in S.FROZEN_RUNNERS.items():
         assert S.sha256_file(S.REPO / rel) == sha, rel
-    got = subprocess.run(["git", "ls-files", "-s", *S.LIVE_GITLINKS], cwd=str(S.REPO), capture_output=True, text=True).stdout
-    links = {ln.split()[-1]: ln.split()[1] for ln in got.splitlines()}
-    assert links == S.LIVE_GITLINKS  # P632: the live index, not the arm build (BASE_GITLINKS)
+    paths = tuple(S.BASE_GITLINKS)
+
+    def links_at(ref):
+        rows = subprocess.check_output(["git", "ls-tree", ref, *paths], cwd=S.REPO, text=True)
+        return {path: sha for mode, kind, sha, path in (row.split() for row in rows.splitlines())
+                if (mode, kind) == ("160000", "commit")}
+
+    assert links_at(S.BASE_STACK_COMMIT) == S.BASE_GITLINKS
+    head = links_at("HEAD")
+    assert set(head) == set(paths)
+    rows = subprocess.check_output(["git", "ls-files", "-s", *paths], cwd=S.REPO, text=True)
+    index = {path: sha for mode, sha, stage, path in (row.split() for row in rows.splitlines())
+             if (mode, stage) == ("160000", "0")}
+    assert index == head
+    for path, sha in head.items():
+        checkout = S.REPO / path
+        assert Path(subprocess.check_output(["git", "rev-parse", "--show-toplevel"], cwd=checkout, text=True).strip()) == checkout
+        assert subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=checkout, text=True).strip() == sha
 
 
 def test_the_p426_order_rule_is_a_seeded_permutation():

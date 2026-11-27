@@ -15,6 +15,8 @@ from pathlib import Path
 
 import pytest
 
+from bench.tests import published_runtime
+
 from bench.tests import test_m76_b3_fe_surface as G
 
 BENCH = G.REPO / "benchmark"
@@ -28,7 +30,8 @@ LEVER_MODULES = ["bench.p426_wave1", "bench.p426_wave2", "bench.p426_leg", "benc
 def cli(module, args, tmp_path=None):
     env = {"PYTHONPATH": str(BENCH), "PATH": "/usr/bin:/bin:/usr/local/bin:/opt/homebrew/bin", "HOME": str(tmp_path or BENCH),
            "GIT_CONFIG_NOSYSTEM": "1", "GIT_CONFIG_GLOBAL": os.devnull, "MLX_BENCH_RESULTS": str(BENCH / "results")}
-    return subprocess.run([sys.executable, "-m", module, *map(str, args)], cwd=BENCH, capture_output=True, text=True, timeout=1800,
+    python = published_runtime.python() if module == "bench.p426_signals" else sys.executable
+    return subprocess.run([python, "-m", module, *map(str, args)], cwd=BENCH, capture_output=True, text=True, timeout=1800,
                           env=env)
 
 

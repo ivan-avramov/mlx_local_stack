@@ -14,6 +14,8 @@ import json
 
 import pytest
 
+from bench.tests import published_runtime
+
 from bench.tests.p613s3 import s3world as S
 from bench.tests.p613s4 import dview as D
 
@@ -45,7 +47,8 @@ def cli(out_dir, *, ref):
             "--panel", RESULTS / "panel"]
     if ref:
         args += ["--evidence-ref", ref]
-    proc = S.run_cli("bench.p426_signals", args, env_extra={"MLX_BENCH_RESULTS": str(ROWS)}, home=ROWS)
+    proc = S.run_cli("bench.p426_signals", args, env_extra={"MLX_BENCH_RESULTS": str(ROWS)}, home=ROWS,
+                     python=published_runtime.python())
     return proc, md, js
 
 

@@ -18,6 +18,8 @@ from types import SimpleNamespace
 
 import pytest
 
+from bench.tests import published_runtime
+
 from bench.tests import test_m76_b4b1_fe_support as S
 
 MODEL = "Qwen3.8-27B-Fable-Distill-OptiQ-4.5bpw-mixed"
@@ -149,7 +151,8 @@ def test_tg1_corpus_prompt_and_identity_unchanged(tmp_path):
 def _cli(module, args, tmp_path):
     env = {"PYTHONPATH": str(S.BENCH), "PATH": "/usr/bin:/bin:/usr/local/bin:/opt/homebrew/bin", "HOME": str(tmp_path),
            "GIT_CONFIG_NOSYSTEM": "1", "GIT_CONFIG_GLOBAL": os.devnull, "MLX_BENCH_RESULTS": str(S.BENCH / "results")}
-    return subprocess.run([sys.executable, "-m", module, *map(str, args)], cwd=S.BENCH, capture_output=True, text=True, timeout=1800,
+    python = published_runtime.python() if module == "bench.p426_signals" else sys.executable
+    return subprocess.run([python, "-m", module, *map(str, args)], cwd=S.BENCH, capture_output=True, text=True, timeout=1800,
                           env=env)
 
 
@@ -187,12 +190,13 @@ def _identity(tmp_path, inject_allowed=None, grader_image_id=None):
         argv = [sys.executable, probe, "--print-identity"]
     else:
         code = ["import dataclasses, runpy, sys", "from bench import tg1_runner as t, toolchain"]
+        code.append(f"from pathlib import Path; toolchain.LOCK = Path({str(published_runtime.archived_lock())!r})")
         if grader_image_id is not None:
             code.append(f"toolchain.grader_image_id = lambda: {grader_image_id!r}")
         if inject_allowed is not None:
             code.append(f"t.TG1_POLICY = dataclasses.replace(t.TG1_POLICY, inject_allowed={tuple(inject_allowed)!r})")
         code.extend((f"sys.argv = [{probe!r}, '--print-identity']", f"runpy.run_path({probe!r}, run_name='__main__')"))
-        argv = [sys.executable, "-c", "\n".join(code)]
+        argv = [published_runtime.python(), "-c", "\n".join(code)]
     proc = subprocess.run(argv, cwd=S.REPO, capture_output=True, text=True, timeout=300, env=env)
     assert proc.returncode == 0, (proc.stderr or proc.stdout)[-800:]
     return json.loads(proc.stdout)
