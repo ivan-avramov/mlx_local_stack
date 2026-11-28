@@ -1,0 +1,61 @@
+import java.util.HashMap;
+import java.util.Map;
+import java.util.Optional;
+import java.util.Set;
+
+class WordSearcher {
+    private static final int[][] DIRECTIONS = {
+            {1, 0}, {-1, 0}, {0, 1}, {0, -1},
+            {1, 1}, {1, -1}, {-1, 1}, {-1, -1}
+    };
+
+    Map<String, Optional<WordLocation>> search(final Set<String> words, final char[][] grid) {
+        final Map<String, Optional<WordLocation>> locations = new HashMap<>();
+
+        for (final String word : words) {
+            locations.put(word, findWord(word, grid));
+        }
+
+        return locations;
+    }
+
+    private Optional<WordLocation> findWord(final String word, final char[][] grid) {
+        final int rows = grid.length;
+        final int cols = rows == 0 ? 0 : grid[0].length;
+
+        for (int y = 0; y < rows; y++) {
+            for (int x = 0; x < cols; x++) {
+                for (final int[] direction : DIRECTIONS) {
+                    final Optional<WordLocation> location =
+                            matchesAt(word, grid, x, y, direction[0], direction[1]);
+
+                    if (location.isPresent()) {
+                        return location;
+                    }
+                }
+            }
+        }
+
+        return Optional.empty();
+    }
+
+    private Optional<WordLocation> matchesAt(final String word, final char[][] grid,
+                                             final int startX, final int startY,
+                                             final int dx, final int dy) {
+        final int rows = grid.length;
+        final int cols = grid[0].length;
+
+        for (int i = 0; i < word.length(); i++) {
+            final int x = startX + i * dx;
+            final int y = startY + i * dy;
+
+            if (x < 0 || x >= cols || y < 0 || y >= rows || grid[y][x] != word.charAt(i)) {
+                return Optional.empty();
+            }
+        }
+
+        return Optional.of(new WordLocation(
+                new Pair(startX + 1, startY + 1),
+                new Pair(startX + (word.length() - 1) * dx + 1, startY + (word.length() - 1) * dy + 1)));
+    }
+}

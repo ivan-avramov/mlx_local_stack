@@ -1,0 +1,86 @@
+//
+// This is the solution for the 'Connect' exercise.
+//
+
+export class Board {
+  constructor(lines) {
+    this.lines = lines;
+    this.height = lines.length;
+    // Row r starts with r leading spaces and cells are separated by single
+    // spaces, so it holds (lines[r].length - r - 1) / 2 + 1 cells.
+    this.width = this.height === 0 ? 0 : (lines[0].length - 1) / 2 + 1;
+  }
+
+  // The board is a parallelogram: row r starts with r leading spaces and
+  // cells are separated by single spaces, so cell (r, c) sits at column
+  // r + 2 * c in the text.
+  cell(r, c) {
+    if (r < 0 || r >= this.height || c < 0 || c >= this.width) return undefined;
+    return this.lines[r][r + 2 * c];
+  }
+
+  // A cell is on the left edge when c === 0, on the right edge when
+  // c === width - 1, on the top edge when r === 0, and on the bottom
+  // edge when r === height - 1.
+  isEdge(r, c, side) {
+    switch (side) {
+      case 'left':
+        return c === 0;
+      case 'right':
+        return c === this.width - 1;
+      case 'top':
+        return r === 0;
+      case 'bottom':
+        return r === this.height - 1;
+    }
+  }
+
+  // The six neighbours of a hexagonal cell.
+  neighbours(r, c) {
+    return [
+      [r, c - 1],
+      [r, c + 1],
+      [r - 1, c],
+      [r - 1, c + 1],
+      [r + 1, c - 1],
+      [r + 1, c],
+    ];
+  }
+
+  // Returns true if the given player has a connected chain of stones
+  // from `fromSide` to `toSide`.
+  connected(player, fromSide, toSide) {
+    const visited = new Set();
+    const queue = [];
+
+    for (let r = 0; r < this.height; r++) {
+      for (let c = 0; c < this.width; c++) {
+        if (this.isEdge(r, c, fromSide) && this.cell(r, c) === player) {
+          queue.push([r, c]);
+          visited.add(`${r},${c}`);
+        }
+      }
+    }
+
+    while (queue.length > 0) {
+      const [r, c] = queue.shift();
+      if (this.isEdge(r, c, toSide)) return true;
+
+      for (const [nr, nc] of this.neighbours(r, c)) {
+        const key = `${nr},${nc}`;
+        if (visited.has(key)) continue;
+        if (this.cell(nr, nc) !== player) continue;
+        visited.add(key);
+        queue.push([nr, nc]);
+      }
+    }
+
+    return false;
+  }
+
+  winner() {
+    if (this.connected('X', 'left', 'right')) return 'X';
+    if (this.connected('O', 'top', 'bottom')) return 'O';
+    return '';
+  }
+}

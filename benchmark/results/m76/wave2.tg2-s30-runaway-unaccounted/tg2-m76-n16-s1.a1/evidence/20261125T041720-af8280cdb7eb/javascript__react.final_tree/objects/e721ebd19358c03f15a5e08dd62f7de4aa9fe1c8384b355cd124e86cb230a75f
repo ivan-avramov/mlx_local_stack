@@ -1,0 +1,80 @@
+//
+// A basic reactive system with input cells, compute cells, and callback cells.
+//
+
+export class InputCell {
+  constructor(value) {
+    this.value = value;
+    this.dependents = [];
+  }
+
+  setValue(value) {
+    this.value = value;
+
+    // Collect every compute cell that transitively depends on this input.
+    const dirty = new Set();
+    const stack = [...this.dependents];
+    while (stack.length > 0) {
+      const cell = stack.pop();
+      if (dirty.has(cell)) continue;
+      dirty.add(cell);
+      stack.push(...cell.dependents);
+    }
+
+    // Recompute dirty cells in dependency order: a cell is only recomputed
+    // once all of its dirty inputs have already been recomputed.
+    let progressed = true;
+    while (progressed) {
+      progressed = false;
+      for (const cell of [...dirty]) {
+        if (cell.inputCells.some((input) => dirty.has(input))) continue;
+        dirty.delete(cell);
+        progressed = true;
+
+        const previousValue = cell.value;
+        cell.value = cell.fn(cell.inputCells);
+        if (previousValue !== cell.value) {
+          for (const callback of cell.callbacks) {
+            callback.call(cell);
+          }
+        }
+      }
+    }
+  }
+}
+
+export class ComputeCell {
+  constructor(inputCells, fn) {
+    this.inputCells = inputCells;
+    this.fn = fn;
+    this.value = fn(inputCells);
+    this.callbacks = [];
+    this.dependents = [];
+
+    for (const input of inputCells) {
+      input.dependents.push(this);
+    }
+  }
+
+  addCallback(callback) {
+    this.callbacks.push(callback);
+  }
+
+  removeCallback(callback) {
+    const index = this.callbacks.indexOf(callback);
+    if (index !== -1) {
+      this.callbacks.splice(index, 1);
+    }
+  }
+}
+
+export class CallbackCell {
+  constructor(fn) {
+    this.fn = fn;
+    this.values = [];
+  }
+
+  call(cell) {
+    this.values.push(this.fn(cell));
+  }
+}

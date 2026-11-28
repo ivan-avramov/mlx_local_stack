@@ -1,0 +1,80 @@
+//
+// This is only a SKELETON file for the 'Two Bucket' exercise. It's been provided as a
+// convenience to get you started writing code faster.
+//
+
+function gcd(a, b) {
+  while (b !== 0) {
+    [a, b] = [b, a % b];
+  }
+  return a;
+}
+
+export class TwoBucket {
+  constructor(bucketOne, bucketTwo, goal, startBucket) {
+    this.bucketOne = bucketOne;
+    this.bucketTwo = bucketTwo;
+    this.goal = goal;
+    this.startBucket = startBucket;
+
+    const max = Math.max(bucketOne, bucketTwo);
+    if (goal > max || goal % gcd(bucketOne, bucketTwo) !== 0) {
+      throw new Error('Not possible');
+    }
+  }
+
+  solve() {
+    const { bucketOne, bucketTwo, goal, startBucket } = this;
+
+    // After any action the starting bucket may not be empty while the
+    // other bucket is full.
+    const isForbidden = (a, b) =>
+      startBucket === 'one' ? a === 0 && b === bucketTwo : b === 0 && a === bucketOne;
+
+    // Breadth-first search over states [bucketOneAmount, bucketTwoAmount, moves].
+    const queue = [[0, 0, 0]];
+    const visited = new Set(['0,0']);
+
+    while (queue.length > 0) {
+      const [a, b, moves] = queue.shift();
+      const nextMoves = moves + 1;
+
+      const nextStates = [
+        [bucketOne, b], // fill bucket one
+        [a, bucketTwo], // fill bucket two
+        [0, b], // empty bucket one
+        [a, 0], // empty bucket two
+      ];
+
+      // pour bucket one into bucket two
+      const pouredOneToTwo = Math.min(a, bucketTwo - b);
+      nextStates.push([a - pouredOneToTwo, b + pouredOneToTwo]);
+
+      // pour bucket two into bucket one
+      const pouredTwoToOne = Math.min(b, bucketOne - a);
+      nextStates.push([a + pouredTwoToOne, b - pouredTwoToOne]);
+
+      for (const [na, nb] of nextStates) {
+        if (isForbidden(na, nb)) {
+          continue;
+        }
+
+        if (na === goal || nb === goal) {
+          if (na === goal) {
+            return { moves: nextMoves, goalBucket: 'one', otherBucket: nb };
+          }
+          return { moves: nextMoves, goalBucket: 'two', otherBucket: na };
+        }
+
+        const key = `${na},${nb}`;
+        if (visited.has(key)) {
+          continue;
+        }
+        visited.add(key);
+        queue.push([na, nb, nextMoves]);
+      }
+    }
+
+    throw new Error('Not possible');
+  }
+}

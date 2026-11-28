@@ -1,0 +1,204 @@
+import java.util.ArrayDeque;
+import java.util.Arrays;
+import java.util.Random;
+
+public class MazeGenerator {
+
+    private static final int MIN_SIZE = 5;
+    private static final int MAX_SIZE = 100;
+
+    private static final char HORIZONTAL = '─'; // box drawings light horizontal
+    private static final char VERTICAL = '│';   // box drawings light vertical
+    private static final char ARROW = '⇨';      // rightwards white arrow
+    private static final char EMPTY = ' ';
+
+    // Directions: North, South, West, East (row delta, column delta).
+    private static final int[][] DELTAS = {{-1, 0}, {1, 0}, {0, -1}, {0, 1}};
+
+    public char[][] generatePerfectMaze(int rows, int columns) {
+        return generatePerfectMaze(rows, columns, new Random());
+    }
+
+    public char[][] generatePerfectMaze(int rows, int columns, int seed) {
+        return generatePerfectMaze(rows, columns, new Random(seed));
+    }
+
+    private char[][] generatePerfectMaze(int rows, int columns, Random random) {
+        validateSize(rows, columns);
+
+        // Horizontal wall segments: wallH[r][c] sits at grid position (2r, 2c + 1).
+        // r ranges over [0, rows] (top border .. bottom border), c over [0, columns).
+        boolean[][] wallH = new boolean[rows + 1][columns];
+        // Vertical wall segments: wallV[r][c] sits at grid position (2r + 1, 2c).
+        // r ranges over [0, rows), c over [0, columns] (left border .. right border).
+        boolean[][] wallV = new boolean[rows][columns + 1];
+        for (boolean[] row : wallH) {
+            Arrays.fill(row, true);
+        }
+        for (boolean[] row : wallV) {
+            Arrays.fill(row, true);
+        }
+
+        carveMaze(rows, columns, wallH, wallV, random);
+
+        int entranceRow = random.nextInt(rows);
+        int exitRow = random.nextInt(rows);
+
+        return render(rows, columns, wallH, wallV, entranceRow, exitRow);
+    }
+
+    private void validateSize(int rows, int columns) {
+        if (rows < MIN_SIZE || rows > MAX_SIZE || columns < MIN_SIZE || columns > MAX_SIZE) {
+            throw new IllegalArgumentException(
+                    "rows and columns must be between " + MIN_SIZE + " and " + MAX_SIZE);
+        }
+    }
+
+    /**
+     * Carves a perfect maze (a spanning tree of the cell grid) using the
+     * recursive backtracker algorithm, implemented iteratively with an explicit
+     * stack so that large mazes do not overflow the call stack.
+     */
+    private void carveMaze(int rows, int columns, boolean[][] wallH, boolean[][] wallV, Random random) {
+        boolean[][] visited = new boolean[rows][columns];
+        ArrayDeque<int[]> stack = new ArrayDeque<>();
+
+        int startRow = random.nextInt(rows);
+        int startColumn = random.nextInt(columns);
+        visited[startRow][startColumn] = true;
+        stack.push(new int[]{startRow, startColumn});
+
+        while (!stack.isEmpty()) {
+            int[] current = stack.peek();
+            int r = current[0];
+            int c = current[1];
+
+            int[] candidates = new int[DELTAS.length];
+            int candidateCount = 0;
+            for (int d = 0; d < DELTAS.length; d++) {
+                int nr = r + DELTAS[d][0];
+                int nc = c + DELTAS[d][1];
+                if (nr >= 0 && nr < rows && nc >= 0 && nc < columns && !visited[nr][nc]) {
+                    candidates[candidateCount++] = d;
+                }
+            }
+
+            if (candidateCount == 0) {
+                stack.pop();
+            } else {
+                int d = candidates[random.nextInt(candidateCount)];
+                int nr = r + DELTAS[d][0];
+                int nc = c + DELTAS[d][1];
+                removeWall(r, c, d, wallH, wallV);
+                visited[nr][nc] = true;
+                stack.push(new int[]{nr, nc});
+            }
+        }
+    }
+
+    private void removeWall(int r, int c, int direction, boolean[][] wallH, boolean[][] wallV) {
+        switch (direction) {
+            case 0: // North: wall between (r, c) and (r - 1, c)
+                wallH[r][c] = false;
+                break;
+            case 1: // South: wall between (r, c) and (r + 1, c)
+                wallH[r + 1][c] = false;
+                break;
+            case 2: // West: wall between (r, c) and (r, c - 1)
+                wallV[r][c] = false;
+                break;
+            case 3: // East: wall between (r, c) and (r, c + 1)
+                wallV[r][c + 1] = false;
+                break;
+            default:
+                throw new IllegalStateException("Unknown direction: " + direction);
+        }
+    }
+
+    private char[][] render(int rows, int columns, boolean[][] wallH, boolean[][] wallV,
+                            int entranceRow, int exitRow) {
+        int height = 2 * rows + 1;
+        int width = 2 * columns + 1;
+        char[][] maze = new char[height][width];
+        for (char[] row : maze) {
+            Arrays.fill(row, EMPTY);
+        }
+
+        // Junctions live at even grid coordinates.
+        for (int r = 0; r <= rows; r++) {
+            for (int c = 0; c <= columns; c++) {
+                maze[2 * r][2 * c] = junctionChar(wallH, wallV, r, c, rows, columns);
+            }
+        }
+
+        // Horizontal wall segments.
+        for (int r = 0; r <= rows; r++) {
+            for (int c = 0; c < columns; c++) {
+                if (wallH[r][c]) {
+                    maze[2 * r][2 * c + 1] = HORIZONTAL;
+                }
+            }
+        }
+
+        // Vertical wall segments.
+        for (int r = 0; r < rows; r++) {
+            for (int c = 0; c <= columns; c++) {
+                if (wallV[r][c]) {
+                    maze[2 * r + 1][2 * c] = VERTICAL;
+                }
+            }
+        }
+
+        // Cell interiors are already EMPTY; now mark the entrance and exit.
+        maze[2 * entranceRow + 1][0] = ARROW;
+        maze[2 * exitRow + 1][width - 1] = ARROW;
+
+        return maze;
+    }
+
+    /**
+     * Chooses the box-drawing character for the junction at cell-grid corner
+     * (r, c), based on which of the four surrounding wall segments are present.
+     */
+    private char junctionChar(boolean[][] wallH, boolean[][] wallV, int r, int c, int rows, int columns) {
+        boolean north = r > 0 && wallV[r - 1][c];
+        boolean south = r < rows && wallV[r][c];
+        boolean west = c > 0 && wallH[r][c - 1];
+        boolean east = c < columns && wallH[r][c];
+
+        if (north && south && east && west) {
+            return '┼'; // vertical and horizontal
+        }
+        if (north && south && east) {
+            return '├'; // vertical and right
+        }
+        if (north && south && west) {
+            return '┤'; // vertical and left
+        }
+        if (east && west && north) {
+            return '┴'; // up and horizontal
+        }
+        if (east && west && south) {
+            return '┬'; // down and horizontal
+        }
+        if (north && south) {
+            return VERTICAL;
+        }
+        if (east && west) {
+            return HORIZONTAL;
+        }
+        if (north && east) {
+            return '└'; // up and right
+        }
+        if (north && west) {
+            return '┘'; // up and left
+        }
+        if (south && east) {
+            return '┌'; // down and right
+        }
+        if (south && west) {
+            return '┐'; // down and left
+        }
+        return EMPTY;
+    }
+}

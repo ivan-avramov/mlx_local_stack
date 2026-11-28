@@ -1,0 +1,112 @@
+import java.util.ArrayList;
+import java.util.HashMap;
+import java.util.List;
+import java.util.Map;
+
+public class SgfParsing {
+
+    private String input;
+    private int pos;
+
+    public SgfNode parse(String input) throws SgfParsingException {
+        this.input = input;
+        this.pos = 0;
+        if (input == null || input.isEmpty()) {
+            throw new SgfParsingException("tree missing");
+        }
+        SgfNode root = parseTree();
+        if (pos != input.length()) {
+            throw new SgfParsingException("unexpected input after tree");
+        }
+        return root;
+    }
+
+    private SgfNode parseTree() throws SgfParsingException {
+        expect('(');
+        if (pos >= input.length() || input.charAt(pos) != ';') {
+            throw new SgfParsingException("tree with no nodes");
+        }
+        SgfNode node = parseNode();
+        expect(')');
+        return node;
+    }
+
+    private SgfNode parseNode() throws SgfParsingException {
+        expect(';');
+        SgfNode node = new SgfNode();
+        Map<String, List<String>> properties = new HashMap<>();
+        while (pos < input.length() && input.charAt(pos) != ')' && input.charAt(pos) != '('
+                && input.charAt(pos) != ';') {
+            parseProperty(properties);
+        }
+        node.setProperties(properties);
+        while (pos < input.length() && (input.charAt(pos) == '(' || input.charAt(pos) == ';')) {
+            if (input.charAt(pos) == '(') {
+                node.appendChild(parseTree());
+            } else {
+                node.appendChild(parseNode());
+            }
+        }
+        return node;
+    }
+
+    private void parseProperty(Map<String, List<String>> properties) throws SgfParsingException {
+        int start = pos;
+        while (pos < input.length() && isUpper(input.charAt(pos))) {
+            pos++;
+        }
+        if (pos == start) {
+            throw new SgfParsingException("property must be in uppercase");
+        }
+        String key = input.substring(start, pos);
+        List<String> values = new ArrayList<>();
+        while (pos < input.length() && input.charAt(pos) == '[') {
+            pos++;
+            values.add(parseValue());
+        }
+        if (values.isEmpty()) {
+            throw new SgfParsingException("properties without delimiter");
+        }
+        properties.computeIfAbsent(key, k -> new ArrayList<>()).addAll(values);
+    }
+
+    private String parseValue() throws SgfParsingException {
+        StringBuilder sb = new StringBuilder();
+        while (pos < input.length()) {
+            char c = input.charAt(pos);
+            if (c == ']') {
+                pos++;
+                return sb.toString();
+            }
+            if (c == '\\') {
+                pos++;
+                if (pos >= input.length()) {
+                    throw new SgfParsingException("unterminated value");
+                }
+                char next = input.charAt(pos);
+                // A newline immediately after a backslash is removed;
+                // any other character after a backslash is inserted as-is.
+                if (next != '\n') {
+                    sb.append(next);
+                }
+                pos++;
+            } else {
+                sb.append(c);
+                pos++;
+            }
+        }
+        throw new SgfParsingException("unterminated value");
+    }
+
+    private boolean isUpper(char c) {
+        return c >= 'A' && c <= 'Z';
+    }
+
+    private void expect(char c) throws SgfParsingException {
+        if (pos >= input.length() || input.charAt(pos) != c) {
+            throw new SgfParsingException("expected '" + c + "'");
+        }
+        pos++;
+    }
+
+}

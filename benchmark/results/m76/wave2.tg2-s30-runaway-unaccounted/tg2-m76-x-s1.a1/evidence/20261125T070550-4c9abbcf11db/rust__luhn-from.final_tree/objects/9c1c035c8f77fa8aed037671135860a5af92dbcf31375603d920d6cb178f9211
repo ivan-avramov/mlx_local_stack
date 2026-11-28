@@ -1,0 +1,43 @@
+pub struct Luhn(String);
+
+impl Luhn {
+    pub fn is_valid(&self) -> bool {
+        let chars: Vec<char> = self.0.chars().filter(|c| *c != ' ').collect();
+
+        // A valid Luhn number must have at least two digits, and every
+        // non-space character must be an ASCII digit.
+        if chars.len() < 2 || chars.iter().any(|c| !c.is_ascii_digit()) {
+            return false;
+        }
+
+        let digits: Vec<u32> = chars.iter().map(|c| c.to_digit(10).unwrap()).collect();
+
+        let sum: u32 = digits
+            .iter()
+            .enumerate()
+            .map(|(i, &d)| {
+                // Double every second digit, counting from the rightmost.
+                if i % 2 == digits.len() % 2 {
+                    let doubled = d * 2;
+                    if doubled > 9 {
+                        doubled - 9
+                    } else {
+                        doubled
+                    }
+                } else {
+                    d
+                }
+            })
+            .sum();
+
+        sum % 10 == 0
+    }
+}
+
+/// Convert anything that can be turned into a `String` (e.g. `&str`,
+/// `String`, or any unsigned integer type) into a `Luhn` value.
+impl<T: ToString> From<T> for Luhn {
+    fn from(input: T) -> Self {
+        Luhn(input.to_string())
+    }
+}

@@ -1,0 +1,75 @@
+//
+// A zipper for a binary tree: it holds the focused subtree plus a trail of
+// crumbs describing the ancestors, so the whole tree can be reconstructed.
+//
+
+export class Zipper {
+  constructor(tree, trail) {
+    this.tree = tree;
+    this.trail = trail;
+  }
+
+  static fromTree(tree) {
+    return new Zipper(tree, []);
+  }
+
+  toTree() {
+    let current = this.tree;
+    for (let i = 0; i < this.trail.length; i++) {
+      current = this._rebuild(this.trail[i], current);
+    }
+    return current;
+  }
+
+  value() {
+    return this.tree.value;
+  }
+
+  left() {
+    if (this.tree.left === null) {
+      return null;
+    }
+    return new Zipper(this.tree.left, [
+      { dir: 'left', value: this.tree.value, sibling: this.tree.right },
+      ...this.trail,
+    ]);
+  }
+
+  right() {
+    if (this.tree.right === null) {
+      return null;
+    }
+    return new Zipper(this.tree.right, [
+      { dir: 'right', value: this.tree.value, sibling: this.tree.left },
+      ...this.trail,
+    ]);
+  }
+
+  up() {
+    if (this.trail.length === 0) {
+      return null;
+    }
+    const [crumb, ...rest] = this.trail;
+    return new Zipper(this._rebuild(crumb, this.tree), rest);
+  }
+
+  setValue(value) {
+    return new Zipper({ ...this.tree, value }, this.trail);
+  }
+
+  setLeft(left) {
+    return new Zipper({ ...this.tree, left }, this.trail);
+  }
+
+  setRight(right) {
+    return new Zipper({ ...this.tree, right }, this.trail);
+  }
+
+  _rebuild(crumb, child) {
+    return {
+      value: crumb.value,
+      left: crumb.dir === 'left' ? child : crumb.sibling,
+      right: crumb.dir === 'right' ? child : crumb.sibling,
+    };
+  }
+}

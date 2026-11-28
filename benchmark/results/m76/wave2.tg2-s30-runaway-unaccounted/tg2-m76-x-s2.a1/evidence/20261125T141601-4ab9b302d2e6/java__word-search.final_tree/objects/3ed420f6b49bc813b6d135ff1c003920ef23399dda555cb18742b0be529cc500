@@ -1,0 +1,60 @@
+import java.util.HashMap;
+import java.util.Map;
+import java.util.Optional;
+import java.util.Set;
+
+class WordSearcher {
+
+    private static final int[] DX = {1, -1, 0, 0, 1, 1, -1, -1};
+    private static final int[] DY = {0, 0, 1, -1, 1, -1, 1, -1};
+
+    Map<String, Optional<WordLocation>> search(final Set<String> words, final char[][] grid) {
+        Map<String, Optional<WordLocation>> locations = new HashMap<>();
+
+        for (String word : words) {
+            locations.put(word, findWord(word, grid));
+        }
+
+        return locations;
+    }
+
+    private Optional<WordLocation> findWord(final String word, final char[][] grid) {
+        final int rows = grid.length;
+        final int cols = grid[0].length;
+
+        for (int y = 0; y < rows; y++) {
+            for (int x = 0; x < cols; x++) {
+                for (int d = 0; d < DX.length; d++) {
+                    if (matches(word, grid, x, y, DX[d], DY[d])) {
+                        return Optional.of(new WordLocation(
+                                new Pair(x + 1, y + 1),
+                                new Pair(x + (word.length() - 1) * DX[d] + 1, y + (word.length() - 1) * DY[d] + 1)));
+                    }
+                }
+            }
+        }
+
+        return Optional.empty();
+    }
+
+    private boolean matches(final String word, final char[][] grid, final int x, final int y,
+                            final int dx, final int dy) {
+        final int rows = grid.length;
+        final int cols = grid[0].length;
+
+        for (int i = 0; i < word.length(); i++) {
+            final int cx = x + i * dx;
+            final int cy = y + i * dy;
+
+            if (cx < 0 || cx >= cols || cy < 0 || cy >= rows) {
+                return false;
+            }
+
+            if (grid[cy][cx] != word.charAt(i)) {
+                return false;
+            }
+        }
+
+        return true;
+    }
+}

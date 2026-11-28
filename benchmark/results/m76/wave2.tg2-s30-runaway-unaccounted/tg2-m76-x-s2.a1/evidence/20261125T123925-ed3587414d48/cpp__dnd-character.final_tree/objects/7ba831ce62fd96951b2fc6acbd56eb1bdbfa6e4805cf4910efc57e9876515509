@@ -1,0 +1,28 @@
+#include "dnd_character.h"
+
+#include <algorithm>
+#include <array>
+#include <numeric>
+#include <random>
+
+namespace dnd_character {
+
+int modifier(int score) {
+    const int diff = score - 10;
+    // Divide by 2 and round down (floor), not truncate toward zero.
+    return diff >= 0 ? diff / 2 : (diff - 1) / 2;
+}
+
+int ability() {
+    static thread_local std::mt19937 generator{std::random_device{}()};
+    static thread_local std::uniform_int_distribution<int> die{1, 6};
+
+    std::array<int, 4> rolls;
+    for (auto& roll : rolls) {
+        roll = die(generator);
+    }
+    const auto min_roll = *std::min_element(rolls.begin(), rolls.end());
+    return std::accumulate(rolls.begin(), rolls.end(), 0) - min_roll;
+}
+
+}  // namespace dnd_character

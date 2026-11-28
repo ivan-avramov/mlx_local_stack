@@ -1,0 +1,18 @@
+- 2026-11-25T08:56:15Z campaign core add3a04672f9d3897cc8f0c1e2581e48754ab10a (add3a04672f9): probe and chain closures equal the current ones
+- 2026-11-25T08:56:15Z policy: scaffold_policy_sha256 2aa6be93b4519525a7431ac7ed6e6693eb039d674caec71c061de56cf9ab0ab1 derived from the probe's --print-identity
+- 2026-11-25T08:56:15Z GATE adapter=140W 28.0V batt=100% orphans=0 -> ok
+- 2026-11-25T08:56:16Z GATE docker=29.8.2 aider-benchmark=present tg2-grader:m65-v1=present -> ok
+- 2026-11-25T08:56:23Z RUN router: MLX_VLM_CACHE_SESSION_MAX=1 MLX_SERVE_CONFIG=$STACK_WORKDIR/worktrees/m76-g3-x/main_models.yaml uv run --frozen --no-sync mlx-serve start (cwd=$STACK_WORKDIR/worktrees/m76-g3-x)
+- 2026-11-25T08:56:25Z router pid=21362 owns :8000; problems=none
+- 2026-11-25T08:56:25Z START pilot predictor=mtp blocks=[('pilot', 'Qwen3.8-27B-Fable-Distill-OptiQ-4.5bpw-mixed')]
+- 2026-11-25T08:56:25Z START STATE pilot/Qwen3.8-27B-Fable-Distill-OptiQ-4.5bpw-mixed: {"watts": 140, "volts": 28.0, "batt": 100, "free_mem_mb": 33742, "busy": ["21357 uv run --frozen --no-sync mlx-serve start", "21362 $STACK_WORKDIR/worktrees/m76-g3-x/.venv/bin/python $STACK_WORKDIR/worktrees/m76-g3-x/.venv/bin/mlx-serve start"], "orphans_clean": true}
+- 2026-11-25T08:56:25Z GATE adapter=140W 28.0V batt=100% orphans=0 -> ok
+- 2026-11-25T08:56:25Z RUN load Qwen3.8-27B-Fable-Distill-OptiQ-4.5bpw-mixed
+- 2026-11-25T08:56:32Z worker pid=21388 cmdline: 21388 $STACK_WORKDIR/worktrees/m76-g3-x/.venv/bin/python $STACK_WORKDIR/worktrees/m76-g3-x/.venv/bin/mlx_vlm.server --model caslca/Qwen3.8-27B-Fable-Distill-OptiQ-4.5bpw-mixed --host 127.0.0.1 --port 8091 --max-kv-size 262144 --kv-prealloc-tokens 262144 --cache-session-shrink on --attention-policy fused_v1 --lazy-prompt-embeddings --mtp-verify-
+- 2026-11-25T08:56:52Z RECEIPT x sha256=f01c0c436ac9b364 credential keys={'router': 5, 'worker': 5, 'probe': 5}
+- 2026-11-25T08:56:52Z CHAIN ABORT: pair gate: env.router: AI_AGENT differs; env.router: CLAUDE_CODE_EXECPATH differs; env.router: CLAUDE_CODE_MESSAGING_SOCKET differs; env.router: CLAUDE_CODE_SESSION_ID differs; env.router: CLAUDE_PID differs; env.worker: AI_AGENT differs; env.worker: CLAUDE_CODE_EXECPATH differs; env.worker: CLAUDE_CODE_MESSAGING_SOCKET differs; env.worker: CLAUDE_CODE_SESSION_ID differs; env.worker: CLAUDE_PID differs; env.probe: AI_AGENT differs; env.probe: CLAUDE_CODE_EXECPATH differs; env.probe: CLAUDE_CODE_MESSAGING_SOCKET differs; env.probe: CLAUDE_CODE_SESSION_ID differs; env.probe: CLAUDE_PID differs
+- 2026-11-25T08:56:53Z unload Qwen3.8-27B-Fable-Distill-OptiQ-4.5bpw-mixed ok
+- 2026-11-25T08:56:53Z stop_stack: signal SIGTERM -> own router pid 21362
+- 2026-11-25T08:56:53Z stop_stack: signal SIGTERM -> own router pid 21357
+- 2026-11-25T08:57:23Z stop_stack: signal SIGKILL -> own router pid 21357
+- 2026-11-25T08:57:33Z stop_stack: own router stopped; :8000 free=True

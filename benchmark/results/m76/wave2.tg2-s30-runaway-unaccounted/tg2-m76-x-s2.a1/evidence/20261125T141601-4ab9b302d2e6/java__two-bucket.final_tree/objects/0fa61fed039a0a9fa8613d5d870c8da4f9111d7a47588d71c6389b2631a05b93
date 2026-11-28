@@ -1,0 +1,73 @@
+import java.util.ArrayDeque;
+import java.util.Deque;
+import java.util.HashSet;
+import java.util.Set;
+
+class TwoBucket {
+
+    private final int totalMoves;
+    private final String finalBucket;
+    private final int otherBucket;
+
+    TwoBucket(int bucketOneCap, int bucketTwoCap, int desiredLiters, String startBucket) {
+        boolean startOne = startBucket.equals("one");
+        Deque<int[]> queue = new ArrayDeque<>();
+        Set<String> seen = new HashSet<>();
+        queue.add(new int[]{0, 0, 0});
+        seen.add("0,0");
+
+        while (!queue.isEmpty()) {
+            int[] state = queue.poll();
+            int b1 = state[0];
+            int b2 = state[1];
+            int moves = state[2];
+
+            if (b1 == desiredLiters || b2 == desiredLiters) {
+                this.totalMoves = moves;
+                this.finalBucket = (b1 == desiredLiters) ? "one" : "two";
+                this.otherBucket = (b1 == desiredLiters) ? b2 : b1;
+                return;
+            }
+
+            for (int[] next : successors(b1, b2, bucketOneCap, bucketTwoCap)) {
+                // Rule: after an action, the starting bucket must not be
+                // empty while the other bucket is full.
+                if (startOne && next[0] == 0 && next[1] == bucketTwoCap) {
+                    continue;
+                }
+                if (!startOne && next[1] == 0 && next[0] == bucketOneCap) {
+                    continue;
+                }
+                String key = next[0] + "," + next[1];
+                if (seen.add(key)) {
+                    queue.add(new int[]{next[0], next[1], moves + 1});
+                }
+            }
+        }
+
+        throw new IllegalArgumentException("No solution possible");
+    }
+
+    private static int[][] successors(int b1, int b2, int cap1, int cap2) {
+        return new int[][]{
+                {cap1, b2},                       // fill bucket one
+                {b1, cap2},                       // fill bucket two
+                {0, b2},                          // empty bucket one
+                {b1, 0},                          // empty bucket two
+                {b1 - Math.min(b1, cap2 - b2), b2 + Math.min(b1, cap2 - b2)}, // pour one into two
+                {b1 + Math.min(b2, cap1 - b1), b2 - Math.min(b2, cap1 - b1)}  // pour two into one
+        };
+    }
+
+    int getTotalMoves() {
+        return totalMoves;
+    }
+
+    String getFinalBucket() {
+        return finalBucket;
+    }
+
+    int getOtherBucket() {
+        return otherBucket;
+    }
+}

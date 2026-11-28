@@ -1,0 +1,96 @@
+use std::fmt::Display;
+use std::ops::Rem;
+
+/// A Matcher is a single rule of fizzbuzz: given a function on T, should
+/// a word be substituted in? If yes, which word?
+pub struct Matcher<T> {
+    matcher: Box<dyn Fn(T) -> bool>,
+    word: &'static str,
+}
+
+impl<T> Matcher<T> {
+    pub fn new(matcher: impl Fn(T) -> bool + 'static, word: &'static str) -> Matcher<T> {
+        Matcher {
+            matcher: Box::new(matcher),
+            word,
+        }
+    }
+}
+
+/// A Fizzy is a set of matchers, which may be applied to an iterator.
+///
+/// Strictly speaking, it's usually more idiomatic to use `iter.map()` than to
+/// consume an iterator with an `apply` method. Given a Fizzy instance, it's
+/// pretty straightforward to construct a closure which applies it to all
+/// elements of the iterator. However, we're using the `apply` pattern
+/// here because it's a simpler interface for students to implement.
+///
+/// Also, it's a good excuse to try out using impl trait.
+pub struct Fizzy<T> {
+    matchers: Vec<Matcher<T>>,
+}
+
+impl<T> Fizzy<T> {
+    pub fn new() -> Self {
+        Fizzy {
+            matchers: Vec::new(),
+        }
+    }
+
+    #[must_use]
+    pub fn add_matcher(mut self, matcher: Matcher<T>) -> Self {
+        self.matchers.push(matcher);
+        self
+    }
+
+    /// map this fizzy onto every element of an iterator, returning a new iterator
+    pub fn apply<I>(self, iter: I) -> Fizzed<I, T>
+    where
+        I: Iterator<Item = T>,
+    {
+        Fizzed {
+            fizzy: self,
+            iter,
+        }
+    }
+}
+
+/// The iterator returned by [`Fizzy::apply`]: yields the matched words for
+/// each element, or the element itself if no matcher fired.
+pub struct Fizzed<I, T> {
+    fizzy: Fizzy<T>,
+    iter: I,
+}
+
+impl<I, T> Iterator for Fizzed<I, T>
+where
+    I: Iterator<Item = T>,
+    T: Display + Clone,
+{
+    type Item = String;
+
+    fn next(&mut self) -> Option<Self::Item> {
+        self.iter.next().map(|n| {
+            let mut out = String::new();
+            for matcher in &self.fizzy.matchers {
+                if (matcher.matcher)(n.clone()) {
+                    out.push_str(matcher.word);
+                }
+            }
+            if out.is_empty() {
+                out = n.to_string();
+            }
+            out
+        })
+    }
+}
+
+/// convenience function: return a Fizzy which applies the standard fizz-buzz rules
+pub fn fizz_buzz<T>() -> Fizzy<T>
+where
+    T: Display + Clone + Rem<T, Output = T> + PartialEq + From<u8>,
+{
+    Fizzy::new()
+        .add_matcher(Matcher::new(|n: T| n % T::from(3) == T::from(0), "fizz"))
+        .add_matcher(Matcher::new(|n: T| n % T::from(5) == T::from(0), "buzz"))
+}

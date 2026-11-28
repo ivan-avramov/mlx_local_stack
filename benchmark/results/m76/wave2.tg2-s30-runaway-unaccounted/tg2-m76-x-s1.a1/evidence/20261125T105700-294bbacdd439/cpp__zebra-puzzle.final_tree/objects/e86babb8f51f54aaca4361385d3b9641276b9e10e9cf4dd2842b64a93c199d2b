@@ -1,0 +1,128 @@
+#include "zebra_puzzle.h"
+
+#include <string>
+
+namespace zebra_puzzle {
+
+namespace {
+
+constexpr int H = 5;  // number of houses
+
+// Attribute indices (also the search order: nation, color, drink, hobby, pet).
+constexpr int ATTR_NATION = 0;
+constexpr int ATTR_COLOR = 1;
+constexpr int ATTR_DRINK = 2;
+constexpr int ATTR_HOBBY = 3;
+constexpr int ATTR_PET = 4;
+
+// Value indices within each attribute.
+//   color:  0 Red, 1 Green, 2 Ivory, 3 Yellow, 4 Blue
+//   nation: 0 Englishman, 1 Spaniard, 2 Ukrainian, 3 Japanese, 4 Norwegian
+//   drink:  0 Coffee, 1 Tea, 2 Milk, 3 OrangeJuice, 4 Water
+//   hobby:  0 Dancing, 1 Reading, 2 Painter, 3 Football, 4 Chess
+//   pet:    0 Dog, 1 Snail, 2 Fox, 3 Horse, 4 Zebra
+const char* const kNations[H] = {"Englishman", "Spaniard", "Ukrainian", "Japanese", "Norwegian"};
+
+// a[house][attribute] = value index, or -1 if unassigned.
+int a[H][5];
+
+bool used(int attr, int v) {
+    for (int h = 0; h < H; ++h) {
+        if (a[h][attr] == v) return true;
+    }
+    return false;
+}
+
+// True if house h has a neighbor assigned to value v of attribute attr,
+// or if at least one neighbor is still unassigned (no violation yet).
+bool nextTo(int h, int attr, int v) {
+    bool allAssigned = true;
+    for (int d = -1; d <= 1; d += 2) {
+        int n = h + d;
+        if (n < 0 || n >= H) continue;
+        if (a[n][attr] == v) return true;
+        if (a[n][attr] < 0) allAssigned = false;
+    }
+    return !allAssigned;
+}
+
+// Returns false if the partial assignment violates any constraint.
+bool consistent() {
+    for (int h = 0; h < H; ++h) {
+        // 2. The Englishman lives in the red house.
+        if (a[h][ATTR_NATION] == 0 && a[h][ATTR_COLOR] >= 0 && a[h][ATTR_COLOR] != 0) return false;
+        // 3. The Spaniard owns the dog.
+        if (a[h][ATTR_NATION] == 1 && a[h][ATTR_PET] >= 0 && a[h][ATTR_PET] != 0) return false;
+        // 4. The person in the green house drinks coffee.
+        if (a[h][ATTR_COLOR] == 1 && a[h][ATTR_DRINK] >= 0 && a[h][ATTR_DRINK] != 0) return false;
+        // 5. The Ukrainian drinks tea.
+        if (a[h][ATTR_NATION] == 2 && a[h][ATTR_DRINK] >= 0 && a[h][ATTR_DRINK] != 1) return false;
+        // 6. The green house is immediately to the right of the ivory house.
+        if (a[h][ATTR_COLOR] == 1 && h == 0) return false;
+        if (a[h][ATTR_COLOR] == 2 && h == H - 1) return false;
+        if (a[h][ATTR_COLOR] == 1 && a[h - 1][ATTR_COLOR] >= 0 && a[h - 1][ATTR_COLOR] != 2) return false;
+        if (a[h][ATTR_COLOR] == 2 && h + 1 < H && a[h + 1][ATTR_COLOR] >= 0 && a[h + 1][ATTR_COLOR] != 1) return false;
+        // 7. The snail owner likes to go dancing.
+        if (a[h][ATTR_PET] == 1 && a[h][ATTR_HOBBY] >= 0 && a[h][ATTR_HOBBY] != 0) return false;
+        // 8. The person in the yellow house is a painter.
+        if (a[h][ATTR_COLOR] == 3 && a[h][ATTR_HOBBY] >= 0 && a[h][ATTR_HOBBY] != 2) return false;
+        // 10. The Norwegian lives in the first house.
+        if (a[h][ATTR_NATION] == 4 && h != 0) return false;
+        if (a[0][ATTR_NATION] >= 0 && a[0][ATTR_NATION] != 4) return false;
+        // 11. The person who enjoys reading lives next to the house with the fox.
+        if (a[h][ATTR_HOBBY] == 1 && !nextTo(h, ATTR_PET, 2)) return false;
+        if (a[h][ATTR_PET] == 2 && !nextTo(h, ATTR_HOBBY, 1)) return false;
+        // 12. The painter's house is next to the house with the horse.
+        if (a[h][ATTR_HOBBY] == 2 && !nextTo(h, ATTR_PET, 3)) return false;
+        if (a[h][ATTR_PET] == 3 && !nextTo(h, ATTR_HOBBY, 2)) return false;
+        // 13. The person who plays football drinks orange juice.
+        if (a[h][ATTR_HOBBY] == 3 && a[h][ATTR_DRINK] >= 0 && a[h][ATTR_DRINK] != 3) return false;
+        // 14. The Japanese person plays chess.
+        if (a[h][ATTR_NATION] == 3 && a[h][ATTR_HOBBY] >= 0 && a[h][ATTR_HOBBY] != 4) return false;
+        // 15. The Norwegian lives next to the blue house.
+        if (a[h][ATTR_NATION] == 4 && h + 1 < H && a[h + 1][ATTR_COLOR] >= 0 && a[h + 1][ATTR_COLOR] != 4) return false;
+        if (a[h][ATTR_COLOR] == 4 && h > 0 && a[h - 1][ATTR_NATION] >= 0 && a[h - 1][ATTR_NATION] != 4) return false;
+    }
+    return true;
+}
+
+bool search(int attr, int house) {
+    if (attr == 5) return true;  // every attribute assigned
+    if (house == H) return search(attr + 1, 0);
+    if (a[house][attr] >= 0) return search(attr, house + 1);  // pre-assigned
+    for (int v = 0; v < H; ++v) {
+        if (used(attr, v)) continue;
+        a[house][attr] = v;
+        if (consistent() && search(attr, house + 1)) return true;
+        a[house][attr] = -1;
+    }
+    return false;
+}
+
+}  // namespace
+
+Solution solve() {
+    for (int h = 0; h < H; ++h) {
+        for (int x = 0; x < 5; ++x) {
+            a[h][x] = -1;
+        }
+    }
+
+    // Fixed facts: 9. middle house drinks milk; 10. Norwegian in house 0.
+    a[2][ATTR_DRINK] = 2;
+    a[0][ATTR_NATION] = 4;
+
+    // Assign attribute groups in an order that prunes early:
+    // nation, color, drink, hobby, pet.
+    bool ok = search(ATTR_NATION, 0);
+    (void)ok;  // the puzzle is guaranteed to have exactly one solution
+
+    Solution s;
+    for (int h = 0; h < H; ++h) {
+        if (a[h][ATTR_DRINK] == 4) s.drinksWater = kNations[a[h][ATTR_NATION]];
+        if (a[h][ATTR_PET] == 4) s.ownsZebra = kNations[a[h][ATTR_NATION]];
+    }
+    return s;
+}
+
+}  // namespace zebra_puzzle

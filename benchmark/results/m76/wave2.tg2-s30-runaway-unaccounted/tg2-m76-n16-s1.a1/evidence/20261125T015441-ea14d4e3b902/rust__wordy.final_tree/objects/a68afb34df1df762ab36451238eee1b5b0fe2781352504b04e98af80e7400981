@@ -1,0 +1,102 @@
+pub fn answer(command: &str) -> Option<i32> {
+    let body = command.strip_prefix("What is")?.trim();
+    let body = body.strip_suffix('?')?;
+    let words: Vec<&str> = body.split_whitespace().collect();
+
+    let mut i = 0usize;
+    let mut value = parse_number(&words, &mut i)?;
+
+    while i < words.len() {
+        let (op, rhs) = parse_operator(&words, &mut i)?;
+        let rhs = rhs.or_else(|| parse_number(&words, &mut i))?;
+        value = op(value, rhs)?;
+    }
+
+    Some(value)
+}
+
+fn parse_number(words: &[&str], i: &mut usize) -> Option<i32> {
+    let word = *words.get(*i)?;
+    let text = word.strip_suffix("th")
+        .or_else(|| word.strip_suffix("nd"))
+        .or_else(|| word.strip_suffix("rd"))
+        .or_else(|| word.strip_suffix("st"))
+        .unwrap_or(word);
+    let value = text.parse::<i32>().ok()?;
+    *i += 1;
+    Some(value)
+}
+
+fn parse_operator(
+    words: &[&str],
+    i: &mut usize,
+) -> Option<(fn(i32, i32) -> Option<i32>, Option<i32>)> {
+    match *words.get(*i)? {
+        "plus" => {
+            *i += 1;
+            Some((add, None))
+        }
+        "minus" => {
+            *i += 1;
+            Some((sub, None))
+        }
+        "multiplied" => {
+            *i += 1;
+            expect_word(words, i, "by")?;
+            Some((mul, None))
+        }
+        "divided" => {
+            *i += 1;
+            expect_word(words, i, "by")?;
+            Some((div, None))
+        }
+        #[cfg(feature = "exponentials")]
+        "raised" => {
+            *i += 1;
+            expect_word(words, i, "to")?;
+            expect_word(words, i, "the")?;
+            // The exponent is the next number, followed by "power".
+            let exponent = parse_number(words, i)?;
+            expect_word(words, i, "power")?;
+            Some((pow, Some(exponent)))
+        }
+        _ => None,
+    }
+}
+
+fn expect_word(words: &[&str], i: &mut usize, expected: &str) -> Option<()> {
+    if *words.get(*i)? == expected {
+        *i += 1;
+        Some(())
+    } else {
+        None
+    }
+}
+
+fn add(a: i32, b: i32) -> Option<i32> {
+    a.checked_add(b)
+}
+
+fn sub(a: i32, b: i32) -> Option<i32> {
+    a.checked_sub(b)
+}
+
+fn mul(a: i32, b: i32) -> Option<i32> {
+    a.checked_mul(b)
+}
+
+fn div(a: i32, b: i32) -> Option<i32> {
+    if b == 0 {
+        None
+    } else {
+        Some(a / b)
+    }
+}
+
+#[cfg(feature = "exponentials")]
+fn pow(a: i32, b: i32) -> Option<i32> {
+    if b < 0 {
+        return None;
+    }
+    a.checked_pow(b as u32)
+}

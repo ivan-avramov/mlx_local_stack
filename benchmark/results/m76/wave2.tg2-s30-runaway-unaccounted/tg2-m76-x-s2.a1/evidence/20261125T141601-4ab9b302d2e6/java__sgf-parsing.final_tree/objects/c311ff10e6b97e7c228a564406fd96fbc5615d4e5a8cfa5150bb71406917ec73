@@ -1,0 +1,117 @@
+import java.util.ArrayList;
+import java.util.HashMap;
+import java.util.List;
+import java.util.Map;
+
+public class SgfParsing {
+
+    private String input;
+    private int pos;
+
+    public SgfNode parse(String input) throws SgfParsingException {
+        this.input = input;
+        this.pos = 0;
+        return parseTree();
+    }
+
+    // tree = '(' node (node | tree)* ')'
+    private SgfNode parseTree() throws SgfParsingException {
+        expect('(');
+        SgfNode node = parseNode();
+        while (pos < input.length() && input.charAt(pos) != ')') {
+            char c = input.charAt(pos);
+            if (c == ';') {
+                node.appendChild(parseNode());
+            } else if (c == '(') {
+                node.appendChild(parseTree());
+            } else {
+                throw new SgfParsingException("unexpected character: " + c);
+            }
+        }
+        expect(')');
+        return node;
+    }
+
+    // node = ';' property*
+    private SgfNode parseNode() throws SgfParsingException {
+        expect(';');
+        Map<String, List<String>> properties = new HashMap<>();
+        while (pos < input.length()) {
+            char c = input.charAt(pos);
+            if (c == '(' || c == ';' || c == ')') {
+                break;
+            }
+            parseProperty(properties);
+        }
+        SgfNode node = new SgfNode();
+        node.setProperties(properties);
+        return node;
+    }
+
+    // property = key value+
+    private void parseProperty(Map<String, List<String>> properties) throws SgfParsingException {
+        String key = parseKey();
+        List<String> values = new ArrayList<>();
+        while (pos < input.length() && input.charAt(pos) == '[') {
+            values.add(parseValue());
+        }
+        if (values.isEmpty()) {
+            throw new SgfParsingException("properties without delimiter");
+        }
+        properties.put(key, values);
+    }
+
+    // key = one or more uppercase letters
+    private String parseKey() throws SgfParsingException {
+        int start = pos;
+        while (pos < input.length() && Character.isLetter(input.charAt(pos))) {
+            pos++;
+        }
+        String key = input.substring(start, pos);
+        if (key.isEmpty() || !key.equals(key.toUpperCase())) {
+            throw new SgfParsingException("property must be in uppercase");
+        }
+        return key;
+    }
+
+    // value = '[' text ']'
+    private String parseValue() throws SgfParsingException {
+        expect('[');
+        StringBuilder sb = new StringBuilder();
+        while (pos < input.length() && input.charAt(pos) != ']') {
+            char c = input.charAt(pos);
+            if (c == '\\') {
+                pos++;
+                if (pos >= input.length()) {
+                    break;
+                }
+                char next = input.charAt(pos);
+                if (next == '\n') {
+                    // A newline immediately after a backslash is removed.
+                } else if (Character.isWhitespace(next)) {
+                    // Any other whitespace after a backslash becomes a space.
+                    sb.append(' ');
+                } else {
+                    // Any non-whitespace character after a backslash is inserted as-is.
+                    sb.append(next);
+                }
+                pos++;
+            } else {
+                // Unescaped characters (including newlines and other whitespace)
+                // are kept as they appear.
+                sb.append(c);
+                pos++;
+            }
+        }
+        expect(']');
+        return sb.toString();
+    }
+
+    private void expect(char c) throws SgfParsingException {
+        if (pos >= input.length() || input.charAt(pos) != c) {
+            throw new SgfParsingException("expected '" + c + "'");
+        }
+        pos++;
+    }
+
+}

@@ -1,0 +1,217 @@
+//
+// This is only a SKELETON file for the 'Zebra Puzzle' exercise. It's been provided as a
+// convenience to get you started writing code faster.
+//
+
+const NATIONALITIES = ['Englishman', 'Spaniard', 'Ukrainian', 'Norwegian', 'Japanese'];
+const COLORS = ['Red', 'Green', 'Ivory', 'Yellow', 'Blue'];
+const DRINKS = ['Coffee', 'Tea', 'Milk', 'OrangeJuice', 'Water'];
+const PET_OWNERS = ['Dog', 'Snails', 'Fox', 'Horse', 'Zebra'];
+const HOBBIES = ['Dancing', 'Reading', 'Painter', 'Football', 'Chess'];
+
+export class ZebraPuzzle {
+  constructor() {
+    this.solution = this.solve();
+  }
+
+  waterDrinker() {
+    return this.solution.waterDrinker;
+  }
+
+  zebraOwner() {
+    return this.solution.zebraOwner;
+  }
+
+  solve() {
+    // Each house (0-4) has a nationality, color, drink, pet, and hobby.
+    const houses = Array.from({ length: 5 }, () => ({
+      nationality: null,
+      color: null,
+      drink: null,
+      pet: null,
+      hobby: null,
+    }));
+
+    const assign = (house, attribute, value) => {
+      houses[house][attribute] = value;
+    };
+
+    const unassigned = (attribute) =>
+      houses.findIndex((h) => h[attribute] === null);
+
+    const canAssign = (house, attribute, value) =>
+      houses[house][attribute] === null &&
+      !houses.some((h, i) => i !== house && h[attribute] === value);
+
+    const check = () => {
+      // 2. The Englishman lives in the red house.
+      for (let h = 0; h < 5; h++) {
+        if (houses[h].nationality === 'Englishman' && houses[h].color !== null &&
+            houses[h].color !== 'Red') return false;
+        if (houses[h].color === 'Red' && houses[h].nationality !== null &&
+            houses[h].nationality !== 'Englishman') return false;
+      }
+      // 3. The Spaniard owns the dog.
+      for (let h = 0; h < 5; h++) {
+        if (houses[h].nationality === 'Spaniard' && houses[h].pet !== null &&
+            houses[h].pet !== 'Dog') return false;
+        if (houses[h].pet === 'Dog' && houses[h].nationality !== null &&
+            houses[h].nationality !== 'Spaniard') return false;
+      }
+      // 4. The person in the green house drinks coffee.
+      for (let h = 0; h < 5; h++) {
+        if (houses[h].color === 'Green' && houses[h].drink !== null &&
+            houses[h].drink !== 'Coffee') return false;
+        if (houses[h].drink === 'Coffee' && houses[h].color !== null &&
+            houses[h].color !== 'Green') return false;
+      }
+      // 5. The Ukrainian drinks tea.
+      for (let h = 0; h < 5; h++) {
+        if (houses[h].nationality === 'Ukrainian' && houses[h].drink !== null &&
+            houses[h].drink !== 'Tea') return false;
+        if (houses[h].drink === 'Tea' && houses[h].nationality !== null &&
+            houses[h].nationality !== 'Ukrainian') return false;
+      }
+      // 6. The green house is immediately to the right of the ivory house.
+      for (let h = 0; h < 5; h++) {
+        if (houses[h].color === 'Green') {
+          if (h === 0 || (houses[h - 1].color !== null && houses[h - 1].color !== 'Ivory')) {
+            return false;
+          }
+        }
+        if (houses[h].color === 'Ivory') {
+          if (h === 4 || (houses[h + 1].color !== null && houses[h + 1].color !== 'Green')) {
+            return false;
+          }
+        }
+      }
+      // 7. The snail owner likes to go dancing.
+      for (let h = 0; h < 5; h++) {
+        if (houses[h].pet === 'Snails' && houses[h].hobby !== null &&
+            houses[h].hobby !== 'Dancing') return false;
+        if (houses[h].hobby === 'Dancing' && houses[h].pet !== null &&
+            houses[h].pet !== 'Snails') return false;
+      }
+      // 8. The person in the yellow house is a painter.
+      for (let h = 0; h < 5; h++) {
+        if (houses[h].color === 'Yellow' && houses[h].hobby !== null &&
+            houses[h].hobby !== 'Painter') return false;
+        if (houses[h].hobby === 'Painter' && houses[h].color !== null &&
+            houses[h].color !== 'Yellow') return false;
+      }
+      // 11. The person who enjoys reading lives next to the person with the fox.
+      for (let h = 0; h < 5; h++) {
+        if (houses[h].hobby === 'Reading') {
+          const neighbors = [h - 1, h + 1].filter((n) => n >= 0 && n < 5);
+          if (!neighbors.some((n) => houses[n].pet === null || houses[n].pet === 'Fox')) {
+            return false;
+          }
+        }
+        if (houses[h].pet === 'Fox') {
+          const neighbors = [h - 1, h + 1].filter((n) => n >= 0 && n < 5);
+          if (!neighbors.some((n) => houses[n].hobby === null || houses[n].hobby === 'Reading')) {
+            return false;
+          }
+        }
+      }
+      // 12. The painter's house is next to the house with the horse.
+      for (let h = 0; h < 5; h++) {
+        if (houses[h].hobby === 'Painter') {
+          const neighbors = [h - 1, h + 1].filter((n) => n >= 0 && n < 5);
+          if (!neighbors.some((n) => houses[n].pet === null || houses[n].pet === 'Horse')) {
+            return false;
+          }
+        }
+        if (houses[h].pet === 'Horse') {
+          const neighbors = [h - 1, h + 1].filter((n) => n >= 0 && n < 5);
+          if (!neighbors.some((n) => houses[n].hobby === null || houses[n].hobby === 'Painter')) {
+            return false;
+          }
+        }
+      }
+      // 13. The person who plays football drinks orange juice.
+      for (let h = 0; h < 5; h++) {
+        if (houses[h].hobby === 'Football' && houses[h].drink !== null &&
+            houses[h].drink !== 'OrangeJuice') return false;
+        if (houses[h].drink === 'OrangeJuice' && houses[h].hobby !== null &&
+            houses[h].hobby !== 'Football') return false;
+      }
+      // 14. The Japanese person plays chess.
+      for (let h = 0; h < 5; h++) {
+        if (houses[h].nationality === 'Japanese' && houses[h].hobby !== null &&
+            houses[h].hobby !== 'Chess') return false;
+        if (houses[h].hobby === 'Chess' && houses[h].nationality !== null &&
+            houses[h].nationality !== 'Japanese') return false;
+      }
+      // 15. The Norwegian lives next to the blue house.
+      for (let h = 0; h < 5; h++) {
+        if (houses[h].nationality === 'Norwegian') {
+          const neighbors = [h - 1, h + 1].filter((n) => n >= 0 && n < 5);
+          if (!neighbors.some((n) => houses[n].color === null || houses[n].color === 'Blue')) {
+            return false;
+          }
+        }
+        if (houses[h].color === 'Blue') {
+          const neighbors = [h - 1, h + 1].filter((n) => n >= 0 && n < 5);
+          if (!neighbors.some((n) => houses[n].nationality === null || houses[n].nationality === 'Norwegian')) {
+            return false;
+          }
+        }
+      }
+      return true;
+    };
+
+    const attributes = ['nationality', 'color', 'drink', 'pet', 'hobby'];
+    const values = {
+      nationality: NATIONALITIES,
+      color: COLORS,
+      drink: DRINKS,
+      pet: PET_OWNERS,
+      hobby: HOBBIES,
+    };
+
+    // Apply the fixed facts first.
+    assign(0, 'nationality', 'Norwegian'); // 10.
+    assign(2, 'drink', 'Milk'); // 9.
+
+    const backtrack = () => {
+      if (!check()) return null;
+
+      // Find the attribute with the fewest remaining candidates.
+      let bestAttribute = null;
+      let bestHouse = null;
+      let bestCandidates = null;
+
+      for (const attribute of attributes) {
+        const house = unassigned(attribute);
+        if (house === -1) continue;
+        const candidates = values[attribute].filter((value) =>
+          canAssign(house, attribute, value));
+        if (bestCandidates === null || candidates.length < bestCandidates.length) {
+          bestAttribute = attribute;
+          bestHouse = house;
+          bestCandidates = candidates;
+          if (candidates.length <= 1) break;
+        }
+      }
+
+      if (bestAttribute === null) {
+        return houses; // All attributes assigned.
+      }
+
+      for (const value of bestCandidates) {
+        assign(bestHouse, bestAttribute, value);
+        const result = backtrack();
+        if (result !== null) return result;
+        assign(bestHouse, bestAttribute, null);
+      }
+      return null;
+    };
+
+    const solution = backtrack();
+    return {
+      waterDrinker: houses.find((h) => h.drink === 'Water').nationality,
+      zebraOwner: houses.find((h) => h.pet === 'Zebra').nationality,
+    };
+  }
+}

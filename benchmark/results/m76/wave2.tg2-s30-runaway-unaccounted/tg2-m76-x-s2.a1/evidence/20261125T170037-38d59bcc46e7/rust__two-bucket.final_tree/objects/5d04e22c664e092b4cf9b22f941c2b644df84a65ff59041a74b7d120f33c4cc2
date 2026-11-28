@@ -1,0 +1,101 @@
+use std::collections::VecDeque;
+
+#[derive(PartialEq, Eq, Debug)]
+pub enum Bucket {
+    One,
+    Two,
+}
+
+/// A struct to hold your results in.
+#[derive(PartialEq, Eq, Debug)]
+pub struct BucketStats {
+    /// The total number of "moves" it should take to reach the desired number of liters, including
+    /// the first fill.
+    pub moves: u8,
+    /// Which bucket should end up with the desired number of liters? (Either "one" or "two")
+    pub goal_bucket: Bucket,
+    /// How many liters are left in the other bucket?
+    pub other_bucket: u8,
+}
+
+/// Solve the bucket problem
+pub fn solve(
+    capacity_1: u8,
+    capacity_2: u8,
+    goal: u8,
+    start_bucket: &Bucket,
+) -> Option<BucketStats> {
+    // The goal must fit in one of the buckets and be a multiple of the
+    // greatest common divisor of the two capacities.
+    if goal > capacity_1.max(capacity_2)
+        || goal % gcd(capacity_1, capacity_2) != 0
+    {
+        return None;
+    }
+
+    // Breadth-first search over (amount in bucket one, amount in bucket two).
+    // Each edge is one action; the first action is filling the starting bucket.
+    let mut visited: Vec<(u8, u8)> = vec![(0, 0)];
+    let mut queue: VecDeque<(u8, u8, u8)> = VecDeque::new();
+    queue.push_back((0, 0, 0));
+
+    while let Some((one, two, moves)) = queue.pop_front() {
+        for next in successors(one, two, capacity_1, capacity_2) {
+            if visited.contains(&next) {
+                continue;
+            }
+            // Rule: after an action, the starting bucket may not be empty
+            // while the other bucket is full.
+            if (start_bucket == &Bucket::One && next.0 == 0 && next.1 == capacity_2)
+                || (start_bucket == &Bucket::Two && next.1 == 0 && next.0 == capacity_1)
+            {
+                continue;
+            }
+            visited.push(next);
+            let (next_one, next_two) = next;
+            if next_one == goal || next_two == goal {
+                return Some(BucketStats {
+                    moves: moves + 1,
+                    goal_bucket: if next_one == goal {
+                        Bucket::One
+                    } else {
+                        Bucket::Two
+                    },
+                    other_bucket: if next_one == goal {
+                        next_two
+                    } else {
+                        next_one
+                    },
+                });
+            }
+            queue.push_back((next_one, next_two, moves + 1));
+        }
+    }
+
+    None
+}
+
+/// All states reachable from `(one, two)` in a single action, excluding
+/// actions that change nothing.
+fn successors(one: u8, two: u8, capacity_1: u8, capacity_2: u8) -> impl Iterator<Item = (u8, u8)> {
+    let pour_1_to_2 = one.min(capacity_2 - two);
+    let pour_2_to_1 = two.min(capacity_1 - one);
+
+    [
+        (capacity_1, two), // fill bucket one
+        (one, capacity_2), // fill bucket two
+        (0, two),          // empty bucket one
+        (one, 0),          // empty bucket two
+        (one - pour_1_to_2, two + pour_1_to_2), // pour one into two
+        (one + pour_2_to_1, two - pour_2_to_1), // pour two into one
+    ]
+    .into_iter()
+    .filter(move |(a, b)| *a != one || *b != two)
+}
+
+fn gcd(mut a: u8, mut b: u8) -> u8 {
+    while b != 0 {
+        (a, b) = (b, a % b);
+    }
+    a
+}

@@ -1,0 +1,88 @@
+//
+// This is only a SKELETON file for the 'Connect' exercise. It's been provided as a
+// convenience to get you started writing code faster.
+//
+
+export class Board {
+  constructor(lines) {
+    this.cells = [];
+    lines.forEach((line, r) => {
+      const row = line.trim().split(' ');
+      this.cells.push(row);
+    });
+  }
+
+  winner() {
+    if (this.#connects('X', 'left', 'right')) return 'X';
+    if (this.#connects('O', 'top', 'bottom')) return 'O';
+    return '';
+  }
+
+  #connects(player, from, to) {
+    const rows = this.cells.length;
+    if (rows === 0) return false;
+    const cols = this.cells[0].length;
+
+    const start = [];
+    for (let r = 0; r < rows; r++) {
+      for (let c = 0; c < cols; c++) {
+        if (this.cells[r][c] !== player) continue;
+        if (
+          (from === 'left' && c === 0) ||
+          (from === 'right' && c === cols - 1) ||
+          (from === 'top' && r === 0) ||
+          (from === 'bottom' && r === rows - 1)
+        ) {
+          start.push([r, c]);
+        }
+      }
+    }
+
+    const seen = new Set(start.map(([r, c]) => `${r},${c}`));
+    const queue = [...start];
+    while (queue.length > 0) {
+      const [r, c] = queue.shift();
+      const reached =
+        (to === 'left' && c === 0) ||
+        (to === 'right' && c === cols - 1) ||
+        (to === 'top' && r === 0) ||
+        (to === 'bottom' && r === rows - 1);
+      if (reached) return true;
+
+      for (const [dr, dc] of [
+        [0, -1],
+        [0, 1],
+        [-1, 0],
+        [-1, 1],
+        [1, -1],
+        [1, 0],
+        [0, -1],
+        [0, 1],
+        [0, -1],
+        [0, 1],
+        [0, -1],
+        [0, 1],
+        [0, -1],
+        [0, 1],
+        [0, -1],
+        [0, 1],
+        [0, -1],
+        [0, 1],
+        [0, -1],
+        [0, 1],
+        [0, -1],
+        [0, 1],
+      ]) {
+        const nr = r + dr;
+        const nc = c + dc;
+        if (nr < 0 || nr >= rows || nc < 0 || nc >= cols) continue;
+        if (this.cells[nr][nc] !== player) continue;
+        const key = `${nr},${nc}`;
+        if (seen.has(key)) continue;
+        seen.add(key);
+        queue.push([nr, nc]);
+      }
+    }
+    return false;
+  }
+}

@@ -1,0 +1,64 @@
+export class Zipper {
+  constructor(focus, trail = []) {
+    this.focus = focus;
+    this.trail = trail;
+  }
+
+  static fromTree(tree) {
+    return new Zipper(tree, []);
+  }
+
+  toTree() {
+    let node = this.focus;
+    for (let i = this.trail.length - 1; i >= 0; i--) {
+      const { dir, parent } = this.trail[i];
+      node = { ...parent, [dir]: node };
+    }
+    return node;
+  }
+
+  value() {
+    return this.focus.value;
+  }
+
+  left() {
+    if (!this.focus.left) {
+      return null;
+    }
+    return new Zipper(this.focus.left, [
+      ...this.trail,
+      { dir: 'left', parent: this.focus },
+    ]);
+  }
+
+  right() {
+    if (!this.focus.right) {
+      return null;
+    }
+    return new Zipper(this.focus.right, [
+      ...this.trail,
+      { dir: 'right', parent: this.focus },
+    ]);
+  }
+
+  up() {
+    if (this.trail.length === 0) {
+      return null;
+    }
+    const trail = this.trail.slice(0, -1);
+    const { dir, parent } = this.trail[this.trail.length - 1];
+    return new Zipper({ ...parent, [dir]: this.focus }, trail);
+  }
+
+  setValue(value) {
+    return new Zipper({ ...this.focus, value }, this.trail);
+  }
+
+  setLeft(left) {
+    return new Zipper({ ...this.focus, left }, this.trail);
+  }
+
+  setRight(right) {
+    return new Zipper({ ...this.focus, right }, this.trail);
+  }
+}

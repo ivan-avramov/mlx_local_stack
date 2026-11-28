@@ -1,0 +1,46 @@
+use std::collections::HashMap;
+
+const GROUP_PRICE: [u32; 6] = [0, 800, 1520, 2160, 2560, 3000];
+
+pub fn lowest_price(books: &[u32]) -> u32 {
+    let mut counts = [0u32; 5];
+    for &book in books {
+        counts[(book - 1) as usize] += 1;
+    }
+    counts.sort_unstable_by(|a, b| b.cmp(a));
+    let mut memo: HashMap<[u32; 5], u32> = HashMap::new();
+    solve(&counts, &mut memo)
+}
+
+fn solve(counts: &[u32; 5], memo: &mut HashMap<[u32; 5], u32>) -> u32 {
+    if counts.iter().all(|&c| c == 0) {
+        return 0;
+    }
+    if let Some(&cached) = memo.get(counts) {
+        return cached;
+    }
+
+    let mut best = u32::MAX;
+    for mask in 1u32..32 {
+        let size = mask.count_ones() as usize;
+        let mut next = *counts;
+        let mut valid = true;
+        for i in 0..5 {
+            if mask & (1 << i) != 0 {
+                if next[i] == 0 {
+                    valid = false;
+                    break;
+                }
+                next[i] -= 1;
+            }
+        }
+        if !valid {
+            continue;
+        }
+        next.sort_unstable_by(|a, b| b.cmp(a));
+        best = best.min(GROUP_PRICE[size] + solve(&next, memo));
+    }
+
+    memo.insert(*counts, best);
+    best
+}

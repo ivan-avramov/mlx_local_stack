@@ -1,0 +1,141 @@
+//
+// This is only a SKELETON file for the 'Zebra Puzzle' exercise. It's been provided as a
+// convenience to get you started writing code faster.
+//
+
+const NATIONALITIES = ['Englishman', 'Spaniard', 'Ukrainian', 'Norwegian', 'Japanese'];
+const COLORS = ['Red', 'Green', 'Ivory', 'Yellow', 'Blue'];
+const PETS = ['Dog', 'Snail', 'Fox', 'Horse', 'Zebra'];
+const DRINKS = ['Coffee', 'Tea', 'Milk', 'Orange Juice', 'Water'];
+const HOBBIES = ['Dancing', 'Reading', 'Painter', 'Football', 'Chess'];
+
+export class ZebraPuzzle {
+  constructor() {
+    this.solution = solve();
+  }
+
+  waterDrinker() {
+    return nationalityOf(this.solution, 'Water');
+  }
+
+  zebraOwner() {
+    return nationalityOf(this.solution, 'Zebra');
+  }
+}
+
+// A solution is an array of 5 houses; each house is a map of attribute name to value.
+function solve() {
+  const houses = Array.from({ length: 5 }, () => ({}));
+
+  function assign(house, attribute, value) {
+    for (const other of houses) {
+      if (other[attribute] === value) return false; // value taken by another house
+    }
+    houses[house][attribute] = value;
+    return true;
+  }
+
+  function unassign(house, attribute) {
+    delete houses[house][attribute];
+  }
+
+  function consistent(house) {
+    const h = houses[house];
+    const { Nationality, Color, Pet, Drink, Hobby } = h;
+
+    if (Nationality === 'Englishman' && Color !== undefined && Color !== 'Red') return false;
+    if (Nationality === 'Spaniard' && Pet !== undefined && Pet !== 'Dog') return false;
+    if (Color === 'Green' && Drink !== undefined && Drink !== 'Coffee') return false;
+    if (Nationality === 'Ukrainian' && Drink !== undefined && Drink !== 'Tea') return false;
+    if (Hobby === 'Dancing' && Pet !== undefined && Pet !== 'Snail') return false;
+    if (Color === 'Yellow' && Hobby !== undefined && Hobby !== 'Painter') return false;
+    if (Nationality === 'Japanese' && Hobby !== undefined && Hobby !== 'Chess') return false;
+    if (Hobby === 'Football' && Drink !== undefined && Drink !== 'Orange Juice') return false;
+
+    if (Color === 'Green' && houses[house - 1]?.Color !== 'Ivory') return false;
+
+    if (house === 0 && Nationality !== undefined && Nationality !== 'Norwegian') return false;
+    if (house === 2 && Drink !== undefined && Drink !== 'Milk') return false;
+
+    if (house === 1 && Color !== undefined && Color !== 'Blue') return false; // next to Norwegian
+
+    const neighbors = [house - 1, house + 1].filter((n) => n >= 0 && n < 5);
+
+    if (Hobby === 'Reading') {
+      if (neighbors.every((n) => houses[n].Pet !== undefined && houses[n].Pet !== 'Fox')) return false;
+    }
+    if (Pet === 'Fox') {
+      if (neighbors.every((n) => houses[n].Hobby !== undefined && houses[n].Hobby !== 'Reading')) return false;
+    }
+
+    if (Hobby === 'Painter') {
+      if (neighbors.every((n) => houses[n].Pet !== undefined && houses[n].Pet !== 'Horse')) return false;
+    }
+    if (Pet === 'Horse') {
+      if (neighbors.every((n) => houses[n].Hobby !== undefined && houses[n].Hobby !== 'Painter')) return false;
+    }
+
+    return true;
+  }
+
+  function fullyValid() {
+    return houses.every((h, i) => {
+      const { Nationality, Color, Pet, Drink, Hobby } = h;
+      if (Nationality === 'Englishman' && Color !== 'Red') return false;
+      if (Nationality === 'Spaniard' && Pet !== 'Dog') return false;
+      if (Color === 'Green' && Drink !== 'Coffee') return false;
+      if (Nationality === 'Ukrainian' && Drink !== 'Tea') return false;
+      if (Hobby === 'Dancing' && Pet !== 'Snail') return false;
+      if (Color === 'Yellow' && Hobby !== 'Painter') return false;
+      if (Nationality === 'Japanese' && Hobby !== 'Chess') return false;
+      if (Hobby === 'Football' && Drink !== 'Orange Juice') return false;
+      if (Color === 'Green' && houses[i - 1]?.Color !== 'Ivory') return false;
+      if (i === 0 && Nationality !== 'Norwegian') return false;
+      if (i === 2 && Drink !== 'Milk') return false;
+      if (i === 1 && Color !== 'Blue') return false;
+      return true;
+    }) &&
+      houses.some((h, i) =>
+        h.Hobby === 'Reading' &&
+        [i - 1, i + 1].some((n) => n >= 0 && n < 5 && houses[n].Pet === 'Fox')
+      ) &&
+      houses.some((h, i) =>
+        h.Hobby === 'Painter' &&
+        [i - 1, i + 1].some((n) => n >= 0 && n < 5 && houses[n].Pet === 'Horse')
+      );
+  }
+
+  function search(house, attributeIndex) {
+    if (house === 5) return fullyValid();
+
+    if (attributeIndex === 5) return search(house + 1, 0);
+
+    const attribute = ['Nationality', 'Color', 'Pet', 'Drink', 'Hobby'][attributeIndex];
+    const values = {
+      Nationality: NATIONALITIES,
+      Color: COLORS,
+      Pet: PETS,
+      Drink: DRINKS,
+      Hobby: HOBBIES,
+    }[attribute];
+
+    for (const value of values) {
+      if (!assign(house, attribute, value)) continue;
+      if (consistent(house)) {
+        if (search(house, attributeIndex + 1)) return true;
+      }
+      unassign(house, attribute);
+    }
+
+    return false;
+  }
+
+  return search(0, 0) ? houses : null;
+}
+
+function nationalityOf(solution, value) {
+  for (const house of solution) {
+    if (Object.values(house).includes(value)) return house.Nationality;
+  }
+  throw new Error('Puzzle has no solution');
+}

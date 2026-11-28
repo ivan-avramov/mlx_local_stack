@@ -1,0 +1,96 @@
+//
+// This is only a SKELETON file for the 'Poker' exercise. It's been provided as a
+// convenience to get you started writing code faster.
+//
+
+const CARD_VALUES = {
+  '2': 2,
+  '3': 3,
+  '4': 4,
+  '5': 5,
+  '6': 6,
+  '7': 7,
+  '8': 8,
+  '9': 9,
+  '10': 10,
+  J: 11,
+  Q: 12,
+  K: 13,
+  A: 14,
+};
+
+const scoreHand = (hand) => {
+  const cards = hand.split(' ');
+  const suits = cards.map((card) => card.slice(-1));
+  const values = cards.map((card) => CARD_VALUES[card.slice(0, -1)]);
+  const sorted = [...values].sort((a, b) => b - a);
+
+  const counts = {};
+  for (const value of values) {
+    counts[value] = (counts[value] || 0) + 1;
+  }
+  // Groups of equal values, largest group first; ties broken by higher value.
+  const groups = Object.keys(counts)
+    .map(Number)
+    .sort((a, b) => counts[b] - counts[a] || b - a);
+
+  const isFlush = suits.every((suit) => suit === suits[0]);
+
+  // Straight detection, with ace allowed to play low (A 2 3 4 5).
+  const isStraight = (vals) =>
+    vals.every((value, index) => index === 0 || value === vals[index - 1] - 1);
+  let straightHigh = null;
+  if (isStraight(sorted)) {
+    straightHigh = sorted[0];
+  } else if (
+    sorted.join(',') === '14,5,4,3,2'
+  ) {
+    straightHigh = 5;
+  }
+
+  if (isFlush && straightHigh !== null) {
+    return [9, straightHigh];
+  }
+  if (groups[0] !== undefined && counts[groups[0]] === 4) {
+    return [8, groups[0], ...sorted.filter((value) => value !== groups[0])];
+  }
+  if (groups.length === 2 && counts[groups[0]] === 3) {
+    return [7, groups[0], groups[1]];
+  }
+  if (isFlush) {
+    return [6, ...sorted];
+  }
+  if (straightHigh !== null) {
+    return [5, straightHigh];
+  }
+  if (counts[groups[0]] === 3) {
+    return [4, groups[0], ...sorted.filter((value) => value !== groups[0])];
+  }
+  if (groups.length === 3 && counts[groups[0]] === 2) {
+    return [3, groups[0], groups[1], sorted.filter((value) => counts[value] === 1)[0]];
+  }
+  if (groups.length === 4) {
+    return [2, groups[0], ...sorted.filter((value) => value !== groups[0])];
+  }
+  return [1, ...sorted];
+};
+
+const compareKeys = (a, b) => {
+  for (let i = 0; i < Math.max(a.length, b.length); i += 1) {
+    if (a[i] !== b[i]) {
+      return (a[i] || 0) - (b[i] || 0);
+    }
+  }
+  return 0;
+};
+
+export const bestHands = (hands) => {
+  const scored = hands.map((hand) => ({ hand, key: scoreHand(hand) }));
+  let best = scored[0].key;
+  for (const { key } of scored) {
+    if (compareKeys(key, best) > 0) {
+      best = key;
+    }
+  }
+  return scored.filter(({ key }) => compareKeys(key, best) === 0).map(({ hand }) => hand);
+};

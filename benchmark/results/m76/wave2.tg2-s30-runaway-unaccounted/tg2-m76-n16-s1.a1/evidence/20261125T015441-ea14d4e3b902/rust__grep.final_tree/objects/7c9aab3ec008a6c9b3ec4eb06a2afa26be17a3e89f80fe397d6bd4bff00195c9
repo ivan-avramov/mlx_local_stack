@@ -1,0 +1,83 @@
+use anyhow::{Context, Error};
+use std::fs;
+
+/// While using `&[&str]` to handle flags is convenient for exercise purposes,
+/// and resembles the output of [`std::env::args`], in real-world projects it is
+/// both more convenient and more idiomatic to contain runtime configuration in
+/// a dedicated struct. Therefore, we suggest that you do so in this exercise.
+///
+/// [`std::env::args`]: https://doc.rust-lang.org/std/env/fn.args.html
+#[derive(Debug, Clone, Copy)]
+pub struct Flags {
+    /// `-n`: prepend the line number and a colon to each matching line.
+    pub line_numbers: bool,
+    /// `-l`: output only the names of files that contain at least one match.
+    pub file_names: bool,
+    /// `-i`: match case-insensitively.
+    pub ignore_case: bool,
+    /// `-v`: invert the match, collecting lines that fail to match.
+    pub invert_match: bool,
+    /// `-x`: only match lines that equal the search string entirely.
+    pub match_whole_line: bool,
+}
+
+impl Flags {
+    pub fn new(flags: &[&str]) -> Self {
+        Self {
+            line_numbers: flags.iter().any(|flag| *flag == "-n"),
+            file_names: flags.iter().any(|flag| *flag == "-l"),
+            ignore_case: flags.iter().any(|flag| *flag == "-i"),
+            invert_match: flags.iter().any(|flag| *flag == "-v"),
+            match_whole_line: flags.iter().any(|flag| *flag == "-x"),
+        }
+    }
+}
+
+pub fn grep(pattern: &str, flags: &Flags, files: &[&str]) -> Result<Vec<String>, Error> {
+    let mut results = Vec::new();
+    let multiple_files = files.len() > 1;
+    let lower_pattern = pattern.to_lowercase();
+
+    for file in files {
+        let content =
+            fs::read_to_string(file).with_context(|| format!("Failed to read file '{file}'"))?;
+
+        for (index, line) in content.lines().enumerate() {
+            let line_number = index + 1;
+            let matched = if flags.match_whole_line {
+                if flags.ignore_case {
+                    line.to_lowercase() == lower_pattern
+                } else {
+                    line == pattern
+                }
+            } else if flags.ignore_case {
+                line.to_lowercase().contains(&lower_pattern)
+            } else {
+                line.contains(pattern)
+            };
+
+            if matched != flags.invert_match {
+                if flags.file_names {
+                    // Output each file name only once, even if it has several matches.
+                    if results.last().map(String::as_str) != Some(file) {
+                        results.push(file.to_string());
+                    }
+                } else {
+                    let mut out = String::new();
+                    if multiple_files {
+                        out.push_str(file);
+                        out.push(':');
+                    }
+                    if flags.line_numbers {
+                        out.push_str(&line_number.to_string());
+                        out.push(':');
+                    }
+                    out.push_str(line);
+                    results.push(out);
+                }
+            }
+        }
+    }
+
+    Ok(results)
+}

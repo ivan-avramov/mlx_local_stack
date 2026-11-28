@@ -1,0 +1,55 @@
+use std::hash::BuildHasher;
+
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::LazyLock;
+
+/// Total number of possible names: 26 * 26 * 1000 = 676,000.
+const NAME_SPACE: u64 = 26 * 26 * 1000;
+
+/// Multiplier for the name permutation. Must be coprime with NAME_SPACE
+/// (2^4 * 5^3 * 13^2), i.e. odd and not divisible by 5 or 13.
+const MULTIPLIER: u64 = 40503;
+
+/// Monotonic ticket counter. Every robot (or reset) claims a fresh ticket,
+/// so two robots can never be handed the same ticket.
+static TICKETS: AtomicU64 = AtomicU64::new(0);
+
+/// Random offset, derived from the OS-seeded hash randomization, that
+/// scrambles the ticket sequence so names do not follow a predictable
+/// order.
+static OFFSET: LazyLock<u64> = LazyLock::new(|| {
+    std::collections::hash_map::RandomState::new().hash_one(0u64)
+
+});
+
+fn generate_name() -> String {
+    let ticket = TICKETS.fetch_add(1, Ordering::Relaxed);
+    // x -> x * MULTIPLIER + OFFSET (mod NAME_SPACE) is a bijection, so
+    // distinct tickets always map to distinct names.
+    let value = ticket
+        .wrapping_mul(MULTIPLIER)
+        .wrapping_add(*OFFSET)
+        % NAME_SPACE;
+
+    let first = (b'A' + (value / 1000 / 26) as u8) as char;
+    let second = (b'A' + (value / 1000 % 26) as u8) as char;
+    let digits = value % 1000;
+
+    format!("{first}{second}{digits:03}")
+}
+
+pub struct Robot(String);
+
+impl Robot {
+    pub fn new() -> Self {
+        Robot(generate_name())
+    }
+
+    pub fn name(&self) -> &str {
+        &self.0
+    }
+
+    pub fn reset_name(&mut self) {
+        self.0 = generate_name();
+    }
+}

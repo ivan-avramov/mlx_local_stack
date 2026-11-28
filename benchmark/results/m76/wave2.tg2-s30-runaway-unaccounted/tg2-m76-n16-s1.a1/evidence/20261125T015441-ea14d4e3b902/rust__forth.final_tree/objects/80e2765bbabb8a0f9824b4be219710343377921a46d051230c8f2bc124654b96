@@ -1,0 +1,194 @@
+use std::collections::HashMap;
+
+pub type Value = i32;
+pub type Result = std::result::Result<(), Error>;
+
+#[derive(Debug, PartialEq, Eq)]
+pub enum Error {
+    DivisionByZero,
+    StackUnderflow,
+    UnknownWord,
+    InvalidWord,
+}
+
+/// A single instruction in a definition or in the execution queue.
+#[derive(Clone, Copy)]
+enum Instr {
+    Num(Value),
+    Builtin(Builtin),
+    /// Index into the append-only table of user definitions.
+    Word(usize),
+}
+
+#[derive(Clone, Copy)]
+enum Builtin {
+    Add,
+    Sub,
+    Mul,
+    Div,
+    Dup,
+    Drop,
+    Swap,
+    Over,
+}
+
+pub struct Forth {
+    stack: Vec<Value>,
+    /// Append-only table of user-defined words. Old definitions are never
+    /// dropped or mutated, so `Word(i)` references stay valid even when a
+    /// word is redefined.
+    defs: Vec<Vec<Instr>>,
+    /// Lowercased word name -> index into `defs`.
+    words: HashMap<String, usize>,
+}
+
+impl Forth {
+    pub fn new() -> Forth {
+        Forth {
+            stack: Vec::new(),
+            defs: Vec::new(),
+            words: HashMap::new(),
+        }
+    }
+
+    pub fn stack(&self) -> &[Value] {
+        &self.stack
+    }
+
+    pub fn eval(&mut self, input: &str) -> Result {
+        let tokens: Vec<&str> = input.split_whitespace().collect();
+        let mut queue: Vec<Instr> = Vec::new();
+        let mut defining: Option<(String, Vec<Instr>)> = None;
+
+        for token in tokens {
+            if let Some((name, body)) = defining.as_mut() {
+                if token == ";" {
+                    self.define(name, body)?;
+                    defining = None;
+                } else if name.is_empty() {
+                    name.push_str(token);
+                } else {
+                    body.push(self.instr_from_token(token)?);
+                }
+                continue;
+            }
+
+            if token == ":" {
+                defining = Some((String::new(), Vec::new()));
+                continue;
+            }
+
+            queue.push(self.instr_from_token(token)?);
+        }
+
+        self.execute(&mut queue)
+    }
+
+    fn instr_from_token(&self, token: &str) -> std::result::Result<Instr, Error> {
+        if let Some(n) = parse_number(token) {
+            Ok(Instr::Num(n))
+        } else {
+            let key = token.to_ascii_lowercase();
+            match self.words.get(&key) {
+                Some(&idx) => Ok(Instr::Word(idx)),
+                None => match key.as_str() {
+                    "+" => Ok(Instr::Builtin(Builtin::Add)),
+                    "-" => Ok(Instr::Builtin(Builtin::Sub)),
+                    "*" => Ok(Instr::Builtin(Builtin::Mul)),
+                    "/" => Ok(Instr::Builtin(Builtin::Div)),
+                    "dup" => Ok(Instr::Builtin(Builtin::Dup)),
+                    "drop" => Ok(Instr::Builtin(Builtin::Drop)),
+                    "swap" => Ok(Instr::Builtin(Builtin::Swap)),
+                    "over" => Ok(Instr::Builtin(Builtin::Over)),
+                    _ => Err(Error::UnknownWord),
+                },
+            }
+        }
+    }
+
+    fn define(&mut self, name: &str, body: &Vec<Instr>) -> Result {
+        if parse_number(name).is_some() {
+            return Err(Error::InvalidWord);
+        }
+        let idx = self.defs.len();
+        self.defs.push(body.clone());
+        self.words.insert(name.to_ascii_lowercase(), idx);
+        Ok(())
+    }
+
+    fn execute(&mut self, queue: &mut Vec<Instr>) -> Result {
+        let mut pc = 0;
+        while pc < queue.len() {
+            let instr = queue[pc];
+            pc += 1;
+            match instr {
+                Instr::Num(n) => self.stack.push(n),
+                Instr::Builtin(b) => self.do_builtin(b)?,
+                Instr::Word(idx) => {
+                    // Splice the definition in at the current position so it
+                    // executes in order.
+                    let def = self.defs[idx].clone();
+                    queue.splice(pc..pc, def);
+                }
+            }
+        }
+        Ok(())
+    }
+
+    fn do_builtin(&mut self, b: Builtin) -> Result {
+        match b {
+            Builtin::Add | Builtin::Sub | Builtin::Mul | Builtin::Div => {
+                let rhs = self.pop()?;
+                let lhs = self.pop()?;
+                let r = match b {
+                    Builtin::Add => lhs + rhs,
+                    Builtin::Sub => lhs - rhs,
+                    Builtin::Mul => lhs * rhs,
+                    Builtin::Div => {
+                        if rhs == 0 {
+                            return Err(Error::DivisionByZero);
+                        }
+                        lhs / rhs
+                    }
+                    _ => unreachable!(),
+                };
+                self.stack.push(r);
+            }
+            Builtin::Dup => {
+                let top = self.pop()?;
+                self.stack.push(top);
+                self.stack.push(top);
+            }
+            Builtin::Drop => {
+                self.pop()?;
+            }
+            Builtin::Swap => {
+                let b = self.pop()?;
+                let a = self.pop()?;
+                self.stack.push(b);
+                self.stack.push(a);
+            }
+            Builtin::Over => {
+                if self.stack.len() < 2 {
+                    return Err(Error::StackUnderflow);
+                }
+                self.stack.push(self.stack[self.stack.len() - 2]);
+            }
+        }
+        Ok(())
+    }
+
+    fn pop(&mut self) -> std::result::Result<Value, Error> {
+        self.stack.pop().ok_or(Error::StackUnderflow)
+    }
+}
+
+/// A number is a sequence of one or more ASCII digits, optionally
+/// preceded by a single `-`.
+fn parse_number(token: &str) -> Option<Value> {
+    let digits = token.strip_prefix('-').unwrap_or(token);
+    if digits.is_empty() || !digits.bytes().all(|b| b.is_ascii_digit()) {
+        return None;
+    }
+    token.parse().ok()
+}

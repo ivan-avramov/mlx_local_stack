@@ -1,0 +1,58 @@
+#include "kindergarten_garden.h"
+
+#include <stdexcept>
+#include <vector>
+
+namespace kindergarten_garden {
+
+namespace {
+
+const char* const students[] = {
+    "Alice", "Bob", "Charlie", "David", "Eve", "Fred",
+    "Ginny", "Harriet", "Ileana", "Joseph", "Kincaid", "Larry"
+};
+
+Plants plant_from_char(char c) {
+    switch (c) {
+        case 'C': return Plants::clover;
+        case 'G': return Plants::grass;
+        case 'V': return Plants::violets;
+        case 'R': return Plants::radishes;
+        default: throw std::invalid_argument("Unknown plant encoding: " + std::string(1, c));
+    }
+}
+
+}  // namespace
+
+std::array<Plants, 4> plants(const std::string& diagram, const std::string& student) {
+    size_t index = 0;
+    bool found = false;
+    for (size_t i = 0; i < sizeof(students) / sizeof(students[0]); ++i) {
+        if (students[i] == student) {
+            index = i;
+            found = true;
+            break;
+        }
+    }
+    if (!found) {
+        throw std::invalid_argument("Unknown student: " + student);
+    }
+
+    size_t newline = diagram.find('\n');
+    if (newline == std::string::npos) {
+        throw std::invalid_argument("Diagram must contain two rows");
+    }
+
+    const std::string first_row = diagram.substr(0, newline);
+    const std::string second_row = diagram.substr(newline + 1);
+
+    const size_t offset = index * 2;
+    return {
+        plant_from_char(first_row[offset]),
+        plant_from_char(first_row[offset + 1]),
+        plant_from_char(second_row[offset]),
+        plant_from_char(second_row[offset + 1])
+    };
+}
+
+}  // namespace kindergarten_garden

@@ -1,0 +1,92 @@
+#include "yacht.h"
+
+namespace yacht {
+
+namespace {
+
+int sum(const std::vector<int>& dice) {
+    int total = 0;
+    for (const int die : dice) {
+        total += die;
+    }
+    return total;
+}
+
+}  // namespace
+
+int score(const std::vector<int>& dice, const std::string& category) {
+    // Count how many times each face (1-6) appears.
+    int counts[7] = {0};
+    for (const int die : dice) {
+        ++counts[die];
+    }
+
+    if (category == "ones") {
+        return counts[1];
+    }
+    if (category == "twos") {
+        return 2 * counts[2];
+    }
+    if (category == "threes") {
+        return 3 * counts[3];
+    }
+    if (category == "fours") {
+        return 4 * counts[4];
+    }
+    if (category == "fives") {
+        return 5 * counts[5];
+    }
+    if (category == "sixes") {
+        return 6 * counts[6];
+    }
+
+    const int total = sum(dice);
+
+    if (category == "full house") {
+        const bool has_triple = counts[1] == 3 || counts[2] == 3 || counts[3] == 3 ||
+                                counts[4] == 3 || counts[5] == 3 || counts[6] == 3;
+        const bool has_pair = counts[1] == 2 || counts[2] == 2 || counts[3] == 2 ||
+                              counts[4] == 2 || counts[5] == 2 || counts[6] == 2;
+        return has_triple && has_pair ? total : 0;
+    }
+
+    if (category == "four of a kind") {
+        for (int face = 1; face <= 6; ++face) {
+            if (counts[face] >= 4) {
+                return 4 * face;
+            }
+        }
+        return 0;
+    }
+
+    if (category == "little straight") {
+        return counts[1] == 1 && counts[2] == 1 && counts[3] == 1 && counts[4] == 1 &&
+                   counts[5] == 1 && counts[6] == 0
+               ? 30
+               : 0;
+    }
+
+    if (category == "big straight") {
+        return counts[1] == 0 && counts[2] == 1 && counts[3] == 1 && counts[4] == 1 &&
+                   counts[5] == 1 && counts[6] == 1
+               ? 30
+               : 0;
+    }
+
+    if (category == "choice") {
+        return total;
+    }
+
+    if (category == "yacht") {
+        for (int face = 1; face <= 6; ++face) {
+            if (counts[face] == 5) {
+                return 50;
+            }
+        }
+        return 0;
+    }
+
+    return 0;
+}
+
+}  // namespace yacht

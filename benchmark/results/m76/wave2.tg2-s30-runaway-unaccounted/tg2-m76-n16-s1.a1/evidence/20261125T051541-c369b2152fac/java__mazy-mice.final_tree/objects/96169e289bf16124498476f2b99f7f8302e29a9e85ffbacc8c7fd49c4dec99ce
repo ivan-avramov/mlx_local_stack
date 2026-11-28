@@ -1,0 +1,220 @@
+import java.util.ArrayDeque;
+import java.util.ArrayList;
+import java.util.Deque;
+import java.util.List;
+import java.util.Random;
+
+public class MazeGenerator {
+
+    private static final int MIN_SIZE = 5;
+    private static final int MAX_SIZE = 100;
+    private static final char ARROW = '⇨';
+
+    private final Random random = new Random();
+
+    public char[][] generatePerfectMaze(int rows, int columns) {
+        return generatePerfectMaze(rows, columns, random);
+    }
+
+    public char[][] generatePerfectMaze(int rows, int columns, int seed) {
+        return generatePerfectMaze(rows, columns, new Random(seed));
+    }
+
+    private char[][] generatePerfectMaze(int rows, int columns, Random random) {
+        if (rows < MIN_SIZE || rows > MAX_SIZE || columns < MIN_SIZE || columns > MAX_SIZE) {
+            throw new IllegalArgumentException(
+                    "rows and columns must be between " + MIN_SIZE + " and " + MAX_SIZE);
+        }
+
+        Cell[][] cells = new Cell[rows][columns];
+        for (int i = 0; i < rows; i++) {
+            for (int j = 0; j < columns; j++) {
+                cells[i][j] = new Cell(i, j);
+            }
+        }
+
+        carveMaze(cells, random);
+        return render(cells, random);
+    }
+
+    /**
+     * Carves a perfect maze (a spanning tree of the cell grid) using an iterative
+     * randomized depth-first search, so every cell is reachable from every other
+     * cell and there are no cycles or isolated sections.
+     */
+    private void carveMaze(Cell[][] cells, Random random) {
+        int rows = cells.length;
+        int columns = cells[0].length;
+
+        Deque<Cell> stack = new ArrayDeque<>();
+        Cell start = cells[random.nextInt(rows)][random.nextInt(columns)];
+        start.visited = true;
+        stack.push(start);
+
+        while (!stack.isEmpty()) {
+            Cell current = stack.peek();
+            List<Cell> unvisited = new ArrayList<>();
+            for (Direction direction : Direction.values()) {
+                int ni = current.row + direction.di;
+                int nj = current.col + direction.dj;
+                if (ni >= 0 && ni < rows && nj >= 0 && nj < columns && !cells[ni][nj].visited) {
+                    unvisited.add(cells[ni][nj]);
+                }
+            }
+
+            if (unvisited.isEmpty()) {
+                stack.pop();
+            } else {
+                Cell next = unvisited.get(random.nextInt(unvisited.size()));
+                removeWallBetween(current, next);
+                next.visited = true;
+                stack.push(next);
+            }
+        }
+    }
+
+    private void removeWallBetween(Cell a, Cell b) {
+        if (b.row == a.row - 1) {
+            a.north = false;
+            b.south = false;
+        } else if (b.row == a.row + 1) {
+            a.south = false;
+            b.north = false;
+        } else if (b.col == a.col + 1) {
+            a.east = false;
+            b.west = false;
+        } else if (b.col == a.col - 1) {
+            a.west = false;
+            b.east = false;
+        }
+    }
+
+    private char[][] render(Cell[][] cells, Random random) {
+        int rows = cells.length;
+        int columns = cells[0].length;
+        char[][] grid = new char[2 * rows + 1][2 * columns + 1];
+
+        // Solid border.
+        for (int c = 0; c < grid[0].length; c++) {
+            grid[0][c] = '─';
+            grid[grid.length - 1][c] = '─';
+        }
+        for (int r = 0; r < grid.length; r++) {
+            grid[r][0] = '│';
+            grid[r][grid[0].length - 1] = '│';
+        }
+        grid[0][0] = '┌';
+        grid[0][grid[0].length - 1] = '┐';
+        grid[grid.length - 1][0] = '└';
+        grid[grid.length - 1][grid[0].length - 1] = '┘';
+
+        // Cell interiors and the internal walls between cells.
+        for (int i = 0; i < rows; i++) {
+            for (int j = 0; j < columns; j++) {
+                int r = 2 * i + 1;
+                int c = 2 * j + 1;
+                grid[r][c] = ' ';
+                grid[r + 1][c] = cells[i][j].south ? '─' : ' ';
+                grid[r][c + 1] = cells[i][j].east ? '│' : ' ';
+            }
+        }
+
+        // Interior junctions where wall segments meet.
+        for (int i = 0; i < rows - 1; i++) {
+            for (int j = 0; j < columns - 1; j++) {
+                int r = 2 * i + 2;
+                int c = 2 * j + 2;
+                grid[r][c] = cornerChar(
+                        cells[i][j].east,       // segment above the corner
+                        cells[i + 1][j].east,   // segment below the corner
+                        cells[i][j].south,      // segment to the left of the corner
+                        cells[i + 1][j + 1].south // segment to the right of the corner
+                );
+            }
+        }
+
+        // Entrance on the left and exit on the right.
+        int entranceRow = 2 * random.nextInt(rows) + 1;
+        int exitRow = 2 * random.nextInt(rows) + 1;
+        grid[entranceRow][0] = ARROW;
+        grid[exitRow][grid[0].length - 1] = ARROW;
+
+        return grid;
+    }
+
+    /**
+     * Chooses the box-drawing character for a junction point given which of the four
+     * surrounding wall segments are present. A junction with one or no segments is
+     * rendered as a space so that a dead-end wall simply terminates there.
+     */
+    private char cornerChar(boolean up, boolean down, boolean left, boolean right) {
+        int count = (up ? 1 : 0) + (down ? 1 : 0) + (left ? 1 : 0) + (right ? 1 : 0);
+        if (count <= 1) {
+            return ' ';
+        }
+        if (up && down && left && right) {
+            return '┼';
+        }
+        if (up && down && left) {
+            return '┤';
+        }
+        if (up && down && right) {
+            return '├';
+        }
+        if (up && left && right) {
+            return '┴';
+        }
+        if (down && left && right) {
+            return '┬';
+        }
+        if (up && down) {
+            return '│';
+        }
+        if (left && right) {
+            return '─';
+        }
+        if (up && left) {
+            return '┘';
+        }
+        if (up && right) {
+            return '└';
+        }
+        if (down && left) {
+            return '┌';
+        }
+        if (down && right) {
+            return '┐';
+        }
+        return ' ';
+    }
+
+    private static final class Cell {
+        final int row;
+        final int col;
+        boolean north = true;
+        boolean east = true;
+        boolean south = true;
+        boolean west = true;
+        boolean visited = false;
+
+        Cell(int row, int col) {
+            this.row = row;
+            this.col = col;
+        }
+    }
+
+    private enum Direction {
+        NORTH(-1, 0),
+        SOUTH(1, 0),
+        EAST(0, 1),
+        WEST(0, -1);
+
+        final int di;
+        final int dj;
+
+        Direction(int di, int dj) {
+            this.di = di;
+            this.dj = dj;
+        }
+    }
+}

@@ -1,0 +1,76 @@
+//
+// This is only a SKELETON file for the 'React' exercise. It's been provided as a
+// convenience to get you started writing code faster.
+//
+
+function propagate(changedInput) {
+  const queue = [changedInput];
+  const touched = new Set();
+
+  while (queue.length > 0) {
+    const cell = queue.shift();
+
+    for (const dependent of cell.dependents) {
+      if (!touched.has(dependent)) {
+        touched.add(dependent);
+        dependent.previousValue = dependent.value;
+      }
+
+      const newValue = dependent.compute(dependent.inputCells);
+      if (newValue !== dependent.value) {
+        dependent.value = newValue;
+        queue.push(dependent);
+      }
+    }
+  }
+
+  for (const cell of touched) {
+    if (cell.value !== cell.previousValue) {
+      for (const callback of cell.callbacks) {
+        callback.values.push(callback.fn(cell));
+      }
+    }
+  }
+}
+
+export class InputCell {
+  constructor(value) {
+    this.value = value;
+    this.dependents = [];
+  }
+
+  setValue(value) {
+    this.value = value;
+    propagate(this);
+  }
+}
+
+export class ComputeCell {
+  constructor(inputCells, fn) {
+    this.inputCells = inputCells;
+    this.compute = fn;
+    this.value = fn(inputCells);
+    this.previousValue = this.value;
+    this.callbacks = [];
+    this.dependents = [];
+
+    for (const inputCell of inputCells) {
+      inputCell.dependents.push(this);
+    }
+  }
+
+  addCallback(callback) {
+    this.callbacks.push(callback);
+  }
+
+  removeCallback(callback) {
+    this.callbacks = this.callbacks.filter((cb) => cb !== callback);
+  }
+}
+
+export class CallbackCell {
+  constructor(fn) {
+    this.fn = fn;
+    this.values = [];
+  }
+}

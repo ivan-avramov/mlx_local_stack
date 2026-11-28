@@ -1,0 +1,119 @@
+import java.util.Objects;
+
+class Rational {
+
+    private final int numerator;
+    private final int denominator;
+
+    Rational(int numerator, int denominator) {
+        int gcd = gcd(numerator, denominator);
+        int n = numerator / gcd;
+        int d = denominator / gcd;
+        if (d < 0) {
+            n = -n;
+            d = -d;
+        }
+        this.numerator = n;
+        this.denominator = d;
+    }
+
+    int getNumerator() {
+        return this.numerator;
+    }
+
+    int getDenominator() {
+        return this.denominator;
+    }
+
+    Rational add(Rational other) {
+        return new Rational(
+                this.numerator * other.denominator + other.numerator * this.denominator,
+                this.denominator * other.denominator);
+    }
+
+    Rational subtract(Rational other) {
+        return new Rational(
+                this.numerator * other.denominator - other.numerator * this.denominator,
+                this.denominator * other.denominator);
+    }
+
+    Rational multiply(Rational other) {
+        return new Rational(
+                this.numerator * other.numerator,
+                this.denominator * other.denominator);
+    }
+
+    Rational divide(Rational other) {
+        return new Rational(
+                this.numerator * other.denominator,
+                this.denominator * other.numerator);
+    }
+
+    Rational abs() {
+        return new Rational(Math.abs(this.numerator), Math.abs(this.denominator));
+    }
+
+    Rational pow(int power) {
+        if (power >= 0) {
+            return new Rational(ipow(this.numerator, power), ipow(this.denominator, power));
+        }
+        return new Rational(ipow(this.denominator, -power), ipow(this.numerator, -power));
+    }
+
+    double exp(double exponent) {
+        double base = Math.pow(exponent, Math.abs(this.numerator));
+        double root = root(base, this.denominator);
+        return this.numerator >= 0 ? root : 1.0 / root;
+    }
+
+    @Override
+    public String toString() {
+        return String.format("%d/%d", this.getNumerator(), this.getDenominator());
+    }
+
+    @Override
+    public boolean equals(Object obj) {
+        if (obj instanceof Rational other) {
+            return this.getNumerator() == other.getNumerator()
+                    && this.getDenominator() == other.getDenominator();
+        }
+
+        return false;
+    }
+
+    @Override
+    public int hashCode() {
+        return Objects.hash(this.getNumerator(), this.getDenominator());
+    }
+
+    private static int gcd(int a, int b) {
+        a = Math.abs(a);
+        b = Math.abs(b);
+        while (b != 0) {
+            int t = a % b;
+            a = b;
+            b = t;
+        }
+        return a == 0 ? 1 : a;
+    }
+
+    private static double root(double value, int degree) {
+        double estimate = Math.pow(value, 1.0 / degree);
+        for (int i = 0; i < 10; i++) {
+            double next = ((degree - 1) * estimate + value / Math.pow(estimate, degree - 1)) / degree;
+            if (next == estimate) {
+                break;
+            }
+            estimate = next;
+        }
+        return estimate;
+    }
+
+    private static int ipow(int base, int exponent) {
+        int result = 1;
+        for (int i = 0; i < exponent; i++) {
+            result *= base;
+        }
+        return result;
+    }
+}

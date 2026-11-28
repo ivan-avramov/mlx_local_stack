@@ -1,0 +1,579 @@
+{
+  "info": {
+    "id": "ses_dec73533fffeAzQGtJW52OmVsm",
+    "projectID": "global",
+    "model": {
+      "id": "Qwen3.8-27B-Fable-Distill-OptiQ-4.5bpw-mixed",
+      "providerID": "mlx-local",
+      "variant": "default"
+    },
+    "cost": 0,
+    "tokens": {
+      "input": 6412,
+      "output": 769,
+      "reasoning": 0,
+      "cache": {
+        "read": 15092,
+        "write": 0
+      }
+    },
+    "outcome": "succeeded",
+    "time": {
+      "created": 1795624316214,
+      "updated": 1795624316268,
+      "idle": 1795624348659
+    },
+    "title": "probe",
+    "location": {
+      "directory": "$STACK_WORKDIR/scratch/octmp.noindex/oc-word-count/word-count"
+    }
+  },
+  "messages": [
+    {
+      "id": "msg_2138cad3a001ZYrFFxAOK13Qcs",
+      "time": {
+        "created": 1795624316276
+      },
+      "text": "\"Implement the solution in src/lib.rs so that the tests in tests/word-count.rs pass. The specification follows.\n\n# Instructions\n\nYour task is to count how many times each word occurs in a subtitle of a drama.\n\nThe subtitles from these dramas use only ASCII characters.\n\nThe characters often speak in casual English, using contractions like _they're_ or _it's_.\nThough these contractions come from two words (e.g. _we are_), the contraction (_we're_) is considered a single word.\n\nWords can be separated by any form of punctuation (e.g. \\\":\\\", \\\"!\\\", or \\\"?\\\") or whitespace (e.g. \\\"\\t\\\", \\\"\\n\\\", or \\\" \\\").\nThe only punctuation that does not separate words is the apostrophe in contractions.\n\nNumbers are considered words.\nIf the subtitles say _It costs 100 dollars._ then _100_ will be its own word.\n\nWords are case insensitive.\nFor example, the word _you_ occurs three times in the following sentence:\n\n> You come back, you hear me? DO YOU HEAR ME?\n\nThe ordering of the word counts in the results doesn't matter.\n\nHere's an example that incorporates several of the elements discussed above:\n\n- simple words\n- contractions\n- numbers\n- case insensitive words\n- punctuation (including apostrophes) to separate words\n- different forms of whitespace to separate words\n\n`\\\"That's the password: 'PASSWORD 123'!\\\", cried the Special Agent.\\nSo I fled.`\n\nThe mapping for this subtitle would be:\n\n```text\n123: 1\nagent: 1\ncried: 1\nfled: 1\ni: 1\npassword: 2\nso: 1\nspecial: 1\nthat's: 1\nthe: 2\n```\n\n\nDo NOT modify the tests or the build files except as stated below. Do not create new files unless the specification requires them; Helper modules may go under src/; you may add [dependencies] from the offline crates listed in OFFLINE_CRATES.md to Cargo.toml. `cargo test` runs the full test suite your solution is graded on.\"",
+      "files": [],
+      "type": "user"
+    },
+    {
+      "id": "msg_2138cad78001snOSzObWs5eOTs",
+      "time": {
+        "created": 1795624316442,
+        "streamed": 1795624323034,
+        "completed": 1795624323133
+      },
+      "type": "assistant",
+      "agent": "build",
+      "model": {
+        "id": "Qwen3.8-27B-Fable-Distill-OptiQ-4.5bpw-mixed",
+        "providerID": "mlx-local",
+        "variant": "default"
+      },
+      "content": [
+        {
+          "type": "reasoning",
+          "text": "I need to explore the project structure to understand what's there.\n",
+          "state": {
+            "reasoningField": "reasoning_content"
+          },
+          "time": {
+            "created": 1795624321278,
+            "completed": 1795624323031
+          }
+        },
+        {
+          "type": "tool",
+          "id": "97b6c7cb-4011-4609-97b8-9da267cdf3ac",
+          "name": "shell",
+          "executed": false,
+          "state": {
+            "status": "completed",
+            "input": {
+              "command": "ls -la && cat Cargo.toml src/lib.rs tests/word-count.rs OFFLINE_CRATES.md 2>/dev/null"
+            },
+            "content": [
+              {
+                "type": "text",
+                "text": "total 16\ndrwxr-xr-x@ 7 <user>  staff  224 Oct  5  2025 .\ndrwxr-xr-x@ 3 <user>  staff   96 Nov 25 08:31 ..\ndrwxr-xr-x@ 9 <user>  staff  288 Oct  5  2025 .git\n-rw-r--r--@ 1 <user>  staff   65 Oct  5  2025 Cargo.toml\n-rw-r--r--@ 1 <user>  staff  184 Oct  5  2025 OFFLINE_CRATES.md\ndrwxr-xr-x@ 3 <user>  staff   96 Oct  5  2025 src\ndrwxr-xr-x@ 3 <user>  staff   96 Oct  5  2025 tests\n[package]\nedition = \"2021\"\nname = \"word-count\"\nversion = \"1.2.0\"\nuse std::collections::HashMap;\n\n/// Count occurrences of words.\npub fn word_count(words: &str) -> HashMap<String, u32> {\n    todo!(\"Count of occurrences of words in {words:?}\");\n}\nuse word_count::*;\n\n#[test]\nfn count_one_word() {\n    let input = \"word\";\n    let mut output = word_count(input);\n    let expected = [(\"word\", 1)];\n    for (word, count) in expected {\n        assert_eq!((word, output.remove(word).unwrap_or(0)), (word, count));\n    }\n    assert_eq!(output.into_iter().collect::<Vec<_>>(), vec![]);\n}\n\n#[test]\nfn count_one_of_each_word() {\n    let input = \"one of each\";\n    let mut output = word_count(input);\n    let expected = [(\"one\", 1), (\"of\", 1), (\"each\", 1)];\n    for (word, count) in expected {\n        assert_eq!((word, output.remove(word).unwrap_or(0)), (word, count));\n    }\n    assert_eq!(output.into_iter().collect::<Vec<_>>(), vec![]);\n}\n\n#[test]\nfn multiple_occurrences_of_a_word() {\n    let input = \"one fish two fish red fish blue fish\";\n    let mut output = word_count(input);\n    let expected = [(\"one\", 1), (\"fish\", 4), (\"two\", 1), (\"red\", 1), (\"blue\", 1)];\n    for (word, count) in expected {\n        assert_eq!((word, output.remove(word).unwrap_or(0)), (word, count));\n    }\n    assert_eq!(output.into_iter().collect::<Vec<_>>(), vec![]);\n}\n\n#[test]\nfn handles_cramped_lists() {\n    let input = \"one,two,three\";\n    let mut output = word_count(input);\n    let expected = [(\"one\", 1), (\"two\", 1), (\"three\", 1)];\n    for (word, count) in expected {\n        assert_eq!((word, output.remove(word).unwrap_or(0)), (word, count));\n    }\n    assert_eq!(output.into_iter().collect::<Vec<_>>(), vec![]);\n}\n\n#[test]\nfn handles_expanded_lists() {\n    let input = \"one,\\ntwo,\\nthree\";\n    let mut output = word_count(input);\n    let expected = [(\"one\", 1), (\"two\", 1), (\"three\", 1)];\n    for (word, count) in expected {\n        assert_eq!((word, output.remove(word).unwrap_or(0)), (word, count));\n    }\n    assert_eq!(output.into_iter().collect::<Vec<_>>(), vec![]);\n}\n\n#[test]\nfn ignore_punctuation() {\n    let input = \"car: carpet as java: javascript!!&@$%^&\";\n    let mut output = word_count(input);\n    let expected = [\n        (\"car\", 1),\n        (\"carpet\", 1),\n        (\"as\", 1),\n        (\"java\", 1),\n        (\"javascript\", 1),\n    ];\n    for (word, count) in expected {\n        assert_eq!((word, output.remove(word).unwrap_or(0)), (word, count));\n    }\n    assert_eq!(output.into_iter().collect::<Vec<_>>(), vec![]);\n}\n\n#[test]\nfn include_numbers() {\n    let input = \"testing, 1, 2 testing\";\n    let mut output = word_count(input);\n    let expected = [(\"testing\", 2), (\"1\", 1), (\"2\", 1)];\n    for (word, count) in expected {\n        assert_eq!((word, output.remove(word).unwrap_or(0)), (word, count));\n    }\n    assert_eq!(output.into_iter().collect::<Vec<_>>(), vec![]);\n}\n\n#[test]\nfn normalize_case() {\n    let input = \"go Go GO Stop stop\";\n    let mut output = word_count(input);\n    let expected = [(\"go\", 3), (\"stop\", 2)];\n    for (word, count) in expected {\n        assert_eq!((word, output.remove(word).unwrap_or(0)), (word, count));\n    }\n    assert_eq!(output.into_iter().collect::<Vec<_>>(), vec![]);\n}\n\n#[test]\nfn with_apostrophes() {\n    let input = \"'First: don't laugh. Then: don't cry. You're getting it.'\";\n    let mut output = word_count(input);\n    let expected = [\n        (\"first\", 1),\n        (\"don't\", 2),\n        (\"laugh\", 1),\n        (\"then\", 1),\n        (\"cry\", 1),\n        (\"you're\", 1),\n        (\"getting\", 1),\n        (\"it\", 1),\n    ];\n    for (word, count) in expected {\n        assert_eq!((word, output.remove(word).unwrap_or(0)), (word, count));\n    }\n    assert_eq!(output.into_iter().collect::<Vec<_>>(), vec![]);\n}\n\n#[test]\nfn with_quotations() {\n    let input = \"Joe can't tell between 'large' and large.\";\n    let mut output = word_count(input);\n    let expected = [\n        (\"joe\", 1),\n        (\"can't\", 1),\n        (\"tell\", 1),\n        (\"between\", 1),\n        (\"large\", 2),\n        (\"and\", 1),\n    ];\n    for (word, count) in expected {\n        assert_eq!((word, output.remove(word).unwrap_or(0)), (word, count));\n    }\n    assert_eq!(output.into_iter().collect::<Vec<_>>(), vec![]);\n}\n\n#[test]\nfn substrings_from_the_beginning() {\n    let input = \"Joe can't tell between app, apple and a.\";\n    let mut output = word_count(input);\n    let expected = [\n        (\"joe\", 1),\n        (\"can't\", 1),\n        (\"tell\", 1),\n        (\"between\", 1),\n        (\"app\", 1),\n        (\"apple\", 1),\n        (\"and\", 1),\n        (\"a\", 1),\n    ];\n    for (word, count) in expected {\n        assert_eq!((word, output.remove(word).unwrap_or(0)), (word, count));\n    }\n    assert_eq!(output.into_iter().collect::<Vec<_>>(), vec![]);\n}\n\n#[test]\nfn multiple_spaces_not_detected_as_a_word() {\n    let input = \" multiple   whitespaces\";\n    let mut output = word_count(input);\n    let expected = [(\"multiple\", 1), (\"whitespaces\", 1)];\n    for (word, count) in expected {\n        assert_eq!((word, output.remove(word).unwrap_or(0)), (word, count));\n    }\n    assert_eq!(output.into_iter().collect::<Vec<_>>(), vec![]);\n}\n\n#[test]\nfn alternating_word_separators_not_detected_as_a_word() {\n    let input = \",\\n,one,\\n ,two \\n 'three'\";\n    let mut output = word_count(input);\n    let expected = [(\"one\", 1), (\"two\", 1), (\"three\", 1)];\n    for (word, count) in expected {\n        assert_eq!((word, output.remove(word).unwrap_or(0)), (word, count));\n    }\n    assert_eq!(output.into_iter().collect::<Vec<_>>(), vec![]);\n}\n\n#[test]\nfn quotation_for_word_with_apostrophe() {\n    let input = \"can, can't, 'can't'\";\n    let mut output = word_count(input);\n    let expected = [(\"can\", 1), (\"can't\", 2)];\n    for (word, count) in expected {\n        assert_eq!((word, output.remove(word).unwrap_or(0)), (word, count));\n    }\n    assert_eq!(output.into_iter().collect::<Vec<_>>(), vec![]);\n}\nOffline crates available for [dependencies]: anyhow, itertools, lazy_static, num-bigint, num-integer, num-traits, once_cell, rand, rayon, regex, thiserror, time, unicode-segmentation.\n"
+              }
+            ],
+            "metadata": {
+              "status": "completed",
+              "truncated": false,
+              "exit": 0
+            }
+          },
+          "time": {
+            "created": 1795624322101,
+            "ran": 1795624323033,
+            "completed": 1795624323082
+          }
+        }
+      ],
+      "snapshot": {
+        "start": "3ea2b1d55766f8f76922501093e2516c41aac385",
+        "end": "3ea2b1d55766f8f76922501093e2516c41aac385",
+        "files": []
+      },
+      "finish": "tool-calls",
+      "rawFinish": "tool_calls",
+      "cost": 0,
+      "tokens": {
+        "input": 3370,
+        "output": 67,
+        "reasoning": 0,
+        "cache": {
+          "read": 0,
+          "write": 0
+        }
+      }
+    },
+    {
+      "id": "msg_2138cc846001HP5hmD1CpU4u0L",
+      "time": {
+        "created": 1795624323195,
+        "streamed": 1795624337791,
+        "completed": 1795624337933
+      },
+      "type": "assistant",
+      "agent": "build",
+      "model": {
+        "id": "Qwen3.8-27B-Fable-Distill-OptiQ-4.5bpw-mixed",
+        "providerID": "mlx-local",
+        "variant": "default"
+      },
+      "content": [
+        {
+          "type": "reasoning",
+          "text": "Implement word_count. Approach: scan characters. Words are sequences of alphanumeric characters (ASCII) and apostrophes, but apostrophes at the start/end of a token are stripped. More simply: split on non-alphanumeric characters, but treat apostrophes as word characters and then trim leading/trailing apostrophes.\n\nImplementation:\n\n```rust\npub fn word_count(words: &str) -> HashMap<String, u32> {\n    let mut counts = HashMap::new();\n    for token in words.split(|c: char| !c.is_ascii_alphanumeric() && c != '\\'') {\n        let word = token.trim_matches('\\'').to_lowercase();\n        if !word.is_empty() {\n            *counts.entry(word).or_insert(0) += 1;\n        }\n    }\n    counts\n}\n```\n\nThis handles all the tests. Write it and run cargo test.\n",
+          "state": {
+            "reasoningField": "reasoning_content"
+          },
+          "time": {
+            "created": 1795624326754,
+            "completed": 1795624337788
+          }
+        },
+        {
+          "type": "tool",
+          "id": "1ca8d2e0-e654-45a5-a817-2bac62e05eeb",
+          "name": "write",
+          "executed": false,
+          "state": {
+            "status": "completed",
+            "input": {
+              "content": "use std::collections::HashMap;\n\n/// Count occurrences of words.\npub fn word_count(words: &str) -> HashMap<String, u32> {\n    let mut counts = HashMap::new();\n\n    // Split on everything that is not an ASCII letter, digit, or apostrophe.\n    // Apostrophes inside a token are kept (contractions), but any apostrophe\n    // at the start or end of a token is a quotation mark and is trimmed off.\n    for token in words.split(|c: char| !c.is_ascii_alphanumeric() && c != '\\'') {\n        let word = token.trim_matches('\\'').to_lowercase();\n        if !word.is_empty() {\n            *counts.entry(word).or_insert(0) += 1;\n        }\n    }\n\n    counts\n}\n",
+              "path": "$STACK_WORKDIR/scratch/octmp.noindex/oc-word-count/word-count/src/lib.rs"
+            },
+            "content": [
+              {
+                "type": "text",
+                "text": "Wrote file successfully: src/lib.rs"
+              }
+            ],
+            "metadata": {
+              "truncated": false
+            }
+          },
+          "time": {
+            "created": 1795624332169,
+            "ran": 1795624337790,
+            "completed": 1795624337794
+          }
+        }
+      ],
+      "snapshot": {
+        "start": "3ea2b1d55766f8f76922501093e2516c41aac385",
+        "end": "82fc09e8156c04b5bed33f378dbfad99088b265e",
+        "files": [
+          "src/lib.rs"
+        ]
+      },
+      "finish": "tool-calls",
+      "rawFinish": "tool_calls",
+      "cost": 0,
+      "tokens": {
+        "input": 2264,
+        "output": 436,
+        "reasoning": 0,
+        "cache": {
+          "read": 3369,
+          "write": 0
+        }
+      }
+    },
+    {
+      "id": "msg_2138d0216001OsqkERliQSxiiP",
+      "time": {
+        "created": 1795624337996,
+        "streamed": 1795624342292,
+        "completed": 1795624343744
+      },
+      "type": "assistant",
+      "agent": "build",
+      "model": {
+        "id": "Qwen3.8-27B-Fable-Distill-OptiQ-4.5bpw-mixed",
+        "providerID": "mlx-local",
+        "variant": "default"
+      },
+      "content": [
+        {
+          "type": "reasoning",
+          "text": "I need to investigate this further. Let me check the details.\n\nWait a moment — trim_matches('\\'') removes all leading and trailing apostrophes. In the case of \"don't\" — since there's no leading apostrophe, it's fine. In the case of \"'can't'\" → it becomes \"can't\". Good. What about \"it's\" inside a quote? No problem.\n\nRunning cargo test.\n",
+          "state": {
+            "reasoningField": "reasoning_content"
+          },
+          "time": {
+            "created": 1795624338897,
+            "completed": 1795624342290
+          }
+        },
+        {
+          "type": "tool",
+          "id": "28a5dc5a-39e0-46ac-b8fb-dd7c9c7fd7a5",
+          "name": "shell",
+          "executed": false,
+          "state": {
+            "status": "completed",
+            "input": {
+              "command": "cargo test 2>&1 | tail -20"
+            },
+            "content": [
+              {
+                "type": "text",
+                "text": "test handles_cramped_lists ... ok\ntest handles_expanded_lists ... ok\ntest multiple_spaces_not_detected_as_a_word ... ok\ntest include_numbers ... ok\ntest normalize_case ... ok\ntest multiple_occurrences_of_a_word ... ok\ntest quotation_for_word_with_apostrophe ... ok\ntest ignore_punctuation ... ok\ntest with_quotations ... ok\ntest with_apostrophes ... ok\ntest substrings_from_the_beginning ... ok\n\ntest result: ok. 14 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s\n\n   Doc-tests word_count\n\nrunning 0 tests\n\ntest result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s\n\n"
+              }
+            ],
+            "metadata": {
+              "status": "completed",
+              "truncated": false,
+              "exit": 0
+            }
+          },
+          "time": {
+            "created": 1795624341831,
+            "ran": 1795624342291,
+            "completed": 1795624343361
+          }
+        }
+      ],
+      "snapshot": {
+        "start": "82fc09e8156c04b5bed33f378dbfad99088b265e",
+        "end": "09750e971690167b1f92e94d82f9476f02658d23",
+        "files": [
+          "Cargo.lock",
+          "target/.rustc_info.json",
+          "target/CACHEDIR.TAG",
+          "target/debug/.cargo-artifact-lock",
+          "target/debug/.cargo-build-lock",
+          "target/debug/.cargo-lock",
+          "target/debug/build/word-count/66c7e55c901ecd19/fingerprint/dep-test-integration-test-word-count",
+          "target/debug/build/word-count/66c7e55c901ecd19/fingerprint/invoked.timestamp",
+          "target/debug/build/word-count/66c7e55c901ecd19/fingerprint/output-test-integration-test-word-count",
+          "target/debug/build/word-count/66c7e55c901ecd19/fingerprint/test-integration-test-word-count",
+          "target/debug/build/word-count/66c7e55c901ecd19/fingerprint/test-integration-test-word-count.json",
+          "target/debug/build/word-count/66c7e55c901ecd19/out/word_count-66c7e55c901ecd19",
+          "target/debug/build/word-count/66c7e55c901ecd19/out/word_count-66c7e55c901ecd19.04haw73lqe5taexw7wia2jojz.1f3nwss.rcgu.o",
+          "target/debug/build/word-count/66c7e55c901ecd19/out/word_count-66c7e55c901ecd19.0g2y8z715dhqsdozrppknyi2i.1f3nwss.rcgu.o",
+          "target/debug/build/word-count/66c7e55c901ecd19/out/word_count-66c7e55c901ecd19.0iz2k4k0koz9qv97vap54qgh0.1f3nwss.rcgu.o",
+          "target/debug/build/word-count/66c7e55c901ecd19/out/word_count-66c7e55c901ecd19.0lrpi253qaz9bxynzmndi8fir.1f3nwss.rcgu.o",
+          "target/debug/build/word-count/66c7e55c901ecd19/out/word_count-66c7e55c901ecd19.0mez1i0z37nmve5e5ekoaptcq.1f3nwss.rcgu.o",
+          "target/debug/build/word-count/66c7e55c901ecd19/out/word_count-66c7e55c901ecd19.0oggs7n9nl6ga5viu6h6b4n0v.1f3nwss.rcgu.o",
+          "target/debug/build/word-count/66c7e55c901ecd19/out/word_count-66c7e55c901ecd19.0v0bbdj2ev8erhkwid8dit35u.1f3nwss.rcgu.o",
+          "target/debug/build/word-count/66c7e55c901ecd19/out/word_count-66c7e55c901ecd19.17dlazqos0k5fjzfu4adpr1aq.1f3nwss.rcgu.o",
+          "target/debug/build/word-count/66c7e55c901ecd19/out/word_count-66c7e55c901ecd19.17iontyrv8e7esiif9aukxtht.1f3nwss.rcgu.o",
+          "target/debug/build/word-count/66c7e55c901ecd19/out/word_count-66c7e55c901ecd19.18g6q1h83fydw19lo6dq1u9rn.1f3nwss.rcgu.o",
+          "target/debug/build/word-count/66c7e55c901ecd19/out/word_count-66c7e55c901ecd19.1m97g56pd7zoula8vhft3jyzc.1f3nwss.rcgu.o",
+          "target/debug/build/word-count/66c7e55c901ecd19/out/word_count-66c7e55c901ecd19.217b2rysc1jy1vtsa472ahl45.1f3nwss.rcgu.o",
+          "target/debug/build/word-count/66c7e55c901ecd19/out/word_count-66c7e55c901ecd19.2getxxo8006oonl74useycghx.1f3nwss.rcgu.o",
+          "target/debug/build/word-count/66c7e55c901ecd19/out/word_count-66c7e55c901ecd19.2hgc6htdis5o1sgqp1p676tgb.1f3nwss.rcgu.o",
+          "target/debug/build/word-count/66c7e55c901ecd19/out/word_count-66c7e55c901ecd19.3650y169fwm1tu3iv90dz94g2.1f3nwss.rcgu.o",
+          "target/debug/build/word-count/66c7e55c901ecd19/out/word_count-66c7e55c901ecd19.3k3m3hqsu814vmwg860jpmotu.1f3nwss.rcgu.o",
+          "target/debug/build/word-count/66c7e55c901ecd19/out/word_count-66c7e55c901ecd19.3wem0jjhu3as3mkvxe1trp5yb.1f3nwss.rcgu.o",
+          "target/debug/build/word-count/66c7e55c901ecd19/out/word_count-66c7e55c901ecd19.45ytzsiex4n5d7qlfo0xdwmm9.1f3nwss.rcgu.o",
+          "target/debug/build/word-count/66c7e55c901ecd19/out/word_count-66c7e55c901ecd19.4duge4a87kx41rui8j1vpvg50.1f3nwss.rcgu.o",
+          "target/debug/build/word-count/66c7e55c901ecd19/out/word_count-66c7e55c901ecd19.4zmeum8oa0oz3ima85af0f3pb.1f3nwss.rcgu.o",
+          "target/debug/build/word-count/66c7e55c901ecd19/out/word_count-66c7e55c901ecd19.5918i3ysta7cwt6djuch8qwow.1f3nwss.rcgu.o",
+          "target/debug/build/word-count/66c7e55c901ecd19/out/word_count-66c7e55c901ecd19.5uakbsg93zf3b0brxwxb1uz49.1f3nwss.rcgu.o",
+          "target/debug/build/word-count/66c7e55c901ecd19/out/word_count-66c7e55c901ecd19.6afue8sqp1ujmmi1qgq7lrpu0.1f3nwss.rcgu.o",
+          "target/debug/build/word-count/66c7e55c901ecd19/out/word_count-66c7e55c901ecd19.6dg1zwkqmzgcocvomuyb0sqah.1f3nwss.rcgu.o",
+          "target/debug/build/word-count/66c7e55c901ecd19/out/word_count-66c7e55c901ecd19.6kcxvz1fw2xcvyap1yl3jbrhp.1f3nwss.rcgu.o",
+          "target/debug/build/word-count/66c7e55c901ecd19/out/word_count-66c7e55c901ecd19.6rozwtlhbkbzlzgkvbh4a2wof.1f3nwss.rcgu.o",
+          "target/debug/build/word-count/66c7e55c901ecd19/out/word_count-66c7e55c901ecd19.70hcorb9qzfvs2h6b6a72brwp.1f3nwss.rcgu.o",
+          "target/debug/build/word-count/66c7e55c901ecd19/out/word_count-66c7e55c901ecd19.7t62ey8g1s4pv7xna5p4wb4vi.1f3nwss.rcgu.o",
+          "target/debug/build/word-count/66c7e55c901ecd19/out/word_count-66c7e55c901ecd19.8522hcef4py02ca9xxkhe6m5k.1f3nwss.rcgu.o",
+          "target/debug/build/word-count/66c7e55c901ecd19/out/word_count-66c7e55c901ecd19.85qzfxqyl31cu2dw3nc3sd9r9.1f3nwss.rcgu.o",
+          "target/debug/build/word-count/66c7e55c901ecd19/out/word_count-66c7e55c901ecd19.8gd61br1c69d4iq9wexb11kk3.1f3nwss.rcgu.o",
+          "target/debug/build/word-count/66c7e55c901ecd19/out/word_count-66c7e55c901ecd19.9ct71zpwpnucgo15xga3tu7ku.1f3nwss.rcgu.o",
+          "target/debug/build/word-count/66c7e55c901ecd19/out/word_count-66c7e55c901ecd19.9f8dczawancgeifqar19i92xu.1f3nwss.rcgu.o",
+          "target/debug/build/word-count/66c7e55c901ecd19/out/word_count-66c7e55c901ecd19.9idcoq9ife4djns9fg2m1j8hd.1f3nwss.rcgu.o",
+          "target/debug/build/word-count/66c7e55c901ecd19/out/word_count-66c7e55c901ecd19.9ksey16prai9qa57oc0ehc7u4.1f3nwss.rcgu.o",
+          "target/debug/build/word-count/66c7e55c901ecd19/out/word_count-66c7e55c901ecd19.a1ol3405e1e2q2jsojkwpk8ud.1f3nwss.rcgu.o",
+          "target/debug/build/word-count/66c7e55c901ecd19/out/word_count-66c7e55c901ecd19.a4mx0l9806r521k64gxduuhnn.1f3nwss.rcgu.o",
+          "target/debug/build/word-count/66c7e55c901ecd19/out/word_count-66c7e55c901ecd19.becg0jl00zciwdn6oek1jv8xi.1f3nwss.rcgu.o",
+          "target/debug/build/word-count/66c7e55c901ecd19/out/word_count-66c7e55c901ecd19.bgijfr62vekpilcwztbkcdc08.1f3nwss.rcgu.o",
+          "target/debug/build/word-count/66c7e55c901ecd19/out/word_count-66c7e55c901ecd19.btovfmxf771y3oho34go562tf.1f3nwss.rcgu.o",
+          "target/debug/build/word-count/66c7e55c901ecd19/out/word_count-66c7e55c901ecd19.c4j75a8ta1hq2zfmdbpsd00ha.1f3nwss.rcgu.o",
+          "target/debug/build/word-count/66c7e55c901ecd19/out/word_count-66c7e55c901ecd19.c677aj80jghuk4ne0wt018b15.1f3nwss.rcgu.o",
+          "target/debug/build/word-count/66c7e55c901ecd19/out/word_count-66c7e55c901ecd19.d",
+          "target/debug/build/word-count/66c7e55c901ecd19/out/word_count-66c7e55c901ecd19.d49cuntixixgfebgnut2epcld.1f3nwss.rcgu.o",
+          "target/debug/build/word-count/66c7e55c901ecd19/out/word_count-66c7e55c901ecd19.dddcxkylewviu4h1ur7o2ueoi.1f3nwss.rcgu.o",
+          "target/debug/build/word-count/66c7e55c901ecd19/out/word_count-66c7e55c901ecd19.ehp2wbr32liktv38amx7ibzbp.1f3nwss.rcgu.o",
+          "target/debug/build/word-count/66c7e55c901ecd19/out/word_count-66c7e55c901ecd19.eikntqmcsu5sravti5osidwjm.1f3nwss.rcgu.o",
+          "target/debug/build/word-count/66c7e55c901ecd19/out/word_count-66c7e55c901ecd19.esh9f3fy5g3p7qk9y486lthbt.1f3nwss.rcgu.o",
+          "target/debug/build/word-count/66c7e55c901ecd19/out/word_count-66c7e55c901ecd19.exiy74jx8fdt2993qmi8k3dkt.1f3nwss.rcgu.o",
+          "target/debug/build/word-count/88b0ade5a4ced3fa/fingerprint/dep-lib-word_count",
+          "target/debug/build/word-count/88b0ade5a4ced3fa/fingerprint/invoked.timestamp",
+          "target/debug/build/word-count/88b0ade5a4ced3fa/fingerprint/lib-word_count",
+          "target/debug/build/word-count/88b0ade5a4ced3fa/fingerprint/lib-word_count.json",
+          "target/debug/build/word-count/88b0ade5a4ced3fa/fingerprint/output-lib-word_count",
+          "target/debug/build/word-count/88b0ade5a4ced3fa/out/libword_count-88b0ade5a4ced3fa.rlib",
+          "target/debug/build/word-count/88b0ade5a4ced3fa/out/libword_count-88b0ade5a4ced3fa.rmeta",
+          "target/debug/build/word-count/88b0ade5a4ced3fa/out/word_count-88b0ade5a4ced3fa.030iijoj1liv3e9vgihb3w3zg.14lipnx.rcgu.o",
+          "target/debug/build/word-count/88b0ade5a4ced3fa/out/word_count-88b0ade5a4ced3fa.07yfcsp1mrr3b58vgrs2x3wiq.14lipnx.rcgu.o",
+          "target/debug/build/word-count/88b0ade5a4ced3fa/out/word_count-88b0ade5a4ced3fa.0b9gt36qzp2wx7z9ol97h6y0e.14lipnx.rcgu.o",
+          "target/debug/build/word-count/88b0ade5a4ced3fa/out/word_count-88b0ade5a4ced3fa.0doudvf9g2nf1eixyufw2fy1f.14lipnx.rcgu.o",
+          "target/debug/build/word-count/88b0ade5a4ced3fa/out/word_count-88b0ade5a4ced3fa.0ygsz8r2bpga71o83a8mh8ma0.14lipnx.rcgu.o",
+          "target/debug/build/word-count/88b0ade5a4ced3fa/out/word_count-88b0ade5a4ced3fa.0zr1buq6qb9kdv54i33dcv1pb.14lipnx.rcgu.o",
+          "target/debug/build/word-count/88b0ade5a4ced3fa/out/word_count-88b0ade5a4ced3fa.14wypnqgat3sbgizdvfenr7t5.14lipnx.rcgu.o",
+          "target/debug/build/word-count/88b0ade5a4ced3fa/out/word_count-88b0ade5a4ced3fa.1kf84wu05uzwxcfu3imi4pmzb.14lipnx.rcgu.o",
+          "target/debug/build/word-count/88b0ade5a4ced3fa/out/word_count-88b0ade5a4ced3fa.1qbk39dorxeo454r6jph1qoru.14lipnx.rcgu.o",
+          "target/debug/build/word-count/88b0ade5a4ced3fa/out/word_count-88b0ade5a4ced3fa.1t925352xbvlc3iaaleco03kn.14lipnx.rcgu.o",
+          "target/debug/build/word-count/88b0ade5a4ced3fa/out/word_count-88b0ade5a4ced3fa.2bd66d4yj09d8h2gjc9r1ac8q.14lipnx.rcgu.o",
+          "target/debug/build/word-count/88b0ade5a4ced3fa/out/word_count-88b0ade5a4ced3fa.2ka1ybo63j3aceo9zr4il3jzw.14lipnx.rcgu.o",
+          "target/debug/build/word-count/88b0ade5a4ced3fa/out/word_count-88b0ade5a4ced3fa.3bfe7ehx2w8t23s1eb817ttnk.14lipnx.rcgu.o",
+          "target/debug/build/word-count/88b0ade5a4ced3fa/out/word_count-88b0ade5a4ced3fa.3xhrw8bd2cbuoz1az1g02c6o2.14lipnx.rcgu.o",
+          "target/debug/build/word-count/88b0ade5a4ced3fa/out/word_count-88b0ade5a4ced3fa.42r16g5taty80te3bq5jpeqc4.14lipnx.rcgu.o",
+          "target/debug/build/word-count/88b0ade5a4ced3fa/out/word_count-88b0ade5a4ced3fa.44arhuypl8gw4ujev53hf4dm5.14lipnx.rcgu.o",
+          "target/debug/build/word-count/88b0ade5a4ced3fa/out/word_count-88b0ade5a4ced3fa.4qsmjo83ul6xcwmzww4p07vmf.14lipnx.rcgu.o",
+          "target/debug/build/word-count/88b0ade5a4ced3fa/out/word_count-88b0ade5a4ced3fa.54xxtw06n7anu4comipofdl95.14lipnx.rcgu.o",
+          "target/debug/build/word-count/88b0ade5a4ced3fa/out/word_count-88b0ade5a4ced3fa.57idrqqbfhxw5ddoyzawy6t0q.14lipnx.rcgu.o",
+          "target/debug/build/word-count/88b0ade5a4ced3fa/out/word_count-88b0ade5a4ced3fa.57l2vruxf6te5353eez5zc4ak.14lipnx.rcgu.o",
+          "target/debug/build/word-count/88b0ade5a4ced3fa/out/word_count-88b0ade5a4ced3fa.5iegszntl3kdss1oog7ymkd2q.14lipnx.rcgu.o",
+          "target/debug/build/word-count/88b0ade5a4ced3fa/out/word_count-88b0ade5a4ced3fa.66qmbwywi5bg8nofczahw074u.14lipnx.rcgu.o",
+          "target/debug/build/word-count/88b0ade5a4ced3fa/out/word_count-88b0ade5a4ced3fa.67di6h41kb9po035e32gknc83.14lipnx.rcgu.o",
+          "target/debug/build/word-count/88b0ade5a4ced3fa/out/word_count-88b0ade5a4ced3fa.6afiwxjij1021feg9xanc5sjd.14lipnx.rcgu.o",
+          "target/debug/build/word-count/88b0ade5a4ced3fa/out/word_count-88b0ade5a4ced3fa.6er7qn9ownf6cky5autcpd8we.14lipnx.rcgu.o",
+          "target/debug/build/word-count/88b0ade5a4ced3fa/out/word_count-88b0ade5a4ced3fa.6v4x4jq41grr1e6hbfrm9avm5.14lipnx.rcgu.o",
+          "target/debug/build/word-count/88b0ade5a4ced3fa/out/word_count-88b0ade5a4ced3fa.75a2u0631jynxx4022vdwog8g.14lipnx.rcgu.o",
+          "target/debug/build/word-count/88b0ade5a4ced3fa/out/word_count-88b0ade5a4ced3fa.7d2j8ceeg7iyf35j6j00pyjiw.14lipnx.rcgu.o",
+          "target/debug/build/word-count/88b0ade5a4ced3fa/out/word_count-88b0ade5a4ced3fa.7f5grxoi7g05ll99ogdp4ac07.14lipnx.rcgu.o",
+          "target/debug/build/word-count/88b0ade5a4ced3fa/out/word_count-88b0ade5a4ced3fa.7ohh46mdkrmes9se0g1yxbta5.14lipnx.rcgu.o",
+          "target/debug/build/word-count/88b0ade5a4ced3fa/out/word_count-88b0ade5a4ced3fa.7ulfdra6rkvxuf5s2tyeflw10.14lipnx.rcgu.o",
+          "target/debug/build/word-count/88b0ade5a4ced3fa/out/word_count-88b0ade5a4ced3fa.8c5av5i8pdw3eiszdvasvxquz.14lipnx.rcgu.o",
+          "target/debug/build/word-count/88b0ade5a4ced3fa/out/word_count-88b0ade5a4ced3fa.8o4b17lxseysj45i8xapv5z9m.14lipnx.rcgu.o",
+          "target/debug/build/word-count/88b0ade5a4ced3fa/out/word_count-88b0ade5a4ced3fa.8z82g3tnnk3vsbbudlp6tkbqq.14lipnx.rcgu.o",
+          "target/debug/build/word-count/88b0ade5a4ced3fa/out/word_count-88b0ade5a4ced3fa.9idb7lr4pa7ta2bt5wresiyl5.14lipnx.rcgu.o",
+          "target/debug/build/word-count/88b0ade5a4ced3fa/out/word_count-88b0ade5a4ced3fa.9xqyxrchi9yyx1j0oijwjsmq2.14lipnx.rcgu.o",
+          "target/debug/build/word-count/88b0ade5a4ced3fa/out/word_count-88b0ade5a4ced3fa.a6sha8uqu5xap7jbncrp25r0k.14lipnx.rcgu.o",
+          "target/debug/build/word-count/88b0ade5a4ced3fa/out/word_count-88b0ade5a4ced3fa.acu5hxu2yq145is5ocf9k2nb8.14lipnx.rcgu.o",
+          "target/debug/build/word-count/88b0ade5a4ced3fa/out/word_count-88b0ade5a4ced3fa.afbhr7pjsoh6c42m417m69409.14lipnx.rcgu.o",
+          "target/debug/build/word-count/88b0ade5a4ced3fa/out/word_count-88b0ade5a4ced3fa.ahikheql7i2n8shelqmmcvaye.14lipnx.rcgu.o",
+          "target/debug/build/word-count/88b0ade5a4ced3fa/out/word_count-88b0ade5a4ced3fa.asogocqu93zhh7f0zsx1qyd8m.14lipnx.rcgu.o",
+          "target/debug/build/word-count/88b0ade5a4ced3fa/out/word_count-88b0ade5a4ced3fa.b3gfg6zo0ga0npoh38frx45ik.14lipnx.rcgu.o",
+          "target/debug/build/word-count/88b0ade5a4ced3fa/out/word_count-88b0ade5a4ced3fa.b996cdfnvomtm6gw99ldd8g23.14lipnx.rcgu.o",
+          "target/debug/build/word-count/88b0ade5a4ced3fa/out/word_count-88b0ade5a4ced3fa.bcs0gcqmy4pn6fy2vob80hecg.14lipnx.rcgu.o",
+          "target/debug/build/word-count/88b0ade5a4ced3fa/out/word_count-88b0ade5a4ced3fa.bmmzw6jn9hqdtdapxpmbvwzob.14lipnx.rcgu.o",
+          "target/debug/build/word-count/88b0ade5a4ced3fa/out/word_count-88b0ade5a4ced3fa.bu8wi3q3vjwv097b7wjfhut6l.14lipnx.rcgu.o",
+          "target/debug/build/word-count/88b0ade5a4ced3fa/out/word_count-88b0ade5a4ced3fa.bvyq2tz7sgndjakkdb1xxcdwt.14lipnx.rcgu.o",
+          "target/debug/build/word-count/88b0ade5a4ced3fa/out/word_count-88b0ade5a4ced3fa.c48ek9fru8ujuj6d33rtvgl4x.14lipnx.rcgu.o",
+          "target/debug/build/word-count/88b0ade5a4ced3fa/out/word_count-88b0ade5a4ced3fa.c6xn8cussr5sfpg1i3mejkjrv.14lipnx.rcgu.o",
+          "target/debug/build/word-count/88b0ade5a4ced3fa/out/word_count-88b0ade5a4ced3fa.csitubq15qvuhwna5dxcqco4a.14lipnx.rcgu.o",
+          "target/debug/build/word-count/88b0ade5a4ced3fa/out/word_count-88b0ade5a4ced3fa.d",
+          "target/debug/build/word-count/88b0ade5a4ced3fa/out/word_count-88b0ade5a4ced3fa.dh6fnfb136rdikavblvvq7mm0.14lipnx.rcgu.o",
+          "target/debug/build/word-count/88b0ade5a4ced3fa/out/word_count-88b0ade5a4ced3fa.dp25luve83b2hwpv9pa45joo5.14lipnx.rcgu.o",
+          "target/debug/build/word-count/88b0ade5a4ced3fa/out/word_count-88b0ade5a4ced3fa.dvr703y9jtctz9cfz9jm503yr.14lipnx.rcgu.o",
+          "target/debug/build/word-count/88b0ade5a4ced3fa/out/word_count-88b0ade5a4ced3fa.e9o6petkp6g3oicnuqdb5orbr.14lipnx.rcgu.o",
+          "target/debug/build/word-count/88b0ade5a4ced3fa/out/word_count-88b0ade5a4ced3fa.eb7rf98kzkxmhfdpbi54g1e5k.14lipnx.rcgu.o",
+          "target/debug/build/word-count/88b0ade5a4ced3fa/out/word_count-88b0ade5a4ced3fa.ebnw4utkhpagux8u0frj6lyq7.14lipnx.rcgu.o",
+          "target/debug/build/word-count/b2f27fff26351e00/fingerprint/dep-test-lib-word_count",
+          "target/debug/build/word-count/b2f27fff26351e00/fingerprint/invoked.timestamp",
+          "target/debug/build/word-count/b2f27fff26351e00/fingerprint/output-test-lib-word_count",
+          "target/debug/build/word-count/b2f27fff26351e00/fingerprint/test-lib-word_count",
+          "target/debug/build/word-count/b2f27fff26351e00/fingerprint/test-lib-word_count.json",
+          "target/debug/build/word-count/b2f27fff26351e00/out/word_count-b2f27fff26351e00",
+          "target/debug/build/word-count/b2f27fff26351e00/out/word_count-b2f27fff26351e00.3dgu3hi026viamh45s7rp2g39.11i549e.rcgu.o",
+          "target/debug/build/word-count/b2f27fff26351e00/out/word_count-b2f27fff26351e00.4v85cldegep174c7vkomgjeuq.11i549e.rcgu.o",
+          "target/debug/build/word-count/b2f27fff26351e00/out/word_count-b2f27fff26351e00.8fg1vyxfqhkexk109gzdcfpqb.11i549e.rcgu.o",
+          "target/debug/build/word-count/b2f27fff26351e00/out/word_count-b2f27fff26351e00.9remjj2izyto6h4ano96nebhr.11i549e.rcgu.o",
+          "target/debug/build/word-count/b2f27fff26351e00/out/word_count-b2f27fff26351e00.advxy9j8a1on4s5nkrcsowt8f.11i549e.rcgu.o",
+          "target/debug/build/word-count/b2f27fff26351e00/out/word_count-b2f27fff26351e00.d",
+          "target/debug/incremental/word_count-31zz5lqx1div1/s-hohufnwm9h-0krxgcx-5qjd2qtwbw1sjnijbejepx1dt/04haw73lqe5taexw7wia2jojz.o",
+          "target/debug/incremental/word_count-31zz5lqx1div1/s-hohufnwm9h-0krxgcx-5qjd2qtwbw1sjnijbejepx1dt/0g2y8z715dhqsdozrppknyi2i.o",
+          "target/debug/incremental/word_count-31zz5lqx1div1/s-hohufnwm9h-0krxgcx-5qjd2qtwbw1sjnijbejepx1dt/0iz2k4k0koz9qv97vap54qgh0.o",
+          "target/debug/incremental/word_count-31zz5lqx1div1/s-hohufnwm9h-0krxgcx-5qjd2qtwbw1sjnijbejepx1dt/0lrpi253qaz9bxynzmndi8fir.o",
+          "target/debug/incremental/word_count-31zz5lqx1div1/s-hohufnwm9h-0krxgcx-5qjd2qtwbw1sjnijbejepx1dt/0mez1i0z37nmve5e5ekoaptcq.o",
+          "target/debug/incremental/word_count-31zz5lqx1div1/s-hohufnwm9h-0krxgcx-5qjd2qtwbw1sjnijbejepx1dt/0oggs7n9nl6ga5viu6h6b4n0v.o",
+          "target/debug/incremental/word_count-31zz5lqx1div1/s-hohufnwm9h-0krxgcx-5qjd2qtwbw1sjnijbejepx1dt/0v0bbdj2ev8erhkwid8dit35u.o",
+          "target/debug/incremental/word_count-31zz5lqx1div1/s-hohufnwm9h-0krxgcx-5qjd2qtwbw1sjnijbejepx1dt/17dlazqos0k5fjzfu4adpr1aq.o",
+          "target/debug/incremental/word_count-31zz5lqx1div1/s-hohufnwm9h-0krxgcx-5qjd2qtwbw1sjnijbejepx1dt/17iontyrv8e7esiif9aukxtht.o",
+          "target/debug/incremental/word_count-31zz5lqx1div1/s-hohufnwm9h-0krxgcx-5qjd2qtwbw1sjnijbejepx1dt/18g6q1h83fydw19lo6dq1u9rn.o",
+          "target/debug/incremental/word_count-31zz5lqx1div1/s-hohufnwm9h-0krxgcx-5qjd2qtwbw1sjnijbejepx1dt/1m97g56pd7zoula8vhft3jyzc.o",
+          "target/debug/incremental/word_count-31zz5lqx1div1/s-hohufnwm9h-0krxgcx-5qjd2qtwbw1sjnijbejepx1dt/217b2rysc1jy1vtsa472ahl45.o",
+          "target/debug/incremental/word_count-31zz5lqx1div1/s-hohufnwm9h-0krxgcx-5qjd2qtwbw1sjnijbejepx1dt/2getxxo8006oonl74useycghx.o",
+          "target/debug/incremental/word_count-31zz5lqx1div1/s-hohufnwm9h-0krxgcx-5qjd2qtwbw1sjnijbejepx1dt/2hgc6htdis5o1sgqp1p676tgb.o",
+          "target/debug/incremental/word_count-31zz5lqx1div1/s-hohufnwm9h-0krxgcx-5qjd2qtwbw1sjnijbejepx1dt/3650y169fwm1tu3iv90dz94g2.o",
+          "target/debug/incremental/word_count-31zz5lqx1div1/s-hohufnwm9h-0krxgcx-5qjd2qtwbw1sjnijbejepx1dt/3k3m3hqsu814vmwg860jpmotu.o",
+          "target/debug/incremental/word_count-31zz5lqx1div1/s-hohufnwm9h-0krxgcx-5qjd2qtwbw1sjnijbejepx1dt/3wem0jjhu3as3mkvxe1trp5yb.o",
+          "target/debug/incremental/word_count-31zz5lqx1div1/s-hohufnwm9h-0krxgcx-5qjd2qtwbw1sjnijbejepx1dt/45ytzsiex4n5d7qlfo0xdwmm9.o",
+          "target/debug/incremental/word_count-31zz5lqx1div1/s-hohufnwm9h-0krxgcx-5qjd2qtwbw1sjnijbejepx1dt/4duge4a87kx41rui8j1vpvg50.o",
+          "target/debug/incremental/word_count-31zz5lqx1div1/s-hohufnwm9h-0krxgcx-5qjd2qtwbw1sjnijbejepx1dt/4zmeum8oa0oz3ima85af0f3pb.o",
+          "target/debug/incremental/word_count-31zz5lqx1div1/s-hohufnwm9h-0krxgcx-5qjd2qtwbw1sjnijbejepx1dt/5918i3ysta7cwt6djuch8qwow.o",
+          "target/debug/incremental/word_count-31zz5lqx1div1/s-hohufnwm9h-0krxgcx-5qjd2qtwbw1sjnijbejepx1dt/5uakbsg93zf3b0brxwxb1uz49.o",
+          "target/debug/incremental/word_count-31zz5lqx1div1/s-hohufnwm9h-0krxgcx-5qjd2qtwbw1sjnijbejepx1dt/6afue8sqp1ujmmi1qgq7lrpu0.o",
+          "target/debug/incremental/word_count-31zz5lqx1div1/s-hohufnwm9h-0krxgcx-5qjd2qtwbw1sjnijbejepx1dt/6dg1zwkqmzgcocvomuyb0sqah.o",
+          "target/debug/incremental/word_count-31zz5lqx1div1/s-hohufnwm9h-0krxgcx-5qjd2qtwbw1sjnijbejepx1dt/6kcxvz1fw2xcvyap1yl3jbrhp.o",
+          "target/debug/incremental/word_count-31zz5lqx1div1/s-hohufnwm9h-0krxgcx-5qjd2qtwbw1sjnijbejepx1dt/6rozwtlhbkbzlzgkvbh4a2wof.o",
+          "target/debug/incremental/word_count-31zz5lqx1div1/s-hohufnwm9h-0krxgcx-5qjd2qtwbw1sjnijbejepx1dt/70hcorb9qzfvs2h6b6a72brwp.o",
+          "target/debug/incremental/word_count-31zz5lqx1div1/s-hohufnwm9h-0krxgcx-5qjd2qtwbw1sjnijbejepx1dt/7t62ey8g1s4pv7xna5p4wb4vi.o",
+          "target/debug/incremental/word_count-31zz5lqx1div1/s-hohufnwm9h-0krxgcx-5qjd2qtwbw1sjnijbejepx1dt/8522hcef4py02ca9xxkhe6m5k.o",
+          "target/debug/incremental/word_count-31zz5lqx1div1/s-hohufnwm9h-0krxgcx-5qjd2qtwbw1sjnijbejepx1dt/85qzfxqyl31cu2dw3nc3sd9r9.o",
+          "target/debug/incremental/word_count-31zz5lqx1div1/s-hohufnwm9h-0krxgcx-5qjd2qtwbw1sjnijbejepx1dt/8gd61br1c69d4iq9wexb11kk3.o",
+          "target/debug/incremental/word_count-31zz5lqx1div1/s-hohufnwm9h-0krxgcx-5qjd2qtwbw1sjnijbejepx1dt/9ct71zpwpnucgo15xga3tu7ku.o",
+          "target/debug/incremental/word_count-31zz5lqx1div1/s-hohufnwm9h-0krxgcx-5qjd2qtwbw1sjnijbejepx1dt/9f8dczawancgeifqar19i92xu.o",
+          "target/debug/incremental/word_count-31zz5lqx1div1/s-hohufnwm9h-0krxgcx-5qjd2qtwbw1sjnijbejepx1dt/9idcoq9ife4djns9fg2m1j8hd.o",
+          "target/debug/incremental/word_count-31zz5lqx1div1/s-hohufnwm9h-0krxgcx-5qjd2qtwbw1sjnijbejepx1dt/9ksey16prai9qa57oc0ehc7u4.o",
+          "target/debug/incremental/word_count-31zz5lqx1div1/s-hohufnwm9h-0krxgcx-5qjd2qtwbw1sjnijbejepx1dt/a1ol3405e1e2q2jsojkwpk8ud.o",
+          "target/debug/incremental/word_count-31zz5lqx1div1/s-hohufnwm9h-0krxgcx-5qjd2qtwbw1sjnijbejepx1dt/a4mx0l9806r521k64gxduuhnn.o",
+          "target/debug/incremental/word_count-31zz5lqx1div1/s-hohufnwm9h-0krxgcx-5qjd2qtwbw1sjnijbejepx1dt/becg0jl00zciwdn6oek1jv8xi.o",
+          "target/debug/incremental/word_count-31zz5lqx1div1/s-hohufnwm9h-0krxgcx-5qjd2qtwbw1sjnijbejepx1dt/bgijfr62vekpilcwztbkcdc08.o",
+          "target/debug/incremental/word_count-31zz5lqx1div1/s-hohufnwm9h-0krxgcx-5qjd2qtwbw1sjnijbejepx1dt/btovfmxf771y3oho34go562tf.o",
+          "target/debug/incremental/word_count-31zz5lqx1div1/s-hohufnwm9h-0krxgcx-5qjd2qtwbw1sjnijbejepx1dt/c4j75a8ta1hq2zfmdbpsd00ha.o",
+          "target/debug/incremental/word_count-31zz5lqx1div1/s-hohufnwm9h-0krxgcx-5qjd2qtwbw1sjnijbejepx1dt/c677aj80jghuk4ne0wt018b15.o",
+          "target/debug/incremental/word_count-31zz5lqx1div1/s-hohufnwm9h-0krxgcx-5qjd2qtwbw1sjnijbejepx1dt/d49cuntixixgfebgnut2epcld.o",
+          "target/debug/incremental/word_count-31zz5lqx1div1/s-hohufnwm9h-0krxgcx-5qjd2qtwbw1sjnijbejepx1dt/dddcxkylewviu4h1ur7o2ueoi.o",
+          "target/debug/incremental/word_count-31zz5lqx1div1/s-hohufnwm9h-0krxgcx-5qjd2qtwbw1sjnijbejepx1dt/dep-graph.bin",
+          "target/debug/incremental/word_count-31zz5lqx1div1/s-hohufnwm9h-0krxgcx-5qjd2qtwbw1sjnijbejepx1dt/ehp2wbr32liktv38amx7ibzbp.o",
+          "target/debug/incremental/word_count-31zz5lqx1div1/s-hohufnwm9h-0krxgcx-5qjd2qtwbw1sjnijbejepx1dt/eikntqmcsu5sravti5osidwjm.o",
+          "target/debug/incremental/word_count-31zz5lqx1div1/s-hohufnwm9h-0krxgcx-5qjd2qtwbw1sjnijbejepx1dt/esh9f3fy5g3p7qk9y486lthbt.o",
+          "target/debug/incremental/word_count-31zz5lqx1div1/s-hohufnwm9h-0krxgcx-5qjd2qtwbw1sjnijbejepx1dt/exiy74jx8fdt2993qmi8k3dkt.o",
+          "target/debug/incremental/word_count-31zz5lqx1div1/s-hohufnwm9h-0krxgcx-5qjd2qtwbw1sjnijbejepx1dt/query-cache.bin",
+          "target/debug/incremental/word_count-31zz5lqx1div1/s-hohufnwm9h-0krxgcx-5qjd2qtwbw1sjnijbejepx1dt/work-products.bin",
+          "target/debug/incremental/word_count-31zz5lqx1div1/s-hohufnwm9h-0krxgcx.lock",
+          "target/debug/incremental/word_count-3dtwno6edkx6v/s-hohufnu7kr-0m6a84g-6au8y9fstpm46itmepl43nuq8/030iijoj1liv3e9vgihb3w3zg.o",
+          "target/debug/incremental/word_count-3dtwno6edkx6v/s-hohufnu7kr-0m6a84g-6au8y9fstpm46itmepl43nuq8/07yfcsp1mrr3b58vgrs2x3wiq.o",
+          "target/debug/incremental/word_count-3dtwno6edkx6v/s-hohufnu7kr-0m6a84g-6au8y9fstpm46itmepl43nuq8/0b9gt36qzp2wx7z9ol97h6y0e.o",
+          "target/debug/incremental/word_count-3dtwno6edkx6v/s-hohufnu7kr-0m6a84g-6au8y9fstpm46itmepl43nuq8/0doudvf9g2nf1eixyufw2fy1f.o",
+          "target/debug/incremental/word_count-3dtwno6edkx6v/s-hohufnu7kr-0m6a84g-6au8y9fstpm46itmepl43nuq8/0ygsz8r2bpga71o83a8mh8ma0.o",
+          "target/debug/incremental/word_count-3dtwno6edkx6v/s-hohufnu7kr-0m6a84g-6au8y9fstpm46itmepl43nuq8/0zr1buq6qb9kdv54i33dcv1pb.o",
+          "target/debug/incremental/word_count-3dtwno6edkx6v/s-hohufnu7kr-0m6a84g-6au8y9fstpm46itmepl43nuq8/14wypnqgat3sbgizdvfenr7t5.o",
+          "target/debug/incremental/word_count-3dtwno6edkx6v/s-hohufnu7kr-0m6a84g-6au8y9fstpm46itmepl43nuq8/1kf84wu05uzwxcfu3imi4pmzb.o",
+          "target/debug/incremental/word_count-3dtwno6edkx6v/s-hohufnu7kr-0m6a84g-6au8y9fstpm46itmepl43nuq8/1qbk39dorxeo454r6jph1qoru.o",
+          "target/debug/incremental/word_count-3dtwno6edkx6v/s-hohufnu7kr-0m6a84g-6au8y9fstpm46itmepl43nuq8/1t925352xbvlc3iaaleco03kn.o",
+          "target/debug/incremental/word_count-3dtwno6edkx6v/s-hohufnu7kr-0m6a84g-6au8y9fstpm46itmepl43nuq8/2bd66d4yj09d8h2gjc9r1ac8q.o",
+          "target/debug/incremental/word_count-3dtwno6edkx6v/s-hohufnu7kr-0m6a84g-6au8y9fstpm46itmepl43nuq8/2ka1ybo63j3aceo9zr4il3jzw.o",
+          "target/debug/incremental/word_count-3dtwno6edkx6v/s-hohufnu7kr-0m6a84g-6au8y9fstpm46itmepl43nuq8/3bfe7ehx2w8t23s1eb817ttnk.o",
+          "target/debug/incremental/word_count-3dtwno6edkx6v/s-hohufnu7kr-0m6a84g-6au8y9fstpm46itmepl43nuq8/3xhrw8bd2cbuoz1az1g02c6o2.o",
+          "target/debug/incremental/word_count-3dtwno6edkx6v/s-hohufnu7kr-0m6a84g-6au8y9fstpm46itmepl43nuq8/42r16g5taty80te3bq5jpeqc4.o",
+          "target/debug/incremental/word_count-3dtwno6edkx6v/s-hohufnu7kr-0m6a84g-6au8y9fstpm46itmepl43nuq8/44arhuypl8gw4ujev53hf4dm5.o",
+          "target/debug/incremental/word_count-3dtwno6edkx6v/s-hohufnu7kr-0m6a84g-6au8y9fstpm46itmepl43nuq8/4qsmjo83ul6xcwmzww4p07vmf.o",
+          "target/debug/incremental/word_count-3dtwno6edkx6v/s-hohufnu7kr-0m6a84g-6au8y9fstpm46itmepl43nuq8/54xxtw06n7anu4comipofdl95.o",
+          "target/debug/incremental/word_count-3dtwno6edkx6v/s-hohufnu7kr-0m6a84g-6au8y9fstpm46itmepl43nuq8/57idrqqbfhxw5ddoyzawy6t0q.o",
+          "target/debug/incremental/word_count-3dtwno6edkx6v/s-hohufnu7kr-0m6a84g-6au8y9fstpm46itmepl43nuq8/57l2vruxf6te5353eez5zc4ak.o",
+          "target/debug/incremental/word_count-3dtwno6edkx6v/s-hohufnu7kr-0m6a84g-6au8y9fstpm46itmepl43nuq8/5iegszntl3kdss1oog7ymkd2q.o",
+          "target/debug/incremental/word_count-3dtwno6edkx6v/s-hohufnu7kr-0m6a84g-6au8y9fstpm46itmepl43nuq8/66qmbwywi5bg8nofczahw074u.o",
+          "target/debug/incremental/word_count-3dtwno6edkx6v/s-hohufnu7kr-0m6a84g-6au8y9fstpm46itmepl43nuq8/67di6h41kb9po035e32gknc83.o",
+          "target/debug/incremental/word_count-3dtwno6edkx6v/s-hohufnu7kr-0m6a84g-6au8y9fstpm46itmepl43nuq8/6afiwxjij1021feg9xanc5sjd.o",
+          "target/debug/incremental/word_count-3dtwno6edkx6v/s-hohufnu7kr-0m6a84g-6au8y9fstpm46itmepl43nuq8/6er7qn9ownf6cky5autcpd8we.o",
+          "target/debug/incremental/word_count-3dtwno6edkx6v/s-hohufnu7kr-0m6a84g-6au8y9fstpm46itmepl43nuq8/6v4x4jq41grr1e6hbfrm9avm5.o",
+          "target/debug/incremental/word_count-3dtwno6edkx6v/s-hohufnu7kr-0m6a84g-6au8y9fstpm46itmepl43nuq8/75a2u0631jynxx4022vdwog8g.o",
+          "target/debug/incremental/word_count-3dtwno6edkx6v/s-hohufnu7kr-0m6a84g-6au8y9fstpm46itmepl43nuq8/7d2j8ceeg7iyf35j6j00pyjiw.o",
+          "target/debug/incremental/word_count-3dtwno6edkx6v/s-hohufnu7kr-0m6a84g-6au8y9fstpm46itmepl43nuq8/7f5grxoi7g05ll99ogdp4ac07.o",
+          "target/debug/incremental/word_count-3dtwno6edkx6v/s-hohufnu7kr-0m6a84g-6au8y9fstpm46itmepl43nuq8/7ohh46mdkrmes9se0g1yxbta5.o",
+          "target/debug/incremental/word_count-3dtwno6edkx6v/s-hohufnu7kr-0m6a84g-6au8y9fstpm46itmepl43nuq8/7ulfdra6rkvxuf5s2tyeflw10.o",
+          "target/debug/incremental/word_count-3dtwno6edkx6v/s-hohufnu7kr-0m6a84g-6au8y9fstpm46itmepl43nuq8/8c5av5i8pdw3eiszdvasvxquz.o",
+          "target/debug/incremental/word_count-3dtwno6edkx6v/s-hohufnu7kr-0m6a84g-6au8y9fstpm46itmepl43nuq8/8o4b17lxseysj45i8xapv5z9m.o",
+          "target/debug/incremental/word_count-3dtwno6edkx6v/s-hohufnu7kr-0m6a84g-6au8y9fstpm46itmepl43nuq8/8z82g3tnnk3vsbbudlp6tkbqq.o",
+          "target/debug/incremental/word_count-3dtwno6edkx6v/s-hohufnu7kr-0m6a84g-6au8y9fstpm46itmepl43nuq8/9idb7lr4pa7ta2bt5wresiyl5.o",
+          "target/debug/incremental/word_count-3dtwno6edkx6v/s-hohufnu7kr-0m6a84g-6au8y9fstpm46itmepl43nuq8/9xqyxrchi9yyx1j0oijwjsmq2.o",
+          "target/debug/incremental/word_count-3dtwno6edkx6v/s-hohufnu7kr-0m6a84g-6au8y9fstpm46itmepl43nuq8/a6sha8uqu5xap7jbncrp25r0k.o",
+          "target/debug/incremental/word_count-3dtwno6edkx6v/s-hohufnu7kr-0m6a84g-6au8y9fstpm46itmepl43nuq8/acu5hxu2yq145is5ocf9k2nb8.o",
+          "target/debug/incremental/word_count-3dtwno6edkx6v/s-hohufnu7kr-0m6a84g-6au8y9fstpm46itmepl43nuq8/afbhr7pjsoh6c42m417m69409.o",
+          "target/debug/incremental/word_count-3dtwno6edkx6v/s-hohufnu7kr-0m6a84g-6au8y9fstpm46itmepl43nuq8/ahikheql7i2n8shelqmmcvaye.o",
+          "target/debug/incremental/word_count-3dtwno6edkx6v/s-hohufnu7kr-0m6a84g-6au8y9fstpm46itmepl43nuq8/asogocqu93zhh7f0zsx1qyd8m.o",
+          "target/debug/incremental/word_count-3dtwno6edkx6v/s-hohufnu7kr-0m6a84g-6au8y9fstpm46itmepl43nuq8/b3gfg6zo0ga0npoh38frx45ik.o",
+          "target/debug/incremental/word_count-3dtwno6edkx6v/s-hohufnu7kr-0m6a84g-6au8y9fstpm46itmepl43nuq8/b996cdfnvomtm6gw99ldd8g23.o",
+          "target/debug/incremental/word_count-3dtwno6edkx6v/s-hohufnu7kr-0m6a84g-6au8y9fstpm46itmepl43nuq8/bcs0gcqmy4pn6fy2vob80hecg.o",
+          "target/debug/incremental/word_count-3dtwno6edkx6v/s-hohufnu7kr-0m6a84g-6au8y9fstpm46itmepl43nuq8/bmmzw6jn9hqdtdapxpmbvwzob.o",
+          "target/debug/incremental/word_count-3dtwno6edkx6v/s-hohufnu7kr-0m6a84g-6au8y9fstpm46itmepl43nuq8/bu8wi3q3vjwv097b7wjfhut6l.o",
+          "target/debug/incremental/word_count-3dtwno6edkx6v/s-hohufnu7kr-0m6a84g-6au8y9fstpm46itmepl43nuq8/bvyq2tz7sgndjakkdb1xxcdwt.o",
+          "target/debug/incremental/word_count-3dtwno6edkx6v/s-hohufnu7kr-0m6a84g-6au8y9fstpm46itmepl43nuq8/c48ek9fru8ujuj6d33rtvgl4x.o",
+          "target/debug/incremental/word_count-3dtwno6edkx6v/s-hohufnu7kr-0m6a84g-6au8y9fstpm46itmepl43nuq8/c6xn8cussr5sfpg1i3mejkjrv.o",
+          "target/debug/incremental/word_count-3dtwno6edkx6v/s-hohufnu7kr-0m6a84g-6au8y9fstpm46itmepl43nuq8/csitubq15qvuhwna5dxcqco4a.o",
+          "target/debug/incremental/word_count-3dtwno6edkx6v/s-hohufnu7kr-0m6a84g-6au8y9fstpm46itmepl43nuq8/dep-graph.bin",
+          "target/debug/incremental/word_count-3dtwno6edkx6v/s-hohufnu7kr-0m6a84g-6au8y9fstpm46itmepl43nuq8/dh6fnfb136rdikavblvvq7mm0.o",
+          "target/debug/incremental/word_count-3dtwno6edkx6v/s-hohufnu7kr-0m6a84g-6au8y9fstpm46itmepl43nuq8/dp25luve83b2hwpv9pa45joo5.o",
+          "target/debug/incremental/word_count-3dtwno6edkx6v/s-hohufnu7kr-0m6a84g-6au8y9fstpm46itmepl43nuq8/dvr703y9jtctz9cfz9jm503yr.o",
+          "target/debug/incremental/word_count-3dtwno6edkx6v/s-hohufnu7kr-0m6a84g-6au8y9fstpm46itmepl43nuq8/e9o6petkp6g3oicnuqdb5orbr.o",
+          "target/debug/incremental/word_count-3dtwno6edkx6v/s-hohufnu7kr-0m6a84g-6au8y9fstpm46itmepl43nuq8/eb7rf98kzkxmhfdpbi54g1e5k.o",
+          "target/debug/incremental/word_count-3dtwno6edkx6v/s-hohufnu7kr-0m6a84g-6au8y9fstpm46itmepl43nuq8/ebnw4utkhpagux8u0frj6lyq7.o",
+          "target/debug/incremental/word_count-3dtwno6edkx6v/s-hohufnu7kr-0m6a84g-6au8y9fstpm46itmepl43nuq8/metadata.rmeta",
+          "target/debug/incremental/word_count-3dtwno6edkx6v/s-hohufnu7kr-0m6a84g-6au8y9fstpm46itmepl43nuq8/query-cache.bin",
+          "target/debug/incremental/word_count-3dtwno6edkx6v/s-hohufnu7kr-0m6a84g-6au8y9fstpm46itmepl43nuq8/work-products.bin",
+          "target/debug/incremental/word_count-3dtwno6edkx6v/s-hohufnu7kr-0m6a84g.lock",
+          "target/debug/incremental/word_count-3uptedh93dxze/s-hohufnu925-0zo62du-8rwcde8hrhpsgpdeq2cur3bpy/3dgu3hi026viamh45s7rp2g39.o",
+          "target/debug/incremental/word_count-3uptedh93dxze/s-hohufnu925-0zo62du-8rwcde8hrhpsgpdeq2cur3bpy/4v85cldegep174c7vkomgjeuq.o",
+          "target/debug/incremental/word_count-3uptedh93dxze/s-hohufnu925-0zo62du-8rwcde8hrhpsgpdeq2cur3bpy/8fg1vyxfqhkexk109gzdcfpqb.o",
+          "target/debug/incremental/word_count-3uptedh93dxze/s-hohufnu925-0zo62du-8rwcde8hrhpsgpdeq2cur3bpy/9remjj2izyto6h4ano96nebhr.o",
+          "target/debug/incremental/word_count-3uptedh93dxze/s-hohufnu925-0zo62du-8rwcde8hrhpsgpdeq2cur3bpy/advxy9j8a1on4s5nkrcsowt8f.o",
+          "target/debug/incremental/word_count-3uptedh93dxze/s-hohufnu925-0zo62du-8rwcde8hrhpsgpdeq2cur3bpy/dep-graph.bin",
+          "target/debug/incremental/word_count-3uptedh93dxze/s-hohufnu925-0zo62du-8rwcde8hrhpsgpdeq2cur3bpy/query-cache.bin",
+          "target/debug/incremental/word_count-3uptedh93dxze/s-hohufnu925-0zo62du-8rwcde8hrhpsgpdeq2cur3bpy/work-products.bin",
+          "target/debug/incremental/word_count-3uptedh93dxze/s-hohufnu925-0zo62du.lock"
+        ]
+      },
+      "finish": "tool-calls",
+      "rawFinish": "tool_calls",
+      "cost": 0,
+      "tokens": {
+        "input": 460,
+        "output": 127,
+        "reasoning": 0,
+        "cache": {
+          "read": 5632,
+          "write": 0
+        }
+      }
+    },
+    {
+      "id": "msg_2138d18c8001TgS5mxt33sjQsJ",
+      "time": {
+        "created": 1795624343801,
+        "streamed": 1795624348618,
+        "completed": 1795624348658
+      },
+      "type": "assistant",
+      "agent": "build",
+      "model": {
+        "id": "Qwen3.8-27B-Fable-Distill-OptiQ-4.5bpw-mixed",
+        "providerID": "mlx-local",
+        "variant": "default"
+      },
+      "content": [
+        {
+          "type": "reasoning",
+          "text": "All 14 tests passed.\n",
+          "state": {
+            "reasoningField": "reasoning_content"
+          },
+          "time": {
+            "created": 1795624344479,
+            "completed": 1795624348616
+          }
+        },
+        {
+          "type": "text",
+          "text": "All 14 tests pass. The implementation in `src/lib.rs`:\n\n- Splits the input on any character that isn't an ASCII letter, digit, or apostrophe — so punctuation and all whitespace forms act as separators, while apostrophes inside a token are kept (treating contractions like `don't` as one word).\n- Trims leading/trailing apostrophes from each token so quoted words like `'PASSWORD 123'` or `'can't'` count correctly.\n- Lowercases each word and skips empty tokens, accumulating counts in a `HashMap<String, u32>`."
+        }
+      ],
+      "snapshot": {
+        "start": "09750e971690167b1f92e94d82f9476f02658d23",
+        "end": "09750e971690167b1f92e94d82f9476f02658d23",
+        "files": []
+      },
+      "finish": "stop",
+      "rawFinish": "stop",
+      "cost": 0,
+      "tokens": {
+        "input": 318,
+        "output": 139,
+        "reasoning": 0,
+        "cache": {
+          "read": 6091,
+          "write": 0
+        }
+      }
+    },
+    {
+      "id": "msg_2138d2bf3002TiM6zdwLH4zYM1",
+      "time": {
+        "created": 1795624348659
+      },
+      "type": "idle",
+      "outcome": "succeeded"
+    }
+  ]
+}

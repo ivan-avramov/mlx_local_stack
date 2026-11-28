@@ -1,0 +1,96 @@
+use std::collections::VecDeque;
+
+#[derive(PartialEq, Eq, Debug)]
+pub enum Bucket {
+    One,
+    Two,
+}
+
+/// A struct to hold your results in.
+#[derive(PartialEq, Eq, Debug)]
+pub struct BucketStats {
+    /// The total number of "moves" it should take to reach the desired number of liters, including
+    /// the first fill.
+    pub moves: u8,
+    /// Which bucket should end up with the desired number of liters? (Either "one" or "two")
+    pub goal_bucket: Bucket,
+    /// How many liters are left in the other bucket?
+    pub other_bucket: u8,
+}
+
+/// Solve the bucket problem
+pub fn solve(
+    capacity_1: u8,
+    capacity_2: u8,
+    goal: u8,
+    start_bucket: &Bucket,
+) -> Option<BucketStats> {
+    if goal > capacity_1.max(capacity_2) {
+        return None;
+    }
+
+    // The state after the first mandatory action: fill the starting bucket.
+    let start = match start_bucket {
+        Bucket::One => (capacity_1, 0u8),
+        Bucket::Two => (0u8, capacity_2),
+    };
+
+    // Rule 3: after any action, the starting bucket may not be empty while
+    // the other bucket is full.
+    let forbidden = match start_bucket {
+        Bucket::One => (0u8, capacity_2),
+        Bucket::Two => (capacity_1, 0u8),
+    };
+
+    let width = (capacity_2 + 1) as usize;
+    let mut visited = vec![false; (capacity_1 + 1) as usize * width];
+    let index = |amount_1: u8, amount_2: u8| amount_1 as usize * width + amount_2 as usize;
+
+    let mut queue = VecDeque::new();
+    visited[index(start.0, start.1)] = true;
+    queue.push_back((start, 1u8));
+
+    while let Some(((amount_1, amount_2), moves)) = queue.pop_front() {
+        if amount_1 == goal {
+            return Some(BucketStats {
+                moves,
+                goal_bucket: Bucket::One,
+                other_bucket: amount_2,
+            });
+        }
+        if amount_2 == goal {
+            return Some(BucketStats {
+                moves,
+                goal_bucket: Bucket::Two,
+                other_bucket: amount_1,
+            });
+        }
+
+        let pour_1_to_2 = amount_1.min(capacity_2 - amount_2);
+        let pour_2_to_1 = amount_2.min(capacity_1 - amount_1);
+        let successors = [
+            (capacity_1, amount_2), // fill bucket one
+            (amount_1, capacity_2), // fill bucket two
+            (0, amount_2),         // empty bucket one
+            (amount_1, 0),         // empty bucket two
+            (
+                amount_1 - pour_1_to_2,
+                amount_2 + pour_1_to_2,
+            ), // pour bucket one into bucket two
+            (
+                amount_1 + pour_2_to_1,
+                amount_2 - pour_2_to_1,
+            ), // pour bucket two into bucket one
+        ];
+
+        for (next_1, next_2) in successors {
+            if (next_1, next_2) == forbidden || visited[index(next_1, next_2)] {
+                continue;
+            }
+            visited[index(next_1, next_2)] = true;
+            queue.push_back(((next_1, next_2), moves + 1));
+        }
+    }
+
+    None
+}

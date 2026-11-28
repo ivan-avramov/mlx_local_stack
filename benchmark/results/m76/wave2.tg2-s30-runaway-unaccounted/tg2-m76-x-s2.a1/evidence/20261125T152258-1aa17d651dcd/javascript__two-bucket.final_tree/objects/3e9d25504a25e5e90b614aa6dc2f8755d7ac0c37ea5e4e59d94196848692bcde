@@ -1,0 +1,103 @@
+//
+// This is only a SKELETON file for the 'Two Bucket' exercise. It's been provided as a
+// convenience to get you started writing code faster.
+//
+
+export class TwoBucket {
+  constructor(bucketOne, bucketTwo, goal, startBucket) {
+    this.bucketOne = bucketOne;
+    this.bucketTwo = bucketTwo;
+    this.goal = goal;
+    this.startBucket = startBucket;
+
+    if (
+      goal > Math.max(bucketOne, bucketTwo) ||
+      goal % this.gcd(bucketOne, bucketTwo) !== 0
+    ) {
+      throw new Error('No solution possible');
+    }
+  }
+
+  solve() {
+    if (
+      this.goal > Math.max(this.bucketOne, this.bucketTwo) ||
+      this.goal % this.gcd(this.bucketOne, this.bucketTwo) !== 0
+    ) {
+      throw new Error('No solution possible');
+    }
+
+    const sizeOne = this.bucketOne;
+    const sizeTwo = this.bucketTwo;
+    const startIsOne = this.startBucket === 'one';
+
+    // A state is forbidden when the starting bucket is empty and the other is full.
+    const forbidden = (a, b) =>
+      startIsOne ? a === 0 && b === sizeTwo : b === 0 && a === sizeOne;
+
+    const isGoal = (a, b) => a === this.goal || b === this.goal;
+
+    const movesFrom = (a, b) => {
+      const next = [];
+      // Fill bucket one.
+      next.push([sizeOne, b]);
+      // Fill bucket two.
+      next.push([a, sizeTwo]);
+      // Empty bucket one.
+      next.push([0, b]);
+      // Empty bucket two.
+      next.push([a, 0]);
+      // Pour bucket one into bucket two.
+      const pourOne = Math.min(a, sizeTwo - b);
+      next.push([a - pourOne, b + pourOne]);
+      // Pour bucket two into bucket one.
+      const pourTwo = Math.min(b, sizeOne - a);
+      next.push([a + pourTwo, b - pourTwo]);
+
+      return next;
+    };
+
+    // Breadth-first search guarantees the fewest number of actions.
+    const visited = new Set(['0,0']);
+    let frontier = [[0, 0]];
+
+    for (let moves = 0; moves < sizeOne * sizeTwo + 2; moves += 1) {
+      const nextFrontier = [];
+
+      for (const [a, b] of frontier) {
+        for (const [na, nb] of movesFrom(a, b)) {
+          if (forbidden(na, nb)) {
+            continue;
+          }
+
+          const key = `${na},${nb}`;
+          if (visited.has(key)) {
+            continue;
+          }
+
+          if (isGoal(na, nb)) {
+            return {
+              moves: moves + 1,
+              goalBucket: na === this.goal ? 'one' : 'two',
+              otherBucket: na === this.goal ? nb : na,
+            };
+          }
+
+          visited.add(key);
+          nextFrontier.push([na, nb]);
+        }
+      }
+
+      frontier = nextFrontier;
+    }
+
+    throw new Error('No solution possible');
+  }
+
+  gcd(a, b) {
+    while (b !== 0) {
+      [a, b] = [b, a % b];
+    }
+
+    return a;
+  }
+}

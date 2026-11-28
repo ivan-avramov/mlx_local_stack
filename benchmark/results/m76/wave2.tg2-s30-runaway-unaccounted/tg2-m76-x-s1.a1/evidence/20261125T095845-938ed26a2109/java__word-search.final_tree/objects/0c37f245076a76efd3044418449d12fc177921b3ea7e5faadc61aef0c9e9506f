@@ -1,0 +1,63 @@
+import java.util.HashMap;
+import java.util.Map;
+import java.util.Optional;
+import java.util.Set;
+
+class WordSearcher {
+
+    private static final int[][] DIRECTIONS = {
+            {1, 0}, {-1, 0}, {0, 1}, {0, -1},
+            {1, 1}, {1, -1}, {-1, 1}, {-1, -1}
+    };
+
+    Map<String, Optional<WordLocation>> search(final Set<String> words, final char[][] grid) {
+        final Map<String, Optional<WordLocation>> locations = new HashMap<>();
+
+        for (final String word : words) {
+            locations.put(word, findWord(word, grid));
+        }
+
+        return locations;
+    }
+
+    private Optional<WordLocation> findWord(final String word, final char[][] grid) {
+        final int rows = grid.length;
+        final int cols = rows == 0 ? 0 : grid[0].length;
+
+        for (int y = 0; y < rows; y++) {
+            for (int x = 0; x < cols; x++) {
+                for (final int[] direction : DIRECTIONS) {
+                    final Optional<WordLocation> match = matchAt(word, grid, x, y, direction);
+                    if (match.isPresent()) {
+                        return match;
+                    }
+                }
+            }
+        }
+
+        return Optional.empty();
+    }
+
+    private Optional<WordLocation> matchAt(final String word, final char[][] grid,
+                                           final int startX, final int startY, final int[] direction) {
+        final int endX = startX + direction[0] * (word.length() - 1);
+        final int endY = startY + direction[1] * (word.length() - 1);
+
+        if (endX < 0 || endX >= grid[0].length || endY < 0 || endY >= grid.length) {
+            return Optional.empty();
+        }
+
+        for (int i = 0; i < word.length(); i++) {
+            final int x = startX + direction[0] * i;
+            final int y = startY + direction[1] * i;
+            if (grid[y][x] != word.charAt(i)) {
+                return Optional.empty();
+            }
+        }
+
+        // Coordinates are 1-based; Pair takes (x, y).
+        return Optional.of(new WordLocation(
+                new Pair(startX + 1, startY + 1),
+                new Pair(endX + 1, endY + 1)));
+    }
+}

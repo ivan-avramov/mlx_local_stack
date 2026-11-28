@@ -1,0 +1,127 @@
+/// Given a list of poker hands, return a list of those hands which win.
+///
+/// Note the type signature: this function should return _the same_ reference to
+/// the winning hand(s) as were passed in, not reconstructed strings which happen to be equal.
+pub fn winning_hands<'a>(hands: &[&'a str]) -> Vec<&'a str> {
+    let mut best: Option<(Vec<u8>, usize)> = None;
+    let mut winners = Vec::new();
+
+    for (i, hand) in hands.iter().enumerate() {
+        let score = hand_score(hand);
+        match &best {
+            None => {
+                best = Some((score.clone(), i));
+                winners.push(*hand);
+            }
+            Some((best_score, _)) => {
+                if score > *best_score {
+                    best = Some((score, i));
+                    winners.clear();
+                    winners.push(*hand);
+                } else if score == *best_score {
+                    winners.push(*hand);
+                }
+            }
+        }
+    }
+
+    winners
+}
+
+/// Rank a hand as (category, tiebreakers...) with higher values winning.
+/// Categories: 0 high card, 1 one pair, 2 two pair, 3 three of a kind,
+/// 4 straight, 5 flush, 6 full house, 7 four of a kind, 8 straight flush.
+fn hand_score(hand: &str) -> Vec<u8> {
+    let mut ranks: Vec<u8> = hand
+        .split_whitespace()
+        .map(parse_rank)
+        .collect();
+
+    let flush = hand
+        .split_whitespace()
+        .map(|card| card.as_bytes()[card.len() - 1])
+        .all(|s| s == hand.as_bytes()[hand.len() - 1]);
+
+    let mut counts: [u8; 15] = [0; 15];
+    for &r in &ranks {
+        counts[r as usize] += 1;
+    }
+
+    // Ranks ordered by count (descending), then rank (descending).
+    let mut by_count: Vec<u8> = (2u8..15)
+        .filter(|&r| counts[r as usize] > 0)
+        .rev()
+        .collect();
+    by_count.sort_by_key(|&r| (15 - counts[r as usize], 15 - r));
+
+    let mut sorted = ranks.clone();
+    sorted.sort_unstable();
+    sorted.dedup();
+    let straight_high = if sorted.len() == 5
+        && (sorted[4] - sorted[0] == 4 || sorted == [2u8, 3, 4, 5, 14])
+    {
+        // Ace-low straight (A 2 3 4 5) counts as a 5-high straight.
+        Some(if sorted == [2u8, 3, 4, 5, 14] { 5 } else { sorted[4] })
+    } else {
+        None
+    };
+
+    let mut score = Vec::with_capacity(6);
+    if let Some(high) = straight_high {
+        score.push(if flush { 8 } else { 4 });
+        score.push(high);
+    } else if flush {
+        score.push(5);
+        score.extend(by_count.iter().copied());
+    } else {
+        let mut groups: Vec<(u8, u8)> = by_count
+            .iter()
+            .map(|&r| (counts[r as usize], r))
+            .collect();
+        groups.sort_by_key(|&(c, _)| 15 - c);
+
+        let mut kickers = Vec::new();
+        for &(c, r) in &groups {
+            if c >= 2 {
+                score.push(r);
+            } else {
+                kickers.push(r);
+            }
+        }
+        // groups is sorted by count descending, so the counts fully describe
+        // the hand shape: e.g. [3, 2] is a full house, [3, 1, 1] three of a kind.
+        let category = match groups.iter().map(|&(c, _)| c).collect::<Vec<_>>().as_slice() {
+            [4, 1] => 7,
+            [3, 2] => 6,
+            [3, 1, 1] => 3,
+            [2, 2, 1] => 2,
+            [2, 1, 1, 1] => 1,
+            _ => 0,
+        };
+        score.insert(0, category);
+        score.extend(kickers);
+    }
+
+    score
+}
+
+/// Parse the rank of a card like "10H" or "JC" into 2..=14 (14 = Ace).
+fn parse_rank(card: &str) -> u8 {
+    let rank = card.get(..card.len() - 1).unwrap_or(card);
+    match rank {
+        "2" => 2,
+        "3" => 3,
+        "4" => 4,
+        "5" => 5,
+        "6" => 6,
+        "7" => 7,
+        "8" => 8,
+        "9" => 9,
+        "10" => 10,
+        "J" => 11,
+        "Q" => 12,
+        "K" => 13,
+        "A" => 14,
+        _ => unreachable!("invalid rank in card {card:?}"),
+    }
+}

@@ -1,0 +1,60 @@
+import java.util.ArrayList;
+import java.util.Arrays;
+import java.util.HashMap;
+import java.util.List;
+import java.util.Map;
+
+class OpticalCharacterReader {
+
+    private static final String[][] DIGITS = {
+            {" _ ", "| |", "|_|"},
+            {"   ", "  |", "  |"},
+            {" _ ", " _|", "|_ "},
+            {" _ ", " _|", " _|"},
+            {"   ", "|_|", "  |"},
+            {" _ ", "|_ ", " _|"},
+            {" _ ", "|_ ", "|_|"},
+            {" _ ", "  |", "  |"},
+            {" _ ", "|_|", "|_|"},
+            {" _ ", "|_|", " _|"},
+    };
+
+    private static final Map<String, Character> DIGIT_PATTERNS;
+
+    static {
+        DIGIT_PATTERNS = new HashMap<>();
+        for (int i = 0; i < DIGITS.length; i++) {
+            DIGIT_PATTERNS.put(String.join("\n", DIGITS[i]), (char) ('0' + i));
+        }
+    }
+
+    String parse(List<String> input) {
+        if (input.size() % 4 != 0) {
+            throw new IllegalArgumentException("Number of input rows must be a positive multiple of 4");
+        }
+        int columns = input.get(0).length();
+        if (columns % 3 != 0) {
+            throw new IllegalArgumentException("Number of input columns must be a positive multiple of 3");
+        }
+
+        List<String> results = new ArrayList<>();
+        for (int row = 0; row < input.size(); row += 4) {
+            String line = parseLine(input.subList(row, row + 4), columns);
+            results.add(line);
+        }
+        return String.join(",", results);
+    }
+
+    private String parseLine(List<String> rows, int columns) {
+        StringBuilder result = new StringBuilder();
+        for (int col = 0; col < columns; col += 3) {
+            String pattern = rows.get(0).substring(col, col + 3) + "\n"
+                    + rows.get(1).substring(col, col + 3) + "\n"
+                    + rows.get(2).substring(col, col + 3);
+            Character digit = DIGIT_PATTERNS.get(pattern);
+            result.append(digit != null ? digit : '?');
+        }
+        return result.toString();
+    }
+
+}

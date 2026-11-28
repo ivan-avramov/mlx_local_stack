@@ -1,0 +1,87 @@
+//! Generate musical scales from a tonic and an interval pattern.
+//!
+//! Scales are built on the 12-pitch chromatic collection. Each scale is
+//! spelled with either sharps or flats, chosen from the tonic's key
+//! signature: keys whose signature uses sharps are spelled with sharps,
+//! keys whose signature uses flats with flats, and keys with no
+//! accidentals (C major, a minor) default to sharps.
+
+/// Chromatic scale spelled with sharps, indexed by pitch class.
+const SHARP_NOTES: [&str; 12] = [
+    "C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#", "B",
+];
+
+/// Chromatic scale spelled with flats, indexed by pitch class.
+const FLAT_NOTES: [&str; 12] = [
+    "C", "Db", "D", "Eb", "E", "F", "Gb", "G", "Ab", "A", "Bb", "B",
+];
+
+#[derive(Debug)]
+pub struct Error;
+
+pub struct Scale {
+    notes: Vec<String>,
+}
+
+impl Scale {
+    pub fn new(tonic: &str, intervals: &str) -> Result<Scale, Error> {
+        let sharp = uses_sharps(tonic);
+        let table = if sharp { &SHARP_NOTES } else { &FLAT_NOTES };
+        let mut index = table
+            .iter()
+            .position(|note| note.eq_ignore_ascii_case(tonic))
+            .ok_or(Error)?;
+
+        let mut notes = vec![table[index].to_string()];
+        for interval in intervals.chars() {
+            let step = match interval {
+                'm' => 1,
+                'M' => 2,
+                'A' => 3,
+                _ => return Err(Error),
+            };
+            index = (index + step) % 12;
+            notes.push(table[index].to_string());
+        }
+
+        Ok(Scale { notes })
+    }
+
+    pub fn chromatic(tonic: &str) -> Result<Scale, Error> {
+        let intervals = "m".repeat(12);
+        Self::new(tonic, &intervals)
+    }
+
+    pub fn enumerate(&self) -> Vec<String> {
+        self.notes.clone()
+    }
+}
+
+/// Decide whether a scale starting on `tonic` is spelled with sharps or flats.
+///
+/// An uppercase tonic names a major key, a lowercase tonic a minor key.
+/// The spelling follows the key signature of that key.
+fn uses_sharps(tonic: &str) -> bool {
+    if tonic.ends_with('#') {
+        return true;
+    }
+    if tonic.len() > 1 && tonic.ends_with('b') {
+        return false;
+    }
+
+    let major = tonic
+        .chars()
+        .next()
+        .map_or(true, |c| c.is_ascii_uppercase());
+    let letter = tonic.to_ascii_uppercase();
+
+    if major {
+        // Only F major has a flat in its signature; C major has none and
+        // defaults to sharps.
+        letter != "F"
+    } else {
+        // c, d, f and g minor use flats; a, b and e minor use sharps
+        // (a minor has no accidentals and defaults to sharps).
+        matches!(letter.as_str(), "A" | "B" | "E")
+    }
+}

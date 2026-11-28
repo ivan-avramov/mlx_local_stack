@@ -1,0 +1,43 @@
+import java.util.ArrayList;
+import java.util.List;
+
+public class CircularBuffer<T> {
+
+    private final int capacity;
+    private final List<T> buffer;
+    private int readIndex = 0;
+
+    public CircularBuffer(final int capacity) {
+        this.capacity = capacity;
+        this.buffer = new ArrayList<>(capacity);
+    }
+
+    public T read() throws BufferIOException {
+        if (buffer.isEmpty()) {
+            throw new BufferIOException("Tried to read from empty buffer");
+        }
+        final T value = buffer.remove(readIndex);
+        readIndex = 0;
+        return value;
+    }
+
+    public void write(T item) throws BufferIOException {
+        if (buffer.size() == capacity) {
+            throw new BufferIOException("Tried to write to full buffer");
+        }
+        buffer.add(item);
+    }
+
+    public void overwrite(T item) throws BufferIOException {
+        if (buffer.size() == capacity) {
+            buffer.remove(readIndex);
+            readIndex = 0;
+        }
+        buffer.add(item);
+    }
+
+    public void clear() {
+        buffer.clear();
+        readIndex = 0;
+    }
+}

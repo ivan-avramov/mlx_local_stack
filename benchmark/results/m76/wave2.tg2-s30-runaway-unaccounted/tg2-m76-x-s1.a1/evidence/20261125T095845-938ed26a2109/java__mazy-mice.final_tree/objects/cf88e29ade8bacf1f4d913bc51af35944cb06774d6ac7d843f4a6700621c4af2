@@ -1,0 +1,222 @@
+import java.util.ArrayList;
+import java.util.ArrayDeque;
+import java.util.List;
+import java.util.Random;
+
+public class MazeGenerator {
+
+    private static final int MIN_SIZE = 5;
+    private static final int MAX_SIZE = 100;
+
+    // Directions indexed as: 0 = north, 1 = east, 2 = south, 3 = west.
+    private static final int[][] DELTAS = {
+            {-1, 0}, // north
+            {0, 1},  // east
+            {1, 0},  // south
+            {0, -1}  // west
+    };
+
+    public char[][] generatePerfectMaze(int rows, int columns) {
+        return buildMaze(rows, columns, new Random());
+    }
+
+    public char[][] generatePerfectMaze(int rows, int columns, int seed) {
+        return buildMaze(rows, columns, new Random(seed));
+    }
+
+    private char[][] buildMaze(int rows, int columns, Random random) {
+        validateSize(rows, columns);
+
+        // walls[i][j][d] is true when the wall on side d of cell (i, j) is present.
+        boolean[][][] walls = new boolean[rows][columns][4];
+        for (int i = 0; i < rows; i++) {
+            for (int j = 0; j < columns; j++) {
+                for (int d = 0; d < 4; d++) {
+                    walls[i][j][d] = true;
+                }
+            }
+        }
+
+        carveSpanningTree(rows, columns, walls, random);
+
+        return render(rows, columns, walls, random);
+    }
+
+    private void validateSize(int rows, int columns) {
+        if (rows < MIN_SIZE || rows > MAX_SIZE || columns < MIN_SIZE || columns > MAX_SIZE) {
+            throw new IllegalArgumentException(
+                    "rows and columns must be between " + MIN_SIZE + " and " + MAX_SIZE
+                            + " (got " + rows + " x " + columns + ")");
+        }
+    }
+
+    /**
+     * Carves a spanning tree over the cell grid using a randomized recursive
+     * backtracker. The result is a perfect maze: every cell is reachable and
+     * there are no loops.
+     */
+    private void carveSpanningTree(int rows, int columns, boolean[][][] walls, Random random) {
+        boolean[][] visited = new boolean[rows][columns];
+        ArrayDeque<int[]> stack = new ArrayDeque<>();
+
+        int startRow = random.nextInt(rows);
+        int startCol = random.nextInt(columns);
+        visited[startRow][startCol] = true;
+        stack.push(new int[]{startRow, startCol});
+
+        while (!stack.isEmpty()) {
+            int[] current = stack.peek();
+            int row = current[0];
+            int col = current[1];
+
+            List<int[]> unvisited = unvisitedNeighbors(row, col, rows, columns, visited);
+            if (unvisited.isEmpty()) {
+                stack.pop();
+                continue;
+            }
+
+            int[] next = unvisited.get(random.nextInt(unvisited.size()));
+            removeWall(walls, row, col, next[0], next[1]);
+            visited[next[0]][next[1]] = true;
+            stack.push(next);
+        }
+    }
+
+    private List<int[]> unvisitedNeighbors(int row, int col, int rows, int columns,
+                                           boolean[][] visited) {
+        List<int[]> neighbors = new ArrayList<>();
+        for (int[] delta : DELTAS) {
+            int nextRow = row + delta[0];
+            int nextCol = col + delta[1];
+            if (nextRow >= 0 && nextRow < rows && nextCol >= 0 && nextCol < columns
+                    && !visited[nextRow][nextCol]) {
+                neighbors.add(new int[]{nextRow, nextCol});
+            }
+        }
+        return neighbors;
+    }
+
+    private void removeWall(boolean[][][] walls, int row, int col, int nextRow, int nextCol) {
+        if (nextRow == row - 1) {
+            walls[row][col][0] = false;
+            walls[nextRow][nextCol][2] = false;
+        } else if (nextRow == row + 1) {
+            walls[row][col][2] = false;
+            walls[nextRow][nextCol][0] = false;
+        } else if (nextCol == col + 1) {
+            walls[row][col][1] = false;
+            walls[nextRow][nextCol][3] = false;
+        } else if (nextCol == col - 1) {
+            walls[row][col][3] = false;
+            walls[nextRow][nextCol][1] = false;
+        }
+    }
+
+    private char[][] render(int rows, int columns, boolean[][][] walls, Random random) {
+        int height = 2 * rows + 1;
+        int width = 2 * columns + 1;
+
+        boolean[][] open = new boolean[height][width];
+
+        // Every cell is open space.
+        for (int i = 0; i < rows; i++) {
+            for (int j = 0; j < columns; j++) {
+                open[2 * i + 1][2 * j + 1] = true;
+            }
+        }
+
+        // Open the passages between cells that share a removed wall.
+        for (int i = 0; i < rows; i++) {
+            for (int j = 0; j < columns; j++) {
+                if (!walls[i][j][1] && j < columns - 1) {
+                    open[2 * i + 1][2 * j + 2] = true; // east passage
+                }
+                if (!walls[i][j][2] && i < rows - 1) {
+                    open[2 * i + 2][2 * j + 1] = true; // south passage
+                }
+            }
+        }
+
+        int entranceRow = random.nextInt(rows);
+        int exitRow = random.nextInt(rows);
+        int entranceR = 2 * entranceRow + 1;
+        int exitR = 2 * exitRow + 1;
+
+        char[][] maze = new char[height][width];
+        for (int r = 0; r < height; r++) {
+            for (int c = 0; c < width; c++) {
+                if (r == entranceR && c == 0) {
+                    maze[r][c] = '⇨';
+                } else if (r == exitR && c == width - 1) {
+                    maze[r][c] = '⇨';
+                } else if (open[r][c]) {
+                    maze[r][c] = ' ';
+                } else {
+                    maze[r][c] = boxGlyph(r, c, open);
+                }
+            }
+        }
+        return maze;
+    }
+
+    private char boxGlyph(int r, int c, boolean[][] open) {
+        boolean north = isWall(r - 1, c, open);
+        boolean south = isWall(r + 1, c, open);
+        boolean east = isWall(r, c + 1, open);
+        boolean west = isWall(r, c - 1, open);
+
+        if (north && south && east && west) {
+            return '┼';
+        }
+        if (north && south) {
+            return '│';
+        }
+        if (east && west) {
+            return '─';
+        }
+        if (north && east && west) {
+            return '┴';
+        }
+        if (south && east && west) {
+            return '┬';
+        }
+        if (north && south && east) {
+            return '├';
+        }
+        if (north && south && west) {
+            return '┤';
+        }
+        if (north && east) {
+            return '└';
+        }
+        if (north && west) {
+            return '┘';
+        }
+        if (south && east) {
+            return '┌';
+        }
+        if (south && west) {
+            return '┐';
+        }
+        if (north) {
+            return '┴';
+        }
+        if (south) {
+            return '┬';
+        }
+        if (east) {
+            return '┤';
+        }
+        if (west) {
+            return '├';
+        }
+        return '─';
+    }
+
+    private boolean isWall(int r, int c, boolean[][] open) {
+        if (r < 0 || r >= open.length || c < 0 || c >= open[0].length) {
+            return false;
+        }
+        return !open[r][c];
+    }
+}

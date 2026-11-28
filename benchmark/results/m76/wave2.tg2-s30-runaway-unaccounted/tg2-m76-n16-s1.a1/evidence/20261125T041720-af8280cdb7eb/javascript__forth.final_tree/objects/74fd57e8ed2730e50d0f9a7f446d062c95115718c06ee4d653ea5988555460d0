@@ -1,0 +1,128 @@
+//
+// This is only a SKELETON file for the 'Forth' exercise. It's been provided as a
+// convenience to get you started writing code faster.
+//
+
+const NUMBER = /^-?\d+$/;
+
+const BUILTINS = {
+  '+': (s) => {
+    const b = pop(s);
+    const a = pop(s);
+    s.push(a + b);
+  },
+  '-': (s) => {
+    const b = pop(s);
+    const a = pop(s);
+    s.push(a - b);
+  },
+  '*': (s) => {
+    const b = pop(s);
+    const a = pop(s);
+    s.push(a * b);
+  },
+  '/': (s) => {
+    const b = pop(s);
+    const a = pop(s);
+    if (b === 0) {
+      throw new Error('Division by zero');
+    }
+    s.push(Math.trunc(a / b));
+  },
+  dup: (s) => {
+    const value = pop(s);
+    s.push(value, value);
+  },
+  drop: (s) => {
+    pop(s);
+  },
+  swap: (s) => {
+    const b = pop(s);
+    const a = pop(s);
+    s.push(b, a);
+  },
+  over: (s) => {
+    if (s.length < 2) {
+      throw new Error('Stack empty');
+    }
+    s.push(s[s.length - 2]);
+  },
+};
+
+function pop(stack) {
+  if (stack.length === 0) {
+    throw new Error('Stack empty');
+  }
+  return stack.pop();
+}
+
+export class Forth {
+  constructor() {
+    this._stack = [];
+    this._words = {};
+  }
+
+  get stack() {
+    return this._stack;
+  }
+
+  evaluate(input) {
+    const tokens = input.split(/\s+/).filter(Boolean);
+    for (let i = 0; i < tokens.length; i++) {
+      const token = tokens[i];
+      if (NUMBER.test(token)) {
+        this._stack.push(parseInt(token, 10));
+      } else if (token === ':') {
+        let j = i + 1;
+        while (j < tokens.length && tokens[j] !== ';') {
+          j++;
+        }
+        if (j >= tokens.length) {
+          throw new Error('Invalid definition');
+        }
+        const name = tokens[i + 1];
+        if (NUMBER.test(name)) {
+          throw new Error('Invalid definition');
+        }
+        this._define(name, tokens.slice(i + 2, j));
+        i = j;
+      } else {
+        this._exec(token.toLowerCase());
+      }
+    }
+  }
+
+  _define(name, body) {
+    const key = name.toLowerCase();
+    // Expand words that are already defined so that a definition captures the
+    // current meaning of each word it uses.
+    const expanded = [];
+    for (const token of body) {
+      const word = token.toLowerCase();
+      if (NUMBER.test(token)) {
+        expanded.push(token);
+      } else if (word in this._words) {
+        expanded.push(...this._words[word]);
+      } else {
+        expanded.push(token);
+      }
+    }
+    this._words[key] = expanded;
+  }
+
+  _exec(word) {
+    if (word in this._words) {
+      for (const token of this._words[word]) {
+        if (NUMBER.test(token)) {
+          this._stack.push(parseInt(token, 10));
+        } else {
+          this._exec(token.toLowerCase());
+        }
+      }
+    } else if (word in BUILTINS) {
+      BUILTINS[word](this._stack);
+    } else {
+      throw new Error('Unknown command');
+    }
+  }
+}

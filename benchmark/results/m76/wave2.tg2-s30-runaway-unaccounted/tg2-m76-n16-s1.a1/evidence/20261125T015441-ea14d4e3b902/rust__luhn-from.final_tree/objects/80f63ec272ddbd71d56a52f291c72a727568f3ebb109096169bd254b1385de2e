@@ -1,0 +1,54 @@
+use std::fmt::Display;
+
+pub struct Luhn {
+    input: String,
+}
+
+impl<T: Display> From<T> for Luhn {
+    fn from(input: T) -> Self {
+        Self {
+            input: input.to_string(),
+        }
+    }
+}
+
+impl Luhn {
+    pub fn is_valid(&self) -> bool {
+        let chars: Vec<char> = self
+            .input
+            .chars()
+            .filter(|c| !c.is_whitespace())
+            .collect();
+
+        // A valid number needs at least two digits, and every remaining
+        // character must be a digit.
+        if chars.len() < 2 || chars.iter().any(|c| !c.is_ascii_digit()) {
+            return false;
+        }
+
+        let digits: Vec<u32> = chars
+            .iter()
+            .map(|c| c.to_digit(10).unwrap())
+            .collect();
+
+        let sum: u32 = digits
+            .iter()
+            .enumerate()
+            .map(|(i, d)| {
+                // Double every second digit, counting from the right.
+                if (digits.len() - i) % 2 == 0 {
+                    let doubled = d * 2;
+                    if doubled > 9 {
+                        doubled - 9
+                    } else {
+                        doubled
+                    }
+                } else {
+                    *d
+                }
+            })
+            .sum();
+
+        sum % 10 == 0
+    }
+}

@@ -1,0 +1,138 @@
+use std::fmt;
+
+/// An error returned when a tonic or interval string is invalid.
+#[derive(Debug)]
+pub struct Error;
+
+impl fmt::Display for Error {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "invalid tonic or interval")
+    }
+}
+
+impl std::error::Error for Error {}
+
+/// Whether a scale's notes are spelled with sharps or flats.
+#[derive(Clone, Copy)]
+enum Notation {
+    Sharps,
+    Flats,
+}
+
+impl Notation {
+    /// The name of the note at the given pitch class (semitones from C).
+    fn name(self, pitch_class: usize) -> &'static str {
+        match self {
+            Notation::Sharps => SHARP_NOTES[pitch_class],
+            Notation::Flats => FLAT_NOTES[pitch_class],
+        }
+    }
+}
+
+/// Chromatic scale spelled with sharps, indexed by pitch class.
+const SHARP_NOTES: [&str; 12] = [
+    "C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#", "B",
+];
+
+/// Chromatic scale spelled with flats, indexed by pitch class.
+const FLAT_NOTES: [&str; 12] = [
+    "C", "Db", "D", "Eb", "E", "F", "Gb", "G", "Ab", "A", "Bb", "B",
+];
+
+/// Tonics whose diatonic scales are spelled with flats. Every other tonic
+/// (including C and a, which use neither) is spelled with sharps.
+const FLAT_TONICS: [&str; 12] = [
+    "F", "Bb", "Eb", "Ab", "Db", "Gb", "d", "g", "c", "f", "bb", "eb",
+];
+
+/// A musical scale: a tonic plus a sequence of intervals.
+pub struct Scale {
+    tonic_pitch_class: usize,
+    intervals: Vec<usize>,
+    notation: Notation,
+}
+
+impl Scale {
+    /// Construct a new scale with the given tonic and interval pattern.
+    pub fn new(tonic: &str, intervals: &str) -> Result<Scale, Error> {
+        let tonic_pitch_class = parse_tonic(tonic)?;
+        let intervals = intervals
+            .chars()
+            .map(interval_size)
+            .collect::<Result<Vec<usize>, _>>()?;
+        Ok(Scale {
+            tonic_pitch_class,
+            intervals,
+            notation: notation_for(tonic),
+        })
+    }
+
+    /// Construct a new chromatic scale with the given tonic.
+    pub fn chromatic(tonic: &str) -> Result<Scale, Error> {
+        let tonic_pitch_class = parse_tonic(tonic)?;
+        Ok(Scale {
+            tonic_pitch_class,
+            intervals: vec![1; 12],
+            notation: notation_for(tonic),
+        })
+    }
+
+    /// Return the notes of the scale, starting and ending on the tonic.
+    pub fn enumerate(&self) -> Vec<String> {
+        let mut notes = vec![self.notation.name(self.tonic_pitch_class).to_string()];
+        let mut pitch_class = self.tonic_pitch_class;
+        for step in &self.intervals {
+            pitch_class = (pitch_class + step) % 12;
+            notes.push(self.notation.name(pitch_class).to_string());
+        }
+        notes
+    }
+}
+
+/// Parse a tonic like "C", "f#", or "bb" into a pitch class (semitones from C).
+fn parse_tonic(tonic: &str) -> Result<usize, Error> {
+    let bytes = tonic.as_bytes();
+    if bytes.len() > 2 {
+        return Err(Error);
+    }
+    let base = match bytes.first() {
+        Some(b) => *b as char,
+        None => return Err(Error),
+    };
+    let accidental = bytes.get(1).map(|b| *b as char);
+    let pitch_class = match base.to_ascii_uppercase() {
+        'C' => 0,
+        'D' => 2,
+        'E' => 4,
+        'F' => 5,
+        'G' => 7,
+        'A' => 9,
+        'B' => 11,
+        _ => return Err(Error),
+    };
+    match accidental {
+        None => Ok(pitch_class),
+        Some('#') => Ok(pitch_class + 1),
+        Some('b') => Ok(pitch_class.wrapping_sub(1)),
+        Some(_) => Err(Error),
+    }
+}
+
+/// The size of an interval in semitones.
+fn interval_size(c: char) -> Result<usize, Error> {
+    match c {
+        'm' => Ok(1), // half step
+        'M' => Ok(2), // whole step
+        'A' => Ok(3), // augmented second
+        _ => Err(Error),
+    }
+}
+
+/// Choose the spelling for a scale based on its tonic.
+fn notation_for(tonic: &str) -> Notation {
+    if FLAT_TONICS.contains(&tonic) {
+        Notation::Flats
+    } else {
+        Notation::Sharps
+    }
+}

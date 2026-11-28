@@ -1,0 +1,204 @@
+use std::collections::HashMap;
+
+pub type Value = i32;
+pub type Result = std::result::Result<(), Error>;
+
+pub struct Forth {
+    stack: Vec<Value>,
+    words: Vec<Word>,
+    names: HashMap<String, usize>,
+}
+
+#[derive(Debug, PartialEq, Eq)]
+pub enum Error {
+    DivisionByZero,
+    StackUnderflow,
+    UnknownWord,
+    InvalidWord,
+}
+
+/// A single instruction in a word body.
+#[derive(Debug)]
+enum Instr {
+    /// Push a number.
+    Num(Value),
+    /// Execute a word known at definition time (by table index).
+    Word(usize),
+    /// A name unknown at definition time; resolved when executed.
+    Name(String),
+}
+
+struct Word {
+    body: Vec<Instr>,
+}
+
+/// Indices of the built-in words in the word table.
+const ADD: usize = 0;
+const SUB: usize = 1;
+const MUL: usize = 2;
+const DIV: usize = 3;
+const DUP: usize = 4;
+const DROP: usize = 5;
+const SWAP: usize = 6;
+const OVER: usize = 7;
+const N_BUILTINS: usize = 8;
+
+impl Forth {
+    pub fn new() -> Forth {
+        let mut words = Vec::with_capacity(N_BUILTINS);
+        let mut names = HashMap::new();
+        for name in ["+", "-", "*", "/", "dup", "drop", "swap", "over"] {
+            names.insert(name.to_string(), words.len());
+            words.push(Word { body: Vec::new() });
+        }
+        Forth {
+            stack: Vec::new(),
+            words,
+            names,
+        }
+    }
+
+    pub fn stack(&self) -> &[Value] {
+        &self.stack
+    }
+
+    pub fn eval(&mut self, input: &str) -> Result {
+        let tokens: Vec<String> = input
+            .split_whitespace()
+            .map(|t| t.to_ascii_lowercase())
+            .collect();
+        match tokens.iter().position(|t| t == ":") {
+            Some(i) => self.define(&tokens[i + 1..]),
+            None => self.execute(&tokens),
+        }
+    }
+
+    fn define(&mut self, tokens: &[String]) -> Result {
+        let name = tokens.first().ok_or(Error::InvalidWord)?;
+        if parse_number(name).is_some() {
+            return Err(Error::InvalidWord);
+        }
+        let mut body = Vec::new();
+        for tok in &tokens[1..] {
+            if tok == ";" {
+                break;
+            }
+            if let Some(n) = parse_number(tok) {
+                body.push(Instr::Num(n));
+            } else if let Some(id) = self.names.get(tok) {
+                // Capture the word's current meaning so redefinitions
+                // behave like real Forth.
+                body.push(Instr::Word(*id));
+            } else {
+                body.push(Instr::Name(tok.clone()));
+            }
+        }
+        self.names.insert(name.clone(), self.words.len());
+        self.words.push(Word { body });
+        Ok(())
+    }
+
+    fn execute(&mut self, tokens: &[String]) -> Result {
+        for tok in tokens {
+            if let Some(n) = parse_number(tok) {
+                self.stack.push(n);
+            } else if let Some(id) = self.names.get(tok) {
+                exec_word(&mut self.stack, &self.words, &self.names, *id)?;
+            } else {
+                return Err(Error::UnknownWord);
+            }
+        }
+        Ok(())
+    }
+}
+
+fn exec_word(
+    stack: &mut Vec<Value>,
+    words: &[Word],
+    names: &HashMap<String, usize>,
+    id: usize,
+) -> Result {
+    if id < N_BUILTINS {
+        return exec_builtin(stack, id);
+    }
+    for instr in &words[id].body {
+        match instr {
+            Instr::Num(n) => stack.push(*n),
+            Instr::Word(w) => exec_word(stack, words, names, *w)?,
+            Instr::Name(name) => match names.get(name) {
+                Some(w) => exec_word(stack, words, names, *w)?,
+                None => return Err(Error::UnknownWord),
+            },
+        }
+    }
+    Ok(())
+}
+
+fn exec_builtin(stack: &mut Vec<Value>, id: usize) -> Result {
+    match id {
+        ADD => {
+            let (b, a) = pop2(stack)?;
+            stack.push(a + b);
+        }
+        SUB => {
+            let (b, a) = pop2(stack)?;
+            stack.push(a - b);
+        }
+        MUL => {
+            let (b, a) = pop2(stack)?;
+            stack.push(a * b);
+        }
+        DIV => {
+            let (b, a) = pop2(stack)?;
+            if b == 0 {
+                return Err(Error::DivisionByZero);
+            }
+            stack.push(a / b);
+        }
+        DUP => {
+            let a = stack.pop().ok_or(Error::StackUnderflow)?;
+            stack.push(a);
+            stack.push(a);
+        }
+        DROP => {
+            stack.pop().ok_or(Error::StackUnderflow)?;
+        }
+        SWAP => {
+            let b = stack.pop().ok_or(Error::StackUnderflow)?;
+            let a = stack.pop().ok_or(Error::StackUnderflow)?;
+            stack.push(b);
+            stack.push(a);
+        }
+        OVER => {
+            if stack.len() < 2 {
+                return Err(Error::StackUnderflow);
+            }
+            let len = stack.len();
+            stack.push(stack[len - 2]);
+        }
+        _ => unreachable!(),
+    }
+    Ok(())
+}
+
+fn pop2(stack: &mut Vec<Value>) -> std::result::Result<(Value, Value), Error> {
+    let b = stack.pop().ok_or(Error::StackUnderflow)?;
+    let a = stack.pop().ok_or(Error::StackUnderflow)?;
+    Ok((b, a))
+}
+
+/// Parse a token as a signed integer if it is a number (an optional `-`
+/// followed by one or more ASCII digits).
+fn parse_number(tok: &str) -> Option<Value> {
+    let bytes = tok.as_bytes();
+    let (negative, digits) = if bytes.first() == Some(&b'-') {
+        (true, &bytes[1..])
+    } else {
+        (false, bytes)
+    };
+    if digits.is_empty() || !digits.iter().all(|c| c.is_ascii_digit()) {
+        return None;
+    }
+    let n: Value = std::str::from_utf8(digits).ok()?.parse().ok()?;
+    Some(if negative { -n } else { n })
+}

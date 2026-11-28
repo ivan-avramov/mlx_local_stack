@@ -1,0 +1,78 @@
+//
+// This is only a SKELETON file for the 'Connect' exercise. It's been provided as a
+// convenience to get you started writing code faster.
+//
+
+export class Board {
+  constructor(rows) {
+    this.rows = rows.map((row) => row.trim().split(' '));
+  }
+
+  winner() {
+    const height = this.rows.length;
+    const width = this.rows[0].length;
+
+    if (this.connected('X', (r, c) => c === 0, (r, c) => c === width - 1)) {
+      return 'X';
+    }
+
+    if (this.connected('O', (r) => r === 0, (r) => r === height - 1)) {
+      return 'O';
+    }
+
+    return '';
+  }
+
+  connected(player, isStart, isGoal) {
+    const height = this.rows.length;
+    const width = this.rows[0].length;
+
+    const neighbors = [
+      [0, -1],
+      [0, 1],
+      [-1, 0],
+      [-1, 1],
+      [1, -1],
+      [1, 0],
+    ];
+
+    const visited = new Set();
+    const queue = [];
+
+    for (let r = 0; r < height; r += 1) {
+      for (let c = 0; c < width; c += 1) {
+        if (isStart(r, c) && this.rows[r][c] === player) {
+          queue.push([r, c]);
+          visited.add(`${r},${c}`);
+        }
+      }
+    }
+
+    while (queue.length > 0) {
+      const [r, c] = queue.shift();
+
+      if (isGoal(r, c)) {
+        return true;
+      }
+
+      for (const [dr, dc] of neighbors) {
+        const nr = r + dr;
+        const nc = c + dc;
+
+        if (nr < 0 || nr >= height || nc < 0 || nc >= width) {
+          continue;
+        }
+
+        const key = `${nr},${nc}`;
+        if (visited.has(key) || this.rows[nr][nc] !== player) {
+          continue;
+        }
+
+        visited.add(key);
+        queue.push([nr, nc]);
+      }
+    }
+
+    return false;
+  }
+}

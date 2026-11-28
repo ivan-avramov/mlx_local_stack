@@ -1,0 +1,57 @@
+import java.util.List;
+
+class OpticalCharacterReader {
+
+    private static final String[][] DIGITS = {
+            {" _ ", "| |", "|_|"}, // 0
+            {"   ", "  |", "  |"}, // 1
+            {" _ ", " _|", "|_ "}, // 2
+            {" _ ", " _|", " _|"}, // 3
+            {"   ", "|_|", "  |"}, // 4
+            {" _ ", "|_ ", " _|"}, // 5
+            {" _ ", "|_ ", "|_|"}, // 6
+            {" _ ", "  |", "  |"}, // 7
+            {" _ ", "|_|", "|_|"}, // 8
+            {" _ ", "|_|", " _|"}  // 9
+    };
+
+    String parse(List<String> input) {
+        if (input.size() % 4 != 0) {
+            throw new IllegalArgumentException("Number of input rows must be a positive multiple of 4");
+        }
+
+        int columns = input.get(0).length();
+        if (columns % 3 != 0) {
+            throw new IllegalArgumentException("Number of input columns must be a positive multiple of 3");
+        }
+
+        StringBuilder result = new StringBuilder();
+        for (int row = 0; row < input.size(); row += 4) {
+            if (row > 0) {
+                result.append(',');
+            }
+            for (int column = 0; column < columns; column += 3) {
+                result.append(recognize(input, row, column));
+            }
+        }
+
+        return result.toString();
+    }
+
+    private char recognize(List<String> input, int row, int column) {
+        for (int digit = 0; digit < DIGITS.length; digit++) {
+            boolean matches = true;
+            for (int r = 0; r < 3; r++) {
+                if (!input.get(row + r).substring(column, column + 3).equals(DIGITS[digit][r])) {
+                    matches = false;
+                    break;
+                }
+            }
+            if (matches) {
+                return (char) ('0' + digit);
+            }
+        }
+        return '?';
+    }
+
+}

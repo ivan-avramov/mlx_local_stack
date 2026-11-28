@@ -1,0 +1,86 @@
+use std::collections::HashSet;
+use std::sync::{Mutex, OnceLock};
+
+/// Global registry of names currently assigned to robots.
+///
+/// The exercise deliberately uses global mutable state; a more idiomatic
+/// alternative would be to keep the registry in a `NameRegistry` value and
+/// have `Robot` hold a `Rc<RefCell<...>>` (or `Arc<Mutex<...>>`) handle to it,
+/// so callers own and pass the registry explicitly.
+fn used_names() -> &'static Mutex<HashSet<String>> {
+    static USED: OnceLock<Mutex<HashSet<String>>> = OnceLock::new();
+    USED.get_or_init(|| Mutex::new(HashSet::new()))
+}
+
+/// A small SplitMix64 PRNG, seeded from the system time so names do not
+/// follow a predictable sequence across runs.
+struct Rng(u64);
+
+impl Rng {
+    fn new() -> Self {
+        let seed = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map(|d| d.as_nanos() as u64)
+            .unwrap_or(0x9E37_79B9_7F4A_7C15);
+        Self(seed ^ 0x9E37_79B9_7F4A_7C15)
+    }
+
+    fn next_u64(&mut self) -> u64 {
+        self.0 = self.0.wrapping_add(0x9E37_79B9_7F4A_7C15);
+        let mut z = self.0;
+        z = (z ^ (z >> 30)).wrapping_mul(0xBF58_476D_1CE4_E5B9);
+        z = (z ^ (z >> 27)).wrapping_mul(0x94D0_49BB_1331_11EB);
+        z ^ (z >> 31)
+    }
+
+    fn below(&mut self, n: u64) -> u64 {
+        self.next_u64() % n
+    }
+}
+
+fn random_name() -> String {
+    const LETTERS: &[u8] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZ";
+    let mut rng = Rng::new();
+    let mut name = String::with_capacity(5);
+    name.push(LETTERS[rng.below(26) as usize] as char);
+    name.push(LETTERS[rng.below(26) as usize] as char);
+    for _ in 0..3 {
+        name.push((b'0' + rng.below(10) as u8) as char);
+    }
+    name
+}
+
+/// Draw a random name that no currently-live robot uses, and register it.
+/// If `old` is given, its name is released first.
+fn unique_name(old: Option<&str>) -> String {
+    let mut used = used_names().lock().unwrap();
+    if let Some(old) = old {
+        used.remove(old);
+    }
+    let mut name = random_name();
+    while used.contains(&name) {
+        name = random_name();
+    }
+    used.insert(name.clone());
+    name
+}
+
+pub struct Robot {
+    name: String,
+}
+
+impl Robot {
+    pub fn new() -> Self {
+        Self {
+            name: unique_name(None),
+        }
+    }
+
+    pub fn name(&self) -> &str {
+        &self.name
+    }
+
+    pub fn reset_name(&mut self) {
+        self.name = unique_name(Some(&self.name));
+    }
+}

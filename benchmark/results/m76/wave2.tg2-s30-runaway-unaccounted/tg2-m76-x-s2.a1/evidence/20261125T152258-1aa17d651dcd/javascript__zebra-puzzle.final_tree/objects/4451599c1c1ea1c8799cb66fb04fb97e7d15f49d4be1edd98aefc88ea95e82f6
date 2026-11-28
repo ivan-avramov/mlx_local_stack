@@ -1,0 +1,190 @@
+//
+// Zebra Puzzle solver.
+//
+// The puzzle is solved once, by backtracking over the five houses and
+// pruning with the 15 given facts. The constructor stores the unique
+// solution; waterDrinker() and zebraOwner() read from it.
+//
+
+const NATIONALITIES = ['Englishman', 'Spaniard', 'Ukrainian', 'Norwegian', 'Japanese'];
+const COLORS = ['Red', 'Green', 'Ivory', 'Yellow', 'Blue'];
+const BEVERAGES = ['Coffee', 'Tea', 'Milk', 'OrangeJuice', 'Water'];
+const PETs = ['Dog', 'Snails', 'Fox', 'Horse', 'Zebra'];
+const HOBIES = ['Dancing', 'Reading', 'Painter', 'Football', 'Chess'];
+
+export class ZebraPuzzle {
+  constructor() {
+    const solution = solve();
+    if (!solution) {
+      throw new Error('The puzzle has no solution');
+    }
+    this.solution = solution;
+  }
+
+  waterDrinker() {
+    return this.solution.nationalities[this.solution.beverages.indexOf('Water')];
+  }
+
+  zebraOwner() {
+    return this.solution.nationalities[this.solution.pets.indexOf('Zebra')];
+  }
+}
+
+function solve() {
+  // Each dimension is an array of 5 values, one per house (index 0 = first house).
+  const solution = {
+    nationalities: [null, null, null, null, null],
+    colors: [null, null, null, null, null],
+    beverages: [null, null, null, null, null],
+    pets: [null, null, null, null, null],
+    hobbies: [null, null, null, null, null],
+  };
+
+  // Facts that fix a value in a particular house.
+  solution.nationalities[0] = 'Norwegian'; // 10. The Norwegian lives in the first house.
+  solution.beverages[2] = 'Milk'; // 9. The person in the middle house drinks milk.
+
+  const dimensions = [
+    { key: 'nationalities', values: NATIONALITIES },
+    { key: 'colors', values: COLORS },
+    { key: 'beverages', values: BEVERAGES },
+    { key: 'pets', values: PETs },
+    { key: 'hobbies', values: HOBIES },
+  ];
+
+  // Fill one dimension (all five houses) at a time, then move to the next.
+  function assignRow(dimIndex, house) {
+    if (house === 5) {
+      return assign(dimIndex + 1);
+    }
+
+    const { key, values } = dimensions[dimIndex];
+    const row = solution[key];
+
+    if (row[house] !== null) {
+      return assignRow(dimIndex, house + 1); // house already filled by a fact
+    }
+
+    for (const value of values) {
+      if (row.includes(value)) continue; // each value used once per dimension
+      row[house] = value;
+      if (satisfiesAllConstraints(solution)) {
+        const result = assignRow(dimIndex, house + 1);
+        if (result) return result;
+      }
+      row[house] = null;
+    }
+    return null;
+  }
+
+  function assign(dimIndex) {
+    if (dimIndex === dimensions.length) {
+      return satisfiesAllConstraints(solution) ? solution : null;
+    }
+    return assignRow(dimIndex, 0);
+  }
+
+  return assign(0);
+}
+
+function satisfiesAllConstraints(s) {
+  const { nationalities, colors, beverages, pets, hobbies } = s;
+
+  // 2. The Englishman lives in the red house.
+  for (let h = 0; h < 5; h++) {
+    if (nationalities[h] === 'Englishman' && colors[h] !== null && colors[h] !== 'Red') return false;
+    if (colors[h] === 'Red' && nationalities[h] !== null && nationalities[h] !== 'Englishman') return false;
+  }
+
+  // 3. The Spaniard owns the dog.
+  for (let h = 0; h < 5; h++) {
+    if (nationalities[h] === 'Spaniard' && pets[h] !== null && pets[h] !== 'Dog') return false;
+    if (pets[h] === 'Dog' && nationalities[h] !== null && nationalities[h] !== 'Spaniard') return false;
+  }
+
+  // 4. The person in the green house drinks coffee.
+  for (let h = 0; h < 5; h++) {
+    if (colors[h] === 'Green' && beverages[h] !== null && beverages[h] !== 'Coffee') return false;
+    if (beverages[h] === 'Coffee' && colors[h] !== null && colors[h] !== 'Green') return false;
+  }
+
+  // 5. The Ukrainian drinks tea.
+  for (let h = 0; h < 5; h++) {
+    if (nationalities[h] === 'Ukrainian' && beverages[h] !== null && beverages[h] !== 'Tea') return false;
+    if (beverages[h] === 'Tea' && nationalities[h] !== null && nationalities[h] !== 'Ukrainian') return false;
+  }
+
+  // 6. The green house is immediately to the right of the ivory house.
+  for (let h = 0; h < 5; h++) {
+    if (colors[h] === 'Green') {
+      if (h === 0) return false;
+      if (colors[h - 1] !== null && colors[h - 1] !== 'Ivory') return false;
+    }
+    if (colors[h] === 'Ivory') {
+      if (h === 4) return false;
+      if (colors[h + 1] !== null && colors[h + 1] !== 'Green') return false;
+    }
+  }
+
+  // 7. The snail owner likes to go dancing.
+  for (let h = 0; h < 5; h++) {
+    if (pets[h] === 'Snails' && hobbies[h] !== null && hobbies[h] !== 'Dancing') return false;
+    if (hobbies[h] === 'Dancing' && pets[h] !== null && pets[h] !== 'Snails') return false;
+  }
+
+  // 8. The person in the yellow house is a painter.
+  for (let h = 0; h < 5; h++) {
+    if (colors[h] === 'Yellow' && hobbies[h] !== null && hobbies[h] !== 'Painter') return false;
+    if (hobbies[h] === 'Painter' && colors[h] !== null && colors[h] !== 'Yellow') return false;
+  }
+
+  // 11. The person who enjoys reading lives next to the person with the fox.
+  for (let h = 0; h < 5; h++) {
+    if (hobbies[h] === 'Reading') {
+      const neighbors = [h - 1, h + 1].filter((n) => n >= 0 && n < 5);
+      if (neighbors.every((n) => pets[n] !== null && pets[n] !== 'Fox')) return false;
+    }
+    if (pets[h] === 'Fox') {
+      const neighbors = [h - 1, h + 1].filter((n) => n >= 0 && n < 5);
+      if (neighbors.every((n) => hobbies[n] !== null && hobbies[n] !== 'Reading')) return false;
+    }
+  }
+
+  // 12. The painter's house is next to the house with the horse.
+  for (let h = 0; h < 5; h++) {
+    if (hobbies[h] === 'Painter') {
+      const neighbors = [h - 1, h + 1].filter((n) => n >= 0 && n < 5);
+      if (neighbors.every((n) => pets[n] !== null && pets[n] !== 'Horse')) return false;
+    }
+    if (pets[h] === 'Horse') {
+      const neighbors = [h - 1, h + 1].filter((n) => n >= 0 && n < 5);
+      if (neighbors.every((n) => hobbies[n] !== null && hobbies[n] !== 'Painter')) return false;
+    }
+  }
+
+  // 13. The person who plays football drinks orange juice.
+  for (let h = 0; h < 5; h++) {
+    if (hobbies[h] === 'Football' && beverages[h] !== null && beverages[h] !== 'OrangeJuice') return false;
+    if (beverages[h] === 'OrangeJuice' && hobbies[h] !== null && hobbies[h] !== 'Football') return false;
+  }
+
+  // 14. The Japanese person plays chess.
+  for (let h = 0; h < 5; h++) {
+    if (nationalities[h] === 'Japanese' && hobbies[h] !== null && hobbies[h] !== 'Chess') return false;
+    if (hobbies[h] === 'Chess' && nationalities[h] !== null && nationalities[h] !== 'Japanese') return false;
+  }
+
+  // 15. The Norwegian lives next to the blue house.
+  for (let h = 0; h < 5; h++) {
+    if (nationalities[h] === 'Norwegian') {
+      const neighbors = [h - 1, h + 1].filter((n) => n >= 0 && n < 5);
+      if (neighbors.every((n) => colors[n] !== null && colors[n] !== 'Blue')) return false;
+    }
+    if (colors[h] === 'Blue') {
+      const neighbors = [h - 1, h + 1].filter((n) => n >= 0 && n < 5);
+      if (neighbors.every((n) => nationalities[n] !== null && nationalities[n] !== 'Norwegian')) return false;
+    }
+  }
+
+  return true;
+}

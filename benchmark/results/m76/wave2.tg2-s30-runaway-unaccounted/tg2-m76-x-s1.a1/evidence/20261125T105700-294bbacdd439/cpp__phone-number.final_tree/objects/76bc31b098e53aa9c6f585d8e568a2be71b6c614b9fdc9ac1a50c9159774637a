@@ -1,0 +1,52 @@
+#include "phone_number.h"
+
+#include <cctype>
+
+namespace phone_number {
+
+phone_number::phone_number(const std::string& raw_number) {
+    for (char c : raw_number) {
+        if (!std::isdigit(static_cast<unsigned char>(c)) &&
+            c != '+' && c != ' ' && c != '(' && c != ')' && c != '.' &&
+            c != '-') {
+            throw std::domain_error("invalid phone number");
+        }
+    }
+
+    std::string digits;
+    digits.reserve(raw_number.size());
+    for (char c : raw_number) {
+        if (std::isdigit(static_cast<unsigned char>(c))) {
+            digits.push_back(c);
+        }
+    }
+
+    if (raw_number.find('+') != std::string::npos) {
+        if (!raw_number.empty() && raw_number.front() == '+' &&
+            digits.size() == 11 && digits.front() == '1') {
+            digits.erase(digits.begin());
+        } else {
+            throw std::domain_error("invalid phone number");
+        }
+    }
+
+    if (digits.size() == 11 && digits.front() == '1') {
+        digits.erase(digits.begin());
+    }
+
+    if (digits.size() != 10) {
+        throw std::domain_error("invalid phone number");
+    }
+
+    if (digits[0] < '2' || digits[3] < '2') {
+        throw std::domain_error("invalid phone number");
+    }
+
+    digits_ = digits;
+}
+
+std::string phone_number::number() const {
+    return digits_;
+}
+
+}  // namespace phone_number

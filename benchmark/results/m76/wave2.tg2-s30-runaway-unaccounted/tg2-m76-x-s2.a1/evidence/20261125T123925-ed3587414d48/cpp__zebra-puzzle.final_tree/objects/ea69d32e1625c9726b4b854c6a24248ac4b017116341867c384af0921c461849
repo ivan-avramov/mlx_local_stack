@@ -1,0 +1,129 @@
+#include "zebra_puzzle.h"
+
+#include <array>
+
+namespace zebra_puzzle {
+
+namespace {
+
+constexpr int Houses = 5;
+
+// Category indices (values 0..4 are assigned to each house 0..4).
+// a[0] = color:      0 Red, 1 Green, 2 Ivory, 3 Yellow, 4 Blue
+// a[1] = nationality: 0 Englishman, 1 Spaniard, 2 Ukrainian, 3 Japanese,
+//                     4 Norwegian
+// a[2] = drink:      0 Coffee, 1 Tea, 2 Milk, 3 OrangeJuice, 4 Water
+// a[3] = pet:        0 Dog, 1 Snail, 2 Fox, 3 Horse, 4 Zebra
+// a[4] = hobby:      0 Dancing, 1 Painting, 2 Reading, 3 Football, 4 Chess
+
+const std::array<const char*, Houses> nationalities = {
+    "Englishman", "Spaniard", "Ukrainian", "Japanese", "Norwegian"};
+
+// Checks every constraint whose categories are fully assigned.
+// `assigned` is the number of categories (a[0]..a[assigned-1]) that have
+// been completely assigned.
+bool partialValid(const std::array<std::array<int, Houses>, 5>& a, int assigned) {
+    const bool c = assigned > 0;
+    const bool n = assigned > 1;
+    const bool d = assigned > 2;
+    const bool p = assigned > 3;
+    const bool h = assigned > 4;
+
+    for (int house = 0; house < Houses; ++house) {
+        // 2. The Englishman lives in the red house.
+        if (c && n && (a[0][house] == 0) != (a[1][house] == 0)) return false;
+        // 3. The Spaniard owns the dog.
+        if (n && p && (a[1][house] == 1) != (a[3][house] == 0)) return false;
+        // 4. The person in the green house drinks coffee.
+        if (c && d && (a[0][house] == 1) != (a[2][house] == 0)) return false;
+        // 5. The Ukrainian drinks tea.
+        if (n && d && (a[1][house] == 2) != (a[2][house] == 1)) return false;
+        // 7. The snail owner likes to go dancing.
+        if (p && h && (a[3][house] == 1) != (a[4][house] == 0)) return false;
+        // 8. The person in the yellow house is a painter.
+        if (c && h && (a[0][house] == 3) != (a[4][house] == 1)) return false;
+        // 13. The person who plays football drinks orange juice.
+        if (h && d && (a[4][house] == 3) != (a[2][house] == 3)) return false;
+        // 14. The Japanese person plays chess.
+        if (n && h && (a[1][house] == 3) != (a[4][house] == 4)) return false;
+    }
+
+    if (c) {
+        // 6. The green house is immediately to the right of the ivory house.
+        // (A green house at position 0 has no left neighbor, so it is invalid.)
+        for (int house = 0; house < Houses; ++house) {
+            if (a[0][house] == 1 &&
+                (house == 0 || a[0][house - 1] != 2)) {
+                return false;
+            }
+        }
+        // 15. The Norwegian lives next to the blue house.
+        // (The Norwegian lives in house 0, so house 1 must be blue.)
+        if (a[0][1] != 4) return false;
+    }
+    if (n && a[1][0] != 4) return false;  // 10. The Norwegian lives in the first house.
+    if (d && a[2][2] != 2) return false;  // 9. The person in the middle house drinks milk.
+
+    if (h && p) {
+        for (int house = 0; house < Houses; ++house) {
+            // 11. The person who enjoys reading lives next to the person with the fox.
+            if (a[4][house] == 2 &&
+                !((house > 0 && a[3][house - 1] == 2) ||
+                  (house + 1 < Houses && a[3][house + 1] == 2))) {
+                return false;
+            }
+            // 12. The painter's house is next to the house with the horse.
+            if (a[4][house] == 1 &&
+                !((house > 0 && a[3][house - 1] == 3) ||
+                  (house + 1 < Houses && a[3][house + 1] == 3))) {
+                return false;
+            }
+        }
+    }
+
+    return true;
+}
+
+bool searchLevel(int level, std::array<std::array<int, Houses>, 5>& a);
+
+bool searchHouse(int level, int house, std::array<std::array<int, Houses>, 5>& a,
+                 std::array<bool, Houses>& used) {
+    if (house == Houses) {
+        if (!partialValid(a, level + 1)) return false;
+        return level + 1 == 5 || searchLevel(level + 1, a);
+    }
+    for (int value = 0; value < Houses; ++value) {
+        if (used[value]) continue;
+        used[value] = true;
+        a[level][house] = value;
+        if (searchHouse(level, house + 1, a, used)) return true;
+        used[value] = false;
+    }
+    return false;
+}
+
+bool searchLevel(int level, std::array<std::array<int, Houses>, 5>& a) {
+    if (level == 5) return true;
+    std::array<bool, Houses> used{};
+    return searchHouse(level, 0, a, used);
+}
+
+}  // namespace
+
+Solution solve() {
+    std::array<std::array<int, Houses>, 5> a{};
+    searchLevel(0, a);
+
+    Solution solution;
+    for (int house = 0; house < Houses; ++house) {
+        if (a[2][house] == 4) {  // Water
+            solution.drinksWater = nationalities[a[1][house]];
+        }
+        if (a[3][house] == 4) {  // Zebra
+            solution.ownsZebra = nationalities[a[1][house]];
+        }
+    }
+    return solution;
+}
+
+}  // namespace zebra_puzzle

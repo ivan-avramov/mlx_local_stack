@@ -1,0 +1,77 @@
+class BowlingGame {
+
+    private static final int MAX_ROLLS = 21;
+
+    private final int[] rolls = new int[MAX_ROLLS];
+    private int rollCount = 0;
+    private int frame = 0;          // current frame index, 0-9
+    private int rollsInFrame = 0;   // rolls taken in the current frame
+    private int tenthFrameRolls = 0; // rolls taken in the tenth frame
+    private int pinsRemaining = 10; // pins still standing in the current rack
+    private boolean gameComplete = false;
+
+    void roll(int pins) {
+        if (gameComplete) {
+            throw new IllegalStateException("Cannot roll after game is over");
+        }
+        if (pins < 0) {
+            throw new IllegalStateException("Negative roll is invalid");
+        }
+        if (pins > 10) {
+            throw new IllegalStateException("Pin count exceeds pins on the lane");
+        }
+        if (pins > pinsRemaining) {
+            throw new IllegalStateException("Pin count exceeds pins on the lane");
+        }
+
+        rolls[rollCount++] = pins;
+        pinsRemaining -= pins;
+
+        if (frame < 9) {
+            rollsInFrame++;
+            if (pinsRemaining == 0 || rollsInFrame == 2) {
+                frame++;
+                rollsInFrame = 0;
+                pinsRemaining = 10;
+            }
+        } else {
+            // Tenth frame: a cleared rack earns a fresh rack for any bonus roll.
+            tenthFrameRolls++;
+            if (pinsRemaining == 0 && rollCount < MAX_ROLLS) {
+                pinsRemaining = 10;
+            }
+            // The game ends after three tenth-frame rolls, or after two rolls
+            // if the first two form an open frame (no bonus roll is due).
+            if (tenthFrameRolls == 3
+                    || (tenthFrameRolls == 2 && rolls[rollCount - 2] + rolls[rollCount - 1] < 10)) {
+                gameComplete = true;
+            }
+        }
+    }
+
+    int score() {
+        if (!gameComplete) {
+            throw new IllegalStateException("Score cannot be taken until the end of the game");
+        }
+
+        int total = 0;
+        int i = 0;
+        for (int f = 0; f < 10; f++) {
+            if (rolls[i] == 10) {
+                // Strike: 10 plus the next two rolls.
+                total += 10 + rolls[i + 1] + rolls[i + 2];
+                i += 1;
+            } else if (rolls[i] + rolls[i + 1] == 10) {
+                // Spare: 10 plus the next roll.
+                total += 10 + rolls[i + 2];
+                i += 2;
+            } else {
+                // Open frame: just the pins knocked down.
+                total += rolls[i] + rolls[i + 1];
+                i += 2;
+            }
+        }
+        return total;
+    }
+
+}

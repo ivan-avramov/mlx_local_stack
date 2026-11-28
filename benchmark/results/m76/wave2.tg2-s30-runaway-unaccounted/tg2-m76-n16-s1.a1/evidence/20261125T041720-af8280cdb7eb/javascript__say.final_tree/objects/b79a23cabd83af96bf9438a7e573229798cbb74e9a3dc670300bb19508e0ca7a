@@ -1,0 +1,77 @@
+const ONES = [
+  'zero',
+  'one',
+  'two',
+  'three',
+  'four',
+  'five',
+  'six',
+  'seven',
+  'eight',
+  'nine',
+  'ten',
+  'eleven',
+  'twelve',
+  'thirteen',
+  'fourteen',
+  'fifteen',
+  'sixteen',
+  'seventeen',
+  'eighteen',
+  'nineteen',
+];
+
+const TENS = [
+  '',
+  '',
+  'twenty',
+  'thirty',
+  'forty',
+  'fifty',
+  'sixty',
+  'seventy',
+  'eighty',
+  'ninety',
+];
+
+const SCALES = ['', ' thousand', ' million', ' billion'];
+
+const underHundred = (n) => {
+  if (n < 20) return ONES[n];
+  const tens = TENS[Math.floor(n / 10)];
+  const ones = n % 10;
+  return ones ? `${tens}-${ONES[ones]}` : tens;
+};
+
+const underThousand = (n) => {
+  const hundreds = Math.floor(n / 100);
+  const rest = n % 100;
+  const parts = [];
+  if (hundreds) parts.push(`${ONES[hundreds]} hundred`);
+  if (rest) parts.push(underHundred(rest));
+  return parts.join(' ');
+};
+
+export const say = (n) => {
+  if (!Number.isInteger(n) || n < 0 || n > 999_999_999_999) {
+    throw new Error('Number must be between 0 and 999,999,999,999.');
+  }
+
+  if (n === 0) return 'zero';
+
+  const chunks = [];
+  while (n > 0) {
+    chunks.push(n % 1000);
+    n = Math.floor(n / 1000);
+  }
+
+  return chunks
+    .reverse()
+    .map((chunk, i) => {
+      const scale = SCALES[chunks.length - 1 - i];
+      if (scale && chunk === 0) return '';
+      return `${underThousand(chunk)}${scale}`;
+    })
+    .filter(Boolean)
+    .join(' ');
+};

@@ -1,0 +1,114 @@
+#include "yacht.h"
+
+namespace yacht {
+
+namespace {
+
+int sum(std::initializer_list<int> dice) {
+    int total = 0;
+    for (int die : dice) {
+        total += die;
+    }
+    return total;
+}
+
+int countFace(std::initializer_list<int> dice, int face) {
+    int count = 0;
+    for (int die : dice) {
+        if (die == face) {
+            ++count;
+        }
+    }
+    return count;
+}
+
+bool hasFace(std::initializer_list<int> dice, int face) {
+    for (int die : dice) {
+        if (die == face) {
+            return true;
+        }
+    }
+    return false;
+}
+
+}  // namespace
+
+int score(std::initializer_list<int> dice, const std::string& category) {
+    if (category == "ones") {
+        return countFace(dice, 1);
+    }
+    if (category == "twos") {
+        return 2 * countFace(dice, 2);
+    }
+    if (category == "threes") {
+        return 3 * countFace(dice, 3);
+    }
+    if (category == "fours") {
+        return 4 * countFace(dice, 4);
+    }
+    if (category == "fives") {
+        return 5 * countFace(dice, 5);
+    }
+    if (category == "sixes") {
+        return 6 * countFace(dice, 6);
+    }
+
+    if (category == "full house") {
+        // Exactly one face appearing three times and another appearing twice.
+        for (int triple = 1; triple <= 6; ++triple) {
+            if (countFace(dice, triple) != 3) {
+                continue;
+            }
+            for (int pair = 1; pair <= 6; ++pair) {
+                if (pair != triple && countFace(dice, pair) == 2) {
+                    return sum(dice);
+                }
+            }
+        }
+        return 0;
+    }
+
+    if (category == "four of a kind") {
+        for (int face = 1; face <= 6; ++face) {
+            if (countFace(dice, face) >= 4) {
+                return 4 * face;
+            }
+        }
+        return 0;
+    }
+
+    if (category == "little straight") {
+        for (int face = 1; face <= 5; ++face) {
+            if (!hasFace(dice, face)) {
+                return 0;
+            }
+        }
+        return 30;
+    }
+
+    if (category == "big straight") {
+        for (int face = 2; face <= 6; ++face) {
+            if (!hasFace(dice, face)) {
+                return 0;
+            }
+        }
+        return 30;
+    }
+
+    if (category == "choice") {
+        return sum(dice);
+    }
+
+    if (category == "yacht") {
+        for (int face = 1; face <= 6; ++face) {
+            if (countFace(dice, face) == 5) {
+                return 50;
+            }
+        }
+        return 0;
+    }
+
+    return 0;
+}
+
+}  // namespace yacht

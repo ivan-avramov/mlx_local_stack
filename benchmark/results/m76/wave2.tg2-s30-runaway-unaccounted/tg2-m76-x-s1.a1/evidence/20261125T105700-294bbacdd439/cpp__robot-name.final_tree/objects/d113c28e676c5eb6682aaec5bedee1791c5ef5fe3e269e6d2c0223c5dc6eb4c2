@@ -1,0 +1,64 @@
+#include "robot_name.h"
+
+#include <mutex>
+#include <random>
+#include <unordered_set>
+
+namespace robot_name {
+
+namespace {
+
+std::mt19937& rng()
+{
+    static std::mt19937 gen{std::random_device{}()};
+    return gen;
+}
+
+std::uniform_int_distribution<int>& letter_dist()
+{
+    static std::uniform_int_distribution<int> dist('A', 'Z');
+    return dist;
+}
+
+std::uniform_int_distribution<int>& digit_dist()
+{
+    static std::uniform_int_distribution<int> dist(0, 9);
+    return dist;
+}
+
+std::unordered_set<std::string>& used_names()
+{
+    static std::unordered_set<std::string> names;
+    return names;
+}
+
+std::mutex& generation_mutex()
+{
+    static std::mutex mutex;
+    return mutex;
+}
+
+}  // namespace
+
+robot::robot() : _name(generate_name()) {}
+
+std::string robot::name() const { return _name; }
+
+void robot::reset() { _name = generate_name(); }
+
+std::string robot::generate_name()
+{
+    std::string name;
+    std::lock_guard<std::mutex> lock(generation_mutex());
+    do {
+        name.clear();
+        name += static_cast<char>(letter_dist()(rng()));
+        name += static_cast<char>(letter_dist()(rng()));
+        name += static_cast<char>('0' + digit_dist()(rng()));
+        name += static_cast<char>('0' + digit_dist()(rng()));
+        name += static_cast<char>('0' + digit_dist()(rng()));
+    } while (!used_names().insert(name).second);
+    return name;
+}
+
+}  // namespace robot_name

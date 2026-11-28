@@ -1,0 +1,55 @@
+import java.util.ArrayList;
+import java.util.Collections;
+import java.util.List;
+
+class ChangeCalculator {
+
+    private final List<Integer> currencyCoins;
+
+    ChangeCalculator(List<Integer> currencyCoins) {
+        this.currencyCoins = new ArrayList<>(currencyCoins);
+    }
+
+    List<Integer> computeMostEfficientChange(int grandTotal) {
+        if (grandTotal < 0) {
+            throw new IllegalArgumentException("Negative totals are not allowed.");
+        }
+
+        if (grandTotal == 0) {
+            return Collections.emptyList();
+        }
+
+        // dp[i] = fewest coins needed to make amount i, or -1 if impossible.
+        // choice[i] = the coin used in the last step of the optimal solution for i.
+        int[] dp = new int[grandTotal + 1];
+        int[] choice = new int[grandTotal + 1];
+        for (int i = 0; i <= grandTotal; i++) {
+            dp[i] = -1;
+        }
+        dp[0] = 0;
+
+        for (int i = 1; i <= grandTotal; i++) {
+            for (int coin : currencyCoins) {
+                if (coin <= i && dp[i - coin] != -1 && (dp[i] == -1 || dp[i - coin] + 1 < dp[i])) {
+                    dp[i] = dp[i - coin] + 1;
+                    choice[i] = coin;
+                }
+            }
+        }
+
+        if (dp[grandTotal] == -1) {
+            throw new IllegalArgumentException(
+                    "The total " + grandTotal + " cannot be represented in the given currency.");
+        }
+
+        List<Integer> result = new ArrayList<>(dp[grandTotal]);
+        int remaining = grandTotal;
+        while (remaining > 0) {
+            result.add(choice[remaining]);
+            remaining -= choice[remaining];
+        }
+        Collections.sort(result);
+        return result;
+    }
+
+}

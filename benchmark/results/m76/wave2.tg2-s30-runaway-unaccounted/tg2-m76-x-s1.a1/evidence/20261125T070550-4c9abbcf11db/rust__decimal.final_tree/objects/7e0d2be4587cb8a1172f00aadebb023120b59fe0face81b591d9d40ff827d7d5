@@ -1,0 +1,343 @@
+use std::cmp::Ordering;
+use std::ops::{Add, Mul, Sub};
+
+/// Type implementing arbitrary-precision decimal arithmetic.
+///
+/// A decimal is stored as a sign, a vector of base-10 digits (most significant
+/// first, with no leading zeros), and a `scale` giving the number of digits to
+/// the right of the decimal point. The represented value is
+/// `(-1)^negative * digits / 10^scale`.
+#[derive(Clone, Debug)]
+pub struct Decimal {
+    /// Whether the value is negative (always `false` for zero).
+    negative: bool,
+    /// Base-10 digits, most significant first. Zero is represented as `[0]`.
+    digits: Vec<u8>,
+    /// Number of digits to the right of the decimal point.
+    scale: usize,
+}
+
+impl Decimal {
+    /// Create a new decimal with a value of `input`.
+    ///
+    /// Accepts an optional `+`/`-` sign, digits, and an optional decimal
+    /// point, e.g. `"123"`, `"-0.5"`, `"+1.25"`. Returns `None` for invalid
+    /// input.
+    pub fn try_from(input: &str) -> Option<Decimal> {
+        let mut s = input;
+        let mut negative = false;
+        if let Some(rest) = s.strip_prefix('-') {
+            negative = true;
+            s = rest;
+        } else if let Some(rest) = s.strip_prefix('+') {
+            s = rest;
+        }
+
+        let (int_part, frac_part) = match s.split_once('.') {
+            Some((i, f)) => (i, f),
+            None => (s, ""),
+        };
+
+        if int_part.is_empty() && frac_part.is_empty() {
+            return None;
+        }
+        if !int_part.bytes().all(|b| b.is_ascii_digit())
+            || !frac_part.bytes().all(|b| b.is_ascii_digit())
+        {
+            return None;
+        }
+
+        let mut digits: Vec<u8> = int_part
+            .bytes()
+            .chain(frac_part.bytes())
+            .map(|b| b - b'0')
+            .collect();
+        let scale = frac_part.len();
+
+        // Strip leading zeros; zero is represented as a single `0` digit.
+        digits = Self::strip_leading_zeros(digits);
+        let is_zero = digits.len() == 1 && digits[0] == 0;
+
+        Some(Decimal {
+            negative: negative && !is_zero,
+            digits,
+            scale,
+        })
+    }
+
+    fn is_zero(&self) -> bool {
+        self.digits.len() == 1 && self.digits[0] == 0
+    }
+
+    fn negated(mut self) -> Decimal {
+        if !self.is_zero() {
+            self.negative = !self.negative;
+        }
+        self
+    }
+
+    /// Compare two decimals, accounting for their scales.
+    fn cmp(&self, other: &Decimal) -> Ordering {
+        match (self.is_zero(), other.is_zero()) {
+            (true, true) => Ordering::Equal,
+            (true, false) => {
+                if other.negative {
+                    Ordering::Greater
+                } else {
+                    Ordering::Less
+                }
+            }
+            (false, true) => {
+                if self.negative {
+                    Ordering::Less
+                } else {
+                    Ordering::Greater
+                }
+            }
+            (false, false) => {
+                if self.negative != other.negative {
+                    return if self.negative {
+                        Ordering::Less
+                    } else {
+                        Ordering::Greater
+                    };
+                }
+                let mag = Self::mag_cmp(&self.digits, self.scale, &other.digits, other.scale);
+                if self.negative {
+                    mag.reverse()
+                } else {
+                    mag
+                }
+            }
+        }
+    }
+
+    /// Add `rhs` to `self`.
+    fn add(self, rhs: Decimal) -> Decimal {
+        let scale = self.scale.max(rhs.scale);
+        let a = self.scaled_magnitude(scale);
+        let b = rhs.scaled_magnitude(scale);
+
+        if self.negative == rhs.negative {
+            Decimal {
+                negative: self.negative,
+                digits: Self::add_magnitudes(&a, &b),
+                scale,
+            }
+        } else {
+            match Self::mag_cmp(&a, scale, &b, scale) {
+                Ordering::Equal => Decimal::zero(scale),
+                Ordering::Greater => Decimal {
+                    negative: self.negative,
+                    digits: Self::sub_magnitudes(&a, &b),
+                    scale,
+                },
+                Ordering::Less => Decimal {
+                    negative: rhs.negative,
+                    digits: Self::sub_magnitudes(&b, &a),
+                    scale,
+                },
+            }
+        }
+    }
+
+    /// Multiply `self` by `rhs`.
+    fn mul(self, rhs: Decimal) -> Decimal {
+        let scale = self.scale + rhs.scale;
+        if self.is_zero() || rhs.is_zero() {
+            return Decimal::zero(scale);
+        }
+        Decimal {
+            negative: self.negative ^ rhs.negative,
+            digits: Self::mul_magnitudes(&self.digits, &rhs.digits),
+            scale,
+        }
+    }
+
+    fn zero(scale: usize) -> Decimal {
+        Decimal {
+            negative: false,
+            digits: vec![0],
+            scale,
+        }
+    }
+
+    /// The magnitude of `self` scaled up to `scale` (which must be >= `self.scale`).
+    fn scaled_magnitude(&self, scale: usize) -> Vec<u8> {
+        if self.is_zero() {
+            return vec![0];
+        }
+        let mut d = self.digits.clone();
+        d.extend(std::iter::repeat(0).take(scale - self.scale));
+        d
+    }
+
+    /// Compare two magnitudes at their respective scales.
+    ///
+    /// First aligns the scales by appending trailing zeros (which does not
+    /// change the value), then pads with leading zeros so both vectors have
+    /// the same length, making a plain byte-wise comparison valid.
+    fn mag_cmp(a: &[u8], a_scale: usize, b: &[u8], b_scale: usize) -> Ordering {
+        let scale = a_scale.max(b_scale);
+        let mut a = a.to_vec();
+        let mut b = b.to_vec();
+        if a_scale < scale {
+            a.extend(std::iter::repeat(0).take(scale - a_scale));
+        }
+        if b_scale < scale {
+            b.extend(std::iter::repeat(0).take(scale - b_scale));
+        }
+        let n = a.len().max(b.len());
+        let (a, b) = (Self::pad(&a, n), Self::pad(&b, n));
+        a.cmp(&b)
+    }
+
+    /// Pad `digits` with leading zeros to length `len`.
+    fn pad(digits: &[u8], len: usize) -> Vec<u8> {
+        let mut v = vec![0u8; len - digits.len()];
+        v.extend_from_slice(digits);
+        v
+    }
+
+    /// Schoolbook addition of two magnitudes.
+    fn add_magnitudes(a: &[u8], b: &[u8]) -> Vec<u8> {
+        let n = a.len().max(b.len());
+        let (a, b) = (Self::pad(a, n), Self::pad(b, n));
+        let mut result = Vec::with_capacity(n + 1);
+        let mut carry = 0u8;
+        for i in (0..n).rev() {
+            let sum = a[i] as u16 + b[i] as u16 + carry as u16;
+            carry = (sum / 10) as u8;
+            result.push((sum % 10) as u8);
+        }
+        if carry != 0 {
+            result.push(carry);
+        }
+        result.reverse();
+        Self::strip_leading_zeros(result)
+    }
+
+    /// Schoolbook subtraction of two magnitudes. `a` must be >= `b`.
+    fn sub_magnitudes(a: &[u8], b: &[u8]) -> Vec<u8> {
+        let n = a.len().max(b.len());
+        let (a, b) = (Self::pad(a, n), Self::pad(b, n));
+        let mut result = Vec::with_capacity(n);
+        let mut borrow = 0i16;
+        for i in (0..n).rev() {
+            let mut diff = a[i] as i16 - b[i] as i16 - borrow;
+            if diff < 0 {
+                diff += 10;
+                borrow = 1;
+            } else {
+                borrow = 0;
+            }
+            result.push(diff as u8);
+        }
+        result.reverse();
+        Self::strip_leading_zeros(result)
+    }
+
+    /// Schoolbook multiplication of two magnitudes.
+    fn mul_magnitudes(a: &[u8], b: &[u8]) -> Vec<u8> {
+        let la = a.len();
+        let lb = b.len();
+        // Accumulate partial products per position, least significant first.
+        let mut acc = vec![0u32; la + lb];
+        for i in 0..la {
+            for j in 0..lb {
+                acc[i + j] += (a[la - 1 - i] * b[lb - 1 - j]) as u32;
+            }
+        }
+        // Normalize carries in a single pass.
+        let mut digits = Vec::with_capacity(la + lb);
+        let mut carry = 0u32;
+        for p in 0..la + lb {
+            let total = acc[p] + carry;
+            digits.push((total % 10) as u8);
+            carry = total / 10;
+        }
+        while digits.len() > 1 && *digits.last().unwrap() == 0 {
+            digits.pop();
+        }
+        digits.reverse();
+        digits
+    }
+
+    /// Strip leading zeros; zero is represented as a single `0` digit.
+    fn strip_leading_zeros(mut digits: Vec<u8>) -> Vec<u8> {
+        match digits.iter().position(|&d| d != 0) {
+            Some(i) => digits.split_off(i),
+            None => vec![0],
+        }
+    }
+
+    /// Interpret base-10 digits as an ASCII string.
+    fn digits_to_str(digits: &[u8]) -> &str {
+        std::str::from_utf8(digits).expect("digits are ASCII")
+    }
+}
+
+impl PartialEq for Decimal {
+    fn eq(&self, other: &Decimal) -> bool {
+        self.cmp(other) == Ordering::Equal
+    }
+}
+
+impl Eq for Decimal {}
+
+impl PartialOrd for Decimal {
+    fn partial_cmp(&self, other: &Decimal) -> Option<Ordering> {
+        Some(self.cmp(other))
+    }
+}
+
+impl Ord for Decimal {
+    fn cmp(&self, other: &Decimal) -> Ordering {
+        self.cmp(other)
+    }
+}
+
+impl Add for Decimal {
+    type Output = Decimal;
+
+    fn add(self, rhs: Decimal) -> Decimal {
+        Decimal::add(self, rhs)
+    }
+}
+
+impl Sub for Decimal {
+    type Output = Decimal;
+
+    fn sub(self, rhs: Decimal) -> Decimal {
+        self.add(rhs.negated())
+    }
+}
+
+impl Mul for Decimal {
+    type Output = Decimal;
+
+    fn mul(self, rhs: Decimal) -> Decimal {
+        Decimal::mul(self, rhs)
+    }
+}
+
+impl std::fmt::Display for Decimal {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        if self.negative {
+            write!(f, "-")?;
+        }
+        let as_str = Decimal::digits_to_str;
+        if self.scale == 0 {
+            write!(f, "{}", as_str(&self.digits))
+        } else if self.scale >= self.digits.len() {
+            write!(f, "0.")?;
+            for _ in 0..(self.scale - self.digits.len()) {
+                write!(f, "0")?;
+            }
+            write!(f, "{}", as_str(&self.digits))
+        } else {
+            let (int, frac) = self.digits.split_at(self.digits.len() - self.scale);
+            write!(f, "{}.{}", as_str(int), as_str(frac))
+        }
+    }
+}

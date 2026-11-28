@@ -1,0 +1,88 @@
+const ONES: [&str; 20] = [
+    "zero",
+    "one",
+    "two",
+    "three",
+    "four",
+    "five",
+    "six",
+    "seven",
+    "eight",
+    "nine",
+    "ten",
+    "eleven",
+    "twelve",
+    "thirteen",
+    "fourteen",
+    "fifteen",
+    "sixteen",
+    "seventeen",
+    "eighteen",
+    "nineteen",
+];
+
+const TENS: [&str; 10] = [
+    "", "", "twenty", "thirty", "forty", "fifty", "sixty", "seventy", "eighty", "ninety",
+];
+
+const SCALES: [&str; 7] = [
+    "",
+    "thousand",
+    "million",
+    "billion",
+    "trillion",
+    "quadrillion",
+    "quintillion",
+];
+
+pub fn encode(n: u64) -> String {
+    if n == 0 {
+        return "zero".to_string();
+    }
+
+    let mut chunks = Vec::new();
+    let mut value = n;
+    while value > 0 {
+        chunks.push(value % 1000);
+        value /= 1000;
+    }
+
+    let mut parts = Vec::new();
+    for (i, &chunk) in chunks.iter().enumerate().rev() {
+        if chunk == 0 {
+            continue;
+        }
+        let mut part = below_thousand(chunk);
+        if SCALES[i] != "" {
+            part.push(' ');
+            part.push_str(SCALES[i]);
+        }
+        parts.push(part);
+    }
+
+    parts.join(" ")
+}
+
+fn below_thousand(mut n: u64) -> String {
+    let mut parts = Vec::new();
+    if n >= 100 {
+        let mut part = ONES[(n / 100) as usize].to_string();
+        part.push(' ');
+        part.push_str("hundred");
+        parts.push(part);
+        n %= 100;
+    }
+    if n > 0 {
+        if n < 20 {
+            parts.push(ONES[n as usize].to_string());
+        } else {
+            let mut part = TENS[(n / 10) as usize].to_string();
+            if n % 10 > 0 {
+                part.push('-');
+                part.push_str(ONES[(n % 10) as usize]);
+            }
+            parts.push(part);
+        }
+    }
+    parts.join(" ")
+}

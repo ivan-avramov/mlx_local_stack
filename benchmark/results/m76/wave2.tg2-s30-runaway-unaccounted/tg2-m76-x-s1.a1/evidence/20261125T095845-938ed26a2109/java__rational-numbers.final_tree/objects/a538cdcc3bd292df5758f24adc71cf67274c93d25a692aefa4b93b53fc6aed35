@@ -1,0 +1,103 @@
+import java.util.Objects;
+
+class Rational {
+
+    private final int numerator;
+    private final int denominator;
+
+    Rational(int numerator, int denominator) {
+        if (denominator == 0) {
+            throw new IllegalArgumentException("Denominator cannot be zero");
+        }
+
+        int sign = Integer.signum(numerator) * Integer.signum(denominator);
+        int gcd = gcd(Math.abs(numerator), Math.abs(denominator));
+
+        this.numerator = sign * Math.abs(numerator) / gcd;
+        this.denominator = Math.abs(denominator) / gcd;
+    }
+
+    private static int gcd(int a, int b) {
+        while (b != 0) {
+            int t = a % b;
+            a = b;
+            b = t;
+        }
+        return a;
+    }
+
+    int getNumerator() {
+        return numerator;
+    }
+
+    int getDenominator() {
+        return denominator;
+    }
+
+    Rational add(Rational other) {
+        return new Rational(numerator * other.denominator + other.numerator * denominator,
+                denominator * other.denominator);
+    }
+
+    Rational subtract(Rational other) {
+        return new Rational(numerator * other.denominator - other.numerator * denominator,
+                denominator * other.denominator);
+    }
+
+    Rational multiply(Rational other) {
+        return new Rational(numerator * other.numerator, denominator * other.denominator);
+    }
+
+    Rational divide(Rational other) {
+        return new Rational(numerator * other.denominator, denominator * other.numerator);
+    }
+
+    Rational abs() {
+        return new Rational(Math.abs(numerator), denominator);
+    }
+
+    Rational pow(int power) {
+        if (power == 0) {
+            return new Rational(1, 1);
+        }
+
+        if (power > 0) {
+            return new Rational(powInt(numerator, power), powInt(denominator, power));
+        }
+
+        return new Rational(powInt(denominator, -power), powInt(numerator, -power));
+    }
+
+    private static int powInt(int base, int power) {
+        int result = 1;
+        for (int i = 0; i < power; i++) {
+            result *= base;
+        }
+        return result;
+    }
+
+    double exp(double exponent) {
+        // x^(a/b) = (x^(1/b))^a; taking the root first avoids rounding drift
+        return Math.pow(Math.pow(exponent, 1.0 / denominator), numerator);
+    }
+
+    @Override
+    public String toString() {
+        return String.format("%d/%d", this.getNumerator(), this.getDenominator());
+    }
+
+    @Override
+    public boolean equals(Object obj) {
+        if (obj instanceof Rational other) {
+            return this.getNumerator() == other.getNumerator()
+                    && this.getDenominator() == other.getDenominator();
+        }
+
+        return false;
+    }
+
+    @Override
+    public int hashCode() {
+        return Objects.hash(this.getNumerator(), this.getDenominator());
+    }
+}

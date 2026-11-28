@@ -1,0 +1,175 @@
+use std::collections::HashMap;
+
+pub type Value = i32;
+pub type Result = std::result::Result<(), Error>;
+
+/// A single compiled instruction in a word definition.
+#[derive(Debug)]
+enum Instr {
+    /// Push a literal number.
+    Num(Value),
+    /// Call a user word by its index in the definition table.
+    /// Resolved at definition time so redefinitions don't affect
+    /// definitions that were compiled earlier.
+    Call(usize),
+    /// A word that wasn't defined yet at compile time; looked up in the
+    /// dictionary (falling back to built-ins) at execution time.
+    Name(String),
+}
+
+pub struct Forth {
+    stack: Vec<Value>,
+    /// All word definitions, indexed. Old definitions are never removed so
+    /// that `Call` references into them stay valid.
+    words: Vec<(String, Vec<Instr>)>,
+    /// Lower-case word name -> index into `words`.
+    dict: HashMap<String, usize>,
+}
+
+#[derive(Debug, PartialEq, Eq)]
+pub enum Error {
+    DivisionByZero,
+    StackUnderflow,
+    UnknownWord,
+    InvalidWord,
+}
+
+impl Forth {
+    pub fn new() -> Forth {
+        Forth {
+            stack: Vec::new(),
+            words: Vec::new(),
+            dict: HashMap::new(),
+        }
+    }
+
+    pub fn stack(&self) -> &[Value] {
+        &self.stack
+    }
+
+    pub fn eval(&mut self, input: &str) -> Result {
+        let mut defining: Option<(String, Vec<Instr>)> = None;
+        let mut name_pending = false;
+
+        for token in input.split_whitespace() {
+            let key = token.to_ascii_lowercase();
+
+            if defining.is_some() {
+                if name_pending {
+                    // This token is the name of the new word; it must not be a number.
+                    if parse_number(token).is_some() {
+                        return Err(Error::InvalidWord);
+                    }
+                    defining.as_mut().unwrap().0 = key;
+                    name_pending = false;
+                } else if key == ";" {
+                    let (name, body) = defining.take().unwrap();
+                    let idx = self.words.len();
+                    self.words.push((name.clone(), body));
+                    self.dict.insert(name, idx);
+                } else if let Some(n) = parse_number(token) {
+                    defining.as_mut().unwrap().1.push(Instr::Num(n));
+                } else if let Some(&idx) = self.dict.get(&key) {
+                    defining.as_mut().unwrap().1.push(Instr::Call(idx));
+                } else {
+                    defining.as_mut().unwrap().1.push(Instr::Name(key));
+                }
+            } else if key == ":" {
+                defining = Some((String::new(), Vec::new()));
+                name_pending = true;
+            } else if let Some(n) = parse_number(token) {
+                self.stack.push(n);
+            } else if let Some(&idx) = self.dict.get(&key) {
+                self.exec_word(idx)?;
+            } else {
+                exec_builtin(&mut self.stack, &key)?;
+            }
+        }
+
+        Ok(())
+    }
+
+    /// Execute a user word, following `Call` references with an explicit
+    /// frame stack so deeply nested definitions don't recurse.
+    fn exec_word(&mut self, idx: usize) -> Result {
+        let mut frames: Vec<(usize, usize)> = vec![(idx, 0)];
+
+        while let Some(frame) = frames.last_mut() {
+            let body = &self.words[frame.0].1;
+            if frame.1 >= body.len() {
+                frames.pop();
+                continue;
+            }
+            let pos = frame.1;
+            frame.1 += 1;
+
+            match &body[pos] {
+                Instr::Num(n) => self.stack.push(*n),
+                Instr::Call(target) => frames.push((*target, 0)),
+                Instr::Name(name) => {
+                    if let Some(&target) = self.dict.get(name) {
+                        frames.push((target, 0));
+                    } else {
+                        exec_builtin(&mut self.stack, name)?;
+                    }
+                }
+            }
+        }
+
+        Ok(())
+    }
+}
+
+/// Parse a token as a number: an optional `-` followed by one or more ASCII
+/// digits. Returns `None` for anything else (including a bare `-`).
+fn parse_number(token: &str) -> Option<Value> {
+    let digits = token.strip_prefix('-').unwrap_or(token);
+    if digits.is_empty() || !digits.bytes().all(|b| b.is_ascii_digit()) {
+        return None;
+    }
+    token.parse().ok()
+}
+
+/// Execute one of the built-in words, operating directly on the stack.
+fn exec_builtin(stack: &mut Vec<Value>, key: &str) -> Result {
+    match key {
+        "+" | "-" | "*" | "/" => {
+            let b = stack.pop().ok_or(Error::StackUnderflow)?;
+            let a = stack.pop().ok_or(Error::StackUnderflow)?;
+            let value = match key {
+                "+" => Some(a + b),
+                "-" => Some(a - b),
+                "*" => Some(a * b),
+                "/" => (b != 0).then(|| a / b),
+                _ => unreachable!(),
+            };
+            match value {
+                Some(v) => stack.push(v),
+                None => return Err(Error::DivisionByZero),
+            }
+        }
+        "dup" => {
+            let a = stack.pop().ok_or(Error::StackUnderflow)?;
+            stack.push(a);
+            stack.push(a);
+        }
+        "drop" => {
+            stack.pop().ok_or(Error::StackUnderflow)?;
+        }
+        "swap" => {
+            let b = stack.pop().ok_or(Error::StackUnderflow)?;
+            let a = stack.pop().ok_or(Error::StackUnderflow)?;
+            stack.push(b);
+            stack.push(a);
+        }
+        "over" => {
+            let b = stack.pop().ok_or(Error::StackUnderflow)?;
+            let a = stack.pop().ok_or(Error::StackUnderflow)?;
+            stack.push(a);
+            stack.push(b);
+            stack.push(a);
+        }
+        _ => return Err(Error::UnknownWord),
+    }
+    Ok(())
+}

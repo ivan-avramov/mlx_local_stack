@@ -1,0 +1,60 @@
+pub fn answer(command: &str) -> Option<i32> {
+    let body = command.strip_prefix("What is")?.trim();
+    let body = body.strip_suffix('?')?;
+    let words: Vec<&str> = body.split_whitespace().collect();
+
+    let mut acc = parse_number(words.first()?)?;
+    let mut i = 1;
+
+    while i < words.len() {
+        acc = match words[i] {
+            "plus" => {
+                let rhs = parse_number(words.get(i + 1)?)?;
+                i += 2;
+                acc + rhs
+            }
+            "minus" => {
+                let rhs = parse_number(words.get(i + 1)?)?;
+                i += 2;
+                acc - rhs
+            }
+            "multiplied" if words.get(i + 1) == Some(&"by") => {
+                let rhs = parse_number(words.get(i + 2)?)?;
+                i += 3;
+                acc * rhs
+            }
+            "divided" if words.get(i + 1) == Some(&"by") => {
+                let rhs = parse_number(words.get(i + 2)?)?;
+                i += 3;
+                acc.checked_div(rhs)?
+            }
+            #[cfg(feature = "exponentials")]
+            "raised"
+                if words.get(i + 1) == Some(&"to") && words.get(i + 2) == Some(&"the") =>
+            {
+                let exponent = parse_ordinal(words.get(i + 3)?)?;
+                if words.get(i + 4) != Some(&"power") {
+                    return None;
+                }
+                i += 5;
+                acc.checked_pow(exponent as u32)?
+            }
+            _ => return None,
+        };
+    }
+
+    Some(acc)
+}
+
+fn parse_number(word: &str) -> Option<i32> {
+    word.parse::<i32>().ok()
+}
+
+/// Parses an ordinal such as "2nd", "3rd", "4th", or "5th" into its integer value.
+fn parse_ordinal(word: &str) -> Option<i32> {
+    let (digits, suffix) = word.split_at(word.len() - 2);
+    match suffix {
+        "st" | "nd" | "rd" | "th" => digits.parse::<i32>().ok(),
+        _ => None,
+    }
+}

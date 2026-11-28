@@ -1,0 +1,43 @@
+import java.util.ArrayList;
+import java.util.List;
+
+class VariableLengthQuantity {
+
+    List<String> encode(List<Long> numbers) {
+        List<String> result = new ArrayList<>();
+        for (long number : numbers) {
+            List<Long> groups = new ArrayList<>();
+            groups.add(number & 0x7F);
+            number >>= 7;
+            while (number > 0) {
+                groups.add((number & 0x7F) | 0x80);
+                number >>= 7;
+            }
+            for (int i = groups.size() - 1; i >= 0; i--) {
+                long group = groups.get(i);
+                if (i == 0) {
+                    result.add(String.format("0x%x", group));
+                } else {
+                    result.add(String.format("0x%02x", group));
+                }
+            }
+        }
+        return result;
+    }
+
+    List<String> decode(List<Long> bytes) {
+        List<String> result = new ArrayList<>();
+        long value = 0;
+        for (long byteValue : bytes) {
+            value = (value << 7) | (byteValue & 0x7F);
+            if ((byteValue & 0x80) == 0) {
+                result.add(String.format("0x%x", value));
+                value = 0;
+            }
+        }
+        if (value != 0 || !bytes.isEmpty() && (bytes.get(bytes.size() - 1) & 0x80) != 0) {
+            throw new IllegalArgumentException("Invalid variable-length quantity encoding");
+        }
+        return result;
+    }
+}

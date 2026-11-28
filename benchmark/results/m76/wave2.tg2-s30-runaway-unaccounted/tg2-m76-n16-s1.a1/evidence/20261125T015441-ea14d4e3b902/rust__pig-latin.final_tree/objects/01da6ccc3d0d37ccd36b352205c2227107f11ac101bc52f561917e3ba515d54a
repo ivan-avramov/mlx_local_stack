@@ -1,0 +1,35 @@
+fn is_vowel(c: char) -> bool {
+    matches!(c, 'a' | 'e' | 'i' | 'o' | 'u')
+}
+
+fn translate_word(word: &str) -> String {
+    let word = word.to_lowercase();
+    let chars: Vec<char> = word.chars().collect();
+
+    // Rule 1: starts with a vowel, "xr", or "yt"
+    if is_vowel(chars[0]) || word.starts_with("xr") || word.starts_with("yt") {
+        return format!("{word}ay");
+    }
+
+    // Find the end of the leading consonant cluster.
+    // 'y' counts as a vowel once it is not the first letter (Rule 4).
+    let mut i = 0;
+    while i < chars.len() && !is_vowel(chars[i]) && !(i > 0 && chars[i] == 'y') {
+        i += 1;
+    }
+
+    // Rule 3: a "qu" at the boundary moves along with the cluster.
+    if i > 0 && i + 1 < chars.len() && word[i - 1..i + 1].eq_ignore_ascii_case("qu") {
+        i += 1;
+    }
+
+    format!("{}{}ay", &word[i..], &word[..i])
+}
+
+pub fn translate(input: &str) -> String {
+    input
+        .split(' ')
+        .map(translate_word)
+        .collect::<Vec<_>>()
+        .join(" ")
+}

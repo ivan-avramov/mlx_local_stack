@@ -1,0 +1,91 @@
+#include "parallel_letter_frequency.h"
+
+#include <algorithm>
+#include <cctype>
+#include <string_view>
+#include <thread>
+#include <vector>
+
+namespace parallel_letter_frequency {
+
+namespace {
+
+// Count the letters in a single text, case-insensitively.
+std::map<char, int> count_text(std::string_view text) {
+    std::map<char, int> freqs;
+    for (char const c : text) {
+        unsigned char const uc = static_cast<unsigned char>(c);
+        if (std::isalpha(uc)) {
+            ++freqs[static_cast<char>(std::tolower(uc))];
+        }
+    }
+    return freqs;
+}
+
+// Fold a partial frequency table into a running total.
+void merge(std::map<char, int>& total, std::map<char, int> const& part) {
+    for (auto const& [letter, count] : part) {
+        total[letter] += count;
+    }
+}
+
+}  // namespace
+
+std::map<char, int> frequency(std::vector<std::string_view> const& texts) {
+    std::map<char, int> result;
+    std::size_t const n = texts.size();
+    if (n == 0) {
+        return result;
+    }
+
+    // Decide how many worker threads to use. We cap the count by the number of
+    // texts and require a minimum amount of work per thread so that spawning
+    // threads is only done when it is likely to pay for itself.
+    unsigned const hw = std::thread::hardware_concurrency();
+    std::size_t const nthreads = hw == 0 ? 1 : hw;
+
+    constexpr std::size_t min_texts_per_thread = 4;
+    std::size_t const tcount = std::min<std::size_t>(
+        nthreads, (n + min_texts_per_thread - 1) / min_texts_per_thread);
+
+    if (tcount <= 1) {
+        // Not enough work to justify threading; do it on the calling thread.
+        for (auto const& text : texts) {
+            merge(result, count_text(text));
+        }
+        return result;
+    }
+
+    // Split the texts into tcount contiguous, roughly even ranges and hand one
+    // range to each worker. Each worker builds its own local table, so no
+    // locking is needed while the workers run.
+    std::vector<std::map<char, int>> partials(tcount);
+    std::vector<std::thread> threads;
+    threads.reserve(tcount);
+
+    std::size_t const base = n / tcount;
+    std::size_t const rem = n % tcount;
+    std::size_t begin = 0;
+    for (std::size_t t = 0; t < tcount; ++t) {
+        std::size_t const size = base + (t < rem ? 1 : 0);
+        std::size_t const end = begin + size;
+        threads.emplace_back([&texts, &partials, t, begin, end]() {
+            for (std::size_t i = begin; i < end; ++i) {
+                merge(partials[t], count_text(texts[i]));
+            }
+        });
+        begin = end;
+    }
+
+    for (auto& th : threads) {
+        th.join();
+    }
+
+    for (auto const& partial : partials) {
+        merge(result, partial);
+    }
+
+    return result;
+}
+
+}  // namespace parallel_letter_frequency

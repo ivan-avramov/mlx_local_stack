@@ -1,0 +1,101 @@
+//
+// Rational Numbers exercise.
+//
+
+export class Rational {
+  constructor(numerator, denominator) {
+    this.numerator = numerator;
+    this.denominator = denominator;
+  }
+
+  add(other) {
+    return new Rational(
+      this.numerator * other.denominator + other.numerator * this.denominator,
+      this.denominator * other.denominator
+    ).reduce();
+  }
+
+  sub(other) {
+    return new Rational(
+      this.numerator * other.denominator - other.numerator * this.denominator,
+      this.denominator * other.denominator
+    ).reduce();
+  }
+
+  mul(other) {
+    return new Rational(
+      this.numerator * other.numerator,
+      this.denominator * other.denominator
+    ).reduce();
+  }
+
+  div(other) {
+    return new Rational(
+      this.numerator * other.denominator,
+      this.denominator * other.numerator
+    ).reduce();
+  }
+
+  abs() {
+    return new Rational(
+      Math.abs(this.numerator),
+      Math.abs(this.denominator)
+    ).reduce();
+  }
+
+  exprational(power) {
+    if (power >= 0) {
+      return new Rational(
+        this.numerator ** power,
+        this.denominator ** power
+      ).reduce();
+    }
+    return new Rational(
+      this.denominator ** -power,
+      this.numerator ** -power
+    ).reduce();
+  }
+
+  expreal(x) {
+    // x^(a/b) = root(x^a, b)
+    return root(Math.pow(x, this.numerator), this.denominator);
+  }
+
+  reduce() {
+    let numerator = this.numerator;
+    let denominator = this.denominator;
+
+    const divisor = gcd(Math.abs(numerator), Math.abs(denominator));
+    numerator /= divisor;
+    denominator /= divisor;
+
+    // Standard form: denominator must be positive.
+    if (denominator < 0) {
+      numerator = -numerator;
+      denominator = -denominator;
+    }
+
+    return new Rational(numerator, denominator);
+  }
+}
+
+function gcd(a, b) {
+  while (b !== 0) {
+    [a, b] = [b, a % b];
+  }
+  return a === 0 ? 1 : a;
+}
+
+function root(p, q) {
+  let r = Math.pow(p, 1 / q);
+  // Refine with Newton's method so that, e.g., root(4096, 3) === 16
+  // instead of 15.999999999999998.
+  for (let i = 0; i < 10; i++) {
+    const next = ((q - 1) * r + p / Math.pow(r, q - 1)) / q;
+    if (next === r) {
+      break;
+    }
+    r = next;
+  }
+  return r;
+}

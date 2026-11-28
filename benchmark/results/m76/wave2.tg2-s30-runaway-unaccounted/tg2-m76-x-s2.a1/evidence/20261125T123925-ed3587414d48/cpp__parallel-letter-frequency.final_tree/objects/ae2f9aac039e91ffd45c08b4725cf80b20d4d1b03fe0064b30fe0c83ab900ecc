@@ -1,0 +1,83 @@
+#include "parallel_letter_frequency.h"
+
+#include <array>
+#include <cstddef>
+#include <thread>
+#include <vector>
+
+namespace parallel_letter_frequency {
+
+namespace {
+
+constexpr std::size_t ALPHABET_SIZE = 26;
+using Counts = std::array<std::size_t, ALPHABET_SIZE>;
+
+// Counts the letters in a single text, ignoring casing and any character
+// that is not an ASCII letter.
+Counts count_text(std::string_view text) {
+    Counts counts{};
+    for (char const c : text) {
+        unsigned char const uc = static_cast<unsigned char>(c);
+        char const lower = (uc >= 'A' && uc <= 'Z')
+                               ? static_cast<char>(uc + ('a' - 'A'))
+                               : static_cast<char>(uc);
+        if (lower >= 'a' && lower <= 'z') {
+            counts[static_cast<std::size_t>(lower - 'a')] += 1;
+        }
+    }
+    return counts;
+}
+
+void accumulate(Counts& total, Counts const& part) {
+    for (std::size_t i = 0; i < ALPHABET_SIZE; ++i) {
+        total[i] += part[i];
+    }
+}
+
+} // namespace
+
+std::map<char, int> frequency(std::vector<std::string_view> const& texts) {
+    Counts total{};
+
+    std::size_t const n = texts.size();
+    std::size_t const hw = std::thread::hardware_concurrency();
+    std::size_t const workers = (hw == 0) ? 1 : hw;
+
+    // Only pay for thread creation when there is enough work to split up.
+    if (n >= 2 && workers > 1) {
+        std::vector<Counts> partials(workers);
+        std::vector<std::thread> threads;
+        threads.reserve(workers);
+
+        for (std::size_t w = 0; w < workers; ++w) {
+            std::size_t const begin = n * w / workers;
+            std::size_t const end = n * (w + 1) / workers;
+            threads.emplace_back(
+                [&partials, &texts, w, begin, end]() {
+                    for (std::size_t i = begin; i < end; ++i) {
+                        accumulate(partials[w], count_text(texts[i]));
+                    }
+                });
+        }
+        for (auto& t : threads) {
+            t.join();
+        }
+        for (auto const& part : partials) {
+            accumulate(total, part);
+        }
+    } else {
+        for (auto const& text : texts) {
+            accumulate(total, count_text(text));
+        }
+    }
+
+    std::map<char, int> result;
+    for (std::size_t i = 0; i < ALPHABET_SIZE; ++i) {
+        if (total[i] > 0) {
+            result[static_cast<char>('a' + i)] = static_cast<int>(total[i]);
+        }
+    }
+    return result;
+}
+
+} // namespace parallel_letter_frequency
