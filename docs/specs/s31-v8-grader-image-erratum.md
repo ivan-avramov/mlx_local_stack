@@ -1,6 +1,11 @@
 # S31-P6 — the v8 record's mis-entered grader image id: a sealed erratum, and a measured field from now on (four-eyes strict)
 
-v1.0 (designer, before any A8 verdict was computed on the C397-identity data).
+v1.0 (designer, before any A8 verdict was computed on the C397-identity data). v1.1 — design review r1 (Sol, GLM) adopted, not
+re-reviewed: both v8 writers through one measured helper (Sol P1); `build_problems` stops requiring the typed id (Sol P2, GLM F1);
+`ToolchainError` → a refusal (Sol P3, GLM F7); the erratum's full schema and validation matrix (Sol P4, GLM F8); a direct rule 3.6
+assertion (Sol P5); the output key (Sol P6, GLM F4); read as a hashed input (GLM F3); criterion 4 scoped (GLM F6); the trust model
+stated (Sol P7, GLM F2: an audited designer assertion, not a verification). Declined: GLM F5 (the erratum lives beside its v8; one
+naming another v8 is a contradiction and refuses).
 
 ## Goal
 
@@ -22,15 +27,24 @@ unchanged; and no later v8 can carry a typed toolchain id that differs from the 
 
 ## Settled constraints (designer)
 
-- **The erratum** (`<A8 namespace>/run/v8_erratum.json`, optional): a sealed record (`p426_hooks.seal`) with `kind: "v8_erratum"`,
-  `v8_sha256` (equals the published v8 record's `sha256`), `field` (exactly `grader_image_id`; any other field refuses), `declared`
-  (equals the v8 record's value of that field), `corrected` (`sha256:<64 hex>`), `reason`, `ruling`, `evidence` (a list of strings).
-  B8-A8 with a valid erratum uses `corrected` for that field in rule 3.6 and in nothing else; every leg manifest is still checked
-  against it (so a leg that ran another image still rejects). The erratum is a hashed B8-A8 input and is reported in B8-A8's record
-  (sha, field, declared → corrected). Present but invalid (seal, kind, v8 sha, field, declared, corrected format) → B8-A8 refuses
-  (never silently ignored). Absent → behaviour and output unchanged.
-- **v8 freeze:** `grader_image_id` is the measured `bench.toolchain.grader_image_id()` at freeze time; a `build_inputs`
-  `grader_image_id` that differs refuses the freeze (absent is fine). Docker is mocked in tests.
+- **The erratum** (`<A8 namespace>/run/v8_erratum.json`, optional), read through B8-A8's `Reader` (`try_read_bytes`) so it is a
+  hashed input that `check_b8_a8` re-hashes. A JSON object sealed by `p426_hooks.seal` with exactly these keys: `kind` =
+  `"v8_erratum"`; `v8_sha256` = the published v8 record's `sha256`; `field` = `"grader_image_id"` (the only correctable field);
+  `declared` = the v8 record's value of that field, a full lowercase `sha256:<64 hex>`; `corrected` = the same format and != `declared`;
+  `reason`, `ruling` = non-empty strings; `evidence` = a non-empty list of non-empty strings; `sha256` (the seal). Any deviation (not
+  JSON / not an object, a missing or extra key, a type or format, the seal, the v8 sha, the field, `declared` != v8, `corrected` ==
+  `declared`) → B8-A8 refuses, naming it (never silently ignored). A valid erratum replaces the v8 value of `grader_image_id` in rule
+  3.6's v8 identity check only; every leg manifest is still checked against `corrected`.
+- **Reporting:** B8-A8's record gains a top-level `v8_erratum` = `{file_sha256, sha256, field, declared, corrected, ruling}` only when
+  an erratum is present; absent → the key is absent and the record is byte-identical to today's.
+- **Trust model (stated):** the erratum is an audited designer assertion, not a verification: B8-A8 constrains it mechanically (the
+  v8 it names, the declared value, every leg equal to `corrected`) but cannot tell a mis-typed v8 from a uniform toolchain change
+  between freeze and legs; that distinction is the erratum's `evidence` (pre-freeze measurements, e.g. the rehearsal legs v8 binds by
+  `rehearsal_receipts`) and its ruling, reviewed by people. Malicious resealing is out of scope (cooperative harness).
+- **v8 freeze:** one helper used by every v8 writer (`cmd_v8` and `cmd_v8_tg2`) measures `bench.toolchain.grader_image_id()` and
+  writes it as the record's `grader_image_id`; a `build_inputs` `grader_image_id` that differs refuses naming both; absent is
+  accepted (`build_problems` no longer requires it); a `ToolchainError` (no docker, missing image, malformed answer) is a refusal
+  (the CLI's `REFUSED:` / exit 2), never a traceback. Docker is mocked in tests.
 - No other rule, field, consumer or record changes; signals read B8-A8 as they do.
 
 ## Supported conditions and data
@@ -47,11 +61,12 @@ unchanged; and no later v8 can carry a typed toolchain id that differs from the 
 ## Acceptance criteria
 
 1. On the real C397 records with the designer's erratum, B8-A8 is complete and accepts all four pairs; without it, unchanged.
-2. A leg manifest whose image differs from `corrected` still rejects (a mutated copy of one real manifest).
-3. Every invalid-erratum variant refuses; the erratum cannot change any field but `grader_image_id` or any rule but 3.6's identity.
-4. Without an erratum, rule 3.6 judges every v8 record exactly as the baseline does (the S28-identity and superseded records
-   included); existing suites pass or fail only as on the baseline.
-5. The freeze refuses a mismatched typed id and records the measured one.
+2. A leg manifest whose image differs from `corrected` still rejects with the specific rule 3.6 `grader_image_id` reason (asserted
+   on that reason, e.g. through the identity check directly or a fixture that keeps every other invariant).
+3. Every invalid-erratum variant of the validation matrix refuses; the erratum cannot change any field but `grader_image_id` or any rule but 3.6's identity.
+4. Without an erratum, B8-A8 judges every v8 record exactly as the baseline does and writes the same record; the existing B8-A8 /
+   signals suites pass or fail only as on the baseline (freeze suites change only as criterion 5 requires).
+5. Both v8 writers record the measured id; a mismatched typed id refuses naming both; absent is accepted; a `ToolchainError` refuses.
 
 ## Non-goals
 
