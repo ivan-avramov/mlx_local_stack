@@ -5,6 +5,11 @@ but each of three review rounds found another way its new stateful diff parser r
 synthesized headers, combined diffs); the records need one fixed name exempted, so v2 exempts that name and leaves the parser alone.
 Candidate 4 is archived unmerged (`$STACK_WORKDIR/fe-s30e/`).
 
+v2.2 (S31-P7) — the rule lives in `diff_violations` only (the commit hook and the pre-push scan); `violations` / `violation_spans`
+(the harvest gate's whole-file scan, which keeps S30-P10's vector filter) are unchanged: applied in the shared scan, the rule made
+336 of S30-P10's frozen harvest tests fail (they assert the vector refuses when unmarked) — the implementer's report, confirmed by
+emptying the constant (721 / 721 pass).
+
 v2.1 — design review r1 (Sol, GLM) adopted, not re-reviewed: a right boundary as well as the left (Sol P1, GLM F1 / F4); criterion 2
 split into still-reported and still-not-reported (Sol P2, GLM F3); the real records named by path and hash (Sol P3); the boundary
 is read on the scanned string (GLM F5); the residual stated at the constant (GLM F2).
@@ -19,7 +24,8 @@ not an mDNS finding; everything else the scanner reports today it still reports,
 
 ## Scope
 
-- `benchmark/bench/piicheck.py` only (the shared pattern scan, so the hook and the harvest gate's main-bound scan both see it).
+- `benchmark/bench/piicheck.py` only: `diff_violations` (the commit hook `_main` and `local_gate`'s pre-push scan call it). The
+  whole-file `violations` / `violation_spans` (the harvest gate) are unchanged.
 - New tests in `benchmark/bench/tests/s31_frozen/`.
 
 ## Settled constraints (designer)
@@ -41,11 +47,11 @@ not an mDNS finding; everything else the scanner reports today it still reports,
 
 ## Supported conditions and data
 
-- Whatever text the scanner receives today (staged diffs via `diff_violations`, whole files via `violations` / `violation_spans`).
+- Whatever diff text `diff_violations` receives today (staged diffs from the hook, `git show` output from the pre-push scan).
 
 ## Interfaces
 
-- `piicheck.violations(text, …)` / `violation_spans` / `diff_violations(diff)`: success path — a staged diff adding the real
+- `piicheck.diff_violations(diff)` and the hook's `_main` (`violations` / `violation_spans` unchanged): success path — a staged diff adding the real
   `positives.json` reports no violation; failure path — the same diff plus an added line `"host": "my-laptop.local"` reports exactly <!-- allow-pii-pattern -->
   that line's mDNS violation at its real line number.
 
@@ -64,8 +70,9 @@ not an mDNS finding; everything else the scanner reports today it still reports,
 3. Differential invariant (seeded, reproducible): over generated inputs (lines and staged-diff shapes mixing the name in and out of
    boundary context, other `.local` names, home paths, tokens, Unicode, line separators, CR / CRLF, combined-diff headers), the
    candidate's findings equal the baseline's (`piicheck.py` at the recorded baseline commit) minus exactly the mDNS findings the rule
-   exempts — for `violations`, `violation_spans` and `diff_violations`.
-4. Existing suites pass unchanged: `test_pii_check`, `s30d_frozen`, and every suite importing `piicheck`.
+   exempts — for `diff_violations` (and the hook's `_main`); `violations` / `violation_spans` equal the baseline's exactly.
+4. Existing suites pass unchanged: `test_pii_check`, `s30d_frozen` (S30-P10's harvest gate, untouched), and every suite importing
+   `piicheck`.
 
 ## Non-goals
 
