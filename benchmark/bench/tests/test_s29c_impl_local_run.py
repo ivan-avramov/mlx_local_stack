@@ -17,7 +17,9 @@ from pathlib import Path
 import pytest
 
 from bench import tg2_grade as tg
+from bench.tests.tg2_docker_image import configured_s29_image, verified_grader
 
+EXECUTION_IMAGE = configured_s29_image()
 BENCH = Path(__file__).resolve().parents[1].parent
 UNIVERSE = json.loads((BENCH / "m65/tg2_universe.json").read_text())
 DRAW = json.loads((BENCH / "m65/tg2_draw.json").read_text())
@@ -36,6 +38,8 @@ def _polyglot():
 
 
 def _docker_or_skip():
+    if EXECUTION_IMAGE is not None:
+        return
     try:
         tg.pinned_image_id()
         ok = subprocess.run(["docker", "image", "inspect", tg.IMAGE_TAG], capture_output=True, timeout=60).returncode == 0
@@ -102,7 +106,8 @@ def _grade(corpus, prepared, root, tag):
     with corpus.snapshot(prepared.work, private, 0) as snap:
         assert snap is not None
         reasons = corpus.tamper_reasons(snap, prepared)
-        result = tg.grade_item(prepared.lang, snap.path, prepared.name, private, prepared=prepared.prepared,
+        grader = verified_grader(tg.grade_item, EXECUTION_IMAGE)
+        result = grader(prepared.lang, snap.path, prepared.name, private, prepared=prepared.prepared,
                                solutions=entry["solutions"], prepared_cargo_toml=entry.get("prepared_cargo_toml"),
                                extra_crates=tuple(entry.get("reference_extra_crates") or ()) if tag == "reference" else (),
                                timeout=entry["timeout_s"])

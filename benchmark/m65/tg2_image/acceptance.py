@@ -15,6 +15,7 @@ BENCH = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(BENCH))
 from bench import tg2_grade as tg  # noqa: E402
 from bench.tests import tg2_trees  # noqa: E402
+from bench.tests.tg2_docker_image import configured_s29_image, verified_grader  # noqa: E402
 
 ITEMS = [("rust", "gigasecond"), ("rust", "simple-cipher"), ("rust", "grep"), ("rust", "macros"),
          ("rust", "alphametics"), ("rust", "decimal"), ("rust", "pig-latin"), ("rust", "poker"), ("rust", "robot-name"),
@@ -35,7 +36,9 @@ def main(corpus):
         sys.exit("STACK_WORKDIR is required: trees must live outside $TMPDIR (P361)")
     root = Path(base) / "m65/test-tmp"
     root.mkdir(parents=True, exist_ok=True)
-    image = tg.pinned_image_id()
+    execution_image = configured_s29_image()
+    grader = verified_grader(tg.grade_item, execution_image)
+    image = execution_image or tg.pinned_image_id()
     guard = tg.LocalDocker("mlxbench-tg2-accept")
     failures = []
     control = container(image, "getent hosts services.gradle.org || exit 0; echo RESOLVED")
@@ -62,7 +65,7 @@ def main(corpus):
                 shutil.copytree(work, ref)
                 work = tg2_trees.apply_reference(corpus, lang, slug, ref)
             keep = tmp / "keep" / lang / slug
-            result = tg.grade_item(lang, work, slug, private, prepared=prepared, prepared_cargo_toml=pct,
+            result = grader(lang, work, slug, private, prepared=prepared, prepared_cargo_toml=pct,
                                    extra_crates=() if stub_only else tg2_trees.extra_crates(corpus, lang, slug),
                                    solutions=tg2_trees.solutions(corpus, lang, slug), guard=guard, timeout=900,
                                    keep=keep, seq=0, boundary=0)
