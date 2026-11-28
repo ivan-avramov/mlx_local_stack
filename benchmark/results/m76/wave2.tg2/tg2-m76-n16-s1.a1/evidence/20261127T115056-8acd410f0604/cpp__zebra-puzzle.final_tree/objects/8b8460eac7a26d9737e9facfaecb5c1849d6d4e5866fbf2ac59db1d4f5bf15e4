@@ -1,0 +1,189 @@
+#include "zebra_puzzle.h"
+
+#include <array>
+#include <functional>
+#include <string>
+#include <vector>
+
+namespace zebra_puzzle {
+
+namespace {
+
+constexpr int N = 5;
+constexpr int UNKNOWN = -1;
+
+// Category indices.
+enum { COLOR, NATION, DRINK, PET, HOBBY };
+
+// Item indices within each category.
+enum Color { RED, GREEN, IVORY, YELLOW, BLUE };
+enum Nation { ENGLISHMAN, SPANIARD, UKRAINIAN, NORWEGIAN, JAPANESE };
+enum Drink { COFFEE, TEA, MILK, ORANGE_JUICE, WATER };
+enum Pet { DOG, SNAIL, FOX, HORSE, ZEBRA };
+enum Hobby { DANCING, PAINTING, READING, FOOTBALL, CHESS };
+
+const char* const kNationNames[N] = {
+    "Englishman", "Spaniard", "Ukrainian", "Norwegian", "Japanese"
+};
+
+struct Grid {
+    std::array<std::array<int, N>, 5> c;  // c[cat][house] == item
+    std::vector<std::function<bool()>> constraints;
+
+    Grid() {
+        for (auto& row : c) row.fill(UNKNOWN);
+    }
+
+    bool consistent() const {
+        for (int cat = 0; cat < 5; ++cat) {
+            for (int i = 0; i < N; ++i) {
+                for (int j = i + 1; j < N; ++j) {
+                    if (c[cat][i] != UNKNOWN && c[cat][i] == c[cat][j]) {
+                        return false;
+                    }
+                }
+            }
+        }
+        return true;
+    }
+
+    bool valid() const {
+        if (!consistent()) return false;
+        for (const auto& constraint : constraints) {
+            if (!constraint()) return false;
+        }
+        return true;
+    }
+
+    int houseOf(int cat, int item) const {
+        for (int h = 0; h < N; ++h) {
+            if (c[cat][h] == item) return h;
+        }
+        return -1;
+    }
+
+    bool adjacent(int h1, int h2) const {
+        return h1 >= 0 && h2 >= 0 && h1 != h2 && (h1 + 1 == h2 || h2 + 1 == h1);
+    }
+
+    // "A and B are in the same house".
+    bool sameHouse(int catA, int itemA, int catB, int itemB) const {
+        int ha = houseOf(catA, itemA);
+        int hb = houseOf(catB, itemB);
+        if (ha >= 0 && hb >= 0) return ha == hb;
+        if (ha >= 0) return c[catB][ha] == UNKNOWN || c[catB][ha] == itemB;
+        if (hb >= 0) return c[catA][hb] == UNKNOWN || c[catA][hb] == itemA;
+        return true;
+    }
+
+    // "A is immediately to the right of B": A at h, B at h-1.
+    bool rightOf(int catA, int itemA, int catB, int itemB) const {
+        int ha = houseOf(catA, itemA);
+        int hb = houseOf(catB, itemB);
+        if (ha >= 0 && hb >= 0) return ha == hb + 1;
+        if (ha >= 0) return hb == -1 ? ha > 0 : hb == ha - 1;
+        if (hb >= 0) return ha == -1 ? hb < N - 1 : ha == hb + 1;
+        return true;  // nothing fixed yet
+    }
+
+    // "A lives next to B".
+    bool nextTo(int catA, int itemA, int catB, int itemB) const {
+        int ha = houseOf(catA, itemA);
+        int hb = houseOf(catB, itemB);
+        if (ha >= 0 && hb >= 0) return adjacent(ha, hb);
+        if (ha >= 0) {
+            for (int h = 0; h < N; ++h) {
+                if (c[catB][h] == itemB && !adjacent(ha, h)) return false;
+            }
+            return true;
+        }
+        if (hb >= 0) {
+            for (int h = 0; h < N; ++h) {
+                if (c[catA][h] == itemA && !adjacent(hb, h)) return false;
+            }
+            return true;
+        }
+        return true;
+    }
+
+    bool solve() {
+        if (!valid()) return false;
+
+        // Pick the unassigned house/category with the fewest candidates.
+        int bestHouse = -1, bestCat = -1, bestCount = N + 1;
+        for (int h = 0; h < N; ++h) {
+            for (int cat = 0; cat < 5; ++cat) {
+                if (c[cat][h] != UNKNOWN) continue;
+                int count = 0;
+                for (int item = 0; item < N; ++item) {
+                    if (houseOf(cat, item) == -1) ++count;
+                }
+                if (count < bestCount) {
+                    bestCount = count;
+                    bestHouse = h;
+                    bestCat = cat;
+                }
+            }
+        }
+        if (bestHouse == -1) return true;  // fully assigned
+
+        for (int item = 0; item < N; ++item) {
+            if (houseOf(bestCat, item) != -1) continue;
+
+            c[bestCat][bestHouse] = item;
+            if (solve()) return true;
+            c[bestCat][bestHouse] = UNKNOWN;
+        }
+        return false;
+    }
+};
+
+}  // namespace
+
+Solution solve() {
+    Grid g;
+
+    // 2. The Englishman lives in the red house.
+    g.constraints.push_back([&g] { return g.sameHouse(NATION, ENGLISHMAN, COLOR, RED); });
+    // 3. The Spaniard owns the dog.
+    g.constraints.push_back([&g] { return g.sameHouse(NATION, SPANIARD, PET, DOG); });
+    // 4. The person in the green house drinks coffee.
+    g.constraints.push_back([&g] { return g.sameHouse(COLOR, GREEN, DRINK, COFFEE); });
+    // 5. The Ukrainian drinks tea.
+    g.constraints.push_back([&g] { return g.sameHouse(NATION, UKRAINIAN, DRINK, TEA); });
+    // 7. The snail owner likes to go dancing.
+    g.constraints.push_back([&g] { return g.sameHouse(PET, SNAIL, HOBBY, DANCING); });
+    // 8. The person in the yellow house is a painter.
+    g.constraints.push_back([&g] { return g.sameHouse(COLOR, YELLOW, HOBBY, PAINTING); });
+    // 13. The person who plays football drinks orange juice.
+    g.constraints.push_back([&g] { return g.sameHouse(HOBBY, FOOTBALL, DRINK, ORANGE_JUICE); });
+    // 14. The Japanese person plays chess.
+    g.constraints.push_back([&g] { return g.sameHouse(NATION, JAPANESE, HOBBY, CHESS); });
+
+    // 6. The green house is immediately to the right of the ivory house.
+    g.constraints.push_back([&g] { return g.rightOf(COLOR, GREEN, COLOR, IVORY); });
+    // 11. The person who enjoys reading lives next to the person with the fox.
+    g.constraints.push_back([&g] { return g.nextTo(HOBBY, READING, PET, FOX); });
+    // 12. The painter's house is next to the house with the horse.
+    g.constraints.push_back([&g] { return g.nextTo(HOBBY, PAINTING, PET, HORSE); });
+    // 15. The Norwegian lives next to the blue house.
+    g.constraints.push_back([&g] { return g.nextTo(NATION, NORWEGIAN, COLOR, BLUE); });
+
+    // 9. The person in the middle house drinks milk.
+    if (g.c[DRINK][2] != UNKNOWN && g.c[DRINK][2] != MILK) return {};
+    g.c[DRINK][2] = MILK;
+    // 10. The Norwegian lives in the first house.
+    if (g.c[NATION][0] != UNKNOWN && g.c[NATION][0] != NORWEGIAN) return {};
+    g.c[NATION][0] = NORWEGIAN;
+
+    // 1. The five houses are the five columns of the grid.
+
+    if (!g.solve()) return {};
+
+    Solution s;
+    s.drinksWater = kNationNames[g.c[NATION][g.houseOf(DRINK, WATER)]];
+    s.ownsZebra = kNationNames[g.c[NATION][g.houseOf(PET, ZEBRA)]];
+    return s;
+}
+
+}  // namespace zebra_puzzle

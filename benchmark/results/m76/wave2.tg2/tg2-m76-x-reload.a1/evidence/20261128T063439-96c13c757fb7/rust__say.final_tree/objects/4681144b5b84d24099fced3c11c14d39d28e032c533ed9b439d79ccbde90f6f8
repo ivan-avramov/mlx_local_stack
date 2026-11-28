@@ -1,0 +1,79 @@
+const ONES: [&str; 20] = [
+    "zero",
+    "one",
+    "two",
+    "three",
+    "four",
+    "five",
+    "six",
+    "seven",
+    "eight",
+    "nine",
+    "ten",
+    "eleven",
+    "twelve",
+    "thirteen",
+    "fourteen",
+    "fifteen",
+    "sixteen",
+    "seventeen",
+    "eighteen",
+    "nineteen",
+];
+
+const TENS: [&str; 10] = [
+    "", "", "twenty", "thirty", "forty", "fifty", "sixty", "seventy", "eighty", "ninety",
+];
+
+const SCALES: [&str; 7] = [
+    "", "thousand", "million", "billion", "trillion", "quadrillion", "quintillion",
+];
+
+/// Spell out a number below 1000, omitting a leading zero.
+fn below_thousand(n: u64) -> String {
+    let mut parts: Vec<String> = Vec::new();
+
+    if n >= 100 {
+        parts.push(ONES[(n / 100) as usize].to_string());
+        parts.push("hundred".to_string());
+    }
+
+    let rest = n % 100;
+    if rest >= 20 {
+        let tens = TENS[(rest / 10) as usize];
+        if rest % 10 == 0 {
+            parts.push(tens.to_string());
+        } else {
+            parts.push(format!("{}-{}", tens, ONES[(rest % 10) as usize]));
+        }
+    } else if rest > 0 {
+        parts.push(ONES[rest as usize].to_string());
+    }
+
+    parts.join(" ")
+}
+
+pub fn encode(n: u64) -> String {
+    if n == 0 {
+        return "zero".to_string();
+    }
+
+    let mut parts = Vec::new();
+    let mut chunk = n;
+    let mut scale = 0;
+
+    while chunk > 0 {
+        if chunk % 1000 > 0 {
+            let mut group = below_thousand(chunk % 1000);
+            if !SCALES[scale].is_empty() {
+                group.push(' ');
+                group.push_str(SCALES[scale]);
+            }
+            parts.insert(0, group);
+        }
+        chunk /= 1000;
+        scale += 1;
+    }
+
+    parts.join(" ")
+}

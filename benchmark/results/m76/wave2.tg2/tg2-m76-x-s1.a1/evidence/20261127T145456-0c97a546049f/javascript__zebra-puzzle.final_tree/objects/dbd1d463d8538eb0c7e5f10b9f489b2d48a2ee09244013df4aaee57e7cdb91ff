@@ -1,0 +1,138 @@
+//
+// This is only a SKELETON file for the 'Zebra Puzzle' exercise. It's been provided as a
+// convenience to get you started writing code faster.
+//
+
+const COLORS = ['Red', 'Green', 'Ivory', 'Yellow', 'Blue'];
+const NATIONALITIES = ['Englishman', 'Spaniard', 'Ukrainian', 'Norwegian', 'Japanese'];
+const DRINKS = ['Coffee', 'Tea', 'Milk', 'Orange Juice', 'Water'];
+const PET_OWNERS = ['Dog', 'Snail', 'Fox', 'Horse', 'Zebra'];
+const HOBBIES = ['Dancing', 'Painter', 'Reading', 'Football', 'Chess'];
+
+function solve() {
+  // Each attribute list maps house index -> value (null while unassigned).
+  const colors = new Array(5).fill(null);
+  const nationalities = new Array(5).fill(null);
+  const drinks = new Array(5).fill(null);
+  const pets = new Array(5).fill(null);
+  const hobbies = new Array(5).fill(null);
+
+  // Clue 9: the person in the middle house drinks milk.
+  drinks[2] = 'Milk';
+
+  const used = {
+    colors: new Set(),
+    nationalities: new Set(),
+    drinks: new Set(['Milk']),
+    pets: new Set(),
+    hobbies: new Set(),
+  };
+
+  const lists = [colors, nationalities, drinks, pets, hobbies];
+  const pools = [COLORS, NATIONALITIES, DRINKS, PET_OWNERS, HOBBIES];
+  const names = ['colors', 'nationalities', 'drinks', 'pets', 'hobbies'];
+
+  // A biconditional clue only constrains a house once both sides are assigned;
+  // while one side is still unassigned (null) there is nothing to check yet.
+  const iff = (actualA, expectedA, actualB, expectedB) =>
+    actualA === null || actualB === null || (actualA === expectedA) === (actualB === expectedB);
+
+  // Checks every clue that can be evaluated for a single house. Neighbor clues
+  // only reject when the neighbor is already assigned a conflicting value.
+  const satisfies = (house) => {
+    const color = colors[house];
+    const nationality = nationalities[house];
+    const drink = drinks[house];
+    const pet = pets[house];
+    const hobby = hobbies[house];
+
+    // Clue 2: The Englishman lives in the red house.
+    if (!iff(color, 'Red', nationality, 'Englishman')) return false;
+    // Clue 3: The Spaniard owns the dog.
+    if (!iff(nationality, 'Spaniard', pet, 'Dog')) return false;
+    // Clue 4: The person in the green house drinks coffee.
+    if (!iff(color, 'Green', drink, 'Coffee')) return false;
+    // Clue 5: The Ukrainian drinks tea.
+    if (!iff(nationality, 'Ukrainian', drink, 'Tea')) return false;
+    // Clue 6: The green house is immediately to the right of the ivory house.
+    if (color === 'Green' && house === 0) return false;
+    if (color === 'Green' && house > 0 && colors[house - 1] !== null && colors[house - 1] !== 'Ivory') return false;
+    if (color === 'Ivory' && house < 4 && colors[house + 1] !== null && colors[house + 1] !== 'Green') return false;
+    // Clue 7: The snail owner likes to go dancing.
+    if (!iff(pet, 'Snail', hobby, 'Dancing')) return false;
+    // Clue 8: The person in the yellow house is a painter.
+    if (!iff(color, 'Yellow', hobby, 'Painter')) return false;
+    // Clue 10: The Norwegian lives in the first house.
+    if (house === 0 && nationality !== null && nationality !== 'Norwegian') return false;
+    if (nationality === 'Norwegian' && house !== 0) return false;
+    // Clue 11: The person who enjoys reading lives in the house next to the person with the fox.
+    // At least one neighbor must have the fox; only reject when every assigned
+    // neighbor is known not to.
+    const petNeighbors = [];
+    if (house > 0) petNeighbors.push(pets[house - 1]);
+    if (house < 4) petNeighbors.push(pets[house + 1]);
+    const assignedPetNeighbors = petNeighbors.filter((neighborPet) => neighborPet !== null);
+
+    // Clue 11: The person who enjoys reading lives in the house next to the person with the fox.
+    if (hobby === 'Reading' && assignedPetNeighbors.length > 0 && !assignedPetNeighbors.includes('Fox')) return false;
+    // Clue 12: The painter's house is next to the house with the horse.
+    if (hobby === 'Painter' && assignedPetNeighbors.length > 0 && !assignedPetNeighbors.includes('Horse')) return false;
+    // Clue 13: The person who plays football drinks orange juice.
+    if (!iff(hobby, 'Football', drink, 'Orange Juice')) return false;
+    // Clue 14: The Japanese person plays chess.
+    if (!iff(nationality, 'Japanese', hobby, 'Chess')) return false;
+    // Clue 15: The Norwegian lives next to the blue house.
+    if (nationality === 'Norwegian' && house < 4 && colors[house + 1] !== null && colors[house + 1] !== 'Blue') return false;
+
+    return true;
+  };
+
+  // Neighbor clues can be violated by assigning a value to a house that is the
+  // neighbor of an already-constrained house, so re-validate every house after
+  // each assignment.
+  const allSatisfied = () => [0, 1, 2, 3, 4].every(satisfies);
+
+  const fill = (house, attribute) => {
+    if (house === 5) return true;
+    if (attribute === lists.length) return fill(house + 1, 0);
+
+    const list = lists[attribute];
+    if (list[house] !== null) return fill(house, attribute + 1);
+
+    for (const value of pools[attribute]) {
+      if (used[names[attribute]].has(value)) continue;
+      if (list === drinks && house === 2) continue;
+
+      list[house] = value;
+      used[names[attribute]].add(value);
+      if (allSatisfied() && fill(house, attribute + 1)) return true;
+      list[house] = null;
+      used[names[attribute]].delete(value);
+    }
+
+    return false;
+  };
+
+  fill(0, 0);
+
+  const houseOf = (list, value) => list.indexOf(value);
+
+  return {
+    waterDrinker: nationalities[houseOf(drinks, 'Water')],
+    zebraOwner: nationalities[houseOf(pets, 'Zebra')],
+  };
+}
+
+export class ZebraPuzzle {
+  constructor() {
+    this.solution = solve();
+  }
+
+  waterDrinker() {
+    return this.solution.waterDrinker;
+  }
+
+  zebraOwner() {
+    return this.solution.zebraOwner;
+  }
+}

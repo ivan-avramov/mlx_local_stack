@@ -1,0 +1,93 @@
+export class InputCell {
+  constructor(value) {
+    this.value = value;
+    this.dependents = new Set();
+  }
+
+  setValue(value) {
+    if (this.value === value) return;
+    this.value = value;
+    this._propagate();
+  }
+
+  _propagate() {
+    // Collect all transitive dependents of this input.
+    const affected = new Set();
+    const queue = [this];
+
+    while (queue.length > 0) {
+      const cell = queue.shift();
+      for (const dependent of cell.dependents) {
+        if (!affected.has(dependent)) {
+          affected.add(dependent);
+          queue.push(dependent);
+        }
+      }
+    }
+
+    // Topologically sort the affected cells (dependencies first) with a
+    // post-order DFS, so every cell is recomputed once with all of its
+    // changed inputs already up to date.
+    const order = [];
+    const visited = new Set();
+    const visit = (cell) => {
+      if (visited.has(cell)) return;
+      visited.add(cell);
+      for (const dependency of cell.inputCells) {
+        if (affected.has(dependency)) {
+          visit(dependency);
+        }
+      }
+      order.push(cell);
+    };
+    for (const cell of affected) {
+      visit(cell);
+    }
+
+    // Recompute each affected cell once, in dependency order. Fire
+    // callbacks only for cells whose value changed from the previous
+    // stable state.
+    for (const cell of order) {
+      const previousValue = cell.value;
+      cell.value = cell.fn(cell.inputCells);
+      if (cell.value !== previousValue) {
+        for (const callback of cell.callbacks) {
+          callback.call(cell);
+        }
+      }
+    }
+  }
+}
+
+export class ComputeCell {
+  constructor(inputCells, fn) {
+    this.inputCells = inputCells;
+    this.fn = fn;
+    this.callbacks = new Set();
+    this.dependents = new Set();
+    this.value = fn(inputCells);
+
+    for (const inputCell of inputCells) {
+      inputCell.dependents.add(this);
+    }
+  }
+
+  addCallback(cb) {
+    this.callbacks.add(cb);
+  }
+
+  removeCallback(cb) {
+    this.callbacks.delete(cb);
+  }
+}
+
+export class CallbackCell {
+  constructor(fn) {
+    this.fn = fn;
+    this.values = [];
+  }
+
+  call(cell) {
+    this.values.push(this.fn(cell));
+  }
+}

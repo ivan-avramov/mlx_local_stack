@@ -1,0 +1,1294 @@
+{
+  "info": {
+    "id": "ses_de0ca6c5affevb1DaX5rplDTzf",
+    "projectID": "global",
+    "model": {
+      "id": "Qwen3.8-27B-Fable-Distill-OptiQ-4.5bpw-mixed",
+      "providerID": "mlx-local",
+      "variant": "default"
+    },
+    "cost": 0,
+    "tokens": {
+      "input": 8885,
+      "output": 4250,
+      "reasoning": 0,
+      "cache": {
+        "read": 69095,
+        "write": 0
+      }
+    },
+    "outcome": "succeeded",
+    "time": {
+      "created": 1795819934746,
+      "updated": 1795819934791,
+      "idle": 1795820071468
+    },
+    "title": "probe",
+    "location": {
+      "directory": "$STACK_WORKDIR/scratch/octmp.noindex/oc-robot-name/robot-name"
+    }
+  },
+  "messages": [
+    {
+      "id": "msg_21f35941f001mQc3zAdUvqO3Jc",
+      "time": {
+        "created": 1795819934800
+      },
+      "text": "\"Implement the solution in src/lib.rs so that the tests in tests/robot-name.rs pass. The specification follows.\n\n# Instructions\n\nManage robot factory settings.\n\nWhen a robot comes off the factory floor, it has no name.\n\nThe first time you turn on a robot, a random name is generated in the format of two uppercase letters followed by three digits, such as RX837 or BC811.\n\nEvery once in a while we need to reset a robot to its factory settings, which means that its name gets wiped.\nThe next time you ask, that robot will respond with a new random name.\n\nThe names must be random: they should not follow a predictable sequence.\nUsing random names means a risk of collisions.\nYour solution must ensure that every existing robot has a unique name.\n\n\n# Instructions append\n\n## Global Mutable State\n\nThe way the tests are setup, you will be forced to use global mutable state.\nThis is generally frowned-upon and considered unidiomatic in Rust.\nHowever, it's a delibarate choice for the purpose of learning here.\n\nCan you think of a better API design that doesn't use global mutable state?\n\n\nDo NOT modify the tests or the build files except as stated below. Do not create new files unless the specification requires them; Helper modules may go under src/; you may add [dependencies] from the offline crates listed in OFFLINE_CRATES.md to Cargo.toml. `cargo test` runs the full test suite your solution is graded on.\"",
+      "files": [],
+      "type": "user"
+    },
+    {
+      "id": "msg_21f35945300175yD771OsHeA4i",
+      "time": {
+        "created": 1795819934929,
+        "streamed": 1795819941561,
+        "completed": 1795819941680
+      },
+      "type": "assistant",
+      "agent": "build",
+      "model": {
+        "id": "Qwen3.8-27B-Fable-Distill-OptiQ-4.5bpw-mixed",
+        "providerID": "mlx-local",
+        "variant": "default"
+      },
+      "content": [
+        {
+          "type": "reasoning",
+          "text": "Let's start by exploring the repository structure.\n",
+          "state": {
+            "reasoningField": "reasoning_content"
+          },
+          "time": {
+            "created": 1795819939821,
+            "completed": 1795819941559
+          }
+        },
+        {
+          "type": "tool",
+          "id": "9bb387c5-14ea-47ef-9607-0f6e1a6989cf",
+          "name": "shell",
+          "executed": false,
+          "state": {
+            "status": "completed",
+            "input": {
+              "command": "ls -la && cat Cargo.toml && cat src/lib.rs && cat tests/robot-name.rs && cat OFFLINE_CRATES.md 2>/dev/null"
+            },
+            "content": [
+              {
+                "type": "text",
+                "text": "total 16\ndrwxr-xr-x@ 7 <user>  staff  224 Oct  5  2025 .\ndrwxr-xr-x@ 3 <user>  staff   96 Nov 27 14:52 ..\ndrwxr-xr-x@ 9 <user>  staff  288 Oct  5  2025 .git\n-rw-r--r--@ 1 <user>  staff  111 Oct  5  2025 Cargo.toml\n-rw-r--r--@ 1 <user>  staff  184 Oct  5  2025 OFFLINE_CRATES.md\ndrwxr-xr-x@ 3 <user>  staff   96 Oct  5  2025 src\ndrwxr-xr-x@ 3 <user>  staff   96 Oct  5  2025 tests\n[package]\nedition = \"2021\"\nname = \"robot-name\"\nversion = \"0.0.0\"\n\n[lints.clippy]\nnew_without_default = \"allow\"\npub struct Robot;\n\nimpl Robot {\n    pub fn new() -> Self {\n        todo!(\"Construct a new Robot struct.\");\n    }\n\n    pub fn name(&self) -> &str {\n        todo!(\"Return the reference to the robot's name.\");\n    }\n\n    pub fn reset_name(&mut self) {\n        todo!(\"Assign a new unique name to the robot.\");\n    }\n}\nuse robot_name as robot;\n\nfn assert_name_matches_pattern(n: &str) {\n    assert!(n.len() == 5, \"name is exactly 5 characters long\");\n    assert!(\n        n[0..2].chars().all(|c| c.is_ascii_uppercase()),\n        \"name starts with 2 uppercase letters\"\n    );\n    assert!(\n        n[2..].chars().all(|c| c.is_ascii_digit()),\n        \"name ends with 3 numbers\"\n    );\n}\n\n#[test]\nfn name_should_match_expected_pattern() {\n    let r = robot::Robot::new();\n    assert_name_matches_pattern(r.name());\n}\n\n#[test]\nfn different_robots_have_different_names() {\n    let r1 = robot::Robot::new();\n    let r2 = robot::Robot::new();\n    assert_ne!(r1.name(), r2.name(), \"Robot names should be different\");\n}\n\n#[test]\nfn many_different_robots_have_different_names() {\n    use std::collections::HashSet;\n\n    // In 3,529 random robot names, there is ~99.99% chance of a name collision\n    let vec: Vec<_> = (0..3529).map(|_| robot::Robot::new()).collect();\n    let set: HashSet<_> = vec.iter().map(|robot| robot.name()).collect();\n\n    let number_of_collisions = vec.len() - set.len();\n    assert_eq!(number_of_collisions, 0);\n}\n\n#[test]\nfn new_name_should_match_expected_pattern() {\n    let mut r = robot::Robot::new();\n    assert_name_matches_pattern(r.name());\n    r.reset_name();\n    assert_name_matches_pattern(r.name());\n}\n\n#[test]\nfn new_name_is_different_from_old_name() {\n    let mut r = robot::Robot::new();\n    let n1 = r.name().to_string();\n    r.reset_name();\n    let n2 = r.name().to_string();\n    assert_ne!(n1, n2, \"Robot name should change when reset\");\n}\nOffline crates available for [dependencies]: anyhow, itertools, lazy_static, num-bigint, num-integer, num-traits, once_cell, rand, rayon, regex, thiserror, time, unicode-segmentation.\n"
+              }
+            ],
+            "metadata": {
+              "status": "completed",
+              "truncated": false,
+              "exit": 0
+            }
+          },
+          "time": {
+            "created": 1795819940488,
+            "ran": 1795819941560,
+            "completed": 1795819941626
+          }
+        }
+      ],
+      "snapshot": {
+        "start": "21bae9ec8f3e89fde4e2dcc5add53d864550740f",
+        "end": "21bae9ec8f3e89fde4e2dcc5add53d864550740f",
+        "files": []
+      },
+      "finish": "tool-calls",
+      "rawFinish": "tool_calls",
+      "cost": 0,
+      "tokens": {
+        "input": 3217,
+        "output": 69,
+        "reasoning": 0,
+        "cache": {
+          "read": 0,
+          "write": 0
+        }
+      }
+    },
+    {
+      "id": "msg_21f35af38001sBsp74I2Vc1Z2S",
+      "time": {
+        "created": 1795819941738,
+        "streamed": 1795819965671,
+        "completed": 1795819965756
+      },
+      "type": "assistant",
+      "agent": "build",
+      "model": {
+        "id": "Qwen3.8-27B-Fable-Distill-OptiQ-4.5bpw-mixed",
+        "providerID": "mlx-local",
+        "variant": "default"
+      },
+      "content": [
+        {
+          "type": "reasoning",
+          "text": "The tests create up to 3529 robots, and the name space is 26*26*1000 = 676,000 names. So the space is sufficient. I need to ensure uniqueness across all robots (including robots that have been reset — reset must not collide with any existing robot's name).\n\nDesign: global mutable state holding a set of names in use. Robot holds its own name (String). On new/reset, generate a random name until it's not in the global set, then insert it.\n\nBut wait — if a robot is dropped, its name returns to the pool. The tests don't drop robots before checking uniqueness, but to be safe, I could track names per robot via Rc/Weak, or just keep a simple global set and never remove names (names are only added, never removed). Since the name space is 676,000, and tests create at most about 3530 robots, never removing names is fine and simpler. In fact, even if a robot is dropped and recreated, it will just get a new name, so no problem.\n\nSimplest approach: global `Mutex<HashSet<String>>` (or use `thread_local`? Tests may run in parallel threads — each test runs in its own thread, but tests within a single file run on separate threads). So I need a global Mutex.\n\nBut `name(&self) -> &str` returns a reference — Robot must own the name as a String field.\n\nFor randomness: use the `rand` crate (offline). Use `rand::thread_rng()` to generate 2 letters + 3 digits.\n\nImplementation:\n\n```rust\nuse std::collections::HashSet;\nuse std::sync::Mutex;\n\nstatic USED_NAMES: Mutex<HashSet<String>> = Mutex::new(HashSet::new());\n\nfn random_name() -> String {\n    let mut rng = rand::thread_rng();\n    let mut name = String::with_capacity(5);\n    name.push(rng.gen_range('A'..='Z'));\n    name.push(rng.gen_range('A'..='Z'));\n    name.push_str(&rng.gen_range(0..1000).to_string());\n    name\n}\n```\n\nWait, gen_range(0..1000) gives 0..999, and to_string returns 1–3 digits, so \"A0001\" would be wrong. I need to zero-pad: format!(\"{:03}\", n).\n\n```rust\nfn take_name() -> String {\n    loop {\n        let name = random_name();\n        let mut used = USED_NAMES.lock().unwrap();\n        if used.insert(name.clone()) {\n            return name;\n        }\n    }\n}\n\npub struct Robot {\n    name: String,\n}\n\nimpl Robot {\n    pub fn new() -> Self {\n        Robot { name: take_name() }\n    }\n    pub fn name(&self) -> &str {\n        &self.name\n    }\n    pub fn reset_name(&mut self) {\n        self.name = take_name();\n    }\n}\n```\n\nNote: on reset, the old name remains in the used set — no problem.\n\nI need to add rand to Cargo.toml. Check the version of rand available offline. Let me check the offline crate cache. Probably ~/.cargo or a vendored directory. Let me check.\n",
+          "state": {
+            "reasoningField": "reasoning_content"
+          },
+          "time": {
+            "created": 1795819943459,
+            "completed": 1795819965669
+          }
+        },
+        {
+          "type": "tool",
+          "id": "f8381749-9972-4a22-9edc-5dec07eec787",
+          "name": "shell",
+          "executed": false,
+          "state": {
+            "status": "completed",
+            "input": {
+              "command": "ls ~/.cargo/registry/cache/*/ 2>/dev/null | grep -i rand; ls $STACK_WORKDIR 2>/dev/null | head"
+            },
+            "content": [
+              {
+                "type": "text",
+                "text": "archive\nc102a\nc147\nc258x\ncontrol\nfe-b4b2\nfe-m72-13\nfe-m72mma\nfe-m72p2\nfe-m72p2s\n"
+              }
+            ],
+            "metadata": {
+              "status": "completed",
+              "truncated": false,
+              "exit": 0
+            }
+          },
+          "time": {
+            "created": 1795819963961,
+            "ran": 1795819965670,
+            "completed": 1795819965703
+          }
+        }
+      ],
+      "snapshot": {
+        "start": "21bae9ec8f3e89fde4e2dcc5add53d864550740f",
+        "end": "21bae9ec8f3e89fde4e2dcc5add53d864550740f",
+        "files": []
+      },
+      "finish": "tool-calls",
+      "rawFinish": "tool_calls",
+      "cost": 0,
+      "tokens": {
+        "input": 980,
+        "output": 801,
+        "reasoning": 0,
+        "cache": {
+          "read": 3216,
+          "write": 0
+        }
+      }
+    },
+    {
+      "id": "msg_21f360d44001LtSuKKQo90EzUI",
+      "time": {
+        "created": 1795819965810,
+        "streamed": 1795819971580,
+        "completed": 1795819971821
+      },
+      "type": "assistant",
+      "agent": "build",
+      "model": {
+        "id": "Qwen3.8-27B-Fable-Distill-OptiQ-4.5bpw-mixed",
+        "providerID": "mlx-local",
+        "variant": "default"
+      },
+      "content": [
+        {
+          "type": "reasoning",
+          "text": "The listing of the Cargo registry cache didn't return anything for rand. Let me check the location of the offline crates — there might be a vendor directory, or the crates might be in the registry cache. Let me search for them.\n",
+          "state": {
+            "reasoningField": "reasoning_content"
+          },
+          "time": {
+            "created": 1795819967354,
+            "completed": 1795819971577
+          }
+        },
+        {
+          "type": "tool",
+          "id": "ea979771-2d7b-4f7c-b140-4f2537a3fbeb",
+          "name": "shell",
+          "executed": false,
+          "state": {
+            "status": "completed",
+            "input": {
+              "command": "ls ~/.cargo/registry/ 2>/dev/null; find ~/.cargo/registry -maxdepth 3 -name \"*.crate\" 2>/dev/null | head; find $STACK_WORKDIR -maxdepth 2 -name \"vendor\" -o -maxdepth 2 -name \".cargo\" 2>/dev/null"
+            },
+            "content": [
+              {
+                "type": "text",
+                "text": "CACHEDIR.TAG\ncache\nindex\nsrc\n$STACK_WORKDIR/opencode-probe-v2/run-20261127T131421-1ba525fc7e04/home/.cargo/registry/cache/index.crates.io-1949cf8c6b5b557f/anyhow-1.0.105.crate\n"
+              }
+            ],
+            "metadata": {
+              "status": "completed",
+              "truncated": false,
+              "exit": 0
+            }
+          },
+          "time": {
+            "created": 1795819969156,
+            "ran": 1795819971579,
+            "completed": 1795819971775
+          }
+        }
+      ],
+      "snapshot": {
+        "start": "21bae9ec8f3e89fde4e2dcc5add53d864550740f",
+        "end": "21bae9ec8f3e89fde4e2dcc5add53d864550740f",
+        "files": []
+      },
+      "finish": "tool-calls",
+      "rawFinish": "tool_calls",
+      "cost": 0,
+      "tokens": {
+        "input": 872,
+        "output": 154,
+        "reasoning": 0,
+        "cache": {
+          "read": 4195,
+          "write": 0
+        }
+      }
+    },
+    {
+      "id": "msg_21f3624f5001Zt2rjPH88xun8J",
+      "time": {
+        "created": 1795819971875,
+        "streamed": 1795819977571,
+        "completed": 1795819977629
+      },
+      "type": "assistant",
+      "agent": "build",
+      "model": {
+        "id": "Qwen3.8-27B-Fable-Distill-OptiQ-4.5bpw-mixed",
+        "providerID": "mlx-local",
+        "variant": "default"
+      },
+      "content": [
+        {
+          "type": "reasoning",
+          "text": "The offline crates are located at $STACK_WORKDIR/opencode-probe-v2/run-20261127T131421-1ba525fc7e04/home/.cargo/registry. Let's check the rand version there.\n",
+          "state": {
+            "reasoningField": "reasoning_content"
+          },
+          "time": {
+            "created": 1795819972508,
+            "completed": 1795819977569
+          }
+        },
+        {
+          "type": "tool",
+          "id": "01ba3016-1821-40c3-856c-f4c3fb4ae9b2",
+          "name": "shell",
+          "executed": false,
+          "state": {
+            "status": "completed",
+            "input": {
+              "command": "ls $STACK_WORKDIR/opencode-probe-v2/run-20261127T131421-1ba525fc7e04/home/.cargo/registry/cache/index.crates.io-1949cf8c6b5b557f/"
+            },
+            "content": [
+              {
+                "type": "text",
+                "text": "anyhow-1.0.105.crate\n"
+              }
+            ],
+            "metadata": {
+              "status": "completed",
+              "truncated": false,
+              "exit": 0
+            }
+          },
+          "time": {
+            "created": 1795819975375,
+            "ran": 1795819977570,
+            "completed": 1795819977586
+          }
+        }
+      ],
+      "snapshot": {
+        "start": "21bae9ec8f3e89fde4e2dcc5add53d864550740f",
+        "end": "21bae9ec8f3e89fde4e2dcc5add53d864550740f",
+        "files": []
+      },
+      "finish": "tool-calls",
+      "rawFinish": "tool_calls",
+      "cost": 0,
+      "tokens": {
+        "input": 269,
+        "output": 176,
+        "reasoning": 0,
+        "cache": {
+          "read": 5066,
+          "write": 0
+        }
+      }
+    },
+    {
+      "id": "msg_21f363ba4001WM2vebZV6DfFwi",
+      "time": {
+        "created": 1795819977684,
+        "streamed": 1795819986558,
+        "completed": 1795819986665
+      },
+      "type": "assistant",
+      "agent": "build",
+      "model": {
+        "id": "Qwen3.8-27B-Fable-Distill-OptiQ-4.5bpw-mixed",
+        "providerID": "mlx-local",
+        "variant": "default"
+      },
+      "content": [
+        {
+          "type": "reasoning",
+          "text": "Only anyhow is in the cache. Hmm, but OFFLINE_CRATES.md lists rand and others. Maybe the crates are in the src directory (already extracted), or perhaps the index is available. Let me check the src directory and the index. Actually, maybe there's another cargo home. Let me check CARGO_HOME and see how the build is run. Let me check the src directory.\n",
+          "state": {
+            "reasoningField": "reasoning_content"
+          },
+          "time": {
+            "created": 1795819978263,
+            "completed": 1795819986556
+          }
+        },
+        {
+          "type": "tool",
+          "id": "a739b084-2cee-4bbc-b19a-9defa2fd2c8a",
+          "name": "shell",
+          "executed": false,
+          "state": {
+            "status": "completed",
+            "input": {
+              "command": "ls $STACK_WORKDIR/opencode-probe-v2/run-20261127T131421-1ba525fc7e04/home/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/ 2>/dev/null; ls $STACK_WORKDIR/opencode-probe-v2/run-20261127T131421-1ba525fc7e04/home/.cargo/registry/index/ 2>/dev/null; echo \"CARGO_HOME=$CARGO_HOME\"; which cargo; cargo --version"
+            },
+            "content": [
+              {
+                "type": "text",
+                "text": "anyhow-1.0.105\nindex.crates.io-1949cf8c6b5b557f\nCARGO_HOME=\n/opt/homebrew/bin/cargo\ncargo 1.100.0 (3acc79c0c 2026-11-05) (Homebrew)\n"
+              }
+            ],
+            "metadata": {
+              "status": "completed",
+              "truncated": false,
+              "exit": 0
+            }
+          },
+          "time": {
+            "created": 1795819981138,
+            "ran": 1795819986558,
+            "completed": 1795819986620
+          }
+        }
+      ],
+      "snapshot": {
+        "start": "21bae9ec8f3e89fde4e2dcc5add53d864550740f",
+        "end": "21bae9ec8f3e89fde4e2dcc5add53d864550740f",
+        "files": []
+      },
+      "finish": "tool-calls",
+      "rawFinish": "tool_calls",
+      "cost": 0,
+      "tokens": {
+        "input": 204,
+        "output": 274,
+        "reasoning": 0,
+        "cache": {
+          "read": 5334,
+          "write": 0
+        }
+      }
+    },
+    {
+      "id": "msg_21f365ef0001mJgtb3mQ53asyc",
+      "time": {
+        "created": 1795819986717,
+        "streamed": 1795819999884,
+        "completed": 1795819999960
+      },
+      "type": "assistant",
+      "agent": "build",
+      "model": {
+        "id": "Qwen3.8-27B-Fable-Distill-OptiQ-4.5bpw-mixed",
+        "providerID": "mlx-local",
+        "variant": "default"
+      },
+      "content": [
+        {
+          "type": "reasoning",
+          "text": "The offline registry only has anyhow. rand is not available. Therefore, I shouldn't depend on rand — I need to implement randomness myself. Options:\n\n1. Use `rand` — not available offline, so no good.\n2. Implement my own PRNG: seed with system time + address entropy, and use a simple xorshift/PCG.\n\nThe tests only require that names don't follow a predictable sequence and are unique. A simple PRNG with good seeding should be enough. However, \"names must be random: they must not follow a predictable sequence\" — there's no test that verifies entropy beyond uniqueness. A PRNG seeded from system time (with nanosecond precision) + a static counter should be sufficient.\n\nActually, let me check the index directory — maybe the index has rand, but the .crate file isn't cached. If the network is offline, cargo can't download it. Let me check what's in the index.\n",
+          "state": {
+            "reasoningField": "reasoning_content"
+          },
+          "time": {
+            "created": 1795819987532,
+            "completed": 1795819999882
+          }
+        },
+        {
+          "type": "tool",
+          "id": "96f0c7c0-f5b3-4005-9152-6d0717f1d8d9",
+          "name": "shell",
+          "executed": false,
+          "state": {
+            "status": "completed",
+            "input": {
+              "command": "ls $STACK_WORKDIR/opencode-probe-v2/run-20261127T131421-1ba525fc7e04/home/.cargo/registry/index/index.crates.io-1949cf8c6b5b557f/; ls $STACK_WORKDIR/opencode-probe-v2/run-20261127T131421-1ba525fc7e04/home/.cargo/registry/index/index.crates.io-1949cf8c6b5b557f/.cache 2>/dev/null | head"
+            },
+            "content": [
+              {
+                "type": "text",
+                "text": "config.json\nan\n"
+              }
+            ],
+            "metadata": {
+              "status": "completed",
+              "truncated": false,
+              "exit": 0
+            }
+          },
+          "time": {
+            "created": 1795819993869,
+            "ran": 1795819999883,
+            "completed": 1795819999910
+          }
+        }
+      ],
+      "snapshot": {
+        "start": "21bae9ec8f3e89fde4e2dcc5add53d864550740f",
+        "end": "21bae9ec8f3e89fde4e2dcc5add53d864550740f",
+        "files": []
+      },
+      "finish": "tool-calls",
+      "rawFinish": "tool_calls",
+      "cost": 0,
+      "tokens": {
+        "input": 368,
+        "output": 389,
+        "reasoning": 0,
+        "cache": {
+          "read": 5537,
+          "write": 0
+        }
+      }
+    },
+    {
+      "id": "msg_21f3692e0001UYd25TM2MKeSgc",
+      "time": {
+        "created": 1795820000015,
+        "streamed": 1795820042039,
+        "completed": 1795820042174
+      },
+      "type": "assistant",
+      "agent": "build",
+      "model": {
+        "id": "Qwen3.8-27B-Fable-Distill-OptiQ-4.5bpw-mixed",
+        "providerID": "mlx-local",
+        "variant": "default"
+      },
+      "content": [
+        {
+          "type": "reasoning",
+          "text": "The index only contains metadata for anyhow. Therefore, the only offline crate actually available is anyhow. I'll implement my own PRNG without any dependencies.\n\nDesign:\n- Global state: `static USED_NAMES: Mutex<HashSet<String>>` — names are never removed (safe, and the name space of 676,000 is far larger than the number of robots in the tests).\n- PRNG: xorshift64* or PCG, seeded from `SystemTime::now()`'s nanoseconds + a static atomic counter to avoid collisions between processes/threads.\n\nActually, regarding seeding: `SystemTime::now().duration_since(UNIX_EPOCH)` gives nanosecond precision. Combined with an AtomicU64 counter, it's sufficient.\n\nTo generate a name, use the PRNG to pick 2 letters and 3 digits, and retry until it's not in the used set.\n\nImplementation:\n\n```rust\nuse std::collections::HashSet;\nuse std::sync::Mutex;\nuse std::sync::atomic::{AtomicU64, Ordering};\nuse std::time::{SystemTime, UNIX_EPOCH};\n\nstatic USED_NAMES: Mutex<HashSet<String>> = Mutex::new(HashSet::new());\nstatic SEED_COUNTER: AtomicU64 = AtomicU64::new(0);\n\nstruct Rng(u64);\n\nimpl Rng {\n    fn new() -> Self {\n        let mut seed = SystemTime::now()\n            .duration_since(UNIX_EPOCH)\n            .map(|d| d.as_nanos() as u64)\n            .unwrap_or(0x9E3779B97F4A7C15);\n        seed ^= SEED_COUNTER.fetch_add(1, Ordering::Relaxed).wrapping_mul(0x9E3779B97F4A7C15);\n        if seed == 0 { seed = 0x9E3779B97F4A7C15; }\n        Rng(seed)\n    }\n    fn next(&mut self) -> u64 {\n        // xorshift64*\n        let mut x = self.0;\n        x ^= x >> 12;\n        x ^= x << 25;\n        x ^= x >> 27;\n        self.0 = x;\n        x.wrapping_mul(0x2545F4914F6CDD1D)\n    }\n    fn below(&mut self, n: u64) -> u64 {\n        self.next() % n\n    }\n}\n\nfn take_name() -> String {\n    let mut rng = Rng::new();\n    loop {\n        let name = format!(\n            \"{}{}{:03}\",\n            (b'A' + rng.below(26) as u8) as char,\n            (b'A' + rng.below(26) as u8) as char,\n            rng.below(1000)\n        );\n        let mut used = USED_NAMES.lock().unwrap();\n        if used.insert(name.clone()) {\n            return name;\n        }\n    }\n}\n\npub struct Robot {\n    name: String,\n}\n\nimpl Robot {\n    pub fn new() -> Self {\n        Robot { name: take_name() }\n    }\n\n    pub fn name(&self) -> &str {\n        &self.name\n    }\n\n    pub fn reset_name(&mut self) {\n        self.name = take_name();\n    }\n}\n```\n\nNote: `rng.below(1000)` — mod bias is not a problem here.\n\nOne concern: \"names must be random: they must not follow a predictable sequence.\" There's no test that verifies this, but xorshift64* is sufficiently unpredictable.\n\nAlso, regarding clippy's lints: `new_without_default` is allowed. No problem.\n\nEdge case: `as char` from a u8 byte — `(b'A' + rng.below(26) as u8) as char` works.\n\nLet's write this and run the tests.\n",
+          "state": {
+            "reasoningField": "reasoning_content"
+          },
+          "time": {
+            "created": 1795820000917,
+            "completed": 1795820042036
+          }
+        },
+        {
+          "type": "text",
+          "text": "Only `anyhow` is actually cached in the offline registry, so I'll implement a small PRNG myself rather than adding `rand`."
+        },
+        {
+          "type": "tool",
+          "id": "18b542b5-2c6c-4c1c-81e7-1aa84997e9a0",
+          "name": "write",
+          "executed": false,
+          "state": {
+            "status": "completed",
+            "input": {
+              "content": "use std::collections::HashSet;\nuse std::sync::Mutex;\nuse std::sync::atomic::{AtomicU64, Ordering};\nuse std::time::{SystemTime, UNIX_EPOCH};\n\n/// Names handed out so far. Names are never recycled, which guarantees that\n/// every existing robot has a unique name.\nstatic USED_NAMES: Mutex<HashSet<String>> = Mutex::new(HashSet::new());\n\n/// Mixed into the seed so that two robots created in the same nanosecond\n/// still get different random streams.\nstatic SEED_COUNTER: AtomicU64 = AtomicU64::new(0);\n\n/// A small xorshift64* PRNG, seeded from the system clock.\nstruct Rng(u64);\n\nimpl Rng {\n    fn new() -> Self {\n        let mut seed = SystemTime::now()\n            .duration_since(UNIX_EPOCH)\n            .map(|d| d.as_nanos() as u64)\n            .unwrap_or(0x9E37_79B9_7F4A_7C15);\n        seed ^= SEED_COUNTER\n            .fetch_add(1, Ordering::Relaxed)\n            .wrapping_mul(0x9E37_79B9_7F4A_7C15);\n        if seed == 0 {\n            seed = 0x9E37_79B9_7F4A_7C15;\n        }\n        Rng(seed)\n    }\n\n    fn next(&mut self) -> u64 {\n        let mut x = self.0;\n        x ^= x >> 12;\n        x ^= x << 25;\n        x ^= x >> 27;\n        self.0 = x;\n        x.wrapping_mul(0x2545_F491_4F6C_DD1D)\n    }\n\n    /// A uniform value in `0..n`.\n    fn below(&mut self, n: u64) -> u64 {\n        self.next() % n\n    }\n}\n\n/// Draw a random name that no robot currently holds.\nfn take_name() -> String {\n    let mut rng = Rng::new();\n    loop {\n        let name = format!(\n            \"{}{}{:03}\",\n            (b'A' + rng.below(26) as u8) as char,\n            (b'A' + rng.below(26) as u8) as char,\n            rng.below(1000),\n        );\n        let mut used = USED_NAMES.lock().unwrap();\n        if used.insert(name.clone()) {\n            return name;\n        }\n    }\n}\n\npub struct Robot {\n    name: String,\n}\n\nimpl Robot {\n    pub fn new() -> Self {\n        Robot {\n            name: take_name(),\n        }\n    }\n\n    pub fn name(&self) -> &str {\n        &self.name\n    }\n\n    pub fn reset_name(&mut self) {\n        self.name = take_name();\n    }\n}\n",
+              "path": "$STACK_WORKDIR/scratch/octmp.noindex/oc-robot-name/robot-name/src/lib.rs"
+            },
+            "content": [
+              {
+                "type": "text",
+                "text": "Wrote file successfully: src/lib.rs"
+              }
+            ],
+            "metadata": {
+              "truncated": false
+            }
+          },
+          "time": {
+            "created": 1795820024943,
+            "ran": 1795820042038,
+            "completed": 1795820042043
+          }
+        }
+      ],
+      "snapshot": {
+        "start": "21bae9ec8f3e89fde4e2dcc5add53d864550740f",
+        "end": "31c490191df1d05540fdcc62b0e023150c9dbd52",
+        "files": [
+          "src/lib.rs"
+        ]
+      },
+      "finish": "tool-calls",
+      "rawFinish": "tool_calls",
+      "cost": 0,
+      "tokens": {
+        "input": 409,
+        "output": 1701,
+        "reasoning": 0,
+        "cache": {
+          "read": 5904,
+          "write": 0
+        }
+      }
+    },
+    {
+      "id": "msg_21f3737c6001kKgQl9vSUzD4Bb",
+      "time": {
+        "created": 1795820042232,
+        "streamed": 1795820046602,
+        "completed": 1795820047081
+      },
+      "type": "assistant",
+      "agent": "build",
+      "model": {
+        "id": "Qwen3.8-27B-Fable-Distill-OptiQ-4.5bpw-mixed",
+        "providerID": "mlx-local",
+        "variant": "default"
+      },
+      "content": [
+        {
+          "type": "reasoning",
+          "text": "Note: I didn't add any dependencies to Cargo.toml, so no changes there are needed. Please run the tests.\n",
+          "state": {
+            "reasoningField": "reasoning_content"
+          },
+          "time": {
+            "created": 1795820045138,
+            "completed": 1795820046600
+          }
+        },
+        {
+          "type": "tool",
+          "id": "c44a0033-21eb-476b-a782-0a1189a1abc5",
+          "name": "shell",
+          "executed": false,
+          "state": {
+            "status": "completed",
+            "input": {
+              "command": "cargo test 2>&1 | tail -20"
+            },
+            "content": [
+              {
+                "type": "text",
+                "text": "   Compiling robot-name v0.0.0 ($STACK_WORKDIR/scratch/octmp.noindex/oc-robot-name/robot-name)\nerror[E0015]: cannot call non-const associated function `HashSet::<String>::new` in statics\n --> src/lib.rs:8:56\n  |\n8 | static USED_NAMES: Mutex<HashSet<String>> = Mutex::new(HashSet::new());\n  |                                                        ^^^^^^^^^^^^^^\n  |\n  = note: calls in statics are limited to constant functions, tuple structs and tuple variants\n  = note: consider wrapping this expression in `std::sync::LazyLock::new(|| ...)`\n\nFor more information about this error, try `rustc --explain E0015`.\nerror: could not compile `robot-name` (lib) due to 1 previous error\nwarning: build failed, waiting for other jobs to finish...\nerror: could not compile `robot-name` (lib test) due to 1 previous error\n"
+              }
+            ],
+            "metadata": {
+              "status": "completed",
+              "truncated": false,
+              "exit": 0
+            }
+          },
+          "time": {
+            "created": 1795820046158,
+            "ran": 1795820046602,
+            "completed": 1795820046939
+          }
+        }
+      ],
+      "snapshot": {
+        "start": "31c490191df1d05540fdcc62b0e023150c9dbd52",
+        "end": "acfb0e0b22a0a7fc7fc62bba9c576a473871841b",
+        "files": [
+          "Cargo.lock",
+          "target/.rustc_info.json",
+          "target/CACHEDIR.TAG",
+          "target/debug/.cargo-artifact-lock",
+          "target/debug/.cargo-build-lock",
+          "target/debug/.cargo-lock",
+          "target/debug/build/robot-name/06cd0249d81164b6/fingerprint/invoked.timestamp",
+          "target/debug/build/robot-name/06cd0249d81164b6/fingerprint/output-lib-robot_name",
+          "target/debug/build/robot-name/06cd0249d81164b6/out/robot_name-06cd0249d81164b6.d",
+          "target/debug/build/robot-name/8737c141e57f07a6/fingerprint/invoked.timestamp",
+          "target/debug/build/robot-name/8737c141e57f07a6/fingerprint/output-test-lib-robot_name",
+          "target/debug/build/robot-name/8737c141e57f07a6/out/robot_name-8737c141e57f07a6.d",
+          "target/debug/incremental/robot_name-0h67i40jicrer/s-hokcc985in-02kzozp-working/dep-graph.part.bin",
+          "target/debug/incremental/robot_name-0h67i40jicrer/s-hokcc985in-02kzozp.lock",
+          "target/debug/incremental/robot_name-0pb0y1dvqqlgm/s-hokcc986wq-1pvwyqm-working/dep-graph.part.bin",
+          "target/debug/incremental/robot_name-0pb0y1dvqqlgm/s-hokcc986wq-1pvwyqm.lock"
+        ]
+      },
+      "finish": "tool-calls",
+      "rawFinish": "tool_calls",
+      "cost": 0,
+      "tokens": {
+        "input": 1725,
+        "output": 64,
+        "reasoning": 0,
+        "cache": {
+          "read": 6312,
+          "write": 0
+        }
+      }
+    },
+    {
+      "id": "msg_21f374af1001egQsH2I7JSEJLw",
+      "time": {
+        "created": 1795820047125,
+        "streamed": 1795820051965,
+        "completed": 1795820052107
+      },
+      "type": "assistant",
+      "agent": "build",
+      "model": {
+        "id": "Qwen3.8-27B-Fable-Distill-OptiQ-4.5bpw-mixed",
+        "providerID": "mlx-local",
+        "variant": "default"
+      },
+      "content": [
+        {
+          "type": "reasoning",
+          "text": "Rust 1.100 — LazyLock is stable (1.80+). Use `std::sync::LazyLock`.\n",
+          "state": {
+            "reasoningField": "reasoning_content"
+          },
+          "time": {
+            "created": 1795820047810,
+            "completed": 1795820051962
+          }
+        },
+        {
+          "type": "tool",
+          "id": "ba8ca8d1-dbe1-44cf-a7ff-1b89c5efaa86",
+          "name": "edit",
+          "executed": false,
+          "state": {
+            "status": "completed",
+            "input": {
+              "path": "$STACK_WORKDIR/scratch/octmp.noindex/oc-robot-name/robot-name/src/lib.rs",
+              "oldString": "use std::sync::Mutex;",
+              "newString": "use std::sync::{LazyLock, Mutex};"
+            },
+            "content": [
+              {
+                "type": "text",
+                "text": "Edited src/lib.rs (1 replacement)"
+              }
+            ],
+            "metadata": {
+              "files": [
+                {
+                  "file": "src/lib.rs",
+                  "patch": "Index: src/lib.rs\n===================================================================\n--- src/lib.rs\n+++ src/lib.rs\n@@ -1,6 +1,6 @@\n use std::collections::HashSet;\n-use std::sync::Mutex;\n+use std::sync::{LazyLock, Mutex};\n use std::sync::atomic::{AtomicU64, Ordering};\n use std::time::{SystemTime, UNIX_EPOCH};\n \n /// Names handed out so far. Names are never recycled, which guarantees that\n",
+                  "status": "modified",
+                  "additions": 1,
+                  "deletions": 1
+                }
+              ],
+              "truncated": false
+            }
+          },
+          "time": {
+            "created": 1795820049103,
+            "ran": 1795820051964,
+            "completed": 1795820051968
+          }
+        }
+      ],
+      "snapshot": {
+        "start": "acfb0e0b22a0a7fc7fc62bba9c576a473871841b",
+        "end": "c20091bcde8659a8b5b59edbb24dd36bd9a5d782",
+        "files": [
+          "src/lib.rs"
+        ]
+      },
+      "finish": "tool-calls",
+      "rawFinish": "tool_calls",
+      "cost": 0,
+      "tokens": {
+        "input": 306,
+        "output": 128,
+        "reasoning": 0,
+        "cache": {
+          "read": 8036,
+          "write": 0
+        }
+      }
+    },
+    {
+      "id": "msg_21f375e92001bC6NHvzXomOuI5",
+      "time": {
+        "created": 1795820052162,
+        "streamed": 1795820057389,
+        "completed": 1795820057533
+      },
+      "type": "assistant",
+      "agent": "build",
+      "model": {
+        "id": "Qwen3.8-27B-Fable-Distill-OptiQ-4.5bpw-mixed",
+        "providerID": "mlx-local",
+        "variant": "default"
+      },
+      "content": [
+        {
+          "type": "reasoning",
+          "text": "Wait, I only changed the import. I also need to change the static declaration to use LazyLock.\n",
+          "state": {
+            "reasoningField": "reasoning_content"
+          },
+          "time": {
+            "created": 1795820052786,
+            "completed": 1795820057387
+          }
+        },
+        {
+          "type": "tool",
+          "id": "2b946e8f-cc92-45d7-8a82-63d67b38aa2b",
+          "name": "edit",
+          "executed": false,
+          "state": {
+            "status": "completed",
+            "input": {
+              "path": "$STACK_WORKDIR/scratch/octmp.noindex/oc-robot-name/robot-name/src/lib.rs",
+              "oldString": "static USED_NAMES: Mutex<HashSet<String>> = Mutex::new(HashSet::new());",
+              "newString": "static USED_NAMES: LazyLock<Mutex<HashSet<String>>> = LazyLock::new(|| Mutex::new(HashSet::new()));"
+            },
+            "content": [
+              {
+                "type": "text",
+                "text": "Edited src/lib.rs (1 replacement)"
+              }
+            ],
+            "metadata": {
+              "files": [
+                {
+                  "file": "src/lib.rs",
+                  "patch": "Index: src/lib.rs\n===================================================================\n--- src/lib.rs\n+++ src/lib.rs\n@@ -4,9 +4,9 @@\n use std::time::{SystemTime, UNIX_EPOCH};\n \n /// Names handed out so far. Names are never recycled, which guarantees that\n /// every existing robot has a unique name.\n-static USED_NAMES: Mutex<HashSet<String>> = Mutex::new(HashSet::new());\n+static USED_NAMES: LazyLock<Mutex<HashSet<String>>> = LazyLock::new(|| Mutex::new(HashSet::new()));\n \n /// Mixed into the seed so that two robots created in the same nanosecond\n /// still get different random streams.\n static SEED_COUNTER: AtomicU64 = AtomicU64::new(0);\n",
+                  "status": "modified",
+                  "additions": 1,
+                  "deletions": 1
+                }
+              ],
+              "truncated": false
+            }
+          },
+          "time": {
+            "created": 1795820053738,
+            "ran": 1795820057389,
+            "completed": 1795820057392
+          }
+        }
+      ],
+      "snapshot": {
+        "start": "c20091bcde8659a8b5b59edbb24dd36bd9a5d782",
+        "end": "84f926b79fd9e25589fde8643a17672463773cb7",
+        "files": [
+          "src/lib.rs"
+        ]
+      },
+      "finish": "tool-calls",
+      "rawFinish": "tool_calls",
+      "cost": 0,
+      "tokens": {
+        "input": 152,
+        "output": 147,
+        "reasoning": 0,
+        "cache": {
+          "read": 8341,
+          "write": 0
+        }
+      }
+    },
+    {
+      "id": "msg_21f3773c5001PLuXgw6O34oaak",
+      "time": {
+        "created": 1795820057593,
+        "streamed": 1795820059725,
+        "completed": 1795820061222
+      },
+      "type": "assistant",
+      "agent": "build",
+      "model": {
+        "id": "Qwen3.8-27B-Fable-Distill-OptiQ-4.5bpw-mixed",
+        "providerID": "mlx-local",
+        "variant": "default"
+      },
+      "content": [
+        {
+          "type": "reasoning",
+          "text": "Wait, I only changed the import. I also need to change the static declaration to use LazyLock.\n",
+          "state": {
+            "reasoningField": "reasoning_content"
+          },
+          "time": {
+            "created": 1795820058192,
+            "completed": 1795820059722
+          }
+        },
+        {
+          "type": "tool",
+          "id": "9189e933-7d00-4d51-b8eb-44261e957590",
+          "name": "shell",
+          "executed": false,
+          "state": {
+            "status": "completed",
+            "input": {
+              "command": "cargo test 2>&1 | tail -15"
+            },
+            "content": [
+              {
+                "type": "text",
+                "text": "running 5 tests\ntest different_robots_have_different_names ... ok\ntest name_should_match_expected_pattern ... ok\ntest new_name_is_different_from_old_name ... ok\ntest new_name_should_match_expected_pattern ... ok\ntest many_different_robots_have_different_names ... ok\n\ntest result: ok. 5 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s\n\n   Doc-tests robot_name\n\nrunning 0 tests\n\ntest result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s\n\n"
+              }
+            ],
+            "metadata": {
+              "status": "completed",
+              "truncated": false,
+              "exit": 0
+            }
+          },
+          "time": {
+            "created": 1795820059201,
+            "ran": 1795820059724,
+            "completed": 1795820060789
+          }
+        }
+      ],
+      "snapshot": {
+        "start": "84f926b79fd9e25589fde8643a17672463773cb7",
+        "end": "a87f36e0a86bd6f3cd76c7724846fc3779968fea",
+        "files": [
+          "target/debug/build/robot-name/06cd0249d81164b6/fingerprint/dep-lib-robot_name",
+          "target/debug/build/robot-name/06cd0249d81164b6/fingerprint/lib-robot_name",
+          "target/debug/build/robot-name/06cd0249d81164b6/fingerprint/lib-robot_name.json",
+          "target/debug/build/robot-name/06cd0249d81164b6/fingerprint/output-lib-robot_name",
+          "target/debug/build/robot-name/06cd0249d81164b6/out/librobot_name-06cd0249d81164b6.rlib",
+          "target/debug/build/robot-name/06cd0249d81164b6/out/librobot_name-06cd0249d81164b6.rmeta",
+          "target/debug/build/robot-name/06cd0249d81164b6/out/robot_name-06cd0249d81164b6.00xd5weuhjvrmbp46fsqrka6s.0pbckyu.rcgu.o",
+          "target/debug/build/robot-name/06cd0249d81164b6/out/robot_name-06cd0249d81164b6.0kuyifuufmj7i23pkgf58zer6.0pbckyu.rcgu.o",
+          "target/debug/build/robot-name/06cd0249d81164b6/out/robot_name-06cd0249d81164b6.0qkms25ju8l61jbywlyd03bey.0pbckyu.rcgu.o",
+          "target/debug/build/robot-name/06cd0249d81164b6/out/robot_name-06cd0249d81164b6.0rmlsnrudznqd3732r5bt5qbu.0pbckyu.rcgu.o",
+          "target/debug/build/robot-name/06cd0249d81164b6/out/robot_name-06cd0249d81164b6.0rr9ekjmmot8nsbsb6rvtnl9a.0pbckyu.rcgu.o",
+          "target/debug/build/robot-name/06cd0249d81164b6/out/robot_name-06cd0249d81164b6.1fccs4b7ypjw8zcvpkj4hd55h.0pbckyu.rcgu.o",
+          "target/debug/build/robot-name/06cd0249d81164b6/out/robot_name-06cd0249d81164b6.1y1p9pusgfiwrg0fhpapsh8lq.0pbckyu.rcgu.o",
+          "target/debug/build/robot-name/06cd0249d81164b6/out/robot_name-06cd0249d81164b6.220pqpnck2iha8i3igpjwkd4b.0pbckyu.rcgu.o",
+          "target/debug/build/robot-name/06cd0249d81164b6/out/robot_name-06cd0249d81164b6.2592gs9m7s2by8j2wl1ztvq6m.0pbckyu.rcgu.o",
+          "target/debug/build/robot-name/06cd0249d81164b6/out/robot_name-06cd0249d81164b6.2nlzrejx9vhhivtduykqm11uk.0pbckyu.rcgu.o",
+          "target/debug/build/robot-name/06cd0249d81164b6/out/robot_name-06cd0249d81164b6.2vbijcix8utn4gfic7jff0dz3.0pbckyu.rcgu.o",
+          "target/debug/build/robot-name/06cd0249d81164b6/out/robot_name-06cd0249d81164b6.2vvjh8l1l1ytklgbeduut7l77.0pbckyu.rcgu.o",
+          "target/debug/build/robot-name/06cd0249d81164b6/out/robot_name-06cd0249d81164b6.31vwd12394bvhvqa57bv02jvy.0pbckyu.rcgu.o",
+          "target/debug/build/robot-name/06cd0249d81164b6/out/robot_name-06cd0249d81164b6.3ddnddl0xs03g346cvue2l12x.0pbckyu.rcgu.o",
+          "target/debug/build/robot-name/06cd0249d81164b6/out/robot_name-06cd0249d81164b6.3ihxp85i8k24chss7v5xx06fb.0pbckyu.rcgu.o",
+          "target/debug/build/robot-name/06cd0249d81164b6/out/robot_name-06cd0249d81164b6.3mue5hedip5kwjjw45lu9j6g1.0pbckyu.rcgu.o",
+          "target/debug/build/robot-name/06cd0249d81164b6/out/robot_name-06cd0249d81164b6.3nwylk6rc7aggy6ib9l2b4n8w.0pbckyu.rcgu.o",
+          "target/debug/build/robot-name/06cd0249d81164b6/out/robot_name-06cd0249d81164b6.4jwkvrk5k0azl4jxgb4b5uags.0pbckyu.rcgu.o",
+          "target/debug/build/robot-name/06cd0249d81164b6/out/robot_name-06cd0249d81164b6.4lv920wt70oylsv31hk0j30nw.0pbckyu.rcgu.o",
+          "target/debug/build/robot-name/06cd0249d81164b6/out/robot_name-06cd0249d81164b6.4pu2ylmxj7xeavtmt7tatld04.0pbckyu.rcgu.o",
+          "target/debug/build/robot-name/06cd0249d81164b6/out/robot_name-06cd0249d81164b6.52km0l9buvglmpe3vyyu0iuly.0pbckyu.rcgu.o",
+          "target/debug/build/robot-name/06cd0249d81164b6/out/robot_name-06cd0249d81164b6.55jzj1uc5w1qwjnxskdt4wm0d.0pbckyu.rcgu.o",
+          "target/debug/build/robot-name/06cd0249d81164b6/out/robot_name-06cd0249d81164b6.5f7y475qc04czdr3bu9w4lf2f.0pbckyu.rcgu.o",
+          "target/debug/build/robot-name/06cd0249d81164b6/out/robot_name-06cd0249d81164b6.6ojtnui173osz72pwz3hhueq4.0pbckyu.rcgu.o",
+          "target/debug/build/robot-name/06cd0249d81164b6/out/robot_name-06cd0249d81164b6.747rxaq664ukiskvbbe3apwny.0pbckyu.rcgu.o",
+          "target/debug/build/robot-name/06cd0249d81164b6/out/robot_name-06cd0249d81164b6.75va47w7l1a8lfmog36r0cdbj.0pbckyu.rcgu.o",
+          "target/debug/build/robot-name/06cd0249d81164b6/out/robot_name-06cd0249d81164b6.79jqgmwfanjmorip1mkbvrgql.0pbckyu.rcgu.o",
+          "target/debug/build/robot-name/06cd0249d81164b6/out/robot_name-06cd0249d81164b6.7g2dkci2dagc34xec6o58x4td.0pbckyu.rcgu.o",
+          "target/debug/build/robot-name/06cd0249d81164b6/out/robot_name-06cd0249d81164b6.7j6cdtvdbli85tme1z93k8e4a.0pbckyu.rcgu.o",
+          "target/debug/build/robot-name/06cd0249d81164b6/out/robot_name-06cd0249d81164b6.7xew6ilo1gbawpe2k0fzkw5co.0pbckyu.rcgu.o",
+          "target/debug/build/robot-name/06cd0249d81164b6/out/robot_name-06cd0249d81164b6.83g0mioqumy6ijvjg0t2ojetu.0pbckyu.rcgu.o",
+          "target/debug/build/robot-name/06cd0249d81164b6/out/robot_name-06cd0249d81164b6.8felogwwkd68jep6bx0xrptga.0pbckyu.rcgu.o",
+          "target/debug/build/robot-name/06cd0249d81164b6/out/robot_name-06cd0249d81164b6.8t9t0em4bj8igysbw9m3769f1.0pbckyu.rcgu.o",
+          "target/debug/build/robot-name/06cd0249d81164b6/out/robot_name-06cd0249d81164b6.941bc3s10o5jn3rlaeepmri74.0pbckyu.rcgu.o",
+          "target/debug/build/robot-name/06cd0249d81164b6/out/robot_name-06cd0249d81164b6.997ll26d3hp7xz4uu7eqot5tv.0pbckyu.rcgu.o",
+          "target/debug/build/robot-name/06cd0249d81164b6/out/robot_name-06cd0249d81164b6.9bins4whp9h4cdtvd10h4qfc7.0pbckyu.rcgu.o",
+          "target/debug/build/robot-name/06cd0249d81164b6/out/robot_name-06cd0249d81164b6.9igrplx8pa3p8v330sjnql4wc.0pbckyu.rcgu.o",
+          "target/debug/build/robot-name/06cd0249d81164b6/out/robot_name-06cd0249d81164b6.9vcnr1dkz70oun03gpg479f54.0pbckyu.rcgu.o",
+          "target/debug/build/robot-name/06cd0249d81164b6/out/robot_name-06cd0249d81164b6.9y66x4qc0d45p3ttlks3o07hf.0pbckyu.rcgu.o",
+          "target/debug/build/robot-name/06cd0249d81164b6/out/robot_name-06cd0249d81164b6.a9qtkqfc5gan6m7oki2yc9xu7.0pbckyu.rcgu.o",
+          "target/debug/build/robot-name/06cd0249d81164b6/out/robot_name-06cd0249d81164b6.adtcvugnwl9k7prd90jz2qnyy.0pbckyu.rcgu.o",
+          "target/debug/build/robot-name/06cd0249d81164b6/out/robot_name-06cd0249d81164b6.afl6whpg3e7l6o981hgyzrv9v.0pbckyu.rcgu.o",
+          "target/debug/build/robot-name/06cd0249d81164b6/out/robot_name-06cd0249d81164b6.amju97v7n47zseyrsy3eupqj4.0pbckyu.rcgu.o",
+          "target/debug/build/robot-name/06cd0249d81164b6/out/robot_name-06cd0249d81164b6.apk5xmaflvol2akpfht34kk9m.0pbckyu.rcgu.o",
+          "target/debug/build/robot-name/06cd0249d81164b6/out/robot_name-06cd0249d81164b6.aqv510k18lrr0prlfarywsirc.0pbckyu.rcgu.o",
+          "target/debug/build/robot-name/06cd0249d81164b6/out/robot_name-06cd0249d81164b6.b200pq5p8j1qwzyvnh96wdloi.0pbckyu.rcgu.o",
+          "target/debug/build/robot-name/06cd0249d81164b6/out/robot_name-06cd0249d81164b6.bgmkuw7rhug13478fgz5f4r95.0pbckyu.rcgu.o",
+          "target/debug/build/robot-name/06cd0249d81164b6/out/robot_name-06cd0249d81164b6.bt1r0ok6hdfb6hdz3hbp6spd6.0pbckyu.rcgu.o",
+          "target/debug/build/robot-name/06cd0249d81164b6/out/robot_name-06cd0249d81164b6.bxvza1948b71shmt83lhxtid5.0pbckyu.rcgu.o",
+          "target/debug/build/robot-name/06cd0249d81164b6/out/robot_name-06cd0249d81164b6.c6ruiqpwzqcilnm34gio5fsae.0pbckyu.rcgu.o",
+          "target/debug/build/robot-name/06cd0249d81164b6/out/robot_name-06cd0249d81164b6.ccwvr9s5ndpv06i5ldo7u2j5t.0pbckyu.rcgu.o",
+          "target/debug/build/robot-name/06cd0249d81164b6/out/robot_name-06cd0249d81164b6.cevfzrn3a4x2xd2uhktlrjkrp.0pbckyu.rcgu.o",
+          "target/debug/build/robot-name/06cd0249d81164b6/out/robot_name-06cd0249d81164b6.cfhib6pfogp6ofkfjoof6j5kh.0pbckyu.rcgu.o",
+          "target/debug/build/robot-name/06cd0249d81164b6/out/robot_name-06cd0249d81164b6.clvisqfpxcqkmj1k3wuyh5u21.0pbckyu.rcgu.o",
+          "target/debug/build/robot-name/06cd0249d81164b6/out/robot_name-06cd0249d81164b6.crdy221gdx7qz3ga5gagpzunx.0pbckyu.rcgu.o",
+          "target/debug/build/robot-name/06cd0249d81164b6/out/robot_name-06cd0249d81164b6.df5o81qooxey1idtddaxr7hs0.0pbckyu.rcgu.o",
+          "target/debug/build/robot-name/06cd0249d81164b6/out/robot_name-06cd0249d81164b6.djsz7exctl8pzlonz53jzambm.0pbckyu.rcgu.o",
+          "target/debug/build/robot-name/06cd0249d81164b6/out/robot_name-06cd0249d81164b6.e8mnf141fkcu96kd6s03e11uo.0pbckyu.rcgu.o",
+          "target/debug/build/robot-name/06cd0249d81164b6/out/robot_name-06cd0249d81164b6.ehlgnx33cgl0wh8ydrcjc8my9.0pbckyu.rcgu.o",
+          "target/debug/build/robot-name/06cd0249d81164b6/out/robot_name-06cd0249d81164b6.eo9k20f02yumly1vkmokw5ey5.0pbckyu.rcgu.o",
+          "target/debug/build/robot-name/06cd0249d81164b6/out/robot_name-06cd0249d81164b6.etcspiaqfx1vwiyff7wzxul7v.0pbckyu.rcgu.o",
+          "target/debug/build/robot-name/06cd0249d81164b6/out/robot_name-06cd0249d81164b6.etnms0z46izeubcmc8112k5vt.0pbckyu.rcgu.o",
+          "target/debug/build/robot-name/06cd0249d81164b6/out/robot_name-06cd0249d81164b6.ez4c2zfolo7uljv2dvvqjma7c.0pbckyu.rcgu.o",
+          "target/debug/build/robot-name/06cd0249d81164b6/out/robot_name-06cd0249d81164b6.ezwd0d7cixtc873pkoyvc6ii4.0pbckyu.rcgu.o",
+          "target/debug/build/robot-name/06cd0249d81164b6/out/robot_name-06cd0249d81164b6.f0c3paivebaizxn8y7lvg2rgx.0pbckyu.rcgu.o",
+          "target/debug/build/robot-name/06cd0249d81164b6/out/robot_name-06cd0249d81164b6.f54tzdv3jw0fw29khnzdwnsqf.0pbckyu.rcgu.o",
+          "target/debug/build/robot-name/8737c141e57f07a6/fingerprint/dep-test-lib-robot_name",
+          "target/debug/build/robot-name/8737c141e57f07a6/fingerprint/output-test-lib-robot_name",
+          "target/debug/build/robot-name/8737c141e57f07a6/fingerprint/test-lib-robot_name",
+          "target/debug/build/robot-name/8737c141e57f07a6/fingerprint/test-lib-robot_name.json",
+          "target/debug/build/robot-name/8737c141e57f07a6/out/robot_name-8737c141e57f07a6",
+          "target/debug/build/robot-name/8737c141e57f07a6/out/robot_name-8737c141e57f07a6.08nv2fuybuh2k54421saoqrvj.0ajkm9a.rcgu.o",
+          "target/debug/build/robot-name/8737c141e57f07a6/out/robot_name-8737c141e57f07a6.1hr8yg62hg39c5usg1860shon.0ajkm9a.rcgu.o",
+          "target/debug/build/robot-name/8737c141e57f07a6/out/robot_name-8737c141e57f07a6.1l82yfp0m5l8saps1446sbygf.0ajkm9a.rcgu.o",
+          "target/debug/build/robot-name/8737c141e57f07a6/out/robot_name-8737c141e57f07a6.1o9cy5ip6f88lgk5e4ab05wua.0ajkm9a.rcgu.o",
+          "target/debug/build/robot-name/8737c141e57f07a6/out/robot_name-8737c141e57f07a6.2gv5zosadbj6lopbb8pad4vjq.0ajkm9a.rcgu.o",
+          "target/debug/build/robot-name/8737c141e57f07a6/out/robot_name-8737c141e57f07a6.2vhg2yhsasof3m2db8egy95gh.0ajkm9a.rcgu.o",
+          "target/debug/build/robot-name/8737c141e57f07a6/out/robot_name-8737c141e57f07a6.3fzrd9nx66gu9qtpsmq3nvuli.0ajkm9a.rcgu.o",
+          "target/debug/build/robot-name/8737c141e57f07a6/out/robot_name-8737c141e57f07a6.3wny0m5fqs9pr35rv85udqneg.0ajkm9a.rcgu.o",
+          "target/debug/build/robot-name/8737c141e57f07a6/out/robot_name-8737c141e57f07a6.43rhoi4htft384su2xykloi7o.0ajkm9a.rcgu.o",
+          "target/debug/build/robot-name/8737c141e57f07a6/out/robot_name-8737c141e57f07a6.4btrkwr9rc99mjfqdbaxdjiak.0ajkm9a.rcgu.o",
+          "target/debug/build/robot-name/8737c141e57f07a6/out/robot_name-8737c141e57f07a6.4m2e8i5cq10tn5og7zuodh4w0.0ajkm9a.rcgu.o",
+          "target/debug/build/robot-name/8737c141e57f07a6/out/robot_name-8737c141e57f07a6.4nx7rrvvmwe7fhvaklt686eo7.0ajkm9a.rcgu.o",
+          "target/debug/build/robot-name/8737c141e57f07a6/out/robot_name-8737c141e57f07a6.59588fpmz2cye2gsvcnj7133x.0ajkm9a.rcgu.o",
+          "target/debug/build/robot-name/8737c141e57f07a6/out/robot_name-8737c141e57f07a6.6lt5zeo8nk891yind45oxpt3g.0ajkm9a.rcgu.o",
+          "target/debug/build/robot-name/8737c141e57f07a6/out/robot_name-8737c141e57f07a6.6q6yyo4mm7oij946lehiizl6w.0ajkm9a.rcgu.o",
+          "target/debug/build/robot-name/8737c141e57f07a6/out/robot_name-8737c141e57f07a6.7bc8vf9l0bdhwnw5ui030ulw8.0ajkm9a.rcgu.o",
+          "target/debug/build/robot-name/8737c141e57f07a6/out/robot_name-8737c141e57f07a6.8l912tpyd1mjm11kvzsbys892.0ajkm9a.rcgu.o",
+          "target/debug/build/robot-name/8737c141e57f07a6/out/robot_name-8737c141e57f07a6.8rpvmefbq6jyzm0q52ce6vge7.0ajkm9a.rcgu.o",
+          "target/debug/build/robot-name/8737c141e57f07a6/out/robot_name-8737c141e57f07a6.911sgkk8v9fwyxbml2avw1y05.0ajkm9a.rcgu.o",
+          "target/debug/build/robot-name/8737c141e57f07a6/out/robot_name-8737c141e57f07a6.9jrsupf65we67diipjoemnued.0ajkm9a.rcgu.o",
+          "target/debug/build/robot-name/8737c141e57f07a6/out/robot_name-8737c141e57f07a6.9obcxk6xl5kp7oknf64o8qa1z.0ajkm9a.rcgu.o",
+          "target/debug/build/robot-name/8737c141e57f07a6/out/robot_name-8737c141e57f07a6.9y3bo21bot6lbeek46dgg202a.0ajkm9a.rcgu.o",
+          "target/debug/build/robot-name/8737c141e57f07a6/out/robot_name-8737c141e57f07a6.adhuk32e2n53naz6e6dkr6l0a.0ajkm9a.rcgu.o",
+          "target/debug/build/robot-name/8737c141e57f07a6/out/robot_name-8737c141e57f07a6.b59l5p866cijs94q5jrlbef7z.0ajkm9a.rcgu.o",
+          "target/debug/build/robot-name/8737c141e57f07a6/out/robot_name-8737c141e57f07a6.b79p4i7mxfojfic9zth2b9fsk.0ajkm9a.rcgu.o",
+          "target/debug/build/robot-name/8737c141e57f07a6/out/robot_name-8737c141e57f07a6.bm4z7u1njrq77wm97v3m1zo3t.0ajkm9a.rcgu.o",
+          "target/debug/build/robot-name/8737c141e57f07a6/out/robot_name-8737c141e57f07a6.c4bzzhcrwv4dt1pb95t2h9uck.0ajkm9a.rcgu.o",
+          "target/debug/build/robot-name/8737c141e57f07a6/out/robot_name-8737c141e57f07a6.d7v4259qzf4ebeafyxj45624e.0ajkm9a.rcgu.o",
+          "target/debug/build/robot-name/8737c141e57f07a6/out/robot_name-8737c141e57f07a6.di5blfalh1xuqnlpk9lzffmhf.0ajkm9a.rcgu.o",
+          "target/debug/build/robot-name/8737c141e57f07a6/out/robot_name-8737c141e57f07a6.dm8u7zhevltjahd8oy336ibh5.0ajkm9a.rcgu.o",
+          "target/debug/build/robot-name/8737c141e57f07a6/out/robot_name-8737c141e57f07a6.dmxj7isgv97dkl6wrozt0ks5p.0ajkm9a.rcgu.o",
+          "target/debug/build/robot-name/8737c141e57f07a6/out/robot_name-8737c141e57f07a6.e4o25lbm43b0deyo8hcczsduo.0ajkm9a.rcgu.o",
+          "target/debug/build/robot-name/8737c141e57f07a6/out/robot_name-8737c141e57f07a6.e4tp5ugaaoaa2sdfn3wft2htx.0ajkm9a.rcgu.o",
+          "target/debug/build/robot-name/8737c141e57f07a6/out/robot_name-8737c141e57f07a6.eqgr1b1bagiune6dwgy72mfyi.0ajkm9a.rcgu.o",
+          "target/debug/build/robot-name/8737c141e57f07a6/out/robot_name-8737c141e57f07a6.esdgfcni75rm7d7uja2zuszwk.0ajkm9a.rcgu.o",
+          "target/debug/build/robot-name/8737c141e57f07a6/out/robot_name-8737c141e57f07a6.et99m0o5h24rv70aem4cnisj9.0ajkm9a.rcgu.o",
+          "target/debug/build/robot-name/f38a233f9d21da55/fingerprint/dep-test-integration-test-robot-name",
+          "target/debug/build/robot-name/f38a233f9d21da55/fingerprint/invoked.timestamp",
+          "target/debug/build/robot-name/f38a233f9d21da55/fingerprint/output-test-integration-test-robot-name",
+          "target/debug/build/robot-name/f38a233f9d21da55/fingerprint/test-integration-test-robot-name",
+          "target/debug/build/robot-name/f38a233f9d21da55/fingerprint/test-integration-test-robot-name.json",
+          "target/debug/build/robot-name/f38a233f9d21da55/out/robot_name-f38a233f9d21da55",
+          "target/debug/build/robot-name/f38a233f9d21da55/out/robot_name-f38a233f9d21da55.04nxymfzbmjwzweanchsvg7bz.14lde0r.rcgu.o",
+          "target/debug/build/robot-name/f38a233f9d21da55/out/robot_name-f38a233f9d21da55.0az2gg9j2qbrmfvokthpf0z6t.14lde0r.rcgu.o",
+          "target/debug/build/robot-name/f38a233f9d21da55/out/robot_name-f38a233f9d21da55.0gtnw2dxovrhe2phuferke21s.14lde0r.rcgu.o",
+          "target/debug/build/robot-name/f38a233f9d21da55/out/robot_name-f38a233f9d21da55.0i201ipvzjl0rg031jcn0d896.14lde0r.rcgu.o",
+          "target/debug/build/robot-name/f38a233f9d21da55/out/robot_name-f38a233f9d21da55.0jyxgazdz8aroc740vi75vm0h.14lde0r.rcgu.o",
+          "target/debug/build/robot-name/f38a233f9d21da55/out/robot_name-f38a233f9d21da55.1brqrm16bprir39bczvuz3hyc.14lde0r.rcgu.o",
+          "target/debug/build/robot-name/f38a233f9d21da55/out/robot_name-f38a233f9d21da55.1c4e1ycmx7b8j3wegn41cqxvw.14lde0r.rcgu.o",
+          "target/debug/build/robot-name/f38a233f9d21da55/out/robot_name-f38a233f9d21da55.1lo581yc3cljvsuntyzuhhw2r.14lde0r.rcgu.o",
+          "target/debug/build/robot-name/f38a233f9d21da55/out/robot_name-f38a233f9d21da55.1nihap88pmrj8252at153v5mk.14lde0r.rcgu.o",
+          "target/debug/build/robot-name/f38a233f9d21da55/out/robot_name-f38a233f9d21da55.1zxrofvfms8te7ewdl9bd8chl.14lde0r.rcgu.o",
+          "target/debug/build/robot-name/f38a233f9d21da55/out/robot_name-f38a233f9d21da55.285rcxp8tj3z3y3qdm3s329rd.14lde0r.rcgu.o",
+          "target/debug/build/robot-name/f38a233f9d21da55/out/robot_name-f38a233f9d21da55.29mwu13715vn64c8xk8oemzby.14lde0r.rcgu.o",
+          "target/debug/build/robot-name/f38a233f9d21da55/out/robot_name-f38a233f9d21da55.2e1lhok512tbojmzw1fzyxbxn.14lde0r.rcgu.o",
+          "target/debug/build/robot-name/f38a233f9d21da55/out/robot_name-f38a233f9d21da55.2j7e143w0zc2wt434kipizf8x.14lde0r.rcgu.o",
+          "target/debug/build/robot-name/f38a233f9d21da55/out/robot_name-f38a233f9d21da55.2qealeuf3a6u41tuhdosie64q.14lde0r.rcgu.o",
+          "target/debug/build/robot-name/f38a233f9d21da55/out/robot_name-f38a233f9d21da55.369xrhwc48mplk4i52t2l99es.14lde0r.rcgu.o",
+          "target/debug/build/robot-name/f38a233f9d21da55/out/robot_name-f38a233f9d21da55.3g61i3ercz46z1qk5zefzn5cu.14lde0r.rcgu.o",
+          "target/debug/build/robot-name/f38a233f9d21da55/out/robot_name-f38a233f9d21da55.3o96rlgh9ti8ja3mvkquyl3v6.14lde0r.rcgu.o",
+          "target/debug/build/robot-name/f38a233f9d21da55/out/robot_name-f38a233f9d21da55.3t83rtt7dyvdgqjsjn5b46oby.14lde0r.rcgu.o",
+          "target/debug/build/robot-name/f38a233f9d21da55/out/robot_name-f38a233f9d21da55.3zyteoo3i1ai06lxzvyurko58.14lde0r.rcgu.o",
+          "target/debug/build/robot-name/f38a233f9d21da55/out/robot_name-f38a233f9d21da55.40ppojmpwfgtiur0jgmg154to.14lde0r.rcgu.o",
+          "target/debug/build/robot-name/f38a233f9d21da55/out/robot_name-f38a233f9d21da55.4ou5nq0g40nxenm3cbmim376b.14lde0r.rcgu.o",
+          "target/debug/build/robot-name/f38a233f9d21da55/out/robot_name-f38a233f9d21da55.54pb6upq7mw6odiveqb8d4mdm.14lde0r.rcgu.o",
+          "target/debug/build/robot-name/f38a233f9d21da55/out/robot_name-f38a233f9d21da55.58ffn643ltjvvvr315vqhvk1x.14lde0r.rcgu.o",
+          "target/debug/build/robot-name/f38a233f9d21da55/out/robot_name-f38a233f9d21da55.5aefk7lxtz9sl2kynq4pycge5.14lde0r.rcgu.o",
+          "target/debug/build/robot-name/f38a233f9d21da55/out/robot_name-f38a233f9d21da55.5pudbbtsm50r2qilfrvhw19gb.14lde0r.rcgu.o",
+          "target/debug/build/robot-name/f38a233f9d21da55/out/robot_name-f38a233f9d21da55.6fw9nj15960xh7f1aio922s5c.14lde0r.rcgu.o",
+          "target/debug/build/robot-name/f38a233f9d21da55/out/robot_name-f38a233f9d21da55.6ubimhdad0yq04u19tk8qtd0b.14lde0r.rcgu.o",
+          "target/debug/build/robot-name/f38a233f9d21da55/out/robot_name-f38a233f9d21da55.72y6vhi0jr2edty9hi1vz2uzv.14lde0r.rcgu.o",
+          "target/debug/build/robot-name/f38a233f9d21da55/out/robot_name-f38a233f9d21da55.841omacqlx2nzs8bqouysajwv.14lde0r.rcgu.o",
+          "target/debug/build/robot-name/f38a233f9d21da55/out/robot_name-f38a233f9d21da55.8wdy6geas5y7kt2il7mm47ls7.14lde0r.rcgu.o",
+          "target/debug/build/robot-name/f38a233f9d21da55/out/robot_name-f38a233f9d21da55.8xo2dz5xvjyjn711u5liq12w3.14lde0r.rcgu.o",
+          "target/debug/build/robot-name/f38a233f9d21da55/out/robot_name-f38a233f9d21da55.91enf5wenjc4v4adadj1ybvv7.14lde0r.rcgu.o",
+          "target/debug/build/robot-name/f38a233f9d21da55/out/robot_name-f38a233f9d21da55.ag7grbskaf8epsz02a9yaafme.14lde0r.rcgu.o",
+          "target/debug/build/robot-name/f38a233f9d21da55/out/robot_name-f38a233f9d21da55.aqd0wwoxbxmsrjaqph9gbvoln.14lde0r.rcgu.o",
+          "target/debug/build/robot-name/f38a233f9d21da55/out/robot_name-f38a233f9d21da55.aqmt37x0vg1ivnbwyle2s505c.14lde0r.rcgu.o",
+          "target/debug/build/robot-name/f38a233f9d21da55/out/robot_name-f38a233f9d21da55.au4pv4fxp30v17q3i9hv90nzy.14lde0r.rcgu.o",
+          "target/debug/build/robot-name/f38a233f9d21da55/out/robot_name-f38a233f9d21da55.axiuveucz65ousxsg6b0smvxe.14lde0r.rcgu.o",
+          "target/debug/build/robot-name/f38a233f9d21da55/out/robot_name-f38a233f9d21da55.b5ay4iu8x4mmhhqahq25j9wrp.14lde0r.rcgu.o",
+          "target/debug/build/robot-name/f38a233f9d21da55/out/robot_name-f38a233f9d21da55.b620julon7giqzodjk40hfgir.14lde0r.rcgu.o",
+          "target/debug/build/robot-name/f38a233f9d21da55/out/robot_name-f38a233f9d21da55.bb3f4n4d8ngj8w9m7pfbd4r3b.14lde0r.rcgu.o",
+          "target/debug/build/robot-name/f38a233f9d21da55/out/robot_name-f38a233f9d21da55.bqxdlgfdi5ij07a343vsy48xe.14lde0r.rcgu.o",
+          "target/debug/build/robot-name/f38a233f9d21da55/out/robot_name-f38a233f9d21da55.br46g0wqthcijnyjjujheh8ht.14lde0r.rcgu.o",
+          "target/debug/build/robot-name/f38a233f9d21da55/out/robot_name-f38a233f9d21da55.d",
+          "target/debug/build/robot-name/f38a233f9d21da55/out/robot_name-f38a233f9d21da55.d077tfssiqy8yfqrl70iu0zdl.14lde0r.rcgu.o",
+          "target/debug/build/robot-name/f38a233f9d21da55/out/robot_name-f38a233f9d21da55.d13mn80jy5kingux4v7lp3xfo.14lde0r.rcgu.o",
+          "target/debug/build/robot-name/f38a233f9d21da55/out/robot_name-f38a233f9d21da55.d3befda87m4x0w77ejaimuli7.14lde0r.rcgu.o",
+          "target/debug/build/robot-name/f38a233f9d21da55/out/robot_name-f38a233f9d21da55.d3q9e553b2zjt95kbch1yzrub.14lde0r.rcgu.o",
+          "target/debug/build/robot-name/f38a233f9d21da55/out/robot_name-f38a233f9d21da55.d76kejxycvr35wxie3ua6x6c1.14lde0r.rcgu.o",
+          "target/debug/build/robot-name/f38a233f9d21da55/out/robot_name-f38a233f9d21da55.d8f0tqrbwxly87m9lzgi1uxcx.14lde0r.rcgu.o",
+          "target/debug/build/robot-name/f38a233f9d21da55/out/robot_name-f38a233f9d21da55.ddo8ikt0hvyoiw9crzxn4dz7p.14lde0r.rcgu.o",
+          "target/debug/build/robot-name/f38a233f9d21da55/out/robot_name-f38a233f9d21da55.dqlc11uwoihm4dhaam9gydv2d.14lde0r.rcgu.o",
+          "target/debug/build/robot-name/f38a233f9d21da55/out/robot_name-f38a233f9d21da55.drzfldua2kvl5kdedpa3ptjmj.14lde0r.rcgu.o",
+          "target/debug/build/robot-name/f38a233f9d21da55/out/robot_name-f38a233f9d21da55.eny31om382rb60ta12ok9w5ga.14lde0r.rcgu.o",
+          "target/debug/build/robot-name/f38a233f9d21da55/out/robot_name-f38a233f9d21da55.ew764t2np8e0eqhagf6qane46.14lde0r.rcgu.o",
+          "target/debug/incremental/robot_name-0h67i40jicrer/s-hokcc985in-02kzozp-working/dep-graph.part.bin",
+          "target/debug/incremental/robot_name-0h67i40jicrer/s-hokcc985in-02kzozp.lock",
+          "target/debug/incremental/robot_name-0h67i40jicrer/s-hokccgwgcr-12ykflc-7nm4rq1271uys9k4dfydltpg4/00xd5weuhjvrmbp46fsqrka6s.o",
+          "target/debug/incremental/robot_name-0h67i40jicrer/s-hokccgwgcr-12ykflc-7nm4rq1271uys9k4dfydltpg4/0kuyifuufmj7i23pkgf58zer6.o",
+          "target/debug/incremental/robot_name-0h67i40jicrer/s-hokccgwgcr-12ykflc-7nm4rq1271uys9k4dfydltpg4/0qkms25ju8l61jbywlyd03bey.o",
+          "target/debug/incremental/robot_name-0h67i40jicrer/s-hokccgwgcr-12ykflc-7nm4rq1271uys9k4dfydltpg4/0rmlsnrudznqd3732r5bt5qbu.o",
+          "target/debug/incremental/robot_name-0h67i40jicrer/s-hokccgwgcr-12ykflc-7nm4rq1271uys9k4dfydltpg4/0rr9ekjmmot8nsbsb6rvtnl9a.o",
+          "target/debug/incremental/robot_name-0h67i40jicrer/s-hokccgwgcr-12ykflc-7nm4rq1271uys9k4dfydltpg4/1fccs4b7ypjw8zcvpkj4hd55h.o",
+          "target/debug/incremental/robot_name-0h67i40jicrer/s-hokccgwgcr-12ykflc-7nm4rq1271uys9k4dfydltpg4/1y1p9pusgfiwrg0fhpapsh8lq.o",
+          "target/debug/incremental/robot_name-0h67i40jicrer/s-hokccgwgcr-12ykflc-7nm4rq1271uys9k4dfydltpg4/220pqpnck2iha8i3igpjwkd4b.o",
+          "target/debug/incremental/robot_name-0h67i40jicrer/s-hokccgwgcr-12ykflc-7nm4rq1271uys9k4dfydltpg4/2592gs9m7s2by8j2wl1ztvq6m.o",
+          "target/debug/incremental/robot_name-0h67i40jicrer/s-hokccgwgcr-12ykflc-7nm4rq1271uys9k4dfydltpg4/2nlzrejx9vhhivtduykqm11uk.o",
+          "target/debug/incremental/robot_name-0h67i40jicrer/s-hokccgwgcr-12ykflc-7nm4rq1271uys9k4dfydltpg4/2vbijcix8utn4gfic7jff0dz3.o",
+          "target/debug/incremental/robot_name-0h67i40jicrer/s-hokccgwgcr-12ykflc-7nm4rq1271uys9k4dfydltpg4/2vvjh8l1l1ytklgbeduut7l77.o",
+          "target/debug/incremental/robot_name-0h67i40jicrer/s-hokccgwgcr-12ykflc-7nm4rq1271uys9k4dfydltpg4/31vwd12394bvhvqa57bv02jvy.o",
+          "target/debug/incremental/robot_name-0h67i40jicrer/s-hokccgwgcr-12ykflc-7nm4rq1271uys9k4dfydltpg4/3ddnddl0xs03g346cvue2l12x.o",
+          "target/debug/incremental/robot_name-0h67i40jicrer/s-hokccgwgcr-12ykflc-7nm4rq1271uys9k4dfydltpg4/3ihxp85i8k24chss7v5xx06fb.o",
+          "target/debug/incremental/robot_name-0h67i40jicrer/s-hokccgwgcr-12ykflc-7nm4rq1271uys9k4dfydltpg4/3mue5hedip5kwjjw45lu9j6g1.o",
+          "target/debug/incremental/robot_name-0h67i40jicrer/s-hokccgwgcr-12ykflc-7nm4rq1271uys9k4dfydltpg4/3nwylk6rc7aggy6ib9l2b4n8w.o",
+          "target/debug/incremental/robot_name-0h67i40jicrer/s-hokccgwgcr-12ykflc-7nm4rq1271uys9k4dfydltpg4/4jwkvrk5k0azl4jxgb4b5uags.o",
+          "target/debug/incremental/robot_name-0h67i40jicrer/s-hokccgwgcr-12ykflc-7nm4rq1271uys9k4dfydltpg4/4lv920wt70oylsv31hk0j30nw.o",
+          "target/debug/incremental/robot_name-0h67i40jicrer/s-hokccgwgcr-12ykflc-7nm4rq1271uys9k4dfydltpg4/4pu2ylmxj7xeavtmt7tatld04.o",
+          "target/debug/incremental/robot_name-0h67i40jicrer/s-hokccgwgcr-12ykflc-7nm4rq1271uys9k4dfydltpg4/52km0l9buvglmpe3vyyu0iuly.o",
+          "target/debug/incremental/robot_name-0h67i40jicrer/s-hokccgwgcr-12ykflc-7nm4rq1271uys9k4dfydltpg4/55jzj1uc5w1qwjnxskdt4wm0d.o",
+          "target/debug/incremental/robot_name-0h67i40jicrer/s-hokccgwgcr-12ykflc-7nm4rq1271uys9k4dfydltpg4/5f7y475qc04czdr3bu9w4lf2f.o",
+          "target/debug/incremental/robot_name-0h67i40jicrer/s-hokccgwgcr-12ykflc-7nm4rq1271uys9k4dfydltpg4/6ojtnui173osz72pwz3hhueq4.o",
+          "target/debug/incremental/robot_name-0h67i40jicrer/s-hokccgwgcr-12ykflc-7nm4rq1271uys9k4dfydltpg4/747rxaq664ukiskvbbe3apwny.o",
+          "target/debug/incremental/robot_name-0h67i40jicrer/s-hokccgwgcr-12ykflc-7nm4rq1271uys9k4dfydltpg4/75va47w7l1a8lfmog36r0cdbj.o",
+          "target/debug/incremental/robot_name-0h67i40jicrer/s-hokccgwgcr-12ykflc-7nm4rq1271uys9k4dfydltpg4/79jqgmwfanjmorip1mkbvrgql.o",
+          "target/debug/incremental/robot_name-0h67i40jicrer/s-hokccgwgcr-12ykflc-7nm4rq1271uys9k4dfydltpg4/7g2dkci2dagc34xec6o58x4td.o",
+          "target/debug/incremental/robot_name-0h67i40jicrer/s-hokccgwgcr-12ykflc-7nm4rq1271uys9k4dfydltpg4/7j6cdtvdbli85tme1z93k8e4a.o",
+          "target/debug/incremental/robot_name-0h67i40jicrer/s-hokccgwgcr-12ykflc-7nm4rq1271uys9k4dfydltpg4/7xew6ilo1gbawpe2k0fzkw5co.o",
+          "target/debug/incremental/robot_name-0h67i40jicrer/s-hokccgwgcr-12ykflc-7nm4rq1271uys9k4dfydltpg4/83g0mioqumy6ijvjg0t2ojetu.o",
+          "target/debug/incremental/robot_name-0h67i40jicrer/s-hokccgwgcr-12ykflc-7nm4rq1271uys9k4dfydltpg4/8felogwwkd68jep6bx0xrptga.o",
+          "target/debug/incremental/robot_name-0h67i40jicrer/s-hokccgwgcr-12ykflc-7nm4rq1271uys9k4dfydltpg4/8t9t0em4bj8igysbw9m3769f1.o",
+          "target/debug/incremental/robot_name-0h67i40jicrer/s-hokccgwgcr-12ykflc-7nm4rq1271uys9k4dfydltpg4/941bc3s10o5jn3rlaeepmri74.o",
+          "target/debug/incremental/robot_name-0h67i40jicrer/s-hokccgwgcr-12ykflc-7nm4rq1271uys9k4dfydltpg4/997ll26d3hp7xz4uu7eqot5tv.o",
+          "target/debug/incremental/robot_name-0h67i40jicrer/s-hokccgwgcr-12ykflc-7nm4rq1271uys9k4dfydltpg4/9bins4whp9h4cdtvd10h4qfc7.o",
+          "target/debug/incremental/robot_name-0h67i40jicrer/s-hokccgwgcr-12ykflc-7nm4rq1271uys9k4dfydltpg4/9igrplx8pa3p8v330sjnql4wc.o",
+          "target/debug/incremental/robot_name-0h67i40jicrer/s-hokccgwgcr-12ykflc-7nm4rq1271uys9k4dfydltpg4/9vcnr1dkz70oun03gpg479f54.o",
+          "target/debug/incremental/robot_name-0h67i40jicrer/s-hokccgwgcr-12ykflc-7nm4rq1271uys9k4dfydltpg4/9y66x4qc0d45p3ttlks3o07hf.o",
+          "target/debug/incremental/robot_name-0h67i40jicrer/s-hokccgwgcr-12ykflc-7nm4rq1271uys9k4dfydltpg4/a9qtkqfc5gan6m7oki2yc9xu7.o",
+          "target/debug/incremental/robot_name-0h67i40jicrer/s-hokccgwgcr-12ykflc-7nm4rq1271uys9k4dfydltpg4/adtcvugnwl9k7prd90jz2qnyy.o",
+          "target/debug/incremental/robot_name-0h67i40jicrer/s-hokccgwgcr-12ykflc-7nm4rq1271uys9k4dfydltpg4/afl6whpg3e7l6o981hgyzrv9v.o",
+          "target/debug/incremental/robot_name-0h67i40jicrer/s-hokccgwgcr-12ykflc-7nm4rq1271uys9k4dfydltpg4/amju97v7n47zseyrsy3eupqj4.o",
+          "target/debug/incremental/robot_name-0h67i40jicrer/s-hokccgwgcr-12ykflc-7nm4rq1271uys9k4dfydltpg4/apk5xmaflvol2akpfht34kk9m.o",
+          "target/debug/incremental/robot_name-0h67i40jicrer/s-hokccgwgcr-12ykflc-7nm4rq1271uys9k4dfydltpg4/aqv510k18lrr0prlfarywsirc.o",
+          "target/debug/incremental/robot_name-0h67i40jicrer/s-hokccgwgcr-12ykflc-7nm4rq1271uys9k4dfydltpg4/b200pq5p8j1qwzyvnh96wdloi.o",
+          "target/debug/incremental/robot_name-0h67i40jicrer/s-hokccgwgcr-12ykflc-7nm4rq1271uys9k4dfydltpg4/bgmkuw7rhug13478fgz5f4r95.o",
+          "target/debug/incremental/robot_name-0h67i40jicrer/s-hokccgwgcr-12ykflc-7nm4rq1271uys9k4dfydltpg4/bt1r0ok6hdfb6hdz3hbp6spd6.o",
+          "target/debug/incremental/robot_name-0h67i40jicrer/s-hokccgwgcr-12ykflc-7nm4rq1271uys9k4dfydltpg4/bxvza1948b71shmt83lhxtid5.o",
+          "target/debug/incremental/robot_name-0h67i40jicrer/s-hokccgwgcr-12ykflc-7nm4rq1271uys9k4dfydltpg4/c6ruiqpwzqcilnm34gio5fsae.o",
+          "target/debug/incremental/robot_name-0h67i40jicrer/s-hokccgwgcr-12ykflc-7nm4rq1271uys9k4dfydltpg4/ccwvr9s5ndpv06i5ldo7u2j5t.o",
+          "target/debug/incremental/robot_name-0h67i40jicrer/s-hokccgwgcr-12ykflc-7nm4rq1271uys9k4dfydltpg4/cevfzrn3a4x2xd2uhktlrjkrp.o",
+          "target/debug/incremental/robot_name-0h67i40jicrer/s-hokccgwgcr-12ykflc-7nm4rq1271uys9k4dfydltpg4/cfhib6pfogp6ofkfjoof6j5kh.o",
+          "target/debug/incremental/robot_name-0h67i40jicrer/s-hokccgwgcr-12ykflc-7nm4rq1271uys9k4dfydltpg4/clvisqfpxcqkmj1k3wuyh5u21.o",
+          "target/debug/incremental/robot_name-0h67i40jicrer/s-hokccgwgcr-12ykflc-7nm4rq1271uys9k4dfydltpg4/crdy221gdx7qz3ga5gagpzunx.o",
+          "target/debug/incremental/robot_name-0h67i40jicrer/s-hokccgwgcr-12ykflc-7nm4rq1271uys9k4dfydltpg4/dep-graph.bin",
+          "target/debug/incremental/robot_name-0h67i40jicrer/s-hokccgwgcr-12ykflc-7nm4rq1271uys9k4dfydltpg4/df5o81qooxey1idtddaxr7hs0.o",
+          "target/debug/incremental/robot_name-0h67i40jicrer/s-hokccgwgcr-12ykflc-7nm4rq1271uys9k4dfydltpg4/djsz7exctl8pzlonz53jzambm.o",
+          "target/debug/incremental/robot_name-0h67i40jicrer/s-hokccgwgcr-12ykflc-7nm4rq1271uys9k4dfydltpg4/e8mnf141fkcu96kd6s03e11uo.o",
+          "target/debug/incremental/robot_name-0h67i40jicrer/s-hokccgwgcr-12ykflc-7nm4rq1271uys9k4dfydltpg4/ehlgnx33cgl0wh8ydrcjc8my9.o",
+          "target/debug/incremental/robot_name-0h67i40jicrer/s-hokccgwgcr-12ykflc-7nm4rq1271uys9k4dfydltpg4/eo9k20f02yumly1vkmokw5ey5.o",
+          "target/debug/incremental/robot_name-0h67i40jicrer/s-hokccgwgcr-12ykflc-7nm4rq1271uys9k4dfydltpg4/etcspiaqfx1vwiyff7wzxul7v.o",
+          "target/debug/incremental/robot_name-0h67i40jicrer/s-hokccgwgcr-12ykflc-7nm4rq1271uys9k4dfydltpg4/etnms0z46izeubcmc8112k5vt.o",
+          "target/debug/incremental/robot_name-0h67i40jicrer/s-hokccgwgcr-12ykflc-7nm4rq1271uys9k4dfydltpg4/ez4c2zfolo7uljv2dvvqjma7c.o",
+          "target/debug/incremental/robot_name-0h67i40jicrer/s-hokccgwgcr-12ykflc-7nm4rq1271uys9k4dfydltpg4/ezwd0d7cixtc873pkoyvc6ii4.o",
+          "target/debug/incremental/robot_name-0h67i40jicrer/s-hokccgwgcr-12ykflc-7nm4rq1271uys9k4dfydltpg4/f0c3paivebaizxn8y7lvg2rgx.o",
+          "target/debug/incremental/robot_name-0h67i40jicrer/s-hokccgwgcr-12ykflc-7nm4rq1271uys9k4dfydltpg4/f54tzdv3jw0fw29khnzdwnsqf.o",
+          "target/debug/incremental/robot_name-0h67i40jicrer/s-hokccgwgcr-12ykflc-7nm4rq1271uys9k4dfydltpg4/metadata.rmeta",
+          "target/debug/incremental/robot_name-0h67i40jicrer/s-hokccgwgcr-12ykflc-7nm4rq1271uys9k4dfydltpg4/query-cache.bin",
+          "target/debug/incremental/robot_name-0h67i40jicrer/s-hokccgwgcr-12ykflc-7nm4rq1271uys9k4dfydltpg4/work-products.bin",
+          "target/debug/incremental/robot_name-0h67i40jicrer/s-hokccgwgcr-12ykflc.lock",
+          "target/debug/incremental/robot_name-0pb0y1dvqqlgm/s-hokcc986wq-1pvwyqm-working/dep-graph.part.bin",
+          "target/debug/incremental/robot_name-0pb0y1dvqqlgm/s-hokcc986wq-1pvwyqm.lock",
+          "target/debug/incremental/robot_name-0pb0y1dvqqlgm/s-hokccgwjfl-1wcf6zd-9vxf5q90jf7o57ctjjnz2q1ce/08nv2fuybuh2k54421saoqrvj.o",
+          "target/debug/incremental/robot_name-0pb0y1dvqqlgm/s-hokccgwjfl-1wcf6zd-9vxf5q90jf7o57ctjjnz2q1ce/1hr8yg62hg39c5usg1860shon.o",
+          "target/debug/incremental/robot_name-0pb0y1dvqqlgm/s-hokccgwjfl-1wcf6zd-9vxf5q90jf7o57ctjjnz2q1ce/1l82yfp0m5l8saps1446sbygf.o",
+          "target/debug/incremental/robot_name-0pb0y1dvqqlgm/s-hokccgwjfl-1wcf6zd-9vxf5q90jf7o57ctjjnz2q1ce/1o9cy5ip6f88lgk5e4ab05wua.o",
+          "target/debug/incremental/robot_name-0pb0y1dvqqlgm/s-hokccgwjfl-1wcf6zd-9vxf5q90jf7o57ctjjnz2q1ce/2gv5zosadbj6lopbb8pad4vjq.o",
+          "target/debug/incremental/robot_name-0pb0y1dvqqlgm/s-hokccgwjfl-1wcf6zd-9vxf5q90jf7o57ctjjnz2q1ce/2vhg2yhsasof3m2db8egy95gh.o",
+          "target/debug/incremental/robot_name-0pb0y1dvqqlgm/s-hokccgwjfl-1wcf6zd-9vxf5q90jf7o57ctjjnz2q1ce/3fzrd9nx66gu9qtpsmq3nvuli.o",
+          "target/debug/incremental/robot_name-0pb0y1dvqqlgm/s-hokccgwjfl-1wcf6zd-9vxf5q90jf7o57ctjjnz2q1ce/3wny0m5fqs9pr35rv85udqneg.o",
+          "target/debug/incremental/robot_name-0pb0y1dvqqlgm/s-hokccgwjfl-1wcf6zd-9vxf5q90jf7o57ctjjnz2q1ce/43rhoi4htft384su2xykloi7o.o",
+          "target/debug/incremental/robot_name-0pb0y1dvqqlgm/s-hokccgwjfl-1wcf6zd-9vxf5q90jf7o57ctjjnz2q1ce/4btrkwr9rc99mjfqdbaxdjiak.o",
+          "target/debug/incremental/robot_name-0pb0y1dvqqlgm/s-hokccgwjfl-1wcf6zd-9vxf5q90jf7o57ctjjnz2q1ce/4m2e8i5cq10tn5og7zuodh4w0.o",
+          "target/debug/incremental/robot_name-0pb0y1dvqqlgm/s-hokccgwjfl-1wcf6zd-9vxf5q90jf7o57ctjjnz2q1ce/4nx7rrvvmwe7fhvaklt686eo7.o",
+          "target/debug/incremental/robot_name-0pb0y1dvqqlgm/s-hokccgwjfl-1wcf6zd-9vxf5q90jf7o57ctjjnz2q1ce/59588fpmz2cye2gsvcnj7133x.o",
+          "target/debug/incremental/robot_name-0pb0y1dvqqlgm/s-hokccgwjfl-1wcf6zd-9vxf5q90jf7o57ctjjnz2q1ce/6lt5zeo8nk891yind45oxpt3g.o",
+          "target/debug/incremental/robot_name-0pb0y1dvqqlgm/s-hokccgwjfl-1wcf6zd-9vxf5q90jf7o57ctjjnz2q1ce/6q6yyo4mm7oij946lehiizl6w.o",
+          "target/debug/incremental/robot_name-0pb0y1dvqqlgm/s-hokccgwjfl-1wcf6zd-9vxf5q90jf7o57ctjjnz2q1ce/7bc8vf9l0bdhwnw5ui030ulw8.o",
+          "target/debug/incremental/robot_name-0pb0y1dvqqlgm/s-hokccgwjfl-1wcf6zd-9vxf5q90jf7o57ctjjnz2q1ce/8l912tpyd1mjm11kvzsbys892.o",
+          "target/debug/incremental/robot_name-0pb0y1dvqqlgm/s-hokccgwjfl-1wcf6zd-9vxf5q90jf7o57ctjjnz2q1ce/8rpvmefbq6jyzm0q52ce6vge7.o",
+          "target/debug/incremental/robot_name-0pb0y1dvqqlgm/s-hokccgwjfl-1wcf6zd-9vxf5q90jf7o57ctjjnz2q1ce/911sgkk8v9fwyxbml2avw1y05.o",
+          "target/debug/incremental/robot_name-0pb0y1dvqqlgm/s-hokccgwjfl-1wcf6zd-9vxf5q90jf7o57ctjjnz2q1ce/9jrsupf65we67diipjoemnued.o",
+          "target/debug/incremental/robot_name-0pb0y1dvqqlgm/s-hokccgwjfl-1wcf6zd-9vxf5q90jf7o57ctjjnz2q1ce/9obcxk6xl5kp7oknf64o8qa1z.o",
+          "target/debug/incremental/robot_name-0pb0y1dvqqlgm/s-hokccgwjfl-1wcf6zd-9vxf5q90jf7o57ctjjnz2q1ce/9y3bo21bot6lbeek46dgg202a.o",
+          "target/debug/incremental/robot_name-0pb0y1dvqqlgm/s-hokccgwjfl-1wcf6zd-9vxf5q90jf7o57ctjjnz2q1ce/adhuk32e2n53naz6e6dkr6l0a.o",
+          "target/debug/incremental/robot_name-0pb0y1dvqqlgm/s-hokccgwjfl-1wcf6zd-9vxf5q90jf7o57ctjjnz2q1ce/b59l5p866cijs94q5jrlbef7z.o",
+          "target/debug/incremental/robot_name-0pb0y1dvqqlgm/s-hokccgwjfl-1wcf6zd-9vxf5q90jf7o57ctjjnz2q1ce/b79p4i7mxfojfic9zth2b9fsk.o",
+          "target/debug/incremental/robot_name-0pb0y1dvqqlgm/s-hokccgwjfl-1wcf6zd-9vxf5q90jf7o57ctjjnz2q1ce/bm4z7u1njrq77wm97v3m1zo3t.o",
+          "target/debug/incremental/robot_name-0pb0y1dvqqlgm/s-hokccgwjfl-1wcf6zd-9vxf5q90jf7o57ctjjnz2q1ce/c4bzzhcrwv4dt1pb95t2h9uck.o",
+          "target/debug/incremental/robot_name-0pb0y1dvqqlgm/s-hokccgwjfl-1wcf6zd-9vxf5q90jf7o57ctjjnz2q1ce/d7v4259qzf4ebeafyxj45624e.o",
+          "target/debug/incremental/robot_name-0pb0y1dvqqlgm/s-hokccgwjfl-1wcf6zd-9vxf5q90jf7o57ctjjnz2q1ce/dep-graph.bin",
+          "target/debug/incremental/robot_name-0pb0y1dvqqlgm/s-hokccgwjfl-1wcf6zd-9vxf5q90jf7o57ctjjnz2q1ce/di5blfalh1xuqnlpk9lzffmhf.o",
+          "target/debug/incremental/robot_name-0pb0y1dvqqlgm/s-hokccgwjfl-1wcf6zd-9vxf5q90jf7o57ctjjnz2q1ce/dm8u7zhevltjahd8oy336ibh5.o",
+          "target/debug/incremental/robot_name-0pb0y1dvqqlgm/s-hokccgwjfl-1wcf6zd-9vxf5q90jf7o57ctjjnz2q1ce/dmxj7isgv97dkl6wrozt0ks5p.o",
+          "target/debug/incremental/robot_name-0pb0y1dvqqlgm/s-hokccgwjfl-1wcf6zd-9vxf5q90jf7o57ctjjnz2q1ce/e4o25lbm43b0deyo8hcczsduo.o",
+          "target/debug/incremental/robot_name-0pb0y1dvqqlgm/s-hokccgwjfl-1wcf6zd-9vxf5q90jf7o57ctjjnz2q1ce/e4tp5ugaaoaa2sdfn3wft2htx.o",
+          "target/debug/incremental/robot_name-0pb0y1dvqqlgm/s-hokccgwjfl-1wcf6zd-9vxf5q90jf7o57ctjjnz2q1ce/eqgr1b1bagiune6dwgy72mfyi.o",
+          "target/debug/incremental/robot_name-0pb0y1dvqqlgm/s-hokccgwjfl-1wcf6zd-9vxf5q90jf7o57ctjjnz2q1ce/esdgfcni75rm7d7uja2zuszwk.o",
+          "target/debug/incremental/robot_name-0pb0y1dvqqlgm/s-hokccgwjfl-1wcf6zd-9vxf5q90jf7o57ctjjnz2q1ce/et99m0o5h24rv70aem4cnisj9.o",
+          "target/debug/incremental/robot_name-0pb0y1dvqqlgm/s-hokccgwjfl-1wcf6zd-9vxf5q90jf7o57ctjjnz2q1ce/query-cache.bin",
+          "target/debug/incremental/robot_name-0pb0y1dvqqlgm/s-hokccgwjfl-1wcf6zd-9vxf5q90jf7o57ctjjnz2q1ce/work-products.bin",
+          "target/debug/incremental/robot_name-0pb0y1dvqqlgm/s-hokccgwjfl-1wcf6zd.lock",
+          "target/debug/incremental/robot_name-2p7j2yhrcz69m/s-hokccgzhp5-01e0qef-643wq3jhgy46mrcngslxwt7es/04nxymfzbmjwzweanchsvg7bz.o",
+          "target/debug/incremental/robot_name-2p7j2yhrcz69m/s-hokccgzhp5-01e0qef-643wq3jhgy46mrcngslxwt7es/0az2gg9j2qbrmfvokthpf0z6t.o",
+          "target/debug/incremental/robot_name-2p7j2yhrcz69m/s-hokccgzhp5-01e0qef-643wq3jhgy46mrcngslxwt7es/0gtnw2dxovrhe2phuferke21s.o",
+          "target/debug/incremental/robot_name-2p7j2yhrcz69m/s-hokccgzhp5-01e0qef-643wq3jhgy46mrcngslxwt7es/0i201ipvzjl0rg031jcn0d896.o",
+          "target/debug/incremental/robot_name-2p7j2yhrcz69m/s-hokccgzhp5-01e0qef-643wq3jhgy46mrcngslxwt7es/0jyxgazdz8aroc740vi75vm0h.o",
+          "target/debug/incremental/robot_name-2p7j2yhrcz69m/s-hokccgzhp5-01e0qef-643wq3jhgy46mrcngslxwt7es/1brqrm16bprir39bczvuz3hyc.o",
+          "target/debug/incremental/robot_name-2p7j2yhrcz69m/s-hokccgzhp5-01e0qef-643wq3jhgy46mrcngslxwt7es/1c4e1ycmx7b8j3wegn41cqxvw.o",
+          "target/debug/incremental/robot_name-2p7j2yhrcz69m/s-hokccgzhp5-01e0qef-643wq3jhgy46mrcngslxwt7es/1lo581yc3cljvsuntyzuhhw2r.o",
+          "target/debug/incremental/robot_name-2p7j2yhrcz69m/s-hokccgzhp5-01e0qef-643wq3jhgy46mrcngslxwt7es/1nihap88pmrj8252at153v5mk.o",
+          "target/debug/incremental/robot_name-2p7j2yhrcz69m/s-hokccgzhp5-01e0qef-643wq3jhgy46mrcngslxwt7es/1zxrofvfms8te7ewdl9bd8chl.o",
+          "target/debug/incremental/robot_name-2p7j2yhrcz69m/s-hokccgzhp5-01e0qef-643wq3jhgy46mrcngslxwt7es/285rcxp8tj3z3y3qdm3s329rd.o",
+          "target/debug/incremental/robot_name-2p7j2yhrcz69m/s-hokccgzhp5-01e0qef-643wq3jhgy46mrcngslxwt7es/29mwu13715vn64c8xk8oemzby.o",
+          "target/debug/incremental/robot_name-2p7j2yhrcz69m/s-hokccgzhp5-01e0qef-643wq3jhgy46mrcngslxwt7es/2e1lhok512tbojmzw1fzyxbxn.o",
+          "target/debug/incremental/robot_name-2p7j2yhrcz69m/s-hokccgzhp5-01e0qef-643wq3jhgy46mrcngslxwt7es/2j7e143w0zc2wt434kipizf8x.o",
+          "target/debug/incremental/robot_name-2p7j2yhrcz69m/s-hokccgzhp5-01e0qef-643wq3jhgy46mrcngslxwt7es/2qealeuf3a6u41tuhdosie64q.o",
+          "target/debug/incremental/robot_name-2p7j2yhrcz69m/s-hokccgzhp5-01e0qef-643wq3jhgy46mrcngslxwt7es/369xrhwc48mplk4i52t2l99es.o",
+          "target/debug/incremental/robot_name-2p7j2yhrcz69m/s-hokccgzhp5-01e0qef-643wq3jhgy46mrcngslxwt7es/3g61i3ercz46z1qk5zefzn5cu.o",
+          "target/debug/incremental/robot_name-2p7j2yhrcz69m/s-hokccgzhp5-01e0qef-643wq3jhgy46mrcngslxwt7es/3o96rlgh9ti8ja3mvkquyl3v6.o",
+          "target/debug/incremental/robot_name-2p7j2yhrcz69m/s-hokccgzhp5-01e0qef-643wq3jhgy46mrcngslxwt7es/3t83rtt7dyvdgqjsjn5b46oby.o",
+          "target/debug/incremental/robot_name-2p7j2yhrcz69m/s-hokccgzhp5-01e0qef-643wq3jhgy46mrcngslxwt7es/3zyteoo3i1ai06lxzvyurko58.o",
+          "target/debug/incremental/robot_name-2p7j2yhrcz69m/s-hokccgzhp5-01e0qef-643wq3jhgy46mrcngslxwt7es/40ppojmpwfgtiur0jgmg154to.o",
+          "target/debug/incremental/robot_name-2p7j2yhrcz69m/s-hokccgzhp5-01e0qef-643wq3jhgy46mrcngslxwt7es/4ou5nq0g40nxenm3cbmim376b.o",
+          "target/debug/incremental/robot_name-2p7j2yhrcz69m/s-hokccgzhp5-01e0qef-643wq3jhgy46mrcngslxwt7es/54pb6upq7mw6odiveqb8d4mdm.o",
+          "target/debug/incremental/robot_name-2p7j2yhrcz69m/s-hokccgzhp5-01e0qef-643wq3jhgy46mrcngslxwt7es/58ffn643ltjvvvr315vqhvk1x.o",
+          "target/debug/incremental/robot_name-2p7j2yhrcz69m/s-hokccgzhp5-01e0qef-643wq3jhgy46mrcngslxwt7es/5aefk7lxtz9sl2kynq4pycge5.o",
+          "target/debug/incremental/robot_name-2p7j2yhrcz69m/s-hokccgzhp5-01e0qef-643wq3jhgy46mrcngslxwt7es/5pudbbtsm50r2qilfrvhw19gb.o",
+          "target/debug/incremental/robot_name-2p7j2yhrcz69m/s-hokccgzhp5-01e0qef-643wq3jhgy46mrcngslxwt7es/6fw9nj15960xh7f1aio922s5c.o",
+          "target/debug/incremental/robot_name-2p7j2yhrcz69m/s-hokccgzhp5-01e0qef-643wq3jhgy46mrcngslxwt7es/6ubimhdad0yq04u19tk8qtd0b.o",
+          "target/debug/incremental/robot_name-2p7j2yhrcz69m/s-hokccgzhp5-01e0qef-643wq3jhgy46mrcngslxwt7es/72y6vhi0jr2edty9hi1vz2uzv.o",
+          "target/debug/incremental/robot_name-2p7j2yhrcz69m/s-hokccgzhp5-01e0qef-643wq3jhgy46mrcngslxwt7es/841omacqlx2nzs8bqouysajwv.o",
+          "target/debug/incremental/robot_name-2p7j2yhrcz69m/s-hokccgzhp5-01e0qef-643wq3jhgy46mrcngslxwt7es/8wdy6geas5y7kt2il7mm47ls7.o",
+          "target/debug/incremental/robot_name-2p7j2yhrcz69m/s-hokccgzhp5-01e0qef-643wq3jhgy46mrcngslxwt7es/8xo2dz5xvjyjn711u5liq12w3.o",
+          "target/debug/incremental/robot_name-2p7j2yhrcz69m/s-hokccgzhp5-01e0qef-643wq3jhgy46mrcngslxwt7es/91enf5wenjc4v4adadj1ybvv7.o",
+          "target/debug/incremental/robot_name-2p7j2yhrcz69m/s-hokccgzhp5-01e0qef-643wq3jhgy46mrcngslxwt7es/ag7grbskaf8epsz02a9yaafme.o",
+          "target/debug/incremental/robot_name-2p7j2yhrcz69m/s-hokccgzhp5-01e0qef-643wq3jhgy46mrcngslxwt7es/aqd0wwoxbxmsrjaqph9gbvoln.o",
+          "target/debug/incremental/robot_name-2p7j2yhrcz69m/s-hokccgzhp5-01e0qef-643wq3jhgy46mrcngslxwt7es/aqmt37x0vg1ivnbwyle2s505c.o",
+          "target/debug/incremental/robot_name-2p7j2yhrcz69m/s-hokccgzhp5-01e0qef-643wq3jhgy46mrcngslxwt7es/au4pv4fxp30v17q3i9hv90nzy.o",
+          "target/debug/incremental/robot_name-2p7j2yhrcz69m/s-hokccgzhp5-01e0qef-643wq3jhgy46mrcngslxwt7es/axiuveucz65ousxsg6b0smvxe.o",
+          "target/debug/incremental/robot_name-2p7j2yhrcz69m/s-hokccgzhp5-01e0qef-643wq3jhgy46mrcngslxwt7es/b5ay4iu8x4mmhhqahq25j9wrp.o",
+          "target/debug/incremental/robot_name-2p7j2yhrcz69m/s-hokccgzhp5-01e0qef-643wq3jhgy46mrcngslxwt7es/b620julon7giqzodjk40hfgir.o",
+          "target/debug/incremental/robot_name-2p7j2yhrcz69m/s-hokccgzhp5-01e0qef-643wq3jhgy46mrcngslxwt7es/bb3f4n4d8ngj8w9m7pfbd4r3b.o",
+          "target/debug/incremental/robot_name-2p7j2yhrcz69m/s-hokccgzhp5-01e0qef-643wq3jhgy46mrcngslxwt7es/bqxdlgfdi5ij07a343vsy48xe.o",
+          "target/debug/incremental/robot_name-2p7j2yhrcz69m/s-hokccgzhp5-01e0qef-643wq3jhgy46mrcngslxwt7es/br46g0wqthcijnyjjujheh8ht.o",
+          "target/debug/incremental/robot_name-2p7j2yhrcz69m/s-hokccgzhp5-01e0qef-643wq3jhgy46mrcngslxwt7es/d077tfssiqy8yfqrl70iu0zdl.o",
+          "target/debug/incremental/robot_name-2p7j2yhrcz69m/s-hokccgzhp5-01e0qef-643wq3jhgy46mrcngslxwt7es/d13mn80jy5kingux4v7lp3xfo.o",
+          "target/debug/incremental/robot_name-2p7j2yhrcz69m/s-hokccgzhp5-01e0qef-643wq3jhgy46mrcngslxwt7es/d3befda87m4x0w77ejaimuli7.o",
+          "target/debug/incremental/robot_name-2p7j2yhrcz69m/s-hokccgzhp5-01e0qef-643wq3jhgy46mrcngslxwt7es/d3q9e553b2zjt95kbch1yzrub.o",
+          "target/debug/incremental/robot_name-2p7j2yhrcz69m/s-hokccgzhp5-01e0qef-643wq3jhgy46mrcngslxwt7es/d76kejxycvr35wxie3ua6x6c1.o",
+          "target/debug/incremental/robot_name-2p7j2yhrcz69m/s-hokccgzhp5-01e0qef-643wq3jhgy46mrcngslxwt7es/d8f0tqrbwxly87m9lzgi1uxcx.o",
+          "target/debug/incremental/robot_name-2p7j2yhrcz69m/s-hokccgzhp5-01e0qef-643wq3jhgy46mrcngslxwt7es/ddo8ikt0hvyoiw9crzxn4dz7p.o",
+          "target/debug/incremental/robot_name-2p7j2yhrcz69m/s-hokccgzhp5-01e0qef-643wq3jhgy46mrcngslxwt7es/dep-graph.bin",
+          "target/debug/incremental/robot_name-2p7j2yhrcz69m/s-hokccgzhp5-01e0qef-643wq3jhgy46mrcngslxwt7es/dqlc11uwoihm4dhaam9gydv2d.o",
+          "target/debug/incremental/robot_name-2p7j2yhrcz69m/s-hokccgzhp5-01e0qef-643wq3jhgy46mrcngslxwt7es/drzfldua2kvl5kdedpa3ptjmj.o",
+          "target/debug/incremental/robot_name-2p7j2yhrcz69m/s-hokccgzhp5-01e0qef-643wq3jhgy46mrcngslxwt7es/eny31om382rb60ta12ok9w5ga.o",
+          "target/debug/incremental/robot_name-2p7j2yhrcz69m/s-hokccgzhp5-01e0qef-643wq3jhgy46mrcngslxwt7es/ew764t2np8e0eqhagf6qane46.o",
+          "target/debug/incremental/robot_name-2p7j2yhrcz69m/s-hokccgzhp5-01e0qef-643wq3jhgy46mrcngslxwt7es/query-cache.bin",
+          "target/debug/incremental/robot_name-2p7j2yhrcz69m/s-hokccgzhp5-01e0qef-643wq3jhgy46mrcngslxwt7es/work-products.bin",
+          "target/debug/incremental/robot_name-2p7j2yhrcz69m/s-hokccgzhp5-01e0qef.lock"
+        ]
+      },
+      "finish": "tool-calls",
+      "rawFinish": "tool_calls",
+      "cost": 0,
+      "tokens": {
+        "input": 171,
+        "output": 60,
+        "reasoning": 0,
+        "cache": {
+          "read": 8492,
+          "write": 0
+        }
+      }
+    },
+    {
+      "id": "msg_21f37822e001E6Qu73f1mJpdmV",
+      "time": {
+        "created": 1795820061279,
+        "streamed": 1795820071416,
+        "completed": 1795820071467
+      },
+      "type": "assistant",
+      "agent": "build",
+      "model": {
+        "id": "Qwen3.8-27B-Fable-Distill-OptiQ-4.5bpw-mixed",
+        "providerID": "mlx-local",
+        "variant": "default"
+      },
+      "content": [
+        {
+          "type": "reasoning",
+          "text": "All 5 tests passed. Should I run it a few more times to check for flakiness? The uniqueness tests rely on randomness, but since we're retrying until we get a unique name, collisions can't happen. The only theoretical flake would be if the PRNG's stream cycles within the 3529 draws, but xorshift64* has a period of 2^64-1, so it's fine.\n\nDone. Let me summarize.\n",
+          "state": {
+            "reasoningField": "reasoning_content"
+          },
+          "time": {
+            "created": 1795820061877,
+            "completed": 1795820071414
+          }
+        },
+        {
+          "type": "text",
+          "text": "All 5 tests pass. Implementation in `src/lib.rs`:\n\n- **`Robot`** owns its name as a `String`; `name()` returns a reference to it, and `reset_name()` draws a fresh one.\n- **Global mutable state**: a `LazyLock<Mutex<HashSet<String>>>` of issued names. Names are never recycled, so uniqueness is guaranteed even across test threads — `take_name()` simply retries until it draws an unused name (the 676,000-name space is far larger than any test's population).\n- **Randomness without dependencies**: the offline registry only actually caches `anyhow`, so instead of adding `rand` I wrote a small xorshift64* PRNG seeded from the system clock plus an atomic counter, which keeps the name sequence unpredictable.\n\nNo changes were needed to `Cargo.toml` or the tests."
+        }
+      ],
+      "snapshot": {
+        "start": "a87f36e0a86bd6f3cd76c7724846fc3779968fea",
+        "end": "a87f36e0a86bd6f3cd76c7724846fc3779968fea",
+        "files": []
+      },
+      "finish": "stop",
+      "rawFinish": "stop",
+      "cost": 0,
+      "tokens": {
+        "input": 212,
+        "output": 287,
+        "reasoning": 0,
+        "cache": {
+          "read": 8662,
+          "write": 0
+        }
+      }
+    },
+    {
+      "id": "msg_21f37aa2c002o0HCjX4J98elKc",
+      "time": {
+        "created": 1795820071468
+      },
+      "type": "idle",
+      "outcome": "succeeded"
+    }
+  ]
+}

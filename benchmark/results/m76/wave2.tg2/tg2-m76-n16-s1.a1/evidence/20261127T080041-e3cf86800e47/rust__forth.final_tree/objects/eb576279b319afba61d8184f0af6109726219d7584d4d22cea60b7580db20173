@@ -1,0 +1,182 @@
+use std::collections::HashMap;
+use std::sync::Arc;
+
+pub type Value = i32;
+pub type Result = std::result::Result<(), Error>;
+
+#[derive(Debug, PartialEq, Eq)]
+pub enum Error {
+    DivisionByZero,
+    StackUnderflow,
+    UnknownWord,
+    InvalidWord,
+}
+
+/// An instruction in a word's definition body.
+///
+/// Definitions are stored lazily: a reference to another user word captures
+/// that word's body at definition time, but is never expanded inline. Bodies
+/// are shared via `Arc`, so capturing a word's body is a cheap pointer copy
+/// no matter how large the body is.
+#[derive(Debug, Clone)]
+enum Instr {
+    /// A raw token (a number or a word to be resolved at execution time).
+    Token(String),
+    /// A captured body of a user word, resolved at definition time.
+    Body(Arc<Vec<Instr>>),
+}
+
+pub struct Forth {
+    stack: Vec<Value>,
+    words: HashMap<String, Arc<Vec<Instr>>>,
+}
+
+impl Forth {
+    pub fn new() -> Forth {
+        Forth {
+            stack: Vec::new(),
+            words: HashMap::new(),
+        }
+    }
+
+    pub fn stack(&self) -> &[Value] {
+        &self.stack
+    }
+
+    pub fn eval(&mut self, input: &str) -> Result {
+        let tokens: Vec<&str> = input.split_whitespace().collect();
+        let mut i = 0;
+        while i < tokens.len() {
+            let tok = tokens[i];
+            if tok.eq_ignore_ascii_case(":") {
+                i = self.define(&tokens, i + 1)?;
+            } else {
+                self.exec_token(tok)?;
+                i += 1;
+            }
+        }
+        Ok(())
+    }
+
+    /// Parse a definition starting just after the `:` token.
+    /// Returns the index of the token following the closing `;`.
+    fn define(&mut self, tokens: &[&str], mut i: usize) -> std::result::Result<usize, Error> {
+        if i >= tokens.len() {
+            return Err(Error::InvalidWord);
+        }
+        let name = tokens[i].to_ascii_lowercase();
+        if is_number(tokens[i]) {
+            return Err(Error::InvalidWord);
+        }
+        i += 1;
+
+        let mut body = Vec::new();
+        while i < tokens.len() && !tokens[i].eq_ignore_ascii_case(";") {
+            body.push(self.capture(tokens[i]));
+            i += 1;
+        }
+        if i >= tokens.len() {
+            return Err(Error::InvalidWord);
+        }
+        i += 1; // skip ';'
+
+        self.words.insert(name, Arc::new(body));
+        Ok(i)
+    }
+
+    /// Resolve a token for storage in a definition body: user words are
+    /// captured by reference to their current body, everything else stays raw.
+    fn capture(&self, tok: &str) -> Instr {
+        let lower = tok.to_ascii_lowercase();
+        if !is_number(tok) {
+            if let Some(body) = self.words.get(&lower) {
+                return Instr::Body(body.clone());
+            }
+        }
+        Instr::Token(lower)
+    }
+
+    fn exec_body(&mut self, body: Arc<Vec<Instr>>) -> Result {
+        for instr in body.iter() {
+            match instr {
+                Instr::Token(tok) => self.exec_token(tok)?,
+                Instr::Body(nested) => self.exec_body(nested.clone())?,
+            }
+        }
+        Ok(())
+    }
+
+    fn exec_token(&mut self, tok: &str) -> Result {
+        let tok = tok.to_ascii_lowercase();
+        let tok: &str = &tok;
+        if is_number(tok) {
+            self.stack.push(tok.parse::<Value>().unwrap());
+            return Ok(());
+        }
+        if let Some(body) = self.words.get(tok) {
+            return self.exec_body(body.clone());
+        }
+        match tok {
+            "+" => {
+                let (b, a) = self.pop2()?;
+                self.stack.push(a + b);
+            }
+            "-" => {
+                let (b, a) = self.pop2()?;
+                self.stack.push(a - b);
+            }
+            "*" => {
+                let (b, a) = self.pop2()?;
+                self.stack.push(a * b);
+            }
+            "/" => {
+                let (b, a) = self.pop2()?;
+                if b == 0 {
+                    return Err(Error::DivisionByZero);
+                }
+                self.stack.push(a / b);
+            }
+            "dup" => {
+                let a = self.pop()?;
+                self.stack.push(a);
+                self.stack.push(a);
+            }
+            "drop" => {
+                self.pop()?;
+            }
+            "swap" => {
+                let (b, a) = self.pop2()?;
+                self.stack.push(b);
+                self.stack.push(a);
+            }
+            "over" => {
+                if self.stack.len() < 2 {
+                    return Err(Error::StackUnderflow);
+                }
+                self.stack.push(self.stack[self.stack.len() - 2]);
+            }
+            _ => return Err(Error::UnknownWord),
+        }
+        Ok(())
+    }
+
+    fn pop(&mut self) -> std::result::Result<Value, Error> {
+        self.stack.pop().ok_or(Error::StackUnderflow)
+    }
+
+    fn pop2(&mut self) -> std::result::Result<(Value, Value), Error> {
+        if self.stack.len() < 2 {
+            return Err(Error::StackUnderflow);
+        }
+        let b = self.stack.pop().unwrap();
+        let a = self.stack.pop().unwrap();
+        Ok((b, a))
+    }
+}
+
+/// A number is a sequence of one or more ASCII digits, optionally preceded
+/// by a `-` sign.
+fn is_number(tok: &str) -> bool {
+    let digits = tok.strip_prefix('-').unwrap_or(tok);
+    !digits.is_empty() && digits.bytes().all(|b| b.is_ascii_digit())
+}

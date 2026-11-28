@@ -1,0 +1,57 @@
+#include "robot_name.h"
+
+#include <random>
+#include <set>
+
+namespace robot_name {
+
+namespace {
+
+std::set<std::string> used_names;
+
+std::mt19937 rng{std::random_device{}()};
+
+const char letters[] = "ABCDEFGHIJKLMNOPQRSTUVWXYZ";
+
+std::string generate_name()
+{
+    std::uniform_int_distribution<int> letter(0, 25);
+    std::uniform_int_distribution<int> number(0, 999);
+
+    const auto n = number(rng);
+
+    std::string name;
+    name += letters[letter(rng)];
+    name += letters[letter(rng)];
+    name += '0' + n / 100;
+    name += '0' + (n / 10) % 10;
+    name += '0' + n % 10;
+    return name;
+}
+
+void assign_unique_name(std::string& name)
+{
+    do {
+        name = generate_name();
+    } while (used_names.count(name) != 0);
+    used_names.insert(name);
+}
+
+}  // namespace
+
+robot::robot()
+{
+    assign_unique_name(_name);
+}
+
+std::string robot::name() const
+{
+    return _name;
+}
+
+void robot::reset()
+{
+    assign_unique_name(_name);
+}
+
+}  // namespace robot_name

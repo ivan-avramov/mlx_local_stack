@@ -1,0 +1,48 @@
+import java.util.ArrayList;
+import java.util.List;
+
+class VariableLengthQuantity {
+
+    private static final long CONTINUATION_BIT = 0x80L;
+    private static final long SEVEN_BITS = 0x7fL;
+
+    List<String> encode(List<Long> numbers) {
+        List<String> result = new ArrayList<>();
+        for (long number : numbers) {
+            List<Long> groups = new ArrayList<>();
+            do {
+                groups.add(number & SEVEN_BITS);
+                number >>= 7;
+            } while (number != 0);
+            for (int i = groups.size() - 1; i >= 0; i--) {
+                long group = groups.get(i);
+                if (i > 0) {
+                    group |= CONTINUATION_BIT;
+                }
+                result.add(format(group));
+            }
+        }
+        return result;
+    }
+
+    List<String> decode(List<Long> bytes) {
+        List<String> result = new ArrayList<>();
+        long value = 0;
+        for (long byteValue : bytes) {
+            value = (value << 7) | (byteValue & SEVEN_BITS);
+            if ((byteValue & CONTINUATION_BIT) != 0) {
+                continue;
+            }
+            result.add(format(value));
+            value = 0;
+        }
+        if (!bytes.isEmpty() && (bytes.get(bytes.size() - 1) & CONTINUATION_BIT) != 0) {
+            throw new IllegalArgumentException("Invalid variable-length quantity encoding");
+        }
+        return result;
+    }
+
+    private static String format(long value) {
+        return String.format("0x%x", value);
+    }
+}

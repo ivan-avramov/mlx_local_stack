@@ -1,0 +1,168 @@
+/// Given a list of poker hands, return a list of those hands which win.
+///
+/// Note the type signature: this function should return _the same_ reference to
+/// the winning hand(s) as were passed in, not reconstructed strings which happen to be equal.
+pub fn winning_hands<'a>(hands: &[&'a str]) -> Vec<&'a str> {
+    if hands.is_empty() {
+        return Vec::new();
+    }
+
+    let scores: Vec<Vec<u8>> = hands.iter().map(|hand| score(hand)).collect();
+    let best = scores.iter().max().unwrap();
+
+    hands.iter()
+        .enumerate()
+        .filter(|(i, _)| scores[*i] == *best)
+        .map(|(_, hand)| *hand)
+        .collect()
+}
+
+/// Numeric value of a rank string: 2..14 (A = 14).
+fn rank_value(rank: &str) -> u8 {
+    match rank {
+        "2" => 2,
+        "3" => 3,
+        "4" => 4,
+        "5" => 5,
+        "6" => 6,
+        "7" => 7,
+        "8" => 8,
+        "9" => 9,
+        "10" => 10,
+        "J" => 11,
+        "Q" => 12,
+        "K" => 13,
+        "A" => 14,
+        _ => 0,
+    }
+}
+
+/// Compute a lexicographically comparable score for a hand.
+///
+/// The first byte is the category (higher is better); the remaining bytes are
+/// tiebreakers in order of importance. Because `Vec<u8>` compares
+/// lexicographically, `max()` picks the winning score.
+fn score(hand: &str) -> Vec<u8> {
+    let cards: Vec<(u8, u8)> = hand
+        .split_whitespace()
+        .map(|card| {
+            let suit = card.as_bytes()[card.len() - 1];
+            let rank = rank_value(&card[..card.len() - 1]);
+            (rank, suit)
+        })
+        .collect();
+
+    let ranks: Vec<u8> = cards.iter().map(|(rank, _)| *rank).collect();
+    let flush = cards.iter().all(|(_, suit)| *suit == cards[0].1);
+
+    // (rank, count) pairs in descending rank order.
+    let counts: Vec<(u8, usize)> = (2..=14)
+        .rev()
+        .map(|r| (r, ranks.iter().filter(|x| **x == r).count()))
+        .filter(|(_, c)| *c > 0)
+        .collect();
+
+    // Highest card of a straight, or 0 if not a straight.
+    // An ace-low straight (A-2-3-4-5) scores as a 5-high straight.
+    let mut straight_high = 0;
+    {
+        let mut unique = ranks.clone();
+        unique.sort_unstable();
+        unique.dedup();
+        if unique.len() == 5 {
+            let consecutive = unique.windows(2).all(|w| w[1] - w[0] == 1);
+            if consecutive {
+                straight_high = unique[4];
+            } else if unique == [2, 3, 4, 5, 14] {
+                straight_high = 5;
+            }
+        }
+    }
+
+    let has = |min: usize| counts.iter().any(|(_, c)| *c >= min);
+    let mut out: Vec<u8> = Vec::new();
+
+    if flush && straight_high > 0 {
+        out.push(8);
+        out.push(straight_high);
+    } else if has(4) {
+        out.push(7);
+        for (r, c) in &counts {
+            if *c >= 4 {
+                out.push(*r);
+            }
+        }
+        for (r, c) in &counts {
+            if *c == 1 {
+                out.push(*r);
+            }
+        }
+    } else if has(3) && counts.iter().filter(|(_, c)| *c >= 2).count() >= 2 {
+        out.push(6);
+        for (r, c) in &counts {
+            if *c >= 3 {
+                out.push(*r);
+            }
+        }
+        for (r, c) in &counts {
+            if *c >= 2 {
+                out.push(*r);
+            }
+        }
+    } else if flush {
+        out.push(5);
+        out.extend(sorted_desc(&ranks));
+    } else if straight_high > 0 {
+        out.push(4);
+        out.push(straight_high);
+    } else if has(3) {
+        out.push(3);
+        for (r, c) in &counts {
+            if *c >= 3 {
+                out.push(*r);
+            }
+        }
+        for (r, c) in &counts {
+            if *c == 1 {
+                out.push(*r);
+            }
+        }
+    } else if counts.iter().filter(|(_, c)| *c >= 2).count() >= 2 {
+        out.push(2);
+        for (r, c) in &counts {
+            if *c >= 2 {
+                out.push(*r);
+            }
+        }
+        for (r, c) in &counts {
+            if *c == 1 {
+                out.push(*r);
+            }
+        }
+    } else if has(2) {
+        out.push(1);
+        for (r, c) in &counts {
+            if *c >= 2 {
+                out.push(*r);
+            }
+        }
+        for (r, c) in &counts {
+            if *c == 1 {
+                out.push(*r);
+            }
+        }
+    } else {
+        out.push(0);
+        out.extend(sorted_desc(&ranks));
+    }
+
+    out
+}
+
+fn sorted_desc(ranks: &[u8]) -> Vec<u8> {
+    let mut sorted = ranks.to_vec();
+    sorted.sort_unstable();
+    sorted.reverse();
+    sorted
+}
+

@@ -1,0 +1,147 @@
+use std::collections::HashMap;
+use std::fmt;
+
+pub mod graph {
+    use super::*;
+
+    pub mod graph_items {
+        pub mod edge {
+            use super::super::super::*;
+
+            #[derive(Clone, PartialEq)]
+            pub struct Edge {
+                from: String,
+                to: String,
+                attrs: HashMap<String, String>,
+            }
+
+            impl fmt::Debug for Edge {
+                fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+                    f.debug_struct("Edge")
+                        .field("from", &self.from)
+                        .field("to", &self.to)
+                        .field("attrs", &self.attrs)
+                        .finish()
+                }
+            }
+
+            impl Edge {
+                pub fn new(from: &str, to: &str) -> Self {
+                    Self {
+                        from: from.to_string(),
+                        to: to.to_string(),
+                        attrs: HashMap::new(),
+                    }
+                }
+
+                pub fn with_attrs(mut self, attrs: &[(&str, &str)]) -> Self
+                {
+                    for attr in attrs {
+                        let (key, value) = *attr;
+                        self.attrs.insert(key.to_string(), value.to_string());
+                    }
+                    self
+                }
+
+                pub fn from(&self) -> &str {
+                    &self.from
+                }
+
+                pub fn to(&self) -> &str {
+                    &self.to
+                }
+
+                pub fn attr(&self, key: &str) -> Option<&str> {
+                    self.attrs.get(key).map(|value| value.as_str())
+                }
+            }
+        }
+
+        pub mod node {
+            use super::super::super::*;
+
+            #[derive(Clone, PartialEq)]
+            pub struct Node {
+                name: String,
+                attrs: HashMap<String, String>,
+            }
+
+            impl fmt::Debug for Node {
+                fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+                    f.debug_struct("Node")
+                        .field("name", &self.name)
+                        .field("attrs", &self.attrs)
+                        .finish()
+                }
+            }
+
+            impl Node {
+                pub fn new(name: &str) -> Self {
+                    Self {
+                        name: name.to_string(),
+                        attrs: HashMap::new(),
+                    }
+                }
+
+                pub fn with_attrs(mut self, attrs: &[(&str, &str)]) -> Self
+                {
+                    for attr in attrs {
+                        let (key, value) = *attr;
+                        self.attrs.insert(key.to_string(), value.to_string());
+                    }
+                    self
+                }
+
+                pub fn name(&self) -> &str {
+                    &self.name
+                }
+
+                pub fn attr(&self, key: &str) -> Option<&str> {
+                    self.attrs.get(key).map(|value| value.as_str())
+                }
+            }
+        }
+    }
+
+    pub use graph_items::edge::Edge;
+    pub use graph_items::node::Node;
+
+    pub struct Graph {
+        pub nodes: Vec<Node>,
+        pub edges: Vec<Edge>,
+        pub attrs: HashMap<String, String>,
+    }
+
+    impl Graph {
+        pub fn new() -> Self {
+            Self {
+                nodes: Vec::new(),
+                edges: Vec::new(),
+                attrs: HashMap::new(),
+            }
+        }
+
+        pub fn with_nodes(mut self, nodes: &[Node]) -> Self {
+            self.nodes = nodes.to_vec();
+            self
+        }
+
+        pub fn with_edges(mut self, edges: &[Edge]) -> Self {
+            self.edges = edges.to_vec();
+            self
+        }
+
+        pub fn with_attrs(mut self, attrs: &[(&str, &str)]) -> Self
+        {
+            for attr in attrs {
+                let (key, value) = *attr;
+                self.attrs.insert(key.to_string(), value.to_string());
+            }
+            self
+        }
+
+        pub fn node(&self, name: &str) -> Option<&Node> {
+            self.nodes.iter().find(|node| node.name() == name)
+        }
+    }
+}

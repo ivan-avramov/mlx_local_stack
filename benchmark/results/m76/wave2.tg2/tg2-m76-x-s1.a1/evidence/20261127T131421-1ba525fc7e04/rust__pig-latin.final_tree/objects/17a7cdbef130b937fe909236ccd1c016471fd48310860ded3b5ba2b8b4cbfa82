@@ -1,0 +1,41 @@
+fn is_vowel(c: char) -> bool {
+    matches!(c, 'a' | 'e' | 'i' | 'o' | 'u')
+}
+
+fn translate_word(word: &str) -> String {
+    let chars: Vec<char> = word.chars().collect();
+    let mut split = 0;
+
+    // Rule 1: words that begin with a vowel, or start with "xr" or "yt",
+    // keep their whole beginning.
+    if !is_vowel(chars[0]) && !word.starts_with("xr") && !word.starts_with("yt") {
+        split = 0;
+        while split < chars.len() {
+            let c = chars[split];
+            if is_vowel(c) {
+                break;
+            }
+            // Rule 4: a "y" after at least one consonant acts as a vowel.
+            if c == 'y' && split > 0 {
+                break;
+            }
+            // Rule 3: a "q" followed by "u" moves the "qu" along with the
+            // preceding consonants.
+            if c == 'q' && split + 1 < chars.len() && chars[split + 1] == 'u' {
+                split += 2;
+                break;
+            }
+            split += 1;
+        }
+    }
+
+    format!("{}{}ay", &word[split..], &word[..split])
+}
+
+pub fn translate(input: &str) -> String {
+    input
+        .split_whitespace()
+        .map(translate_word)
+        .collect::<Vec<_>>()
+        .join(" ")
+}

@@ -1,0 +1,63 @@
+const ONES: [&str; 20] = [
+    "zero", "one", "two", "three", "four", "five", "six", "seven", "eight", "nine",
+    "ten", "eleven", "twelve", "thirteen", "fourteen", "fifteen", "sixteen",
+    "seventeen", "eighteen", "nineteen",
+];
+
+const TENS: [&str; 10] = [
+    "", "", "twenty", "thirty", "forty", "fifty", "sixty", "seventy", "eighty", "ninety",
+];
+
+const SCALES: [&str; 7] = [
+    "", "thousand", "million", "billion", "trillion", "quadrillion", "quintillion",
+];
+
+/// Spell out a value below 1000, e.g. 123 -> "one hundred twenty-three".
+fn below_thousand(mut n: u64) -> String {
+    let mut parts: Vec<String> = Vec::new();
+
+    if n >= 100 {
+        parts.push(format!("{} hundred", ONES[(n / 100) as usize]));
+        n %= 100;
+    }
+
+    if n >= 20 {
+        let tens = TENS[(n / 10) as usize];
+        let ones = (n % 10) as usize;
+        if ones == 0 {
+            parts.push(tens.to_string());
+        } else {
+            parts.push(format!("{tens}-{}", ONES[ones]));
+        }
+    } else if n > 0 {
+        parts.push(ONES[n as usize].to_string());
+    }
+
+    parts.join(" ")
+}
+
+pub fn encode(mut n: u64) -> String {
+    if n == 0 {
+        return "zero".to_string();
+    }
+
+    let mut parts: Vec<String> = Vec::new();
+    let mut chunk_index = 0;
+
+    while n > 0 {
+        let chunk = n % 1000;
+        if chunk > 0 {
+            let mut part = below_thousand(chunk);
+            if chunk_index > 0 {
+                part.push(' ');
+                part.push_str(SCALES[chunk_index]);
+            }
+            parts.push(part);
+        }
+        n /= 1000;
+        chunk_index += 1;
+    }
+
+    parts.reverse();
+    parts.join(" ")
+}

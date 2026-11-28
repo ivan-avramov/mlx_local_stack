@@ -1,0 +1,184 @@
+//
+// This is only a SKELETON file for the 'Zebra Puzzle' exercise. It's been provided as a
+// convenience to get you started writing code faster.
+//
+
+const NATIONALITIES = ['Englishman', 'Spaniard', 'Ukrainian', 'Norwegian', 'Japanese'];
+const COLORS = ['Red', 'Green', 'Ivory', 'Yellow', 'Blue'];
+const DRINKS = ['Coffee', 'Tea', 'Milk', 'OrangeJuice', 'Water'];
+const PETS = ['Dog', 'Snails', 'Fox', 'Horse', 'Zebra'];
+const HOBIES = ['Dancing', 'Reading', 'Painter', 'Football', 'Chess'];
+
+const ATTRIBUTES = ['nationality', 'color', 'drink', 'pet', 'hobby'];
+
+// Houses are indexed 0..4, left to right. House 0 is the first house.
+// "Immediately to the right" means a higher index.
+
+export class ZebraPuzzle {
+  constructor() {
+    this.solution = this.solve();
+  }
+
+  waterDrinker() {
+    return this.solution.nationalityOf(this.solution.drink('Water'));
+  }
+
+  zebraOwner() {
+    return this.solution.nationalityOf(this.solution.pet('Zebra'));
+  }
+
+  solve() {
+    // Each attribute is an array of 5 values; -1 means unassigned.
+    const state = {
+      nationality: [-1, -1, -1, -1, -1],
+      color: [-1, -1, -1, -1, -1],
+      drink: [-1, -1, -1, -1, -1],
+      pet: [-1, -1, -1, -1, -1],
+      hobby: [-1, -1, -1, -1, -1],
+    };
+
+    const houseOf = (attr, value) => state[attr].indexOf(value);
+    const isSet = (attr, value) => houseOf(attr, value) !== -1;
+
+    // Same-house pairs from the clues.
+    const SAME_HOUSE = [
+      ['nationality', 'Englishman', 'color', 'Red'], // (2)
+      ['nationality', 'Spaniard', 'pet', 'Dog'], // (3)
+      ['color', 'Green', 'drink', 'Coffee'], // (4)
+      ['nationality', 'Ukrainian', 'drink', 'Tea'], // (5)
+      ['pet', 'Snails', 'hobby', 'Dancing'], // (7)
+      ['color', 'Yellow', 'hobby', 'Painter'], // (8)
+      ['hobby', 'Football', 'drink', 'OrangeJuice'], // (13)
+      ['nationality', 'Japanese', 'hobby', 'Chess'], // (14)
+    ];
+
+    // Adjacent pairs from the clues.
+    const ADJACENT = [
+      ['hobby', 'Reading', 'pet', 'Fox'], // (11)
+      ['hobby', 'Painter', 'pet', 'Horse'], // (12)
+      ['nationality', 'Norwegian', 'color', 'Blue'], // (15)
+    ];
+
+    const sameHouseOk = (a, va, b, vb) => {
+      if (isSet(a, va) && isSet(b, vb)) {
+        return houseOf(a, va) === houseOf(b, vb);
+      }
+      return true;
+    };
+
+    const adjacentOk = (a, va, b, vb) => {
+      if (isSet(a, va) && isSet(b, vb)) {
+        return Math.abs(houseOf(a, va) - houseOf(b, vb)) === 1;
+      }
+      return true;
+    };
+
+    const greenRightOfIvory = () => {
+      if (isSet('color', 'Green') && isSet('color', 'Ivory')) {
+        return houseOf('color', 'Green') === houseOf('color', 'Ivory') + 1;
+      }
+      return true;
+    };
+
+    // Propagate same-house implications until a fixpoint or conflict.
+    const propagate = () => {
+      let changed = true;
+      while (changed) {
+        changed = false;
+        for (const [a, va, b, vb] of SAME_HOUSE) {
+          const ha = houseOf(a, va);
+          const hb = houseOf(b, vb);
+          if (ha !== -1 && hb === -1) {
+            if (state[b][ha] !== -1) return false;
+            state[b][ha] = vb;
+            changed = true;
+          } else if (hb !== -1 && ha === -1) {
+            if (state[a][hb] !== -1) return false;
+            state[a][hb] = va;
+            changed = true;
+          }
+        }
+        if (!greenRightOfIvory()) return false;
+        for (const [a, va, b, vb] of ADJACENT) {
+          if (!adjacentOk(a, va, b, vb)) return false;
+        }
+        for (const [a, va, b, vb] of SAME_HOUSE) {
+          if (!sameHouseOk(a, va, b, vb)) return false;
+        }
+      }
+      return true;
+    };
+
+    const valuesFor = (attr) =>
+      attr === 'nationality'
+        ? NATIONALITIES
+        : attr === 'color'
+          ? COLORS
+          : attr === 'drink'
+            ? DRINKS
+            : attr === 'pet'
+              ? PETS
+              : HOBIES;
+
+    const backtrack = () => {
+      // Fixed facts: (9) middle house drinks milk, (10) Norwegian in first house.
+      if (state.drink[2] === -1) state.drink[2] = 'Milk';
+      if (state.nationality[0] === -1) state.nationality[0] = 'Norwegian';
+
+      if (!propagate()) return false;
+
+      // Fully assigned?
+      let openAttr = null;
+      for (const attr of ATTRIBUTES) {
+        if (state[attr].some((v) => v === -1)) {
+          openAttr = attr;
+          break;
+        }
+      }
+      if (!openAttr) return state;
+
+      // Branch on the attribute with the fewest remaining value/house options.
+      let best = null;
+      let bestCount = Infinity;
+      for (const attr of ATTRIBUTES) {
+        let count = 0;
+        for (const value of valuesFor(attr)) {
+          if (isSet(attr, value)) continue;
+          for (let house = 0; house < 5; house++) {
+            if (state[attr][house] === -1) count++;
+          }
+        }
+        if (count > 0 && count < bestCount) {
+          bestCount = count;
+          best = attr;
+        }
+      }
+
+      for (const value of valuesFor(best)) {
+        if (isSet(best, value)) continue;
+        for (let house = 0; house < 5; house++) {
+          if (state[best][house] !== -1) continue;
+          const saved = ATTRIBUTES.map((a) => state[a].slice());
+          state[best][house] = value;
+          const result = backtrack();
+          if (result) return result;
+          ATTRIBUTES.forEach((a, i) => {
+            state[a] = saved[i];
+          });
+        }
+      }
+      return false;
+    };
+
+    const solution = backtrack();
+    if (!solution) {
+      throw new Error('No solution found');
+    }
+
+    return {
+      drink: (value) => houseOf('drink', value),
+      pet: (value) => houseOf('pet', value),
+      nationalityOf: (house) => state.nationality[house],
+    };
+  }
+}

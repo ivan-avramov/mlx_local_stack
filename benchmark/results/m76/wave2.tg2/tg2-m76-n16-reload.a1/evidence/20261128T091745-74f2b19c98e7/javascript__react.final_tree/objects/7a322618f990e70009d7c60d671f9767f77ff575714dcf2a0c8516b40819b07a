@@ -1,0 +1,104 @@
+//
+// This is only a SKELETON file for the 'React' exercise. It's been provided as a
+// convenience to get you started writing code faster.
+//
+
+// Recompute the given compute cells in topological order, so that every cell
+// is evaluated after all of its inputs have already been updated.
+function topoSort(cells) {
+  const sorted = [];
+  const state = new Map(); // 1 = visiting, 2 = done
+
+  const visit = (cell) => {
+    const status = state.get(cell) || 0;
+    if (status !== 0) {
+      return;
+    }
+    state.set(cell, 1);
+    for (const input of cell.inputCells) {
+      if (input instanceof ComputeCell) {
+        visit(input);
+      }
+    }
+    state.set(cell, 2);
+    sorted.push(cell);
+  };
+
+  for (const cell of cells) {
+    visit(cell);
+  }
+
+  return sorted;
+}
+
+export class InputCell {
+  constructor(value) {
+    this.value = value;
+    this.dependents = [];
+  }
+
+  setValue(value) {
+    this.value = value;
+    this.propagate();
+  }
+
+  propagate() {
+    // Collect every compute cell that (transitively) depends on this input.
+    const affected = new Set();
+    const queue = [...this.dependents];
+    while (queue.length > 0) {
+      const cell = queue.shift();
+      if (affected.has(cell)) {
+        continue;
+      }
+      affected.add(cell);
+      queue.push(...cell.dependents);
+    }
+
+    // Recompute in topological order so each cell sees its inputs' new values.
+    const changed = [];
+    for (const cell of topoSort(affected)) {
+      const oldValue = cell.value;
+      cell.value = cell.fn(cell.inputCells);
+      if (cell.value !== oldValue) {
+        changed.push(cell);
+      }
+    }
+
+    // Fire callbacks only for cells whose value changed in the new stable state.
+    for (const cell of changed) {
+      for (const callback of cell.callbacks) {
+        callback.values.push(callback.fn(cell));
+      }
+    }
+  }
+}
+
+export class ComputeCell {
+  constructor(inputCells, fn) {
+    this.inputCells = inputCells;
+    this.fn = fn;
+    this.value = fn(inputCells);
+    this.callbacks = new Set();
+    this.dependents = [];
+
+    for (const input of inputCells) {
+      input.dependents.push(this);
+    }
+  }
+
+  addCallback(callback) {
+    this.callbacks.add(callback);
+  }
+
+  removeCallback(callback) {
+    this.callbacks.delete(callback);
+  }
+}
+
+export class CallbackCell {
+  constructor(fn) {
+    this.fn = fn;
+    this.values = [];
+  }
+}

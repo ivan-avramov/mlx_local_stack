@@ -1,0 +1,113 @@
+#[derive(Debug, PartialEq, Eq)]
+pub enum Error {
+    NotEnoughPinsLeft,
+    GameComplete,
+}
+
+pub struct BowlingGame {
+    rolls: Vec<u16>,
+    frame: usize,
+    ball: u8,
+    pins_left: u16,
+    /// True if the first ball of the tenth frame was a strike.
+    tenth_strike: bool,
+}
+
+impl BowlingGame {
+    pub fn new() -> Self {
+        BowlingGame {
+            rolls: Vec::new(),
+            frame: 0,
+            ball: 0,
+            pins_left: 10,
+            tenth_strike: false,
+        }
+    }
+
+    pub fn roll(&mut self, pins: u16) -> Result<(), Error> {
+        if self.frame >= 10 {
+            return Err(Error::GameComplete);
+        }
+
+        if pins > self.pins_left {
+            return Err(Error::NotEnoughPinsLeft);
+        }
+
+        self.rolls.push(pins);
+        self.pins_left -= pins;
+
+        if self.frame < 9 {
+            if self.pins_left == 0 || self.ball == 1 {
+                // Strike, spare, or second ball of an open frame.
+                self.frame += 1;
+                self.ball = 0;
+                self.pins_left = 10;
+            } else {
+                // Second ball of an open frame.
+                self.ball = 1;
+            }
+        } else {
+            // Tenth frame: bonus balls.
+            if self.ball == 0 {
+                self.ball = 1;
+                if self.pins_left == 0 {
+                    // Strike: bonus balls start with all pins up.
+                    self.tenth_strike = true;
+                    self.pins_left = 10;
+                }
+            } else if self.ball == 1 {
+                if self.tenth_strike {
+                    // Second ball after a strike: always a third ball follows.
+                    self.ball = 2;
+                    if self.pins_left == 0 {
+                        // Second strike.
+                        self.pins_left = 10;
+                    }
+                } else if self.pins_left == 0 {
+                    // Spare: one final bonus ball.
+                    self.ball = 2;
+                    self.pins_left = 10;
+                } else {
+                    // Open frame: game over.
+                    self.frame = 10;
+                }
+            } else {
+                self.frame = 10;
+            }
+        }
+
+        Ok(())
+    }
+
+    pub fn score(&self) -> Option<u16> {
+        if self.frame < 10 {
+            return None;
+        }
+
+        let mut total = 0u16;
+        let mut i = 0;
+
+        for frame in 0..10 {
+            if frame < 9 {
+                if self.rolls[i] == 10 {
+                    total += 10 + self.rolls[i + 1] + self.rolls[i + 2];
+                    i += 1;
+                } else if self.rolls[i] + self.rolls[i + 1] == 10 {
+                    total += 10 + self.rolls[i + 2];
+                    i += 2;
+                } else {
+                    total += self.rolls[i] + self.rolls[i + 1];
+                    i += 2;
+                }
+            } else {
+                // Tenth frame: sum all remaining rolls.
+                while i < self.rolls.len() {
+                    total += self.rolls[i];
+                    i += 1;
+                }
+            }
+        }
+
+        Some(total)
+    }
+}

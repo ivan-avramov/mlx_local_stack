@@ -1,0 +1,46 @@
+TG2_COMPILE_START 471769b2a64f2b6f
+   Compiling two-bucket v1.4.0 (/work/two-bucket)
+error[E0597]: `states` does not live long enough
+  --> src/lib.rs:90:5
+   |
+81 |       let states = [
+   |           ------ binding `states` declared here
+...
+90 |       states
+   |       -^^^^^
+   |       |
+   |  _____borrowed value does not live long enough
+   | |
+91 | |         .iter()
+92 | |         .copied()
+93 | |         .filter(|state| *state != forbidden)
+   | |____________________________________________- opaque type requires that `states` is borrowed for `'static`
+94 |   }
+   |   - `states` dropped here while still borrowed
+
+error[E0373]: closure may outlive the current function, but it borrows `forbidden`, which is owned by the current function
+  --> src/lib.rs:93:17
+   |
+93 |         .filter(|state| *state != forbidden)
+   |                 ^^^^^^^           --------- `forbidden` is borrowed here
+   |                 |
+   |                 may outlive borrowed value `forbidden`
+   |
+note: function requires argument type to outlive `'static`
+  --> src/lib.rs:90:5
+   |
+90 | /     states
+91 | |         .iter()
+92 | |         .copied()
+93 | |         .filter(|state| *state != forbidden)
+   | |____________________________________________^
+help: to force the closure to take ownership of `forbidden` (and any other referenced variables), use the `move` keyword
+   |
+93 |         .filter(move |state| *state != forbidden)
+   |                 ++++
+
+Some errors have detailed explanations: E0373, E0597.
+For more information about an error, try `rustc --explain E0373`.
+error: could not compile `two-bucket` (lib test) due to 2 previous errors
+warning: build failed, waiting for other jobs to finish...
+error: could not compile `two-bucket` (lib) due to 2 previous errors

@@ -1,0 +1,89 @@
+//
+// This is only a SKELETON file for the 'Poker' exercise. It's been provided as a
+// convenience to get you started writing code faster.
+//
+
+const RANKS = {
+  '2': 2, '3': 3, '4': 4, '5': 5, '6': 6, '7': 7, '8': 8, '9': 9,
+  '10': 10, J: 11, Q: 12, K: 13, A: 14,
+};
+
+const parseCard = (card) => {
+  const suit = card[card.length - 1];
+  const rank = RANKS[card.slice(0, -1)];
+  return { rank, suit };
+};
+
+// Returns a score array: [category, ...tiebreakers], where a higher
+// lexicographic score means a better hand.
+const scoreHand = (hand) => {
+  const cards = hand.split(' ').map(parseCard);
+  const ranks = cards.map((c) => c.rank).sort((a, b) => b - a);
+  const counts = {};
+  ranks.forEach((r) => {
+    counts[r] = (counts[r] || 0) + 1;
+  });
+
+  // Group ranks by count, e.g. full house -> [[triplet], [pair]]
+  const groups = Object.entries(counts)
+    .map(([rank, count]) => ({ rank: Number(rank), count }))
+    .sort((a, b) => b.count - a.count || b.rank - a.rank);
+
+  const isFlush = cards.every((c) => c.suit === cards[0].suit);
+
+  // Straight detection, with ace-low (wheel) support.
+  const unique = [...new Set(ranks)];
+  let straightHigh = null;
+  if (unique.length === 5) {
+    if (unique[0] - unique[4] === 4) {
+      straightHigh = unique[0];
+    } else if (unique[0] === 14 && unique[1] === 5 && unique[1] - unique[4] === 3) {
+      straightHigh = 5; // A-2-3-4-5 wheel
+    }
+  }
+
+  if (straightHigh !== null && isFlush) {
+    return [8, straightHigh];
+  }
+  if (groups[0].count === 4) {
+    return [7, groups[0].rank, groups[1].rank];
+  }
+  if (groups[0].count === 3 && groups[1].count === 2) {
+    return [6, groups[0].rank, groups[1].rank];
+  }
+  if (isFlush) {
+    return [5, ...ranks];
+  }
+  if (straightHigh !== null) {
+    return [4, straightHigh];
+  }
+  if (groups[0].count === 3) {
+    return [3, groups[0].rank, groups[1].rank, groups[2].rank];
+  }
+  if (groups[0].count === 2 && groups[1].count === 2) {
+    return [2, groups[0].rank, groups[1].rank, groups[2].rank];
+  }
+  if (groups[0].count === 2) {
+    return [1, groups[0].rank, groups[1].rank, groups[2].rank, groups[3].rank];
+  }
+  return [0, ...ranks];
+};
+
+const compareScores = (a, b) => {
+  for (let i = 0; i < a.length; i += 1) {
+    if (a[i] !== b[i]) return a[i] - b[i];
+  }
+  return 0;
+};
+
+export const bestHands = (hands) => {
+  const scored = hands.map((hand) => ({ hand, score: scoreHand(hand) }));
+  let best = scored[0];
+  scored.forEach((entry) => {
+    if (compareScores(entry.score, best.score) > 0) {
+      best = entry;
+    }
+  });
+  return scored.filter((entry) => compareScores(entry.score, best.score) === 0)
+    .map((entry) => entry.hand);
+};

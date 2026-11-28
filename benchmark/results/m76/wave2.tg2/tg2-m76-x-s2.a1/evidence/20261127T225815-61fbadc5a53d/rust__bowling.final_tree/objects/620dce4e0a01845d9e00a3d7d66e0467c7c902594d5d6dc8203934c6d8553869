@@ -1,0 +1,103 @@
+#[derive(Debug, PartialEq, Eq)]
+pub enum Error {
+    NotEnoughPinsLeft,
+    GameComplete,
+}
+
+pub struct BowlingGame {
+    rolls: Vec<u16>,
+    frame: u8,
+    pins_left: u16,
+    rolls_in_frame: u8,
+}
+
+impl BowlingGame {
+    pub fn new() -> Self {
+        Self {
+            rolls: Vec::new(),
+            frame: 0,
+            pins_left: 10,
+            rolls_in_frame: 0,
+        }
+    }
+
+    pub fn roll(&mut self, pins: u16) -> Result<(), Error> {
+        if self.frame == 10 {
+            return Err(Error::GameComplete);
+        }
+        if pins > self.pins_left {
+            return Err(Error::NotEnoughPinsLeft);
+        }
+
+        self.rolls.push(pins);
+        self.advance(pins);
+        Ok(())
+    }
+
+    fn advance(&mut self, pins: u16) {
+        self.pins_left -= pins;
+        self.rolls_in_frame += 1;
+
+        if self.frame < 9 {
+            // Frames 1-9: a frame ends after a strike (one roll) or after two rolls.
+            if self.pins_left == 0 || self.rolls_in_frame == 2 {
+                self.next_frame();
+            }
+        } else {
+            // Frame 10: extra rolls are granted after a strike or spare.
+            match self.rolls_in_frame {
+                1 => {
+                    if self.pins_left == 0 {
+                        // Strike: the next roll is against a fresh set of pins.
+                        self.pins_left = 10;
+                    }
+                }
+                2 => {
+                    let first = self.rolls[self.rolls.len() - 2];
+                    let second = self.rolls[self.rolls.len() - 1];
+                    if first == 10 {
+                        if second == 10 {
+                            // Strike then strike: fresh set of pins for the third roll.
+                            self.pins_left = 10;
+                        }
+                        // Otherwise the third roll is against the remaining pins.
+                    } else if self.pins_left == 0 {
+                        // Spare: fresh set of pins for the third roll.
+                        self.pins_left = 10;
+                    } else {
+                        self.next_frame();
+                    }
+                }
+                _ => self.next_frame(),
+            }
+        }
+    }
+
+    fn next_frame(&mut self) {
+        self.frame += 1;
+        self.pins_left = 10;
+        self.rolls_in_frame = 0;
+    }
+
+    pub fn score(&self) -> Option<u16> {
+        if self.frame < 10 {
+            return None;
+        }
+
+        let mut total = 0;
+        let mut i = 0;
+        for _ in 0..10 {
+            if self.rolls[i] == 10 {
+                total += 10 + self.rolls[i + 1] + self.rolls[i + 2];
+                i += 1;
+            } else if self.rolls[i] + self.rolls[i + 1] == 10 {
+                total += 10 + self.rolls[i + 2];
+                i += 2;
+            } else {
+                total += self.rolls[i] + self.rolls[i + 1];
+                i += 2;
+            }
+        }
+        Some(total)
+    }
+}

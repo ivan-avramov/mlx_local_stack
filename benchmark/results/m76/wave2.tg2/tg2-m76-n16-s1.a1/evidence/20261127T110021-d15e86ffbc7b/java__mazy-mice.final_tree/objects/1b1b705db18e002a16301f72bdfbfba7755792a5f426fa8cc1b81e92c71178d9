@@ -1,0 +1,166 @@
+import java.util.ArrayList;
+import java.util.List;
+import java.util.Random;
+import java.util.Stack;
+
+public class MazeGenerator {
+
+    private static final int MIN_SIZE = 5;
+    private static final int MAX_SIZE = 100;
+
+    private final Random random = new Random();
+
+    public char[][] generatePerfectMaze(int rows, int columns) {
+        return generate(rows, columns, random);
+    }
+
+    public char[][] generatePerfectMaze(int rows, int columns, int seed) {
+        return generate(rows, columns, new Random(seed));
+    }
+
+    private char[][] generate(int rows, int columns, Random random) {
+        if (rows < MIN_SIZE || rows > MAX_SIZE || columns < MIN_SIZE || columns > MAX_SIZE) {
+            throw new IllegalArgumentException(
+                    "rows and columns must be between " + MIN_SIZE + " and " + MAX_SIZE);
+        }
+
+        boolean[][] wallN = new boolean[rows][columns];
+        boolean[][] wallS = new boolean[rows][columns];
+        boolean[][] wallE = new boolean[rows][columns];
+        boolean[][] wallW = new boolean[rows][columns];
+        for (int r = 0; r < rows; r++) {
+            for (int c = 0; c < columns; c++) {
+                wallN[r][c] = wallS[r][c] = wallE[r][c] = wallW[r][c] = true;
+            }
+        }
+
+        carve(rows, columns, wallN, wallS, wallE, wallW, random);
+
+        int height = rows * 2 + 1;
+        int width = columns * 2 + 1;
+        char[][] maze = new char[height][width];
+        render(maze, rows, columns, wallN, wallS, wallE, wallW, random);
+        return maze;
+    }
+
+    /**
+     * Carves a perfect maze (a spanning tree of the cell grid) using the
+     * randomized recursive-backtracker algorithm.
+     */
+    private void carve(int rows, int columns, boolean[][] wallN, boolean[][] wallS,
+                       boolean[][] wallE, boolean[][] wallW, Random random) {
+        boolean[][] visited = new boolean[rows][columns];
+        Stack<int[]> stack = new Stack<>();
+        int startR = random.nextInt(rows);
+        int startC = random.nextInt(columns);
+        visited[startR][startC] = true;
+        stack.push(new int[]{startR, startC});
+
+        while (!stack.isEmpty()) {
+            int[] current = stack.peek();
+            int r = current[0];
+            int c = current[1];
+
+            List<int[]> unvisited = new ArrayList<>();
+            if (r > 0 && !visited[r - 1][c]) unvisited.add(new int[]{r - 1, c});
+            if (r < rows - 1 && !visited[r + 1][c]) unvisited.add(new int[]{r + 1, c});
+            if (c < columns - 1 && !visited[r][c + 1]) unvisited.add(new int[]{r, c + 1});
+            if (c > 0 && !visited[r][c - 1]) unvisited.add(new int[]{r, c - 1});
+
+            if (unvisited.isEmpty()) {
+                stack.pop();
+            } else {
+                int[] next = unvisited.get(random.nextInt(unvisited.size()));
+                removeWall(r, c, next[0], next[1], wallN, wallS, wallE, wallW);
+                visited[next[0]][next[1]] = true;
+                stack.push(next);
+            }
+        }
+    }
+
+    private void removeWall(int r, int c, int nr, int nc,
+                            boolean[][] wallN, boolean[][] wallS, boolean[][] wallE, boolean[][] wallW) {
+        if (nr == r - 1) {
+            wallN[r][c] = false;
+            wallS[nr][nc] = false;
+        } else if (nr == r + 1) {
+            wallS[r][c] = false;
+            wallN[nr][nc] = false;
+        } else if (nc == c + 1) {
+            wallE[r][c] = false;
+            wallW[nr][nc] = false;
+        } else {
+            wallW[r][c] = false;
+            wallE[nr][nc] = false;
+        }
+    }
+
+    private void render(char[][] maze, int rows, int columns,
+                        boolean[][] wallN, boolean[][] wallS, boolean[][] wallE, boolean[][] wallW,
+                        Random random) {
+        int height = rows * 2 + 1;
+        int width = columns * 2 + 1;
+        boolean[][] hasWall = new boolean[height][width];
+
+        // Wall segments between/around cells, derived from the cell walls.
+        for (int r = 0; r < rows; r++) {
+            for (int c = 0; c < columns; c++) {
+                hasWall[2 * r][2 * c + 1] = wallN[r][c];
+                hasWall[2 * r + 2][2 * c + 1] = wallS[r][c];
+                hasWall[2 * r + 1][2 * c] = wallW[r][c];
+                hasWall[2 * r + 1][2 * c + 2] = wallE[r][c];
+            }
+        }
+
+        // Openings for the entrance (left) and exit (right).
+        int entranceRow = random.nextInt(rows);
+        int exitRow = random.nextInt(rows);
+        hasWall[2 * entranceRow + 1][0] = false;
+        hasWall[2 * exitRow + 1][width - 1] = false;
+
+        // Junctions are walls only if at least one adjacent segment is a wall.
+        for (int i = 0; i < height; i += 2) {
+            for (int j = 0; j < width; j += 2) {
+                hasWall[i][j] = (i > 0 && hasWall[i - 1][j])
+                        || (i < height - 1 && hasWall[i + 1][j])
+                        || (j > 0 && hasWall[i][j - 1])
+                        || (j < width - 1 && hasWall[i][j + 1]);
+            }
+        }
+
+        for (int i = 0; i < height; i++) {
+            for (int j = 0; j < width; j++) {
+                if ((i % 2 == 1) && (j % 2 == 1)) {
+                    maze[i][j] = ' ';
+                } else if (!hasWall[i][j]) {
+                    maze[i][j] = ' ';
+                } else {
+                    boolean n = i > 0 && hasWall[i - 1][j];
+                    boolean s = i < height - 1 && hasWall[i + 1][j];
+                    boolean e = j < width - 1 && hasWall[i][j + 1];
+                    boolean w = j > 0 && hasWall[i][j - 1];
+                    maze[i][j] = wallChar(n, s, e, w);
+                }
+            }
+        }
+
+        maze[2 * entranceRow + 1][0] = '⇨';
+        maze[2 * exitRow + 1][width - 1] = '⇨';
+    }
+
+    private char wallChar(boolean n, boolean s, boolean e, boolean w) {
+        if (n && s && e && w) return '┼';
+        if (n && e && w) return '┴';
+        if (s && e && w) return '┬';
+        if (n && s && e) return '├';
+        if (n && s && w) return '┤';
+        if (n && e) return '└';
+        if (n && w) return '┘';
+        if (s && e) return '┌';
+        if (s && w) return '┐';
+        if (e && w) return '─';
+        if (n && s) return '│';
+        if (n || s) return '│';
+        return '─';
+    }
+}

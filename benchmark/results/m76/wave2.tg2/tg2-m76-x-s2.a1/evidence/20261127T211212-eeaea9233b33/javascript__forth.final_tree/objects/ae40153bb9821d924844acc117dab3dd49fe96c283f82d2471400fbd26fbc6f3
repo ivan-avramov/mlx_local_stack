@@ -1,0 +1,139 @@
+//
+// A very simple evaluator for a subset of Forth.
+//
+
+const BUILTINS = {
+  '+': (stack) => push(stack, pop(stack) + pop(stack)),
+  '-': (stack) => {
+    const b = pop(stack);
+    push(stack, pop(stack) - b);
+  },
+  '*': (stack) => push(stack, pop(stack) * pop(stack)),
+  '/': (stack) => {
+    const divisor = pop(stack);
+    if (divisor === 0) {
+      throw new Error('Division by zero');
+    }
+    push(stack, Math.trunc(pop(stack) / divisor));
+  },
+  dup: (stack) => push(stack, peek(stack)),
+  drop: (stack) => {
+    pop(stack);
+  },
+  swap: (stack) => {
+    const a = pop(stack);
+    const b = pop(stack);
+    push(stack, a);
+    push(stack, b);
+  },
+  over: (stack) => {
+    if (stack.length < 2) {
+      throw new Error('Stack empty');
+    }
+    push(stack, stack[stack.length - 2]);
+  },
+};
+
+function pop(stack) {
+  if (stack.length === 0) {
+    throw new Error('Stack empty');
+  }
+  return stack.pop();
+}
+
+function peek(stack) {
+  if (stack.length === 0) {
+    throw new Error('Stack empty');
+  }
+  return stack[stack.length - 1];
+}
+
+function push(stack, value) {
+  stack.push(value);
+}
+
+function isNumber(token) {
+  return /^-?\d+$/.test(token);
+}
+
+export class Forth {
+  #stack;
+
+  constructor() {
+    this.#stack = [];
+    this.words = {};
+  }
+
+  evaluate(input) {
+    const tokens = input.trim().split(/\s+/).filter((token) => token !== '');
+
+    for (let i = 0; i < tokens.length; i += 1) {
+      const token = tokens[i];
+
+      if (token.toLowerCase() === ':') {
+        i = this.define(tokens, i + 1);
+      } else if (isNumber(token)) {
+        push(this.#stack, parseInt(token, 10));
+      } else {
+        this.execute(token.toLowerCase());
+      }
+    }
+  }
+
+  // Parses a definition starting at tokens[i] (the word name).
+  // Returns the index just past the terminating ';'.
+  define(tokens, i) {
+    const name = tokens[i];
+    if (name === undefined || isNumber(name)) {
+      throw new Error('Invalid definition');
+    }
+    i += 1;
+
+    const body = [];
+    for (; i < tokens.length; i += 1) {
+      const token = tokens[i];
+      if (token.toLowerCase() === ';') {
+        break;
+      }
+      if (isNumber(token)) {
+        body.push(token);
+      } else {
+        const word = token.toLowerCase();
+        // Resolve user-defined words at definition time so that a word
+        // refers to the definition that existed when it was defined.
+        if (word in this.words) {
+          body.push(...this.words[word]);
+        } else {
+          body.push(word);
+        }
+      }
+    }
+
+    this.words[name.toLowerCase()] = body;
+    return i + 1;
+  }
+
+  execute(word) {
+    if (word in this.words) {
+      for (const token of this.words[word]) {
+        this.executeToken(token);
+      }
+    } else if (word in BUILTINS) {
+      BUILTINS[word](this.#stack);
+    } else {
+      throw new Error('Unknown command');
+    }
+  }
+
+  executeToken(token) {
+    if (isNumber(token)) {
+      push(this.#stack, parseInt(token, 10));
+    } else {
+      this.execute(token);
+    }
+  }
+
+  get stack() {
+    return this.#stack;
+  }
+}

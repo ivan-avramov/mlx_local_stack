@@ -1,0 +1,197 @@
+#include "zebra_puzzle.h"
+
+#include <array>
+#include <string>
+
+namespace zebra_puzzle {
+
+namespace {
+
+constexpr int NUM_HOUSES = 5;
+constexpr int UNKNOWN = -1;
+
+// One category across the five houses; UNKNOWN means "not assigned yet".
+using Row = std::array<int, NUM_HOUSES>;
+
+// Enumerated values for each category.
+enum Nationality { Englishman, Spaniard, Ukrainian, Norwegian, Japanese };
+enum Color { Red, Green, Ivory, Yellow, Blue };
+enum Pet { Dog, Snail, Fox, Horse, Zebra };
+enum Drink { Coffee, Tea, Milk, OrangeJuice, Water };
+enum Hobby { Dancing, Reading, Painting, Football, Chess };
+
+const char* const nationality_names[NUM_HOUSES] = {
+    "Englishman", "Spaniard", "Ukrainian", "Norwegian", "Japanese"};
+
+// Returns true if the partially assigned grid still satisfies every clue.
+bool consistent(const Row& nationality, const Row& color, const Row& pet,
+                const Row& drink, const Row& hobby) {
+    for (int i = 0; i < NUM_HOUSES; ++i) {
+        // 2. The Englishman lives in the red house.
+        if (nationality[i] == Englishman && color[i] != UNKNOWN && color[i] != Red)
+            return false;
+        if (color[i] == Red && nationality[i] != UNKNOWN && nationality[i] != Englishman)
+            return false;
+
+        // 3. The Spaniard owns the dog.
+        if (nationality[i] == Spaniard && pet[i] != UNKNOWN && pet[i] != Dog)
+            return false;
+        if (pet[i] == Dog && nationality[i] != UNKNOWN && nationality[i] != Spaniard)
+            return false;
+
+        // 4. The person in the green house drinks coffee.
+        if (color[i] == Green && drink[i] != UNKNOWN && drink[i] != Coffee)
+            return false;
+        if (drink[i] == Coffee && color[i] != UNKNOWN && color[i] != Green)
+            return false;
+
+        // 5. The Ukrainian drinks tea.
+        if (nationality[i] == Ukrainian && drink[i] != UNKNOWN && drink[i] != Tea)
+            return false;
+        if (drink[i] == Tea && nationality[i] != UNKNOWN && nationality[i] != Ukrainian)
+            return false;
+
+        // 6. The green house is immediately to the right of the ivory house.
+        if (color[i] == Green) {
+            if (i == 0) return false;
+            if (color[i - 1] != UNKNOWN && color[i - 1] != Ivory) return false;
+        }
+
+        // 7. The snail owner likes to go dancing.
+        if (pet[i] == Snail && hobby[i] != UNKNOWN && hobby[i] != Dancing)
+            return false;
+        if (hobby[i] == Dancing && pet[i] != UNKNOWN && pet[i] != Snail)
+            return false;
+
+        // 8. The person in the yellow house is a painter.
+        if (color[i] == Yellow && hobby[i] != UNKNOWN && hobby[i] != Painting)
+            return false;
+        if (hobby[i] == Painting && color[i] != UNKNOWN && color[i] != Yellow)
+            return false;
+
+        // 9. The person in the middle house drinks milk.
+        if (i == 2 && drink[i] != UNKNOWN && drink[i] != Milk)
+            return false;
+
+        // 10. The Norwegian lives in the first house.
+        if (nationality[i] == Norwegian && i != 0)
+            return false;
+
+        // 11. The person who enjoys reading lives next to the person with the
+        // fox. The fox must occupy at least one adjacent house, so only reject
+        // when every existing neighbor is known and none of them is the fox.
+        if (hobby[i] == Reading) {
+            bool hasNeighbor = false;
+            bool allNeighborsKnownNotFox = true;
+            for (int d : {-1, 1}) {
+                int j = i + d;
+                if (j < 0 || j >= NUM_HOUSES) continue;
+                hasNeighbor = true;
+                if (pet[j] == Fox || pet[j] == UNKNOWN) allNeighborsKnownNotFox = false;
+            }
+            if (hasNeighbor && allNeighborsKnownNotFox) return false;
+        }
+
+        // 12. The painter's house is next to the house with the horse.
+        if (hobby[i] == Painting) {
+            bool hasNeighbor = false;
+            bool allNeighborsKnownNotHorse = true;
+            for (int d : {-1, 1}) {
+                int j = i + d;
+                if (j < 0 || j >= NUM_HOUSES) continue;
+                hasNeighbor = true;
+                if (pet[j] == Horse || pet[j] == UNKNOWN) allNeighborsKnownNotHorse = false;
+            }
+            if (hasNeighbor && allNeighborsKnownNotHorse) return false;
+        }
+
+        // 13. The person who plays football drinks orange juice.
+        if (hobby[i] == Football && drink[i] != UNKNOWN && drink[i] != OrangeJuice)
+            return false;
+        if (drink[i] == OrangeJuice && hobby[i] != UNKNOWN && hobby[i] != Football)
+            return false;
+
+        // 14. The Japanese person plays chess.
+        if (nationality[i] == Japanese && hobby[i] != UNKNOWN && hobby[i] != Chess)
+            return false;
+        if (hobby[i] == Chess && nationality[i] != UNKNOWN && nationality[i] != Japanese)
+            return false;
+    }
+
+    // 15. The Norwegian lives next to the blue house. The only neighbor of the
+    // first house is the second one.
+    if (nationality[0] == Norwegian && color[1] != UNKNOWN && color[1] != Blue)
+        return false;
+    if (color[1] == Blue && nationality[0] != UNKNOWN && nationality[0] != Norwegian)
+        return false;
+
+    return true;
+}
+
+// Backtracking search. Fills the grid category by category (stage) and house
+// by house (house), rejecting partial assignments that violate a clue.
+bool solve_rec(Row& nationality, Row& color, Row& pet, Row& drink, Row& hobby,
+               int stage, int house) {
+    if (house == NUM_HOUSES) {
+        if (stage == 4) return true;
+        return solve_rec(nationality, color, pet, drink, hobby, stage + 1, 0);
+    }
+
+    Row* row;
+    switch (stage) {
+        case 0: row = &nationality; break;
+        case 1: row = &color; break;
+        case 2: row = &drink; break;
+        case 3: row = &pet; break;
+        default: row = &hobby; break;
+    }
+
+    for (int value = 0; value < NUM_HOUSES; ++value) {
+        bool used = false;
+        for (int h = 0; h < house; ++h) {
+            if ((*row)[h] == value) {
+                used = true;
+                break;
+            }
+        }
+        if (used) continue;
+
+        (*row)[house] = value;
+        if (consistent(nationality, color, pet, drink, hobby) &&
+            solve_rec(nationality, color, pet, drink, hobby, stage, house + 1)) {
+            return true;
+        }
+        (*row)[house] = UNKNOWN;
+    }
+    return false;
+}
+
+}  // namespace
+
+Solution solve() {
+    Row nationality;
+    nationality.fill(UNKNOWN);
+    Row color;
+    color.fill(UNKNOWN);
+    Row pet;
+    pet.fill(UNKNOWN);
+    Row drink;
+    drink.fill(UNKNOWN);
+    Row hobby;
+    hobby.fill(UNKNOWN);
+
+    bool solved = solve_rec(nationality, color, pet, drink, hobby, 0, 0);
+
+    Solution result;
+    if (solved) {
+        for (int i = 0; i < NUM_HOUSES; ++i) {
+            if (drink[i] == Water)
+                result.drinksWater = nationality_names[nationality[i]];
+            if (pet[i] == Zebra)
+                result.ownsZebra = nationality_names[nationality[i]];
+        }
+    }
+    return result;
+}
+
+}  // namespace zebra_puzzle

@@ -1,0 +1,123 @@
+use std::collections::BTreeMap;
+
+/// Given a list of poker hands, return a list of those hands which win.
+///
+/// Note the type signature: this function should return _the same_ reference to
+/// the winning hand(s) as were passed in, not reconstructed strings which happen to be equal.
+pub fn winning_hands<'a>(hands: &[&'a str]) -> Vec<&'a str> {
+    let scored: Vec<_> = hands.iter().map(|hand| (*hand, evaluate(hand))).collect();
+    let best = scored
+        .iter()
+        .map(|(_, score)| score)
+        .max()
+        .cloned()
+        .expect("no hands to compare");
+    scored
+        .into_iter()
+        .filter(|(_, score)| *score == best)
+        .map(|(hand, _)| hand)
+        .collect()
+}
+
+/// Returns a comparable score: (category, tie-breaker ranks in descending order).
+///
+/// Categories, lowest to highest: high card, one pair, two pair, three of a
+/// kind, straight, flush, full house, four of a kind, straight flush.
+fn evaluate(hand: &str) -> (u8, Vec<u8>) {
+    let mut ranks = Vec::with_capacity(5);
+    let mut flush_suit: Option<char> = None;
+    let mut is_flush = true;
+
+    for card in hand.split_whitespace() {
+        let suit = card.chars().next_back().expect("card without a suit");
+        let rank_str = &card[..card.len() - 1];
+        ranks.push(rank_value(rank_str));
+        is_flush = match flush_suit {
+            None => {
+                flush_suit = Some(suit);
+                true
+            }
+            Some(s) => s == suit,
+        } && is_flush;
+    }
+
+    // Count occurrences of each rank.
+    let mut counts: BTreeMap<u8, u8> = BTreeMap::new();
+    for &r in &ranks {
+        *counts.entry(r).or_insert(0) += 1;
+    }
+
+    // Groups of (count, rank) sorted highest first: the pair/trips/quads rank
+    // comes before the kickers, which is exactly the tie-break order we want.
+    let mut groups: Vec<(u8, u8)> = counts.iter().map(|(&r, &c)| (c, r)).collect();
+    groups.sort();
+    groups.reverse();
+
+    // Straight detection: five distinct consecutive ranks, with ace-low special case.
+    let straight_high = if counts.len() == 5 {
+        let mut distinct: Vec<u8> = counts.keys().copied().collect();
+        distinct.sort();
+        if distinct.iter().zip(distinct.iter().skip(1)).all(|(a, b)| b - a == 1) {
+            Some(*distinct.last().unwrap())
+        } else if distinct == vec![2, 3, 4, 5, 14] {
+            Some(5) // ace plays low: A-2-3-4-5
+        } else {
+            None
+        }
+    } else {
+        None
+    };
+
+    let tie_breakers: Vec<u8> = groups.iter().map(|&(_, r)| r).collect();
+
+    let category = if let Some(high) = straight_high {
+        if is_flush {
+            (8, vec![high])
+        } else {
+            (4, vec![high])
+        }
+    } else if is_flush {
+        (5, ranks_desc(&ranks))
+    } else {
+        let max_count = groups[0].0;
+        let pairs = groups.iter().filter(|&&(c, _)| c >= 2).count();
+        let category = match (max_count, pairs) {
+            (4, _) => 7, // four of a kind
+            (3, 2) => 6, // full house
+            (3, _) => 3, // three of a kind
+            (_, 2) => 2, // two pair
+            (_, 1) => 1, // one pair
+            _ => 0, // high card
+        };
+        (category, tie_breakers)
+    };
+
+    category
+}
+
+/// Ranks sorted in descending order, for flush and high-card tie-breaking.
+fn ranks_desc(ranks: &[u8]) -> Vec<u8> {
+    let mut sorted = ranks.to_vec();
+    sorted.sort_unstable();
+    sorted.reverse();
+    sorted
+}
+
+fn rank_value(s: &str) -> u8 {
+    match s {
+        "2" => 2,
+        "3" => 3,
+        "4" => 4,
+        "5" => 5,
+        "6" => 6,
+        "7" => 7,
+        "8" => 8,
+        "9" => 9,
+        "10" => 10,
+        "J" => 11,
+        "Q" => 12,
+        "K" => 13,
+        "A" => 14,
+        _ => panic!("unknown rank: {s}"),
+    }
+}

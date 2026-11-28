@@ -1,0 +1,84 @@
+use anyhow::Error;
+use std::fs;
+
+/// While using `&[&str]` to handle flags is convenient for exercise purposes,
+/// and resembles the output of [`std::env::args`], in real-world projects it is
+/// both more convenient and more idiomatic to contain runtime configuration in
+/// a dedicated struct. Therefore, we suggest that you do so in this exercise.
+///
+/// [`std::env::args`]: https://doc.rust-lang.org/std/env/fn.args.html
+#[derive(Debug)]
+pub struct Flags {
+    line_numbers: bool,
+    file_names: bool,
+    ignore_case: bool,
+    invert: bool,
+    whole_line: bool,
+}
+
+impl Flags {
+    pub fn new(flags: &[&str]) -> Self {
+        Self {
+            line_numbers: flags.contains(&"-n"),
+            file_names: flags.contains(&"-l"),
+            ignore_case: flags.contains(&"-i"),
+            invert: flags.contains(&"-v"),
+            whole_line: flags.contains(&"-x"),
+        }
+    }
+}
+
+fn line_matches(line: &str, pattern: &str, flags: &Flags) -> bool {
+    let matched = if flags.whole_line {
+        if flags.ignore_case {
+            line.eq_ignore_ascii_case(pattern)
+        } else {
+            line == pattern
+        }
+    } else if flags.ignore_case {
+        line.to_lowercase().contains(&pattern.to_lowercase())
+    } else {
+        line.contains(pattern)
+    };
+
+    matched != flags.invert
+}
+
+pub fn grep(pattern: &str, flags: &Flags, files: &[&str]) -> Result<Vec<String>, Error> {
+    let mut results = Vec::new();
+    let multiple_files = files.len() > 1;
+
+    for file in files {
+        let content = fs::read_to_string(file)?;
+        let mut file_matched = false;
+
+        for (index, line) in content.lines().enumerate() {
+            if !line_matches(line, pattern, flags) {
+                continue;
+            }
+            file_matched = true;
+
+            if flags.file_names {
+                break;
+            }
+
+            let mut output = String::new();
+            if multiple_files {
+                output.push_str(file);
+                output.push(':');
+            }
+            if flags.line_numbers {
+                output.push_str(&(index + 1).to_string());
+                output.push(':');
+            }
+            output.push_str(line);
+            results.push(output);
+        }
+
+        if flags.file_names && file_matched {
+            results.push(file.to_string());
+        }
+    }
+
+    Ok(results)
+}

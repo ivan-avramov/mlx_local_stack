@@ -1,0 +1,81 @@
+//
+// A basic reactive system: input cells hold settable values, compute cells
+// derive values from other cells, and changes propagate to a stable state.
+//
+
+export class InputCell {
+  constructor(value) {
+    this.value = value;
+    this.dependents = new Set();
+  }
+
+  setValue(value) {
+    this.value = value;
+    propagate(this);
+  }
+}
+
+export class ComputeCell {
+  constructor(inputCells, fn) {
+    this.inputCells = inputCells;
+    this.fn = fn;
+    this.callbacks = new Set();
+    this.dependents = new Set();
+    this.value = this.fn(inputCells);
+
+    for (const inputCell of inputCells) {
+      inputCell.dependents.add(this);
+    }
+  }
+
+  addCallback(callback) {
+    this.callbacks.add(callback);
+  }
+
+  removeCallback(callback) {
+    this.callbacks.delete(callback);
+  }
+}
+
+export class CallbackCell {
+  constructor(fn) {
+    this.fn = fn;
+    this.values = [];
+  }
+
+  call(cell) {
+    this.values.push(this.fn(cell));
+  }
+}
+
+function propagate(source) {
+  // Collect every compute cell that (transitively) depends on the source.
+  const dirty = new Set();
+  const stack = [source];
+  while (stack.length > 0) {
+    const cell = stack.pop();
+    for (const dependent of cell.dependents) {
+      if (!dirty.has(dependent)) {
+        dirty.add(dependent);
+        stack.push(dependent);
+      }
+    }
+  }
+
+  // Recompute dirty cells only after all of their inputs are settled,
+  // so each cell is recomputed exactly once, in dependency order.
+  while (dirty.size > 0) {
+    for (const cell of dirty) {
+      if (cell.inputCells.every((input) => !dirty.has(input))) {
+        dirty.delete(cell);
+        const oldValue = cell.value;
+        cell.value = cell.fn(cell.inputCells);
+        if (cell.value !== oldValue) {
+          for (const callback of cell.callbacks) {
+            callback.call(cell);
+          }
+        }
+      }
+    }
+  }
+}

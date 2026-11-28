@@ -1,0 +1,80 @@
+let sequence = 0;
+
+export class InputCell {
+  constructor(value) {
+    this.value = value;
+    this.dependents = [];
+    this.seq = sequence++;
+  }
+
+  setValue(value) {
+    this.value = value;
+    propagate(this);
+  }
+}
+
+export class ComputeCell {
+  constructor(inputCells, fn) {
+    this.inputCells = inputCells;
+    this.fn = fn;
+    this.callbacks = [];
+    this.dependents = [];
+    this.seq = sequence++;
+    this.value = this.fn(inputCells);
+
+    for (const input of inputCells) {
+      input.dependents.push(this);
+    }
+  }
+
+  addCallback(cb) {
+    this.callbacks.push(cb);
+  }
+
+  removeCallback(cb) {
+    const index = this.callbacks.indexOf(cb);
+    if (index !== -1) {
+      this.callbacks.splice(index, 1);
+    }
+  }
+}
+
+export class CallbackCell {
+  constructor(fn) {
+    this.callback = fn;
+    this.values = [];
+  }
+
+  call(cell) {
+    this.values.push(this.callback(cell));
+  }
+}
+
+function propagate(source) {
+  const affected = new Set();
+  const stack = [source];
+
+  while (stack.length > 0) {
+    const cell = stack.pop();
+    for (const dependent of cell.dependents) {
+      if (!affected.has(dependent)) {
+        affected.add(dependent);
+        stack.push(dependent);
+      }
+    }
+  }
+
+  // Cells always depend on cells created before them, so creation order
+  // is a valid topological order.
+  const ordered = [...affected].sort((a, b) => a.seq - b.seq);
+
+  for (const cell of ordered) {
+    const oldValue = cell.value;
+    cell.value = cell.fn(cell.inputCells);
+    if (cell.value !== oldValue) {
+      for (const cb of cell.callbacks) {
+        cb.call(cell);
+      }
+    }
+  }
+}

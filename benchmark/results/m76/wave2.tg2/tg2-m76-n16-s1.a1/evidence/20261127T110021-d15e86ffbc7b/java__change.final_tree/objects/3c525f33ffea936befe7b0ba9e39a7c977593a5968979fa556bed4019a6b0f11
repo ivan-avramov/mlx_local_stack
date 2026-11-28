@@ -1,0 +1,47 @@
+import java.util.ArrayList;
+import java.util.List;
+
+class ChangeCalculator {
+
+    private final List<Integer> currencyCoins;
+
+    ChangeCalculator(List<Integer> currencyCoins) {
+        this.currencyCoins = currencyCoins;
+    }
+
+    List<Integer> computeMostEfficientChange(int grandTotal) {
+        if (grandTotal < 0) {
+            throw new IllegalArgumentException("Negative totals are not allowed.");
+        }
+
+        int[] dp = new int[grandTotal + 1];
+        int[] choice = new int[grandTotal + 1];
+        for (int amount = 1; amount <= grandTotal; amount++) {
+            dp[amount] = Integer.MAX_VALUE;
+        }
+
+        for (int amount = 1; amount <= grandTotal; amount++) {
+            for (int coin : currencyCoins) {
+                if (coin <= amount && dp[amount - coin] != Integer.MAX_VALUE) {
+                    int candidate = dp[amount - coin] + 1;
+                    if (candidate < dp[amount]) {
+                        dp[amount] = candidate;
+                        choice[amount] = coin;
+                    }
+                }
+            }
+        }
+
+        if (dp[grandTotal] == Integer.MAX_VALUE) {
+            throw new IllegalArgumentException(
+                    "The total " + grandTotal + " cannot be represented in the given currency.");
+        }
+
+        List<Integer> coins = new ArrayList<>();
+        for (int amount = grandTotal; amount > 0; amount -= choice[amount]) {
+            coins.add(choice[amount]);
+        }
+        return coins;
+    }
+
+}

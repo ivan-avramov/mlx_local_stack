@@ -1,0 +1,42 @@
+#include "queen_attack.h"
+
+#include <cstdlib>
+
+namespace queen_attack {
+
+namespace {
+
+constexpr int kBoardSize = 8;
+
+bool in_bounds(std::pair<int, int> position) {
+    return position.first >= 0 && position.first < kBoardSize &&
+           position.second >= 0 && position.second < kBoardSize;
+}
+
+}  // namespace
+
+chess_board::chess_board(std::pair<int, int> white, std::pair<int, int> black)
+    : white_(white), black_(black) {
+    validate(white_);
+    validate(black_);
+
+    if (white_ == black_) {
+        throw std::domain_error("Queens must be on distinct squares");
+    }
+}
+
+void chess_board::validate(std::pair<int, int> position) {
+    if (!in_bounds(position)) {
+        throw std::domain_error("Queen position is off the board");
+    }
+}
+
+bool chess_board::can_attack() const {
+    const int column_distance = white_.first - black_.first;
+    const int row_distance = white_.second - black_.second;
+
+    return column_distance == 0 || row_distance == 0 ||
+           std::abs(column_distance) == std::abs(row_distance);
+}
+
+}  // namespace queen_attack

@@ -1,0 +1,107 @@
+/// Given a list of poker hands, return a list of those hands which win.
+///
+/// Note the type signature: this function should return _the same_ reference to
+/// the winning hand(s) as were passed in, not reconstructed strings which happen to be equal.
+pub fn winning_hands<'a>(hands: &[&'a str]) -> Vec<&'a str> {
+    if hands.is_empty() {
+        return Vec::new();
+    }
+
+    let scored: Vec<Score> = hands.iter().map(|hand| score_hand(hand)).collect();
+    let best = scored.iter().max().unwrap();
+
+    hands.iter()
+        .zip(scored.iter())
+        .filter(|(_, score)| **score == *best)
+        .map(|(hand, _)| *hand)
+        .collect()
+}
+
+/// A hand's score: its category (higher is stronger) plus the tiebreaker
+/// ranks, ordered from most to least significant.
+type Score = (u8, Vec<u8>);
+
+fn card_rank(rank: &str) -> u8 {
+    match rank {
+        "2" => 2,
+        "3" => 3,
+        "4" => 4,
+        "5" => 5,
+        "6" => 6,
+        "7" => 7,
+        "8" => 8,
+        "9" => 9,
+        "10" => 10,
+        "J" => 11,
+        "Q" => 12,
+        "K" => 13,
+        "A" => 14,
+        _ => unreachable!("invalid card rank {rank:?}"),
+    }
+}
+
+fn score_hand(hand: &str) -> Score {
+    let cards: Vec<&str> = hand.split_whitespace().collect();
+
+    let mut ranks: Vec<u8> = cards.iter().map(|card| card_rank(&card[..card.len() - 1])).collect();
+    let suits: Vec<char> = cards.iter().map(|card| card.chars().last().unwrap()).collect();
+
+    ranks.sort_unstable();
+    ranks.reverse(); // descending order
+
+    let flush = suits.windows(2).all(|w| w[0] == w[1]);
+
+    // Group ranks by multiplicity: (rank, count), sorted by count then rank,
+    // both descending, so the most significant ranks come first.
+    let mut groups: Vec<(u8, u8)> = Vec::new();
+    for rank in &ranks {
+        if let Some(group) = groups.iter_mut().find(|g| g.0 == *rank) {
+            group.1 += 1;
+        } else {
+            groups.push((*rank, 1));
+        }
+    }
+    groups.sort_by(|a, b| b.1.cmp(&a.1).then(b.0.cmp(&a.0)));
+
+    // A straight is five consecutive ranks; A-2-3-4-5 is the wheel, with 5 as the high card.
+    let is_wheel = ranks == [14, 5, 4, 3, 2];
+    let is_straight = is_wheel || ranks.windows(2).all(|w| w[0] - w[1] == 1);
+    let straight_high = if is_straight {
+        if is_wheel {
+            5
+        } else {
+            ranks[0]
+        }
+    } else {
+        0
+    };
+
+    let category = if flush && is_straight {
+        8
+    } else if groups[0].1 == 4 {
+        7
+    } else if groups[0].1 == 3 && groups[1].1 == 2 {
+        6
+    } else if flush {
+        5
+    } else if is_straight {
+        4
+    } else if groups[0].1 == 3 {
+        3
+    } else if groups[0].1 == 2 && groups[1].1 == 2 {
+        2
+    } else if groups[0].1 == 2 {
+        1
+    } else {
+        0
+    };
+
+    // Straights are compared by their high card only.
+    let tiebreak = if is_straight {
+        vec![straight_high]
+    } else {
+        groups.iter().flat_map(|&(rank, count)| vec![rank; count as usize]).collect()
+    };
+
+    (category, tiebreak)
+}

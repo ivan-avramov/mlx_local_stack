@@ -1,0 +1,81 @@
+//
+// This is only a SKELETON file for the 'Two Bucket' exercise. It's been provided as a
+// convenience to get you started writing code faster.
+//
+
+export class TwoBucket {
+  constructor(bucketOne, bucketTwo, goal, startBucket) {
+    this.bucketOne = bucketOne;
+    this.bucketTwo = bucketTwo;
+    this.goal = goal;
+    this.startBucket = startBucket;
+
+    if (goal > Math.max(bucketOne, bucketTwo)) {
+      throw new Error('No solution possible');
+    }
+
+    const gcd = (a, b) => (b === 0 ? a : gcd(b, a % b));
+    if (goal % gcd(bucketOne, bucketTwo) !== 0) {
+      throw new Error('No solution possible');
+    }
+  }
+
+  solve() {
+    const { bucketOne, bucketTwo, goal, startBucket } = this;
+    const startIdx = startBucket === 'one' ? 0 : 1;
+
+    // First action: fill the starting bucket.
+    const start = startIdx === 0 ? [bucketOne, 0] : [0, bucketTwo];
+
+    const visited = new Set([start.join(',')]);
+    let frontier = [[start, 1]];
+
+    while (frontier.length > 0) {
+      const next = [];
+      for (const [state, moves] of frontier) {
+        const [one, two] = state;
+
+        if (one === goal || two === goal) {
+          return {
+            moves,
+            goalBucket: one === goal ? 'one' : 'two',
+            otherBucket: one === goal ? two : one,
+          };
+        }
+
+        const pourOneToTwo = Math.min(one, bucketTwo - two);
+        const pourTwoToOne = Math.min(two, bucketOne - one);
+
+        const candidates = [
+          [bucketOne, two], // fill bucket one
+          [0, two], // empty bucket one
+          [one, bucketTwo], // fill bucket two
+          [one, 0], // empty bucket two
+          [one - pourOneToTwo, two + pourOneToTwo], // pour one into two
+          [one + pourTwoToOne, two - pourTwoToOne], // pour two into one
+        ];
+
+        for (const [nextOne, nextTwo] of candidates) {
+          // Rule: after an action, the starting bucket may not be empty
+          // while the other bucket is full.
+          const startAmount = startIdx === 0 ? nextOne : nextTwo;
+          const otherAmount = startIdx === 0 ? nextTwo : nextOne;
+          const otherCapacity = startIdx === 0 ? bucketTwo : bucketOne;
+          if (startAmount === 0 && otherAmount === otherCapacity) {
+            continue;
+          }
+
+          const key = nextOne + ',' + nextTwo;
+          if (visited.has(key)) {
+            continue;
+          }
+          visited.add(key);
+          next.push([[nextOne, nextTwo], moves + 1]);
+        }
+      }
+      frontier = next;
+    }
+
+    throw new Error('No solution possible');
+  }
+}

@@ -1,0 +1,1310 @@
+{
+  "info": {
+    "id": "ses_de0d9c0f7ffekJvW25cxhJnx7Y",
+    "projectID": "global",
+    "model": {
+      "id": "Qwen3.8-27B-Fable-Distill-OptiQ-4.5bpw-mixed",
+      "providerID": "mlx-local",
+      "variant": "default"
+    },
+    "cost": 0,
+    "tokens": {
+      "input": 9320,
+      "output": 3020,
+      "reasoning": 0,
+      "cache": {
+        "read": 64847,
+        "write": 0
+      }
+    },
+    "outcome": "succeeded",
+    "time": {
+      "created": 1795818930046,
+      "updated": 1795818930111,
+      "idle": 1795819035105
+    },
+    "title": "probe",
+    "location": {
+      "directory": "$STACK_WORKDIR/scratch/octmp.noindex/oc-wordy/wordy"
+    }
+  },
+  "messages": [
+    {
+      "id": "msg_21f263f82001xejDfBq1iTds2i",
+      "time": {
+        "created": 1795818930121
+      },
+      "text": "\"Implement the solution in src/lib.rs so that the tests in tests/wordy.rs pass. The specification follows.\n\n# Instructions\n\nParse and evaluate simple math word problems returning the answer as an integer.\n\n## Iteration 0 — Numbers\n\nProblems with no operations simply evaluate to the number given.\n\n> What is 5?\n\nEvaluates to 5.\n\n## Iteration 1 — Addition\n\nAdd two numbers together.\n\n> What is 5 plus 13?\n\nEvaluates to 18.\n\nHandle large numbers and negative numbers.\n\n## Iteration 2 — Subtraction, Multiplication and Division\n\nNow, perform the other three operations.\n\n> What is 7 minus 5?\n\n2\n\n> What is 6 multiplied by 4?\n\n24\n\n> What is 25 divided by 5?\n\n5\n\n## Iteration 3 — Multiple Operations\n\nHandle a set of operations, in sequence.\n\nSince these are verbal word problems, evaluate the expression from left-to-right, _ignoring the typical order of operations._\n\n> What is 5 plus 13 plus 6?\n\n24\n\n> What is 3 plus 2 multiplied by 3?\n\n15 (i.e. not 9)\n\n## Iteration 4 — Errors\n\nThe parser should reject:\n\n- Unsupported operations (\\\"What is 52 cubed?\\\")\n- Non-math questions (\\\"Who is the President of the United States\\\")\n- Word problems with invalid syntax (\\\"What is 1 plus plus 2?\\\")\n\n\n# Instructions append\n\nTo get the bonus tests to run, execute the tests with:\n\n```bash\n$ cargo test --features exponentials\n```\n\nDo NOT modify the tests or the build files except as stated below. Do not create new files unless the specification requires them; Helper modules may go under src/; you may add [dependencies] from the offline crates listed in OFFLINE_CRATES.md to Cargo.toml. `cargo test` runs the full test suite your solution is graded on.\"",
+      "files": [],
+      "type": "user"
+    },
+    {
+      "id": "msg_21f263fcd001cZB5UA5waksW0T",
+      "time": {
+        "created": 1795818930289,
+        "streamed": 1795818938583,
+        "completed": 1795818938634
+      },
+      "type": "assistant",
+      "agent": "build",
+      "model": {
+        "id": "Qwen3.8-27B-Fable-Distill-OptiQ-4.5bpw-mixed",
+        "providerID": "mlx-local",
+        "variant": "default"
+      },
+      "content": [
+        {
+          "type": "reasoning",
+          "text": "Let's take a look at the existing code and tests.\n",
+          "state": {
+            "reasoningField": "reasoning_content"
+          },
+          "time": {
+            "created": 1795818935240,
+            "completed": 1795818938580
+          }
+        },
+        {
+          "type": "tool",
+          "id": "00a5826c-3303-4483-b424-4a52dd88e232",
+          "name": "read",
+          "executed": false,
+          "state": {
+            "status": "completed",
+            "input": {
+              "path": "$STACK_WORKDIR/scratch/octmp.noindex/oc-wordy/wordy/src/lib.rs"
+            },
+            "content": [
+              {
+                "type": "text",
+                "text": "Read file $STACK_WORKDIR/scratch/octmp.noindex/oc-wordy/wordy/src/lib.rs, lines 1-3\n1: pub fn answer(command: &str) -> Option<i32> {\n2:     todo!(\"Return the result of the command '{command}' or None, if the command is invalid.\");\n3: }"
+              }
+            ],
+            "metadata": {
+              "truncated": false
+            }
+          },
+          "time": {
+            "created": 1795818935933,
+            "ran": 1795818938581,
+            "completed": 1795818938588
+          }
+        },
+        {
+          "type": "tool",
+          "id": "94b0a6bd-de61-4973-a181-04fd507d0217",
+          "name": "read",
+          "executed": false,
+          "state": {
+            "status": "completed",
+            "input": {
+              "path": "$STACK_WORKDIR/scratch/octmp.noindex/oc-wordy/wordy/tests/wordy.rs"
+            },
+            "content": [
+              {
+                "type": "text",
+                "text": "Read file $STACK_WORKDIR/scratch/octmp.noindex/oc-wordy/wordy/tests/wordy.rs, lines 1-203\n1: use wordy::*;\n2: \n3: #[test]\n4: fn just_a_number() {\n5:     let input = \"What is 5?\";\n6:     let output = answer(input);\n7:     let expected = Some(5);\n8:     assert_eq!(output, expected);\n9: }\n10: \n11: #[test]\n12: fn addition() {\n13:     let input = \"What is 1 plus 1?\";\n14:     let output = answer(input);\n15:     let expected = Some(2);\n16:     assert_eq!(output, expected);\n17: }\n18: \n19: #[test]\n20: fn more_addition() {\n21:     let input = \"What is 53 plus 2?\";\n22:     let output = answer(input);\n23:     let expected = Some(55);\n24:     assert_eq!(output, expected);\n25: }\n26: \n27: #[test]\n28: fn addition_with_negative_numbers() {\n29:     let input = \"What is -1 plus -10?\";\n30:     let output = answer(input);\n31:     let expected = Some(-11);\n32:     assert_eq!(output, expected);\n33: }\n34: \n35: #[test]\n36: fn large_addition() {\n37:     let input = \"What is 123 plus 45678?\";\n38:     let output = answer(input);\n39:     let expected = Some(45801);\n40:     assert_eq!(output, expected);\n41: }\n42: \n43: #[test]\n44: fn subtraction() {\n45:     let input = \"What is 4 minus -12?\";\n46:     let output = answer(input);\n47:     let expected = Some(16);\n48:     assert_eq!(output, expected);\n49: }\n50: \n51: #[test]\n52: fn multiplication() {\n53:     let input = \"What is -3 multiplied by 25?\";\n54:     let output = answer(input);\n55:     let expected = Some(-75);\n56:     assert_eq!(output, expected);\n57: }\n58: \n59: #[test]\n60: fn division() {\n61:     let input = \"What is 33 divided by -3?\";\n62:     let output = answer(input);\n63:     let expected = Some(-11);\n64:     assert_eq!(output, expected);\n65: }\n66: \n67: #[test]\n68: fn multiple_additions() {\n69:     let input = \"What is 1 plus 1 plus 1?\";\n70:     let output = answer(input);\n71:     let expected = Some(3);\n72:     assert_eq!(output, expected);\n73: }\n74: \n75: #[test]\n76: fn addition_and_subtraction() {\n77:     let input = \"What is 1 plus 5 minus -2?\";\n78:     let output = answer(input);\n79:     let expected = Some(8);\n80:     assert_eq!(output, expected);\n81: }\n82: \n83: #[test]\n84: fn multiple_subtraction() {\n85:     let input = \"What is 20 minus 4 minus 13?\";\n86:     let output = answer(input);\n87:     let expected = Some(3);\n88:     assert_eq!(output, expected);\n89: }\n90: \n91: #[test]\n92: fn subtraction_then_addition() {\n93:     let input = \"What is 17 minus 6 plus 3?\";\n94:     let output = answer(input);\n95:     let expected = Some(14);\n96:     assert_eq!(output, expected);\n97: }\n98: \n99: #[test]\n100: fn multiple_multiplication() {\n101:     let input = \"What is 2 multiplied by -2 multiplied by 3?\";\n102:     let output = answer(input);\n103:     let expected = Some(-12);\n104:     assert_eq!(output, expected);\n105: }\n106: \n107: #[test]\n108: fn addition_and_multiplication() {\n109:     let input = \"What is -3 plus 7 multiplied by -2?\";\n110:     let output = answer(input);\n111:     let expected = Some(-8);\n112:     assert_eq!(output, expected);\n113: }\n114: \n115: #[test]\n116: fn multiple_division() {\n117:     let input = \"What is -12 divided by 2 divided by -3?\";\n118:     let output = answer(input);\n119:     let expected = Some(2);\n120:     assert_eq!(output, expected);\n121: }\n122: \n123: #[test]\n124: fn unknown_operation() {\n125:     let input = \"What is 52 cubed?\";\n126:     let output = answer(input);\n127:     let expected = None;\n128:     assert_eq!(output, expected);\n129: }\n130: \n131: #[test]\n132: fn non_math_question() {\n133:     let input = \"Who is the President of the United States?\";\n134:     let output = answer(input);\n135:     let expected = None;\n136:     assert_eq!(output, expected);\n137: }\n138: \n139: #[test]\n140: fn reject_problem_missing_an_operand() {\n141:     let input = \"What is 1 plus?\";\n142:     let output = answer(input);\n143:     let expected = None;\n144:     assert_eq!(output, expected);\n145: }\n146: \n147: #[test]\n148: fn reject_problem_with_no_operands_or_operators() {\n149:     let input = \"What is?\";\n150:     let output = answer(input);\n151:     let expected = None;\n152:     assert_eq!(output, expected);\n153: }\n154: \n155: #[test]\n156: fn reject_two_operations_in_a_row() {\n157:     let input = \"What is 1 plus plus 2?\";\n158:     let output = answer(input);\n159:     let expected = None;\n160:     assert_eq!(output, expected);\n161: }\n162: \n163: #[test]\n164: fn reject_two_numbers_in_a_row() {\n165:     let input = \"What is 1 plus 2 1?\";\n166:     let output = answer(input);\n167:     let expected = None;\n168:     assert_eq!(output, expected);\n169: }\n170: \n171: #[test]\n172: fn reject_postfix_notation() {\n173:     let input = \"What is 1 2 plus?\";\n174:     let output = answer(input);\n175:     let expected = None;\n176:     assert_eq!(output, expected);\n177: }\n178: \n179: #[test]\n180: fn reject_prefix_notation() {\n181:     let input = \"What is plus 1 2?\";\n182:     let output = answer(input);\n183:     let expected = None;\n184:     assert_eq!(output, expected);\n185: }\n186: \n187: #[test]\n188: #[cfg(feature = \"exponentials\")]\n189: fn exponential() {\n190:     let input = \"What is 2 raised to the 5th power?\";\n191:     let output = answer(input);\n192:     let expected = Some(32);\n193:     assert_eq!(output, expected);\n194: }\n195: \n196: #[test]\n197: #[cfg(feature = \"exponentials\")]\n198: fn addition_and_exponential() {\n199:     let input = \"What is 1 plus 2 raised to the 2nd power?\";\n200:     let output = answer(input);\n201:     let expected = Some(9);\n202:     assert_eq!(output, expected);\n203: }"
+              }
+            ],
+            "metadata": {
+              "truncated": false
+            }
+          },
+          "time": {
+            "created": 1795818937631,
+            "ran": 1795818938583,
+            "completed": 1795818938587
+          }
+        }
+      ],
+      "snapshot": {
+        "start": "a7fde4a026f60027d74516e9aa0e0426670a2f45",
+        "end": "a7fde4a026f60027d74516e9aa0e0426670a2f45",
+        "files": []
+      },
+      "finish": "tool-calls",
+      "rawFinish": "tool_calls",
+      "cost": 0,
+      "tokens": {
+        "input": 3336,
+        "output": 125,
+        "reasoning": 0,
+        "cache": {
+          "read": 0,
+          "write": 0
+        }
+      }
+    },
+    {
+      "id": "msg_21f266112001ObnXDwS3aArFeN",
+      "time": {
+        "created": 1795818938690,
+        "streamed": 1795818944916,
+        "completed": 1795818944963
+      },
+      "type": "assistant",
+      "agent": "build",
+      "model": {
+        "id": "Qwen3.8-27B-Fable-Distill-OptiQ-4.5bpw-mixed",
+        "providerID": "mlx-local",
+        "variant": "default"
+      },
+      "content": [
+        {
+          "type": "reasoning",
+          "text": "Let me check Cargo.toml for the feature configuration.\n",
+          "state": {
+            "reasoningField": "reasoning_content"
+          },
+          "time": {
+            "created": 1795818942509,
+            "completed": 1795818944914
+          }
+        },
+        {
+          "type": "tool",
+          "id": "924aea1b-2621-4fca-acad-05feaa115b7e",
+          "name": "read",
+          "executed": false,
+          "state": {
+            "status": "completed",
+            "input": {
+              "path": "$STACK_WORKDIR/scratch/octmp.noindex/oc-wordy/wordy/Cargo.toml"
+            },
+            "content": [
+              {
+                "type": "text",
+                "text": "Read file $STACK_WORKDIR/scratch/octmp.noindex/oc-wordy/wordy/Cargo.toml, lines 1-7\n1: [package]\n2: edition = \"2021\"\n3: name = \"wordy\"\n4: version = \"1.5.0\"\n5: \n6: [features]\n7: exponentials = []"
+              }
+            ],
+            "metadata": {
+              "truncated": false
+            }
+          },
+          "time": {
+            "created": 1795818943165,
+            "ran": 1795818944916,
+            "completed": 1795818944919
+          }
+        }
+      ],
+      "snapshot": {
+        "start": "a7fde4a026f60027d74516e9aa0e0426670a2f45",
+        "end": "a7fde4a026f60027d74516e9aa0e0426670a2f45",
+        "files": []
+      },
+      "finish": "tool-calls",
+      "rawFinish": "tool_calls",
+      "cost": 0,
+      "tokens": {
+        "input": 2436,
+        "output": 69,
+        "reasoning": 0,
+        "cache": {
+          "read": 3335,
+          "write": 0
+        }
+      }
+    },
+    {
+      "id": "msg_21f2679ca0013SLkNmWxrBsaPI",
+      "time": {
+        "created": 1795818945021,
+        "streamed": 1795818979401,
+        "completed": 1795818979533
+      },
+      "type": "assistant",
+      "agent": "build",
+      "model": {
+        "id": "Qwen3.8-27B-Fable-Distill-OptiQ-4.5bpw-mixed",
+        "providerID": "mlx-local",
+        "variant": "default"
+      },
+      "content": [
+        {
+          "type": "reasoning",
+          "text": "Implement a tokenizer-based parser. Tokenize the input after \"What is\" and before the \"?\". Tokens: numbers (i32, possibly negative), operators: plus, minus, multiplied by, divided by, and optionally raised to the Nth power.\n\nApproach: strip the \"What is \" prefix and the trailing \"?\". Then parse the tokens in order. Grammar: number (op number)*. For exponentiation: \"raised to the Nth power\" — the tokens are \"raised\", \"to\", \"the\", then a number + ordinal suffix (\"5th\", \"2nd\", \"1st\", \"3rd\"), then \"power\". The exponent number may have an ordinal suffix attached. Parse the leading digits of the token.\n\nGrammar: expr := number (op number)*, where op is one of plus/minus/multiplied by/divided by/raised to the ... power.\n\nFor \"raised to the 5th power\": after the base number, the tokens are \"raised to the\", then a token like \"5th\" (digits + ordinals st/nd/rd/th), then \"power\". The exponent is the integer part.\n\nImplementation:\n\n```rust\n#[derive(Debug, Clone, PartialEq)]\nenum Token {\n    Num(i32),\n    Plus,\n    Minus,\n    Mult,\n    Div,\n    Raised,\n    To,\n    The,\n    Power,\n    Word(String),\n}\n```\n\nActually, something simpler: parse sequentially.\n\n```rust\npub fn answer(command: &str) -> Option<i32> {\n    let inner = command.strip_prefix(\"What is\")?;\n    let inner = inner.strip_suffix('?')?;\n    let mut tokens = inner.split_whitespace();\n    // first token must be a number\n    let mut acc = parse_num(tokens.next()?)?;\n    loop {\n        match tokens.next()? {\n            \"plus\" => acc = acc + parse_num(tokens.next()?)?,\n            \"minus\" => acc = acc - parse_num(tokens.next()?)?,\n            \"multiplied\" => {\n                if tokens.next()? != \"by\" { return None; }\n                acc = acc * parse_num(tokens.next()?)?;\n            }\n            \"divided\" => {\n                if tokens.next()? != \"by\" { return None; }\n                acc = acc.checked_div(parse_num(tokens.next()?)?)?;\n            }\n            #[cfg(feature = \"exponentials\")]\n            \"raised\" => {\n                if tokens.next()? != \"to\" || tokens.next()? != \"the\" { return None; }\n                let exp = parse_ordinal(tokens.next()?)?;\n                if tokens.next()? != \"power\" { return None; }\n                acc = acc.checked_pow(exp as u32)?;\n            }\n            _ => return None,\n        }\n        // after an operand, the next token must be an operator or end\n        if tokens.next().is_some() {\n            // continue loop; the next iteration's match will reject non-operators\n        }\n    }\n}\n```\n\nWait, but \"What is 1 2 plus?\" — the first token \"1\" parses fine, the next token \"2\" is not an operator → None. Good. \"What is plus 1 2?\" — the first token \"plus\" is not a number → None. Good. \"What is?\" — inner is empty, tokens.next() is None → None. Good.\n\nparse_num: token.parse::<i32>().\n\nparse_ordinal: strip the suffix st/nd/rd/th and parse the digits. \"5th\" → 5.\n\nNote: checked_div by zero returns None — no problem.\n\nNon-mathematical question \"Who is the President...\" — the prefix strip fails → None. Good.\n\nEdge case: \"What is 52 cubed?\" — \"cubed\" is not an operator → None. Good.\n",
+          "state": {
+            "reasoningField": "reasoning_content"
+          },
+          "time": {
+            "created": 1795818945576,
+            "completed": 1795818979398
+          }
+        },
+        {
+          "type": "tool",
+          "id": "61163336-4d90-46ef-b448-233c51e3b0df",
+          "name": "write",
+          "executed": false,
+          "state": {
+            "status": "completed",
+            "input": {
+              "path": "$STACK_WORKDIR/scratch/octmp.noindex/oc-wordy/wordy/src/lib.rs",
+              "content": "pub fn answer(command: &str) -> Option<i32> {\n    let inner = command.strip_prefix(\"What is\")?;\n    let inner = inner.strip_suffix('?')?;\n    let mut tokens = inner.split_whitespace();\n\n    let mut acc = parse_number(tokens.next()?)?;\n\n    loop {\n        match tokens.next()? {\n            \"plus\" => acc += parse_number(tokens.next()?)?,\n            \"minus\" => acc -= parse_number(tokens.next()?)?,\n            \"multiplied\" => {\n                if tokens.next()? != \"by\" {\n                    return None;\n                }\n                acc = acc.checked_mul(parse_number(tokens.next()?)?)?;\n            }\n            \"divided\" => {\n                if tokens.next()? != \"by\" {\n                    return None;\n                }\n                acc = acc.checked_div(parse_number(tokens.next()?)?)?;\n            }\n            #[cfg(feature = \"exponentials\")]\n            \"raised\" => {\n                if tokens.next()? != \"to\" || tokens.next()? != \"the\" {\n                    return None;\n                }\n                let exponent = parse_ordinal(tokens.next()?)?;\n                if tokens.next()? != \"power\" {\n                    return None;\n                }\n                acc = acc.checked_pow(exponent as u32)?;\n            }\n            _ => return None,\n        }\n        // After an operand, the next token (if any) must be an operator;\n        // otherwise the loop rejects it on the next iteration.\n    }\n}\n\nfn parse_number(token: &str) -> Option<i32> {\n    token.parse().ok()\n}\n\nfn parse_ordinal(token: &str) -> Option<i32> {\n    let digits = token\n        .trim_end_matches(['s', 't', 'n', 'r', 'd', 'h'])\n        .parse::<i32>()\n        .ok()?;\n    Some(digits)\n}\n"
+            },
+            "content": [
+              {
+                "type": "text",
+                "text": "Wrote file successfully: src/lib.rs"
+              }
+            ],
+            "metadata": {
+              "truncated": false
+            }
+          },
+          "time": {
+            "created": 1795818967914,
+            "ran": 1795818979400,
+            "completed": 1795818979403
+          }
+        }
+      ],
+      "snapshot": {
+        "start": "a7fde4a026f60027d74516e9aa0e0426670a2f45",
+        "end": "70678b3d071c2e52b3cba85bd6b68f4292c5b98b",
+        "files": [
+          "src/lib.rs"
+        ]
+      },
+      "finish": "tool-calls",
+      "rawFinish": "tool_calls",
+      "cost": 0,
+      "tokens": {
+        "input": 180,
+        "output": 1359,
+        "reasoning": 0,
+        "cache": {
+          "read": 5770,
+          "write": 0
+        }
+      }
+    },
+    {
+      "id": "msg_21f2700d6001b2SD4fE9K02UjW",
+      "time": {
+        "created": 1795818979600,
+        "streamed": 1795818990289,
+        "completed": 1795818991691
+      },
+      "type": "assistant",
+      "agent": "build",
+      "model": {
+        "id": "Qwen3.8-27B-Fable-Distill-OptiQ-4.5bpw-mixed",
+        "providerID": "mlx-local",
+        "variant": "default"
+      },
+      "content": [
+        {
+          "type": "reasoning",
+          "text": "Wait, trim_end_matches(['s','t','n','r','d','h']) — \"5th\" → trim 'h','t' → \"5\". \"2nd\" → \"2\". \"1st\" → \"1\". \"3rd\" → \"3\". But what about a number like \"123\"? If it ends in '3'... no, '3' isn't in the set. However, \"12\" ends in '2', which isn't in the set. \"10\" ends in '0', so no problem. But \"121\" ends in '1', which isn't in the set. OK. Actually, a safer approach would be to strip only the suffixes \"st\", \"nd\", \"rd\", \"th\". But trim_end_matches with a char set could potentially strip legitimate digits... digits are 0-9, and the set is s,t,n,r,d,h — none of them are digits. So it's safe.\n\nRunning the tests.\n",
+          "state": {
+            "reasoningField": "reasoning_content"
+          },
+          "time": {
+            "created": 1795818981949,
+            "completed": 1795818990286
+          }
+        },
+        {
+          "type": "tool",
+          "id": "a4d9985c-daf4-4f6b-b23a-7fc8d2a6290e",
+          "name": "shell",
+          "executed": false,
+          "state": {
+            "status": "completed",
+            "input": {
+              "command": "cargo test --features exponentials 2>&1 | tail -20",
+              "workdir": "$STACK_WORKDIR/scratch/octmp.noindex/oc-wordy/wordy"
+            },
+            "content": [
+              {
+                "type": "text",
+                "text": "    addition_and_exponential\n    addition_and_multiplication\n    addition_and_subtraction\n    addition_with_negative_numbers\n    division\n    exponential\n    just_a_number\n    large_addition\n    more_addition\n    multiple_additions\n    multiple_division\n    multiple_multiplication\n    multiple_subtraction\n    multiplication\n    subtraction\n    subtraction_then_addition\n\ntest result: FAILED. 8 passed; 17 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s\n\nerror: test failed, to rerun pass `--test wordy`\n"
+              }
+            ],
+            "metadata": {
+              "status": "completed",
+              "truncated": false,
+              "exit": 0
+            }
+          },
+          "time": {
+            "created": 1795818988026,
+            "ran": 1795818990288,
+            "completed": 1795818991433
+          }
+        }
+      ],
+      "snapshot": {
+        "start": "70678b3d071c2e52b3cba85bd6b68f4292c5b98b",
+        "end": "1d8f35d09580dc3dba392dcf1a6981504a51311b",
+        "files": [
+          "Cargo.lock",
+          "target/.rustc_info.json",
+          "target/CACHEDIR.TAG",
+          "target/debug/.cargo-artifact-lock",
+          "target/debug/.cargo-build-lock",
+          "target/debug/.cargo-lock",
+          "target/debug/build/wordy/14e65f6302dd0228/fingerprint/dep-lib-wordy",
+          "target/debug/build/wordy/14e65f6302dd0228/fingerprint/invoked.timestamp",
+          "target/debug/build/wordy/14e65f6302dd0228/fingerprint/lib-wordy",
+          "target/debug/build/wordy/14e65f6302dd0228/fingerprint/lib-wordy.json",
+          "target/debug/build/wordy/14e65f6302dd0228/fingerprint/output-lib-wordy",
+          "target/debug/build/wordy/14e65f6302dd0228/out/libwordy-14e65f6302dd0228.rlib",
+          "target/debug/build/wordy/14e65f6302dd0228/out/libwordy-14e65f6302dd0228.rmeta",
+          "target/debug/build/wordy/14e65f6302dd0228/out/wordy-14e65f6302dd0228.03bjezrtgya2exo7ak8s33gj0.0pvv2mq.rcgu.o",
+          "target/debug/build/wordy/14e65f6302dd0228/out/wordy-14e65f6302dd0228.0fj40ewusjw8nn8m3py983ogu.0pvv2mq.rcgu.o",
+          "target/debug/build/wordy/14e65f6302dd0228/out/wordy-14e65f6302dd0228.0q89812avge87u43llyljyp40.0pvv2mq.rcgu.o",
+          "target/debug/build/wordy/14e65f6302dd0228/out/wordy-14e65f6302dd0228.1idxzg8msnrkcj2nh3ktn8y05.0pvv2mq.rcgu.o",
+          "target/debug/build/wordy/14e65f6302dd0228/out/wordy-14e65f6302dd0228.1l48zpcgc1uaucrp9bn8cgdt1.0pvv2mq.rcgu.o",
+          "target/debug/build/wordy/14e65f6302dd0228/out/wordy-14e65f6302dd0228.1qe9eueyh9bhy5u3ljwfulyfn.0pvv2mq.rcgu.o",
+          "target/debug/build/wordy/14e65f6302dd0228/out/wordy-14e65f6302dd0228.2cf2c8h9dfnxa1at3tv0uhti8.0pvv2mq.rcgu.o",
+          "target/debug/build/wordy/14e65f6302dd0228/out/wordy-14e65f6302dd0228.2jhelekh5nbpos578b124sewa.0pvv2mq.rcgu.o",
+          "target/debug/build/wordy/14e65f6302dd0228/out/wordy-14e65f6302dd0228.2kcw8sfacx258mpwz83uadgao.0pvv2mq.rcgu.o",
+          "target/debug/build/wordy/14e65f6302dd0228/out/wordy-14e65f6302dd0228.4edr8jf7u16v37w6v1jl6454f.0pvv2mq.rcgu.o",
+          "target/debug/build/wordy/14e65f6302dd0228/out/wordy-14e65f6302dd0228.4j1wv8evamrwe0qt18xcuti2b.0pvv2mq.rcgu.o",
+          "target/debug/build/wordy/14e65f6302dd0228/out/wordy-14e65f6302dd0228.4p3thmxnmd70tgvk6pokk61xw.0pvv2mq.rcgu.o",
+          "target/debug/build/wordy/14e65f6302dd0228/out/wordy-14e65f6302dd0228.501g7yheb7tom755ap0wroslo.0pvv2mq.rcgu.o",
+          "target/debug/build/wordy/14e65f6302dd0228/out/wordy-14e65f6302dd0228.5it2p5mjb7ygtkda0osn5f778.0pvv2mq.rcgu.o",
+          "target/debug/build/wordy/14e65f6302dd0228/out/wordy-14e65f6302dd0228.5ysv06b59tm860n6ia86ll3oz.0pvv2mq.rcgu.o",
+          "target/debug/build/wordy/14e65f6302dd0228/out/wordy-14e65f6302dd0228.7mprcnx048tb9imxsrjygzioe.0pvv2mq.rcgu.o",
+          "target/debug/build/wordy/14e65f6302dd0228/out/wordy-14e65f6302dd0228.7nadqebnft6tisfshbk1j4kes.0pvv2mq.rcgu.o",
+          "target/debug/build/wordy/14e65f6302dd0228/out/wordy-14e65f6302dd0228.8009wzteqpznsrgldnyc87esa.0pvv2mq.rcgu.o",
+          "target/debug/build/wordy/14e65f6302dd0228/out/wordy-14e65f6302dd0228.8aswrmb76doxed2vntvkclw17.0pvv2mq.rcgu.o",
+          "target/debug/build/wordy/14e65f6302dd0228/out/wordy-14e65f6302dd0228.8rmeq9ylr3kfjhz5s5te9we3e.0pvv2mq.rcgu.o",
+          "target/debug/build/wordy/14e65f6302dd0228/out/wordy-14e65f6302dd0228.93d3142ytsn39obp35yhdff7s.0pvv2mq.rcgu.o",
+          "target/debug/build/wordy/14e65f6302dd0228/out/wordy-14e65f6302dd0228.9th6a1mu9a5fnc06dkfpklbxh.0pvv2mq.rcgu.o",
+          "target/debug/build/wordy/14e65f6302dd0228/out/wordy-14e65f6302dd0228.a3zkmnuimpi6edwd06wwsyb5y.0pvv2mq.rcgu.o",
+          "target/debug/build/wordy/14e65f6302dd0228/out/wordy-14e65f6302dd0228.awam91yb0mxuevtva9wdf9djp.0pvv2mq.rcgu.o",
+          "target/debug/build/wordy/14e65f6302dd0228/out/wordy-14e65f6302dd0228.bun420w91wh8otb9bqgo4by0p.0pvv2mq.rcgu.o",
+          "target/debug/build/wordy/14e65f6302dd0228/out/wordy-14e65f6302dd0228.byx9784p410qpfh0nt8osbobd.0pvv2mq.rcgu.o",
+          "target/debug/build/wordy/14e65f6302dd0228/out/wordy-14e65f6302dd0228.c6lslyqsop8t8ud0d0554bpn9.0pvv2mq.rcgu.o",
+          "target/debug/build/wordy/14e65f6302dd0228/out/wordy-14e65f6302dd0228.cw7hmrn9mtqv9acyy4hpxk6ic.0pvv2mq.rcgu.o",
+          "target/debug/build/wordy/14e65f6302dd0228/out/wordy-14e65f6302dd0228.d",
+          "target/debug/build/wordy/14e65f6302dd0228/out/wordy-14e65f6302dd0228.drwsomq0eajotg9uyiaue8nfd.0pvv2mq.rcgu.o",
+          "target/debug/build/wordy/14e65f6302dd0228/out/wordy-14e65f6302dd0228.dyg5q4nvn27dgjswwxbeoitjl.0pvv2mq.rcgu.o",
+          "target/debug/build/wordy/2aaf7c9b2d612ba8/fingerprint/dep-test-lib-wordy",
+          "target/debug/build/wordy/2aaf7c9b2d612ba8/fingerprint/invoked.timestamp",
+          "target/debug/build/wordy/2aaf7c9b2d612ba8/fingerprint/output-test-lib-wordy",
+          "target/debug/build/wordy/2aaf7c9b2d612ba8/fingerprint/test-lib-wordy",
+          "target/debug/build/wordy/2aaf7c9b2d612ba8/fingerprint/test-lib-wordy.json",
+          "target/debug/build/wordy/2aaf7c9b2d612ba8/out/wordy-2aaf7c9b2d612ba8",
+          "target/debug/build/wordy/2aaf7c9b2d612ba8/out/wordy-2aaf7c9b2d612ba8.11653ss38nrivgnl3nhef1dv4.18frhrq.rcgu.o",
+          "target/debug/build/wordy/2aaf7c9b2d612ba8/out/wordy-2aaf7c9b2d612ba8.a3l1zsieddn6718m2183h1869.18frhrq.rcgu.o",
+          "target/debug/build/wordy/2aaf7c9b2d612ba8/out/wordy-2aaf7c9b2d612ba8.ahdme18a9kkndp6i583mzil8k.18frhrq.rcgu.o",
+          "target/debug/build/wordy/2aaf7c9b2d612ba8/out/wordy-2aaf7c9b2d612ba8.d",
+          "target/debug/build/wordy/2aaf7c9b2d612ba8/out/wordy-2aaf7c9b2d612ba8.d4gmb4kiioywub8hhltplkvsl.18frhrq.rcgu.o",
+          "target/debug/build/wordy/2aaf7c9b2d612ba8/out/wordy-2aaf7c9b2d612ba8.eam45t52h4yzpxm0fy5aep2gd.18frhrq.rcgu.o",
+          "target/debug/build/wordy/47acb740edcdfd9f/fingerprint/dep-test-integration-test-wordy",
+          "target/debug/build/wordy/47acb740edcdfd9f/fingerprint/invoked.timestamp",
+          "target/debug/build/wordy/47acb740edcdfd9f/fingerprint/output-test-integration-test-wordy",
+          "target/debug/build/wordy/47acb740edcdfd9f/fingerprint/test-integration-test-wordy",
+          "target/debug/build/wordy/47acb740edcdfd9f/fingerprint/test-integration-test-wordy.json",
+          "target/debug/build/wordy/47acb740edcdfd9f/out/wordy-47acb740edcdfd9f",
+          "target/debug/build/wordy/47acb740edcdfd9f/out/wordy-47acb740edcdfd9f.0arey221kk98xjrddo2wnde4n.0aorelr.rcgu.o",
+          "target/debug/build/wordy/47acb740edcdfd9f/out/wordy-47acb740edcdfd9f.0cmolq7w7yifr5oxrjzn877d1.0aorelr.rcgu.o",
+          "target/debug/build/wordy/47acb740edcdfd9f/out/wordy-47acb740edcdfd9f.11qwwvoxf0vto7wrtqn2jrope.0aorelr.rcgu.o",
+          "target/debug/build/wordy/47acb740edcdfd9f/out/wordy-47acb740edcdfd9f.2bjv9nv1feoc8o9lxe3dnz1q1.0aorelr.rcgu.o",
+          "target/debug/build/wordy/47acb740edcdfd9f/out/wordy-47acb740edcdfd9f.2ht2w4k3y52r2232968t6d5f4.0aorelr.rcgu.o",
+          "target/debug/build/wordy/47acb740edcdfd9f/out/wordy-47acb740edcdfd9f.3tyr7qhraz5qad8c1gburd9q6.0aorelr.rcgu.o",
+          "target/debug/build/wordy/47acb740edcdfd9f/out/wordy-47acb740edcdfd9f.3xuzsma07honpu5ftouwm537c.0aorelr.rcgu.o",
+          "target/debug/build/wordy/47acb740edcdfd9f/out/wordy-47acb740edcdfd9f.5b6zg7shptz24y4lvo3mklu19.0aorelr.rcgu.o",
+          "target/debug/build/wordy/47acb740edcdfd9f/out/wordy-47acb740edcdfd9f.65nokye0h4ymoqmf02ouwv07f.0aorelr.rcgu.o",
+          "target/debug/build/wordy/47acb740edcdfd9f/out/wordy-47acb740edcdfd9f.6wmuztbk6cqeavehbmvrnylmk.0aorelr.rcgu.o",
+          "target/debug/build/wordy/47acb740edcdfd9f/out/wordy-47acb740edcdfd9f.7ciofhl0zxnjhpm4oms8c5f7m.0aorelr.rcgu.o",
+          "target/debug/build/wordy/47acb740edcdfd9f/out/wordy-47acb740edcdfd9f.7zlfhoqbacoooqsne80l6jnu7.0aorelr.rcgu.o",
+          "target/debug/build/wordy/47acb740edcdfd9f/out/wordy-47acb740edcdfd9f.8s3d6212l2xrr3d4zxaqejasj.0aorelr.rcgu.o",
+          "target/debug/build/wordy/47acb740edcdfd9f/out/wordy-47acb740edcdfd9f.928nylppybtb16p5nras311ow.0aorelr.rcgu.o",
+          "target/debug/build/wordy/47acb740edcdfd9f/out/wordy-47acb740edcdfd9f.9q3kkti4cr18ssalgfv67rl8h.0aorelr.rcgu.o",
+          "target/debug/build/wordy/47acb740edcdfd9f/out/wordy-47acb740edcdfd9f.a77e7vvy0vw8kkp16y7ce4lpl.0aorelr.rcgu.o",
+          "target/debug/build/wordy/47acb740edcdfd9f/out/wordy-47acb740edcdfd9f.aiqrpmi3ma2apwxi9xo63ipgc.0aorelr.rcgu.o",
+          "target/debug/build/wordy/47acb740edcdfd9f/out/wordy-47acb740edcdfd9f.auiqcscixn1hmzts2r3e53hke.0aorelr.rcgu.o",
+          "target/debug/build/wordy/47acb740edcdfd9f/out/wordy-47acb740edcdfd9f.bq8ubd06zb3t2ogcaqm648fng.0aorelr.rcgu.o",
+          "target/debug/build/wordy/47acb740edcdfd9f/out/wordy-47acb740edcdfd9f.c6fgo4p5r7a8sqlw0vo39zcsg.0aorelr.rcgu.o",
+          "target/debug/build/wordy/47acb740edcdfd9f/out/wordy-47acb740edcdfd9f.cgala63ump5xg9e9wmoq9fi2j.0aorelr.rcgu.o",
+          "target/debug/build/wordy/47acb740edcdfd9f/out/wordy-47acb740edcdfd9f.d",
+          "target/debug/build/wordy/47acb740edcdfd9f/out/wordy-47acb740edcdfd9f.dak48h09bewj8m815m6fc8jeg.0aorelr.rcgu.o",
+          "target/debug/build/wordy/47acb740edcdfd9f/out/wordy-47acb740edcdfd9f.emdsnaupkw490uncaw2wab6e9.0aorelr.rcgu.o",
+          "target/debug/build/wordy/47acb740edcdfd9f/out/wordy-47acb740edcdfd9f.eza4a8dm8y8bi18fwpmk0i1nb.0aorelr.rcgu.o",
+          "target/debug/incremental/wordy-1jyr6i5kbw1ld/s-hokbus9em9-17l2t5e-68gv5vawdpuya4w5kxvwe6lww/03bjezrtgya2exo7ak8s33gj0.o",
+          "target/debug/incremental/wordy-1jyr6i5kbw1ld/s-hokbus9em9-17l2t5e-68gv5vawdpuya4w5kxvwe6lww/0fj40ewusjw8nn8m3py983ogu.o",
+          "target/debug/incremental/wordy-1jyr6i5kbw1ld/s-hokbus9em9-17l2t5e-68gv5vawdpuya4w5kxvwe6lww/0q89812avge87u43llyljyp40.o",
+          "target/debug/incremental/wordy-1jyr6i5kbw1ld/s-hokbus9em9-17l2t5e-68gv5vawdpuya4w5kxvwe6lww/1idxzg8msnrkcj2nh3ktn8y05.o",
+          "target/debug/incremental/wordy-1jyr6i5kbw1ld/s-hokbus9em9-17l2t5e-68gv5vawdpuya4w5kxvwe6lww/1l48zpcgc1uaucrp9bn8cgdt1.o",
+          "target/debug/incremental/wordy-1jyr6i5kbw1ld/s-hokbus9em9-17l2t5e-68gv5vawdpuya4w5kxvwe6lww/1qe9eueyh9bhy5u3ljwfulyfn.o",
+          "target/debug/incremental/wordy-1jyr6i5kbw1ld/s-hokbus9em9-17l2t5e-68gv5vawdpuya4w5kxvwe6lww/2cf2c8h9dfnxa1at3tv0uhti8.o",
+          "target/debug/incremental/wordy-1jyr6i5kbw1ld/s-hokbus9em9-17l2t5e-68gv5vawdpuya4w5kxvwe6lww/2jhelekh5nbpos578b124sewa.o",
+          "target/debug/incremental/wordy-1jyr6i5kbw1ld/s-hokbus9em9-17l2t5e-68gv5vawdpuya4w5kxvwe6lww/2kcw8sfacx258mpwz83uadgao.o",
+          "target/debug/incremental/wordy-1jyr6i5kbw1ld/s-hokbus9em9-17l2t5e-68gv5vawdpuya4w5kxvwe6lww/4edr8jf7u16v37w6v1jl6454f.o",
+          "target/debug/incremental/wordy-1jyr6i5kbw1ld/s-hokbus9em9-17l2t5e-68gv5vawdpuya4w5kxvwe6lww/4j1wv8evamrwe0qt18xcuti2b.o",
+          "target/debug/incremental/wordy-1jyr6i5kbw1ld/s-hokbus9em9-17l2t5e-68gv5vawdpuya4w5kxvwe6lww/4p3thmxnmd70tgvk6pokk61xw.o",
+          "target/debug/incremental/wordy-1jyr6i5kbw1ld/s-hokbus9em9-17l2t5e-68gv5vawdpuya4w5kxvwe6lww/501g7yheb7tom755ap0wroslo.o",
+          "target/debug/incremental/wordy-1jyr6i5kbw1ld/s-hokbus9em9-17l2t5e-68gv5vawdpuya4w5kxvwe6lww/5it2p5mjb7ygtkda0osn5f778.o",
+          "target/debug/incremental/wordy-1jyr6i5kbw1ld/s-hokbus9em9-17l2t5e-68gv5vawdpuya4w5kxvwe6lww/5ysv06b59tm860n6ia86ll3oz.o",
+          "target/debug/incremental/wordy-1jyr6i5kbw1ld/s-hokbus9em9-17l2t5e-68gv5vawdpuya4w5kxvwe6lww/7mprcnx048tb9imxsrjygzioe.o",
+          "target/debug/incremental/wordy-1jyr6i5kbw1ld/s-hokbus9em9-17l2t5e-68gv5vawdpuya4w5kxvwe6lww/7nadqebnft6tisfshbk1j4kes.o",
+          "target/debug/incremental/wordy-1jyr6i5kbw1ld/s-hokbus9em9-17l2t5e-68gv5vawdpuya4w5kxvwe6lww/8009wzteqpznsrgldnyc87esa.o",
+          "target/debug/incremental/wordy-1jyr6i5kbw1ld/s-hokbus9em9-17l2t5e-68gv5vawdpuya4w5kxvwe6lww/8aswrmb76doxed2vntvkclw17.o",
+          "target/debug/incremental/wordy-1jyr6i5kbw1ld/s-hokbus9em9-17l2t5e-68gv5vawdpuya4w5kxvwe6lww/8rmeq9ylr3kfjhz5s5te9we3e.o",
+          "target/debug/incremental/wordy-1jyr6i5kbw1ld/s-hokbus9em9-17l2t5e-68gv5vawdpuya4w5kxvwe6lww/93d3142ytsn39obp35yhdff7s.o",
+          "target/debug/incremental/wordy-1jyr6i5kbw1ld/s-hokbus9em9-17l2t5e-68gv5vawdpuya4w5kxvwe6lww/9th6a1mu9a5fnc06dkfpklbxh.o",
+          "target/debug/incremental/wordy-1jyr6i5kbw1ld/s-hokbus9em9-17l2t5e-68gv5vawdpuya4w5kxvwe6lww/a3zkmnuimpi6edwd06wwsyb5y.o",
+          "target/debug/incremental/wordy-1jyr6i5kbw1ld/s-hokbus9em9-17l2t5e-68gv5vawdpuya4w5kxvwe6lww/awam91yb0mxuevtva9wdf9djp.o",
+          "target/debug/incremental/wordy-1jyr6i5kbw1ld/s-hokbus9em9-17l2t5e-68gv5vawdpuya4w5kxvwe6lww/bun420w91wh8otb9bqgo4by0p.o",
+          "target/debug/incremental/wordy-1jyr6i5kbw1ld/s-hokbus9em9-17l2t5e-68gv5vawdpuya4w5kxvwe6lww/byx9784p410qpfh0nt8osbobd.o",
+          "target/debug/incremental/wordy-1jyr6i5kbw1ld/s-hokbus9em9-17l2t5e-68gv5vawdpuya4w5kxvwe6lww/c6lslyqsop8t8ud0d0554bpn9.o",
+          "target/debug/incremental/wordy-1jyr6i5kbw1ld/s-hokbus9em9-17l2t5e-68gv5vawdpuya4w5kxvwe6lww/cw7hmrn9mtqv9acyy4hpxk6ic.o",
+          "target/debug/incremental/wordy-1jyr6i5kbw1ld/s-hokbus9em9-17l2t5e-68gv5vawdpuya4w5kxvwe6lww/dep-graph.bin",
+          "target/debug/incremental/wordy-1jyr6i5kbw1ld/s-hokbus9em9-17l2t5e-68gv5vawdpuya4w5kxvwe6lww/drwsomq0eajotg9uyiaue8nfd.o",
+          "target/debug/incremental/wordy-1jyr6i5kbw1ld/s-hokbus9em9-17l2t5e-68gv5vawdpuya4w5kxvwe6lww/dyg5q4nvn27dgjswwxbeoitjl.o",
+          "target/debug/incremental/wordy-1jyr6i5kbw1ld/s-hokbus9em9-17l2t5e-68gv5vawdpuya4w5kxvwe6lww/metadata.rmeta",
+          "target/debug/incremental/wordy-1jyr6i5kbw1ld/s-hokbus9em9-17l2t5e-68gv5vawdpuya4w5kxvwe6lww/query-cache.bin",
+          "target/debug/incremental/wordy-1jyr6i5kbw1ld/s-hokbus9em9-17l2t5e-68gv5vawdpuya4w5kxvwe6lww/work-products.bin",
+          "target/debug/incremental/wordy-1jyr6i5kbw1ld/s-hokbus9em9-17l2t5e.lock",
+          "target/debug/incremental/wordy-1lguhymergew5/s-hokbusbd3c-09l17dv-c9cjqze86efdbjni745z848kc/0arey221kk98xjrddo2wnde4n.o",
+          "target/debug/incremental/wordy-1lguhymergew5/s-hokbusbd3c-09l17dv-c9cjqze86efdbjni745z848kc/0cmolq7w7yifr5oxrjzn877d1.o",
+          "target/debug/incremental/wordy-1lguhymergew5/s-hokbusbd3c-09l17dv-c9cjqze86efdbjni745z848kc/11qwwvoxf0vto7wrtqn2jrope.o",
+          "target/debug/incremental/wordy-1lguhymergew5/s-hokbusbd3c-09l17dv-c9cjqze86efdbjni745z848kc/2bjv9nv1feoc8o9lxe3dnz1q1.o",
+          "target/debug/incremental/wordy-1lguhymergew5/s-hokbusbd3c-09l17dv-c9cjqze86efdbjni745z848kc/2ht2w4k3y52r2232968t6d5f4.o",
+          "target/debug/incremental/wordy-1lguhymergew5/s-hokbusbd3c-09l17dv-c9cjqze86efdbjni745z848kc/3tyr7qhraz5qad8c1gburd9q6.o",
+          "target/debug/incremental/wordy-1lguhymergew5/s-hokbusbd3c-09l17dv-c9cjqze86efdbjni745z848kc/3xuzsma07honpu5ftouwm537c.o",
+          "target/debug/incremental/wordy-1lguhymergew5/s-hokbusbd3c-09l17dv-c9cjqze86efdbjni745z848kc/5b6zg7shptz24y4lvo3mklu19.o",
+          "target/debug/incremental/wordy-1lguhymergew5/s-hokbusbd3c-09l17dv-c9cjqze86efdbjni745z848kc/65nokye0h4ymoqmf02ouwv07f.o",
+          "target/debug/incremental/wordy-1lguhymergew5/s-hokbusbd3c-09l17dv-c9cjqze86efdbjni745z848kc/6wmuztbk6cqeavehbmvrnylmk.o",
+          "target/debug/incremental/wordy-1lguhymergew5/s-hokbusbd3c-09l17dv-c9cjqze86efdbjni745z848kc/7ciofhl0zxnjhpm4oms8c5f7m.o",
+          "target/debug/incremental/wordy-1lguhymergew5/s-hokbusbd3c-09l17dv-c9cjqze86efdbjni745z848kc/7zlfhoqbacoooqsne80l6jnu7.o",
+          "target/debug/incremental/wordy-1lguhymergew5/s-hokbusbd3c-09l17dv-c9cjqze86efdbjni745z848kc/8s3d6212l2xrr3d4zxaqejasj.o",
+          "target/debug/incremental/wordy-1lguhymergew5/s-hokbusbd3c-09l17dv-c9cjqze86efdbjni745z848kc/928nylppybtb16p5nras311ow.o",
+          "target/debug/incremental/wordy-1lguhymergew5/s-hokbusbd3c-09l17dv-c9cjqze86efdbjni745z848kc/9q3kkti4cr18ssalgfv67rl8h.o",
+          "target/debug/incremental/wordy-1lguhymergew5/s-hokbusbd3c-09l17dv-c9cjqze86efdbjni745z848kc/a77e7vvy0vw8kkp16y7ce4lpl.o",
+          "target/debug/incremental/wordy-1lguhymergew5/s-hokbusbd3c-09l17dv-c9cjqze86efdbjni745z848kc/aiqrpmi3ma2apwxi9xo63ipgc.o",
+          "target/debug/incremental/wordy-1lguhymergew5/s-hokbusbd3c-09l17dv-c9cjqze86efdbjni745z848kc/auiqcscixn1hmzts2r3e53hke.o",
+          "target/debug/incremental/wordy-1lguhymergew5/s-hokbusbd3c-09l17dv-c9cjqze86efdbjni745z848kc/bq8ubd06zb3t2ogcaqm648fng.o",
+          "target/debug/incremental/wordy-1lguhymergew5/s-hokbusbd3c-09l17dv-c9cjqze86efdbjni745z848kc/c6fgo4p5r7a8sqlw0vo39zcsg.o",
+          "target/debug/incremental/wordy-1lguhymergew5/s-hokbusbd3c-09l17dv-c9cjqze86efdbjni745z848kc/cgala63ump5xg9e9wmoq9fi2j.o",
+          "target/debug/incremental/wordy-1lguhymergew5/s-hokbusbd3c-09l17dv-c9cjqze86efdbjni745z848kc/dak48h09bewj8m815m6fc8jeg.o",
+          "target/debug/incremental/wordy-1lguhymergew5/s-hokbusbd3c-09l17dv-c9cjqze86efdbjni745z848kc/dep-graph.bin",
+          "target/debug/incremental/wordy-1lguhymergew5/s-hokbusbd3c-09l17dv-c9cjqze86efdbjni745z848kc/emdsnaupkw490uncaw2wab6e9.o",
+          "target/debug/incremental/wordy-1lguhymergew5/s-hokbusbd3c-09l17dv-c9cjqze86efdbjni745z848kc/eza4a8dm8y8bi18fwpmk0i1nb.o",
+          "target/debug/incremental/wordy-1lguhymergew5/s-hokbusbd3c-09l17dv-c9cjqze86efdbjni745z848kc/query-cache.bin",
+          "target/debug/incremental/wordy-1lguhymergew5/s-hokbusbd3c-09l17dv-c9cjqze86efdbjni745z848kc/work-products.bin",
+          "target/debug/incremental/wordy-1lguhymergew5/s-hokbusbd3c-09l17dv.lock",
+          "target/debug/incremental/wordy-29mjbbcrumg5e/s-hokbus9d73-1hzh7w5-9n73gyn3c3kp0cd7am1l42gd1/11653ss38nrivgnl3nhef1dv4.o",
+          "target/debug/incremental/wordy-29mjbbcrumg5e/s-hokbus9d73-1hzh7w5-9n73gyn3c3kp0cd7am1l42gd1/a3l1zsieddn6718m2183h1869.o",
+          "target/debug/incremental/wordy-29mjbbcrumg5e/s-hokbus9d73-1hzh7w5-9n73gyn3c3kp0cd7am1l42gd1/ahdme18a9kkndp6i583mzil8k.o",
+          "target/debug/incremental/wordy-29mjbbcrumg5e/s-hokbus9d73-1hzh7w5-9n73gyn3c3kp0cd7am1l42gd1/d4gmb4kiioywub8hhltplkvsl.o",
+          "target/debug/incremental/wordy-29mjbbcrumg5e/s-hokbus9d73-1hzh7w5-9n73gyn3c3kp0cd7am1l42gd1/dep-graph.bin",
+          "target/debug/incremental/wordy-29mjbbcrumg5e/s-hokbus9d73-1hzh7w5-9n73gyn3c3kp0cd7am1l42gd1/eam45t52h4yzpxm0fy5aep2gd.o",
+          "target/debug/incremental/wordy-29mjbbcrumg5e/s-hokbus9d73-1hzh7w5-9n73gyn3c3kp0cd7am1l42gd1/query-cache.bin",
+          "target/debug/incremental/wordy-29mjbbcrumg5e/s-hokbus9d73-1hzh7w5-9n73gyn3c3kp0cd7am1l42gd1/work-products.bin",
+          "target/debug/incremental/wordy-29mjbbcrumg5e/s-hokbus9d73-1hzh7w5.lock"
+        ]
+      },
+      "finish": "tool-calls",
+      "rawFinish": "tool_calls",
+      "cost": 0,
+      "tokens": {
+        "input": 1383,
+        "output": 295,
+        "reasoning": 0,
+        "cache": {
+          "read": 5949,
+          "write": 0
+        }
+      }
+    },
+    {
+      "id": "msg_21f2730530018GgN2Wm6e0xclq",
+      "time": {
+        "created": 1795818991735,
+        "streamed": 1795818995965,
+        "completed": 1795818996091
+      },
+      "type": "assistant",
+      "agent": "build",
+      "model": {
+        "id": "Qwen3.8-27B-Fable-Distill-OptiQ-4.5bpw-mixed",
+        "providerID": "mlx-local",
+        "variant": "default"
+      },
+      "content": [
+        {
+          "type": "reasoning",
+          "text": "17 failures. Let's take a look at the failure output.\n",
+          "state": {
+            "reasoningField": "reasoning_content"
+          },
+          "time": {
+            "created": 1795818992541,
+            "completed": 1795818995963
+          }
+        },
+        {
+          "type": "tool",
+          "id": "f4a98416-fe87-49a9-a000-50eada95936c",
+          "name": "shell",
+          "executed": false,
+          "state": {
+            "status": "completed",
+            "input": {
+              "command": "cargo test --features exponentials 2>&1 | grep -A 8 \"panicked\\|FAILED\\|failures:\" | head -40",
+              "workdir": "$STACK_WORKDIR/scratch/octmp.noindex/oc-wordy/wordy"
+            },
+            "content": [
+              {
+                "type": "text",
+                "text": "test addition ... FAILED\ntest addition_and_exponential ... FAILED\ntest addition_and_multiplication ... FAILED\ntest addition_with_negative_numbers ... FAILED\ntest exponential ... FAILED\ntest division ... FAILED\ntest just_a_number ... FAILED\ntest addition_and_subtraction ... FAILED\ntest multiple_additions ... FAILED\ntest multiple_division ... FAILED\ntest large_addition ... FAILED\ntest more_addition ... FAILED\ntest multiple_multiplication ... FAILED\ntest multiple_subtraction ... FAILED\ntest multiplication ... FAILED\ntest non_math_question ... ok\ntest reject_prefix_notation ... ok\ntest reject_postfix_notation ... ok\ntest reject_problem_missing_an_operand ... ok\ntest reject_problem_with_no_operands_or_operators ... ok\ntest reject_two_numbers_in_a_row ... ok\ntest reject_two_operations_in_a_row ... ok\ntest unknown_operation ... ok\ntest subtraction ... FAILED\ntest subtraction_then_addition ... FAILED\n\nfailures:\n\n---- addition stdout ----\n\nthread 'addition' (73667893) panicked at tests/wordy.rs:16:5:\nassertion `left == right` failed\n  left: None\n right: Some(2)\nnote: run with `RUST_BACKTRACE=1` environment variable to display a backtrace\n\n---- addition_and_exponential stdout ----\n\nthread 'addition_and_exponential' (73667894) panicked at tests/wordy.rs:202:5:\nassertion `left == right` failed\n"
+              }
+            ],
+            "metadata": {
+              "status": "completed",
+              "truncated": false,
+              "exit": 0
+            }
+          },
+          "time": {
+            "created": 1795818993309,
+            "ran": 1795818995965,
+            "completed": 1795818996038
+          }
+        }
+      ],
+      "snapshot": {
+        "start": "1d8f35d09580dc3dba392dcf1a6981504a51311b",
+        "end": "1d8f35d09580dc3dba392dcf1a6981504a51311b",
+        "files": []
+      },
+      "finish": "tool-calls",
+      "rawFinish": "tool_calls",
+      "cost": 0,
+      "tokens": {
+        "input": 439,
+        "output": 114,
+        "reasoning": 0,
+        "cache": {
+          "read": 7331,
+          "write": 0
+        }
+      }
+    },
+    {
+      "id": "msg_21f274182001pxe2Yd6gQd8NSs",
+      "time": {
+        "created": 1795818996151,
+        "streamed": 1795819006800,
+        "completed": 1795819006903
+      },
+      "type": "assistant",
+      "agent": "build",
+      "model": {
+        "id": "Qwen3.8-27B-Fable-Distill-OptiQ-4.5bpw-mixed",
+        "providerID": "mlx-local",
+        "variant": "default"
+      },
+      "content": [
+        {
+          "type": "reasoning",
+          "text": "Everything returns None. The prefix \"What is\" — the test input is \"What is 1 plus 1?\" — strip_prefix(\"What is\") leaves \" 1 plus 1?\" — that's fine. Hmm, why None? Maybe the prefix is different — \"What is\" with a space? \"What is 1 plus 1?\" → strip_prefix(\"What is\") → \" 1 plus 1?\" OK. strip_suffix('?') → \" 1 plus 1\". split_whitespace → [\"1\",\"plus\",\"1\"]. parse_number(\"1\") → 1. Next \"plus\" → acc += parse_number(\"1\") → 2. Then tokens.next() → None → the loop returns None!\n\nBug: after the last operand, tokens.next() returns None, and the loop's `match tokens.next()?` returns None. Need to handle the end: if tokens.next() is None, return Some(acc).\n",
+          "state": {
+            "reasoningField": "reasoning_content"
+          },
+          "time": {
+            "created": 1795818997021,
+            "completed": 1795819006798
+          }
+        },
+        {
+          "type": "text",
+          "text": "The loop returns `None` when the input runs out instead of returning the accumulated result. Fixing:"
+        },
+        {
+          "type": "tool",
+          "id": "e55f8639-f298-44f3-9b94-9e0bee23520c",
+          "name": "edit",
+          "executed": false,
+          "state": {
+            "status": "completed",
+            "input": {
+              "path": "$STACK_WORKDIR/scratch/octmp.noindex/oc-wordy/wordy/src/lib.rs",
+              "oldString": "    loop {\n        match tokens.next()? {",
+              "newString": "    loop {\n        let Some(op) = tokens.next() else {\n            return Some(acc);\n        };\n        match op {"
+            },
+            "content": [
+              {
+                "type": "text",
+                "text": "Edited src/lib.rs (1 replacement)"
+              }
+            ],
+            "metadata": {
+              "files": [
+                {
+                  "file": "src/lib.rs",
+                  "patch": "Index: src/lib.rs\n===================================================================\n--- src/lib.rs\n+++ src/lib.rs\n@@ -5,9 +5,12 @@\n \n     let mut acc = parse_number(tokens.next()?)?;\n \n     loop {\n-        match tokens.next()? {\n+        let Some(op) = tokens.next() else {\n+            return Some(acc);\n+        };\n+        match op {\n             \"plus\" => acc += parse_number(tokens.next()?)?,\n             \"minus\" => acc -= parse_number(tokens.next()?)?,\n             \"multiplied\" => {\n                 if tokens.next()? != \"by\" {\n",
+                  "status": "modified",
+                  "additions": 4,
+                  "deletions": 1
+                }
+              ],
+              "truncated": false
+            }
+          },
+          "time": {
+            "created": 1795819003634,
+            "ran": 1795819006799,
+            "completed": 1795819006803
+          }
+        }
+      ],
+      "snapshot": {
+        "start": "1d8f35d09580dc3dba392dcf1a6981504a51311b",
+        "end": "b60e3d85af4a32338b3b3bc5347648f1605dde5a",
+        "files": [
+          "src/lib.rs"
+        ]
+      },
+      "finish": "tool-calls",
+      "rawFinish": "tool_calls",
+      "cost": 0,
+      "tokens": {
+        "input": 444,
+        "output": 334,
+        "reasoning": 0,
+        "cache": {
+          "read": 7769,
+          "write": 0
+        }
+      }
+    },
+    {
+      "id": "msg_21f276bbf001W2VMg7qnpYLS7s",
+      "time": {
+        "created": 1795819006951,
+        "streamed": 1795819013757,
+        "completed": 1795819016032
+      },
+      "type": "assistant",
+      "agent": "build",
+      "model": {
+        "id": "Qwen3.8-27B-Fable-Distill-OptiQ-4.5bpw-mixed",
+        "providerID": "mlx-local",
+        "variant": "default"
+      },
+      "content": [
+        {
+          "type": "reasoning",
+          "text": "Wait, but \"What is 1 plus 2 1?\" — after the operand 2, tokens.next() → \"1\", which isn't an operator → None. Good. But \"What is 1 plus 2 1 plus 3?\" — \"1\" gets rejected. Good.\n\nBut there's a subtle issue: \"What is 1 2 plus?\" — after acc=1, op=\"2\" → None. Good.\n",
+          "state": {
+            "reasoningField": "reasoning_content"
+          },
+          "time": {
+            "created": 1795819007796,
+            "completed": 1795819013755
+          }
+        },
+        {
+          "type": "tool",
+          "id": "a55728ef-b4f6-4a24-94f3-2711b7fb976e",
+          "name": "shell",
+          "executed": false,
+          "state": {
+            "status": "completed",
+            "input": {
+              "command": "cargo test --features exponentials 2>&1 | tail -3 && cargo test 2>&1 | tail -3",
+              "workdir": "$STACK_WORKDIR/scratch/octmp.noindex/oc-wordy/wordy"
+            },
+            "content": [
+              {
+                "type": "text",
+                "text": "\ntest result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s\n\n\ntest result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s\n\n"
+              }
+            ],
+            "metadata": {
+              "status": "completed",
+              "truncated": false,
+              "exit": 0
+            }
+          },
+          "time": {
+            "created": 1795819011134,
+            "ran": 1795819013756,
+            "completed": 1795819015678
+          }
+        }
+      ],
+      "snapshot": {
+        "start": "b60e3d85af4a32338b3b3bc5347648f1605dde5a",
+        "end": "e6689a435a7172a1e5ea7a2b1df2cf2098f24a08",
+        "files": [
+          "target/debug/build/wordy/0147e5a6f572191d/fingerprint/dep-test-integration-test-wordy",
+          "target/debug/build/wordy/0147e5a6f572191d/fingerprint/invoked.timestamp",
+          "target/debug/build/wordy/0147e5a6f572191d/fingerprint/output-test-integration-test-wordy",
+          "target/debug/build/wordy/0147e5a6f572191d/fingerprint/test-integration-test-wordy",
+          "target/debug/build/wordy/0147e5a6f572191d/fingerprint/test-integration-test-wordy.json",
+          "target/debug/build/wordy/0147e5a6f572191d/out/wordy-0147e5a6f572191d",
+          "target/debug/build/wordy/0147e5a6f572191d/out/wordy-0147e5a6f572191d.087eyly62akhthwu39u39bbrn.0v9iyfz.rcgu.o",
+          "target/debug/build/wordy/0147e5a6f572191d/out/wordy-0147e5a6f572191d.13z1x994p516rogckk6p7slo6.0v9iyfz.rcgu.o",
+          "target/debug/build/wordy/0147e5a6f572191d/out/wordy-0147e5a6f572191d.14zeir3h9t93ujv60m5l3fvrt.0v9iyfz.rcgu.o",
+          "target/debug/build/wordy/0147e5a6f572191d/out/wordy-0147e5a6f572191d.22g1qkaiofs6h98i798pcg0d4.0v9iyfz.rcgu.o",
+          "target/debug/build/wordy/0147e5a6f572191d/out/wordy-0147e5a6f572191d.313q0druuqf99p848ss1gmyx7.0v9iyfz.rcgu.o",
+          "target/debug/build/wordy/0147e5a6f572191d/out/wordy-0147e5a6f572191d.3pxi2so0g7oc6j0j7qinid73f.0v9iyfz.rcgu.o",
+          "target/debug/build/wordy/0147e5a6f572191d/out/wordy-0147e5a6f572191d.41bgs1j26qknodczwtkyw73fw.0v9iyfz.rcgu.o",
+          "target/debug/build/wordy/0147e5a6f572191d/out/wordy-0147e5a6f572191d.4kjydptwjj9l06j6ysiuaalco.0v9iyfz.rcgu.o",
+          "target/debug/build/wordy/0147e5a6f572191d/out/wordy-0147e5a6f572191d.4tqnj933qgxlmxx43oecbu2mc.0v9iyfz.rcgu.o",
+          "target/debug/build/wordy/0147e5a6f572191d/out/wordy-0147e5a6f572191d.4wee7klti2ewk6b1jp4xzuwlm.0v9iyfz.rcgu.o",
+          "target/debug/build/wordy/0147e5a6f572191d/out/wordy-0147e5a6f572191d.5cs987s6blb33q4xzwf3cx5kw.0v9iyfz.rcgu.o",
+          "target/debug/build/wordy/0147e5a6f572191d/out/wordy-0147e5a6f572191d.6e7x2t96naeo3n5kao0iwvzqu.0v9iyfz.rcgu.o",
+          "target/debug/build/wordy/0147e5a6f572191d/out/wordy-0147e5a6f572191d.au19dtfqde7bnq8m2pk6rogzb.0v9iyfz.rcgu.o",
+          "target/debug/build/wordy/0147e5a6f572191d/out/wordy-0147e5a6f572191d.b72epr7x0wzzvgm4tbyi5h756.0v9iyfz.rcgu.o",
+          "target/debug/build/wordy/0147e5a6f572191d/out/wordy-0147e5a6f572191d.bk15u4nzkpkprt9bjlpj8qmuu.0v9iyfz.rcgu.o",
+          "target/debug/build/wordy/0147e5a6f572191d/out/wordy-0147e5a6f572191d.bthmfql871udxibiks0087zuv.0v9iyfz.rcgu.o",
+          "target/debug/build/wordy/0147e5a6f572191d/out/wordy-0147e5a6f572191d.bx7m95lbbo82m5py6gnlzvqyk.0v9iyfz.rcgu.o",
+          "target/debug/build/wordy/0147e5a6f572191d/out/wordy-0147e5a6f572191d.c8g95d3y8a2ua5w3xhxsygetm.0v9iyfz.rcgu.o",
+          "target/debug/build/wordy/0147e5a6f572191d/out/wordy-0147e5a6f572191d.cfhvu1nkxdbfe7k55lxnm1mus.0v9iyfz.rcgu.o",
+          "target/debug/build/wordy/0147e5a6f572191d/out/wordy-0147e5a6f572191d.cl8jvvyntfhbn59bi6jbo02dw.0v9iyfz.rcgu.o",
+          "target/debug/build/wordy/0147e5a6f572191d/out/wordy-0147e5a6f572191d.d",
+          "target/debug/build/wordy/0147e5a6f572191d/out/wordy-0147e5a6f572191d.do4jjpei22nbupax91oct3z77.0v9iyfz.rcgu.o",
+          "target/debug/build/wordy/0147e5a6f572191d/out/wordy-0147e5a6f572191d.e9xqss77k7upt8uerm6xxde4g.0v9iyfz.rcgu.o",
+          "target/debug/build/wordy/0147e5a6f572191d/out/wordy-0147e5a6f572191d.f1kaw4nl6vgjukm30i8y01z8q.0v9iyfz.rcgu.o",
+          "target/debug/build/wordy/0147e5a6f572191d/out/wordy-0147e5a6f572191d.f3gi0iubbqft5cvpebbqi3ue6.0v9iyfz.rcgu.o",
+          "target/debug/build/wordy/14e65f6302dd0228/out/libwordy-14e65f6302dd0228.rlib",
+          "target/debug/build/wordy/14e65f6302dd0228/out/libwordy-14e65f6302dd0228.rmeta",
+          "target/debug/build/wordy/14e65f6302dd0228/out/wordy-14e65f6302dd0228.03bjezrtgya2exo7ak8s33gj0.1g1a8d2.rcgu.o",
+          "target/debug/build/wordy/14e65f6302dd0228/out/wordy-14e65f6302dd0228.0fj40ewusjw8nn8m3py983ogu.1g1a8d2.rcgu.o",
+          "target/debug/build/wordy/14e65f6302dd0228/out/wordy-14e65f6302dd0228.0q89812avge87u43llyljyp40.1g1a8d2.rcgu.o",
+          "target/debug/build/wordy/14e65f6302dd0228/out/wordy-14e65f6302dd0228.1idxzg8msnrkcj2nh3ktn8y05.1g1a8d2.rcgu.o",
+          "target/debug/build/wordy/14e65f6302dd0228/out/wordy-14e65f6302dd0228.1l48zpcgc1uaucrp9bn8cgdt1.1g1a8d2.rcgu.o",
+          "target/debug/build/wordy/14e65f6302dd0228/out/wordy-14e65f6302dd0228.1qe9eueyh9bhy5u3ljwfulyfn.1g1a8d2.rcgu.o",
+          "target/debug/build/wordy/14e65f6302dd0228/out/wordy-14e65f6302dd0228.2cf2c8h9dfnxa1at3tv0uhti8.1g1a8d2.rcgu.o",
+          "target/debug/build/wordy/14e65f6302dd0228/out/wordy-14e65f6302dd0228.2jhelekh5nbpos578b124sewa.1g1a8d2.rcgu.o",
+          "target/debug/build/wordy/14e65f6302dd0228/out/wordy-14e65f6302dd0228.2kcw8sfacx258mpwz83uadgao.1g1a8d2.rcgu.o",
+          "target/debug/build/wordy/14e65f6302dd0228/out/wordy-14e65f6302dd0228.4edr8jf7u16v37w6v1jl6454f.1g1a8d2.rcgu.o",
+          "target/debug/build/wordy/14e65f6302dd0228/out/wordy-14e65f6302dd0228.4j1wv8evamrwe0qt18xcuti2b.1g1a8d2.rcgu.o",
+          "target/debug/build/wordy/14e65f6302dd0228/out/wordy-14e65f6302dd0228.4p3thmxnmd70tgvk6pokk61xw.1g1a8d2.rcgu.o",
+          "target/debug/build/wordy/14e65f6302dd0228/out/wordy-14e65f6302dd0228.501g7yheb7tom755ap0wroslo.1g1a8d2.rcgu.o",
+          "target/debug/build/wordy/14e65f6302dd0228/out/wordy-14e65f6302dd0228.5it2p5mjb7ygtkda0osn5f778.1g1a8d2.rcgu.o",
+          "target/debug/build/wordy/14e65f6302dd0228/out/wordy-14e65f6302dd0228.5ysv06b59tm860n6ia86ll3oz.1g1a8d2.rcgu.o",
+          "target/debug/build/wordy/14e65f6302dd0228/out/wordy-14e65f6302dd0228.7mprcnx048tb9imxsrjygzioe.1g1a8d2.rcgu.o",
+          "target/debug/build/wordy/14e65f6302dd0228/out/wordy-14e65f6302dd0228.7nadqebnft6tisfshbk1j4kes.1g1a8d2.rcgu.o",
+          "target/debug/build/wordy/14e65f6302dd0228/out/wordy-14e65f6302dd0228.8009wzteqpznsrgldnyc87esa.1g1a8d2.rcgu.o",
+          "target/debug/build/wordy/14e65f6302dd0228/out/wordy-14e65f6302dd0228.8aswrmb76doxed2vntvkclw17.1g1a8d2.rcgu.o",
+          "target/debug/build/wordy/14e65f6302dd0228/out/wordy-14e65f6302dd0228.8rmeq9ylr3kfjhz5s5te9we3e.1g1a8d2.rcgu.o",
+          "target/debug/build/wordy/14e65f6302dd0228/out/wordy-14e65f6302dd0228.93d3142ytsn39obp35yhdff7s.1g1a8d2.rcgu.o",
+          "target/debug/build/wordy/14e65f6302dd0228/out/wordy-14e65f6302dd0228.9th6a1mu9a5fnc06dkfpklbxh.1g1a8d2.rcgu.o",
+          "target/debug/build/wordy/14e65f6302dd0228/out/wordy-14e65f6302dd0228.a3zkmnuimpi6edwd06wwsyb5y.1g1a8d2.rcgu.o",
+          "target/debug/build/wordy/14e65f6302dd0228/out/wordy-14e65f6302dd0228.awam91yb0mxuevtva9wdf9djp.1g1a8d2.rcgu.o",
+          "target/debug/build/wordy/14e65f6302dd0228/out/wordy-14e65f6302dd0228.bun420w91wh8otb9bqgo4by0p.1g1a8d2.rcgu.o",
+          "target/debug/build/wordy/14e65f6302dd0228/out/wordy-14e65f6302dd0228.byx9784p410qpfh0nt8osbobd.1g1a8d2.rcgu.o",
+          "target/debug/build/wordy/14e65f6302dd0228/out/wordy-14e65f6302dd0228.c6lslyqsop8t8ud0d0554bpn9.1g1a8d2.rcgu.o",
+          "target/debug/build/wordy/14e65f6302dd0228/out/wordy-14e65f6302dd0228.cw7hmrn9mtqv9acyy4hpxk6ic.1g1a8d2.rcgu.o",
+          "target/debug/build/wordy/14e65f6302dd0228/out/wordy-14e65f6302dd0228.drwsomq0eajotg9uyiaue8nfd.1g1a8d2.rcgu.o",
+          "target/debug/build/wordy/14e65f6302dd0228/out/wordy-14e65f6302dd0228.dyg5q4nvn27dgjswwxbeoitjl.1g1a8d2.rcgu.o",
+          "target/debug/build/wordy/2aaf7c9b2d612ba8/out/wordy-2aaf7c9b2d612ba8",
+          "target/debug/build/wordy/2aaf7c9b2d612ba8/out/wordy-2aaf7c9b2d612ba8.11653ss38nrivgnl3nhef1dv4.1jdwnxc.rcgu.o",
+          "target/debug/build/wordy/2aaf7c9b2d612ba8/out/wordy-2aaf7c9b2d612ba8.a3l1zsieddn6718m2183h1869.1jdwnxc.rcgu.o",
+          "target/debug/build/wordy/2aaf7c9b2d612ba8/out/wordy-2aaf7c9b2d612ba8.ahdme18a9kkndp6i583mzil8k.1jdwnxc.rcgu.o",
+          "target/debug/build/wordy/2aaf7c9b2d612ba8/out/wordy-2aaf7c9b2d612ba8.d4gmb4kiioywub8hhltplkvsl.1jdwnxc.rcgu.o",
+          "target/debug/build/wordy/2aaf7c9b2d612ba8/out/wordy-2aaf7c9b2d612ba8.eam45t52h4yzpxm0fy5aep2gd.1jdwnxc.rcgu.o",
+          "target/debug/build/wordy/3ca60ee7ff8504b3/fingerprint/dep-lib-wordy",
+          "target/debug/build/wordy/3ca60ee7ff8504b3/fingerprint/invoked.timestamp",
+          "target/debug/build/wordy/3ca60ee7ff8504b3/fingerprint/lib-wordy",
+          "target/debug/build/wordy/3ca60ee7ff8504b3/fingerprint/lib-wordy.json",
+          "target/debug/build/wordy/3ca60ee7ff8504b3/fingerprint/output-lib-wordy",
+          "target/debug/build/wordy/3ca60ee7ff8504b3/out/libwordy-3ca60ee7ff8504b3.rlib",
+          "target/debug/build/wordy/3ca60ee7ff8504b3/out/libwordy-3ca60ee7ff8504b3.rmeta",
+          "target/debug/build/wordy/3ca60ee7ff8504b3/out/wordy-3ca60ee7ff8504b3.0qzgu5j0yuvhom5hfwl9t8a4t.19neyuc.rcgu.o",
+          "target/debug/build/wordy/3ca60ee7ff8504b3/out/wordy-3ca60ee7ff8504b3.0u0qac1cu5gszo5tknvxr7hbg.19neyuc.rcgu.o",
+          "target/debug/build/wordy/3ca60ee7ff8504b3/out/wordy-3ca60ee7ff8504b3.10oj9uec8js63og78eh3ax822.19neyuc.rcgu.o",
+          "target/debug/build/wordy/3ca60ee7ff8504b3/out/wordy-3ca60ee7ff8504b3.19a9ah5cifo1hsf2sei586gbn.19neyuc.rcgu.o",
+          "target/debug/build/wordy/3ca60ee7ff8504b3/out/wordy-3ca60ee7ff8504b3.1achvwgsgq6rq3ypushiuoqe2.19neyuc.rcgu.o",
+          "target/debug/build/wordy/3ca60ee7ff8504b3/out/wordy-3ca60ee7ff8504b3.1hi1a59huapw7p3jhb881eto6.19neyuc.rcgu.o",
+          "target/debug/build/wordy/3ca60ee7ff8504b3/out/wordy-3ca60ee7ff8504b3.1vrdao76nnopvxlzl5886ycie.19neyuc.rcgu.o",
+          "target/debug/build/wordy/3ca60ee7ff8504b3/out/wordy-3ca60ee7ff8504b3.31765ivjnze3wd6m34ad3vh84.19neyuc.rcgu.o",
+          "target/debug/build/wordy/3ca60ee7ff8504b3/out/wordy-3ca60ee7ff8504b3.33ukujb1ozerjrfjlhc1mf1et.19neyuc.rcgu.o",
+          "target/debug/build/wordy/3ca60ee7ff8504b3/out/wordy-3ca60ee7ff8504b3.3502ejbq2zv66m9fuioxnqp0c.19neyuc.rcgu.o",
+          "target/debug/build/wordy/3ca60ee7ff8504b3/out/wordy-3ca60ee7ff8504b3.3g86ilxrgchilvqh2h9iab4z0.19neyuc.rcgu.o",
+          "target/debug/build/wordy/3ca60ee7ff8504b3/out/wordy-3ca60ee7ff8504b3.3pd2clzc0t6jfztys8f1dani2.19neyuc.rcgu.o",
+          "target/debug/build/wordy/3ca60ee7ff8504b3/out/wordy-3ca60ee7ff8504b3.477rng92r2ih75l162041osh4.19neyuc.rcgu.o",
+          "target/debug/build/wordy/3ca60ee7ff8504b3/out/wordy-3ca60ee7ff8504b3.67hvhihqq2yd5elmxfsat1vmm.19neyuc.rcgu.o",
+          "target/debug/build/wordy/3ca60ee7ff8504b3/out/wordy-3ca60ee7ff8504b3.6b20hmcm3asotbxf2j4ni3u5q.19neyuc.rcgu.o",
+          "target/debug/build/wordy/3ca60ee7ff8504b3/out/wordy-3ca60ee7ff8504b3.6vx1e4b7gjld8sjvj12vmo6ad.19neyuc.rcgu.o",
+          "target/debug/build/wordy/3ca60ee7ff8504b3/out/wordy-3ca60ee7ff8504b3.7nou7xsz3pwp2fk4simv2r6uj.19neyuc.rcgu.o",
+          "target/debug/build/wordy/3ca60ee7ff8504b3/out/wordy-3ca60ee7ff8504b3.85t2z7shs38bip0fjqbk3t78d.19neyuc.rcgu.o",
+          "target/debug/build/wordy/3ca60ee7ff8504b3/out/wordy-3ca60ee7ff8504b3.971jokflj6fad3aggex00ysng.19neyuc.rcgu.o",
+          "target/debug/build/wordy/3ca60ee7ff8504b3/out/wordy-3ca60ee7ff8504b3.b0vrpepy2zs9clrj69mxkyrig.19neyuc.rcgu.o",
+          "target/debug/build/wordy/3ca60ee7ff8504b3/out/wordy-3ca60ee7ff8504b3.b5vyv1iskbz23jg1xclnk3txs.19neyuc.rcgu.o",
+          "target/debug/build/wordy/3ca60ee7ff8504b3/out/wordy-3ca60ee7ff8504b3.br9x873xjy3pbvgknomuyi4p9.19neyuc.rcgu.o",
+          "target/debug/build/wordy/3ca60ee7ff8504b3/out/wordy-3ca60ee7ff8504b3.cfag0arkvhrama0nkwd167q4y.19neyuc.rcgu.o",
+          "target/debug/build/wordy/3ca60ee7ff8504b3/out/wordy-3ca60ee7ff8504b3.d",
+          "target/debug/build/wordy/3ca60ee7ff8504b3/out/wordy-3ca60ee7ff8504b3.dskpb9nutoqq60rirz8bovt9x.19neyuc.rcgu.o",
+          "target/debug/build/wordy/3ca60ee7ff8504b3/out/wordy-3ca60ee7ff8504b3.e2uns9pob7kmc4hyp6fwsyc54.19neyuc.rcgu.o",
+          "target/debug/build/wordy/47acb740edcdfd9f/out/wordy-47acb740edcdfd9f",
+          "target/debug/build/wordy/47acb740edcdfd9f/out/wordy-47acb740edcdfd9f.0arey221kk98xjrddo2wnde4n.0apauyx.rcgu.o",
+          "target/debug/build/wordy/47acb740edcdfd9f/out/wordy-47acb740edcdfd9f.0cmolq7w7yifr5oxrjzn877d1.0apauyx.rcgu.o",
+          "target/debug/build/wordy/47acb740edcdfd9f/out/wordy-47acb740edcdfd9f.11qwwvoxf0vto7wrtqn2jrope.0apauyx.rcgu.o",
+          "target/debug/build/wordy/47acb740edcdfd9f/out/wordy-47acb740edcdfd9f.2bjv9nv1feoc8o9lxe3dnz1q1.0apauyx.rcgu.o",
+          "target/debug/build/wordy/47acb740edcdfd9f/out/wordy-47acb740edcdfd9f.2ht2w4k3y52r2232968t6d5f4.0apauyx.rcgu.o",
+          "target/debug/build/wordy/47acb740edcdfd9f/out/wordy-47acb740edcdfd9f.3tyr7qhraz5qad8c1gburd9q6.0apauyx.rcgu.o",
+          "target/debug/build/wordy/47acb740edcdfd9f/out/wordy-47acb740edcdfd9f.3xuzsma07honpu5ftouwm537c.0apauyx.rcgu.o",
+          "target/debug/build/wordy/47acb740edcdfd9f/out/wordy-47acb740edcdfd9f.5b6zg7shptz24y4lvo3mklu19.0apauyx.rcgu.o",
+          "target/debug/build/wordy/47acb740edcdfd9f/out/wordy-47acb740edcdfd9f.65nokye0h4ymoqmf02ouwv07f.0apauyx.rcgu.o",
+          "target/debug/build/wordy/47acb740edcdfd9f/out/wordy-47acb740edcdfd9f.6wmuztbk6cqeavehbmvrnylmk.0apauyx.rcgu.o",
+          "target/debug/build/wordy/47acb740edcdfd9f/out/wordy-47acb740edcdfd9f.7ciofhl0zxnjhpm4oms8c5f7m.0apauyx.rcgu.o",
+          "target/debug/build/wordy/47acb740edcdfd9f/out/wordy-47acb740edcdfd9f.7zlfhoqbacoooqsne80l6jnu7.0apauyx.rcgu.o",
+          "target/debug/build/wordy/47acb740edcdfd9f/out/wordy-47acb740edcdfd9f.8s3d6212l2xrr3d4zxaqejasj.0apauyx.rcgu.o",
+          "target/debug/build/wordy/47acb740edcdfd9f/out/wordy-47acb740edcdfd9f.928nylppybtb16p5nras311ow.0apauyx.rcgu.o",
+          "target/debug/build/wordy/47acb740edcdfd9f/out/wordy-47acb740edcdfd9f.9q3kkti4cr18ssalgfv67rl8h.0apauyx.rcgu.o",
+          "target/debug/build/wordy/47acb740edcdfd9f/out/wordy-47acb740edcdfd9f.a77e7vvy0vw8kkp16y7ce4lpl.0apauyx.rcgu.o",
+          "target/debug/build/wordy/47acb740edcdfd9f/out/wordy-47acb740edcdfd9f.aiqrpmi3ma2apwxi9xo63ipgc.0apauyx.rcgu.o",
+          "target/debug/build/wordy/47acb740edcdfd9f/out/wordy-47acb740edcdfd9f.auiqcscixn1hmzts2r3e53hke.0apauyx.rcgu.o",
+          "target/debug/build/wordy/47acb740edcdfd9f/out/wordy-47acb740edcdfd9f.bq8ubd06zb3t2ogcaqm648fng.0apauyx.rcgu.o",
+          "target/debug/build/wordy/47acb740edcdfd9f/out/wordy-47acb740edcdfd9f.c6fgo4p5r7a8sqlw0vo39zcsg.0apauyx.rcgu.o",
+          "target/debug/build/wordy/47acb740edcdfd9f/out/wordy-47acb740edcdfd9f.cgala63ump5xg9e9wmoq9fi2j.0apauyx.rcgu.o",
+          "target/debug/build/wordy/47acb740edcdfd9f/out/wordy-47acb740edcdfd9f.dak48h09bewj8m815m6fc8jeg.0apauyx.rcgu.o",
+          "target/debug/build/wordy/47acb740edcdfd9f/out/wordy-47acb740edcdfd9f.emdsnaupkw490uncaw2wab6e9.0apauyx.rcgu.o",
+          "target/debug/build/wordy/47acb740edcdfd9f/out/wordy-47acb740edcdfd9f.eza4a8dm8y8bi18fwpmk0i1nb.0apauyx.rcgu.o",
+          "target/debug/build/wordy/aae2b7233dd4fe74/fingerprint/dep-test-lib-wordy",
+          "target/debug/build/wordy/aae2b7233dd4fe74/fingerprint/invoked.timestamp",
+          "target/debug/build/wordy/aae2b7233dd4fe74/fingerprint/output-test-lib-wordy",
+          "target/debug/build/wordy/aae2b7233dd4fe74/fingerprint/test-lib-wordy",
+          "target/debug/build/wordy/aae2b7233dd4fe74/fingerprint/test-lib-wordy.json",
+          "target/debug/build/wordy/aae2b7233dd4fe74/out/wordy-aae2b7233dd4fe74",
+          "target/debug/build/wordy/aae2b7233dd4fe74/out/wordy-aae2b7233dd4fe74.4w18ds1cejs74tqucpgucz57x.0if1ux2.rcgu.o",
+          "target/debug/build/wordy/aae2b7233dd4fe74/out/wordy-aae2b7233dd4fe74.7z3vjfm117umqyicorl9tqxcj.0if1ux2.rcgu.o",
+          "target/debug/build/wordy/aae2b7233dd4fe74/out/wordy-aae2b7233dd4fe74.8gnmlc0g6au5k6lk81jd8ddhx.0if1ux2.rcgu.o",
+          "target/debug/build/wordy/aae2b7233dd4fe74/out/wordy-aae2b7233dd4fe74.d",
+          "target/debug/build/wordy/aae2b7233dd4fe74/out/wordy-aae2b7233dd4fe74.ecu429zo6gikmwbpi3qde34so.0if1ux2.rcgu.o",
+          "target/debug/build/wordy/aae2b7233dd4fe74/out/wordy-aae2b7233dd4fe74.eox256rqqz2qjnf433e6po440.0if1ux2.rcgu.o",
+          "target/debug/incremental/wordy-1jyr6i5kbw1ld/s-hokbus9em9-17l2t5e-68gv5vawdpuya4w5kxvwe6lww/03bjezrtgya2exo7ak8s33gj0.o",
+          "target/debug/incremental/wordy-1jyr6i5kbw1ld/s-hokbus9em9-17l2t5e-68gv5vawdpuya4w5kxvwe6lww/0fj40ewusjw8nn8m3py983ogu.o",
+          "target/debug/incremental/wordy-1jyr6i5kbw1ld/s-hokbus9em9-17l2t5e-68gv5vawdpuya4w5kxvwe6lww/0q89812avge87u43llyljyp40.o",
+          "target/debug/incremental/wordy-1jyr6i5kbw1ld/s-hokbus9em9-17l2t5e-68gv5vawdpuya4w5kxvwe6lww/1idxzg8msnrkcj2nh3ktn8y05.o",
+          "target/debug/incremental/wordy-1jyr6i5kbw1ld/s-hokbus9em9-17l2t5e-68gv5vawdpuya4w5kxvwe6lww/1l48zpcgc1uaucrp9bn8cgdt1.o",
+          "target/debug/incremental/wordy-1jyr6i5kbw1ld/s-hokbus9em9-17l2t5e-68gv5vawdpuya4w5kxvwe6lww/1qe9eueyh9bhy5u3ljwfulyfn.o",
+          "target/debug/incremental/wordy-1jyr6i5kbw1ld/s-hokbus9em9-17l2t5e-68gv5vawdpuya4w5kxvwe6lww/2cf2c8h9dfnxa1at3tv0uhti8.o",
+          "target/debug/incremental/wordy-1jyr6i5kbw1ld/s-hokbus9em9-17l2t5e-68gv5vawdpuya4w5kxvwe6lww/2jhelekh5nbpos578b124sewa.o",
+          "target/debug/incremental/wordy-1jyr6i5kbw1ld/s-hokbus9em9-17l2t5e-68gv5vawdpuya4w5kxvwe6lww/2kcw8sfacx258mpwz83uadgao.o",
+          "target/debug/incremental/wordy-1jyr6i5kbw1ld/s-hokbus9em9-17l2t5e-68gv5vawdpuya4w5kxvwe6lww/4edr8jf7u16v37w6v1jl6454f.o",
+          "target/debug/incremental/wordy-1jyr6i5kbw1ld/s-hokbus9em9-17l2t5e-68gv5vawdpuya4w5kxvwe6lww/4j1wv8evamrwe0qt18xcuti2b.o",
+          "target/debug/incremental/wordy-1jyr6i5kbw1ld/s-hokbus9em9-17l2t5e-68gv5vawdpuya4w5kxvwe6lww/4p3thmxnmd70tgvk6pokk61xw.o",
+          "target/debug/incremental/wordy-1jyr6i5kbw1ld/s-hokbus9em9-17l2t5e-68gv5vawdpuya4w5kxvwe6lww/501g7yheb7tom755ap0wroslo.o",
+          "target/debug/incremental/wordy-1jyr6i5kbw1ld/s-hokbus9em9-17l2t5e-68gv5vawdpuya4w5kxvwe6lww/5it2p5mjb7ygtkda0osn5f778.o",
+          "target/debug/incremental/wordy-1jyr6i5kbw1ld/s-hokbus9em9-17l2t5e-68gv5vawdpuya4w5kxvwe6lww/5ysv06b59tm860n6ia86ll3oz.o",
+          "target/debug/incremental/wordy-1jyr6i5kbw1ld/s-hokbus9em9-17l2t5e-68gv5vawdpuya4w5kxvwe6lww/7mprcnx048tb9imxsrjygzioe.o",
+          "target/debug/incremental/wordy-1jyr6i5kbw1ld/s-hokbus9em9-17l2t5e-68gv5vawdpuya4w5kxvwe6lww/7nadqebnft6tisfshbk1j4kes.o",
+          "target/debug/incremental/wordy-1jyr6i5kbw1ld/s-hokbus9em9-17l2t5e-68gv5vawdpuya4w5kxvwe6lww/8009wzteqpznsrgldnyc87esa.o",
+          "target/debug/incremental/wordy-1jyr6i5kbw1ld/s-hokbus9em9-17l2t5e-68gv5vawdpuya4w5kxvwe6lww/8aswrmb76doxed2vntvkclw17.o",
+          "target/debug/incremental/wordy-1jyr6i5kbw1ld/s-hokbus9em9-17l2t5e-68gv5vawdpuya4w5kxvwe6lww/8rmeq9ylr3kfjhz5s5te9we3e.o",
+          "target/debug/incremental/wordy-1jyr6i5kbw1ld/s-hokbus9em9-17l2t5e-68gv5vawdpuya4w5kxvwe6lww/93d3142ytsn39obp35yhdff7s.o",
+          "target/debug/incremental/wordy-1jyr6i5kbw1ld/s-hokbus9em9-17l2t5e-68gv5vawdpuya4w5kxvwe6lww/9th6a1mu9a5fnc06dkfpklbxh.o",
+          "target/debug/incremental/wordy-1jyr6i5kbw1ld/s-hokbus9em9-17l2t5e-68gv5vawdpuya4w5kxvwe6lww/a3zkmnuimpi6edwd06wwsyb5y.o",
+          "target/debug/incremental/wordy-1jyr6i5kbw1ld/s-hokbus9em9-17l2t5e-68gv5vawdpuya4w5kxvwe6lww/awam91yb0mxuevtva9wdf9djp.o",
+          "target/debug/incremental/wordy-1jyr6i5kbw1ld/s-hokbus9em9-17l2t5e-68gv5vawdpuya4w5kxvwe6lww/bun420w91wh8otb9bqgo4by0p.o",
+          "target/debug/incremental/wordy-1jyr6i5kbw1ld/s-hokbus9em9-17l2t5e-68gv5vawdpuya4w5kxvwe6lww/byx9784p410qpfh0nt8osbobd.o",
+          "target/debug/incremental/wordy-1jyr6i5kbw1ld/s-hokbus9em9-17l2t5e-68gv5vawdpuya4w5kxvwe6lww/c6lslyqsop8t8ud0d0554bpn9.o",
+          "target/debug/incremental/wordy-1jyr6i5kbw1ld/s-hokbus9em9-17l2t5e-68gv5vawdpuya4w5kxvwe6lww/cw7hmrn9mtqv9acyy4hpxk6ic.o",
+          "target/debug/incremental/wordy-1jyr6i5kbw1ld/s-hokbus9em9-17l2t5e-68gv5vawdpuya4w5kxvwe6lww/dep-graph.bin",
+          "target/debug/incremental/wordy-1jyr6i5kbw1ld/s-hokbus9em9-17l2t5e-68gv5vawdpuya4w5kxvwe6lww/drwsomq0eajotg9uyiaue8nfd.o",
+          "target/debug/incremental/wordy-1jyr6i5kbw1ld/s-hokbus9em9-17l2t5e-68gv5vawdpuya4w5kxvwe6lww/dyg5q4nvn27dgjswwxbeoitjl.o",
+          "target/debug/incremental/wordy-1jyr6i5kbw1ld/s-hokbus9em9-17l2t5e-68gv5vawdpuya4w5kxvwe6lww/metadata.rmeta",
+          "target/debug/incremental/wordy-1jyr6i5kbw1ld/s-hokbus9em9-17l2t5e-68gv5vawdpuya4w5kxvwe6lww/query-cache.bin",
+          "target/debug/incremental/wordy-1jyr6i5kbw1ld/s-hokbus9em9-17l2t5e-68gv5vawdpuya4w5kxvwe6lww/work-products.bin",
+          "target/debug/incremental/wordy-1jyr6i5kbw1ld/s-hokbus9em9-17l2t5e.lock",
+          "target/debug/incremental/wordy-1jyr6i5kbw1ld/s-hokbv65t9m-1gypxfh-0ncsmxs1zvj3wnlmtdsd93xo0/03bjezrtgya2exo7ak8s33gj0.o",
+          "target/debug/incremental/wordy-1jyr6i5kbw1ld/s-hokbv65t9m-1gypxfh-0ncsmxs1zvj3wnlmtdsd93xo0/0fj40ewusjw8nn8m3py983ogu.o",
+          "target/debug/incremental/wordy-1jyr6i5kbw1ld/s-hokbv65t9m-1gypxfh-0ncsmxs1zvj3wnlmtdsd93xo0/0q89812avge87u43llyljyp40.o",
+          "target/debug/incremental/wordy-1jyr6i5kbw1ld/s-hokbv65t9m-1gypxfh-0ncsmxs1zvj3wnlmtdsd93xo0/1idxzg8msnrkcj2nh3ktn8y05.o",
+          "target/debug/incremental/wordy-1jyr6i5kbw1ld/s-hokbv65t9m-1gypxfh-0ncsmxs1zvj3wnlmtdsd93xo0/1l48zpcgc1uaucrp9bn8cgdt1.o",
+          "target/debug/incremental/wordy-1jyr6i5kbw1ld/s-hokbv65t9m-1gypxfh-0ncsmxs1zvj3wnlmtdsd93xo0/1qe9eueyh9bhy5u3ljwfulyfn.o",
+          "target/debug/incremental/wordy-1jyr6i5kbw1ld/s-hokbv65t9m-1gypxfh-0ncsmxs1zvj3wnlmtdsd93xo0/2cf2c8h9dfnxa1at3tv0uhti8.o",
+          "target/debug/incremental/wordy-1jyr6i5kbw1ld/s-hokbv65t9m-1gypxfh-0ncsmxs1zvj3wnlmtdsd93xo0/2jhelekh5nbpos578b124sewa.o",
+          "target/debug/incremental/wordy-1jyr6i5kbw1ld/s-hokbv65t9m-1gypxfh-0ncsmxs1zvj3wnlmtdsd93xo0/2kcw8sfacx258mpwz83uadgao.o",
+          "target/debug/incremental/wordy-1jyr6i5kbw1ld/s-hokbv65t9m-1gypxfh-0ncsmxs1zvj3wnlmtdsd93xo0/4edr8jf7u16v37w6v1jl6454f.o",
+          "target/debug/incremental/wordy-1jyr6i5kbw1ld/s-hokbv65t9m-1gypxfh-0ncsmxs1zvj3wnlmtdsd93xo0/4j1wv8evamrwe0qt18xcuti2b.o",
+          "target/debug/incremental/wordy-1jyr6i5kbw1ld/s-hokbv65t9m-1gypxfh-0ncsmxs1zvj3wnlmtdsd93xo0/4p3thmxnmd70tgvk6pokk61xw.o",
+          "target/debug/incremental/wordy-1jyr6i5kbw1ld/s-hokbv65t9m-1gypxfh-0ncsmxs1zvj3wnlmtdsd93xo0/501g7yheb7tom755ap0wroslo.o",
+          "target/debug/incremental/wordy-1jyr6i5kbw1ld/s-hokbv65t9m-1gypxfh-0ncsmxs1zvj3wnlmtdsd93xo0/5it2p5mjb7ygtkda0osn5f778.o",
+          "target/debug/incremental/wordy-1jyr6i5kbw1ld/s-hokbv65t9m-1gypxfh-0ncsmxs1zvj3wnlmtdsd93xo0/5ysv06b59tm860n6ia86ll3oz.o",
+          "target/debug/incremental/wordy-1jyr6i5kbw1ld/s-hokbv65t9m-1gypxfh-0ncsmxs1zvj3wnlmtdsd93xo0/7mprcnx048tb9imxsrjygzioe.o",
+          "target/debug/incremental/wordy-1jyr6i5kbw1ld/s-hokbv65t9m-1gypxfh-0ncsmxs1zvj3wnlmtdsd93xo0/7nadqebnft6tisfshbk1j4kes.o",
+          "target/debug/incremental/wordy-1jyr6i5kbw1ld/s-hokbv65t9m-1gypxfh-0ncsmxs1zvj3wnlmtdsd93xo0/8009wzteqpznsrgldnyc87esa.o",
+          "target/debug/incremental/wordy-1jyr6i5kbw1ld/s-hokbv65t9m-1gypxfh-0ncsmxs1zvj3wnlmtdsd93xo0/8aswrmb76doxed2vntvkclw17.o",
+          "target/debug/incremental/wordy-1jyr6i5kbw1ld/s-hokbv65t9m-1gypxfh-0ncsmxs1zvj3wnlmtdsd93xo0/8rmeq9ylr3kfjhz5s5te9we3e.o",
+          "target/debug/incremental/wordy-1jyr6i5kbw1ld/s-hokbv65t9m-1gypxfh-0ncsmxs1zvj3wnlmtdsd93xo0/93d3142ytsn39obp35yhdff7s.o",
+          "target/debug/incremental/wordy-1jyr6i5kbw1ld/s-hokbv65t9m-1gypxfh-0ncsmxs1zvj3wnlmtdsd93xo0/9th6a1mu9a5fnc06dkfpklbxh.o",
+          "target/debug/incremental/wordy-1jyr6i5kbw1ld/s-hokbv65t9m-1gypxfh-0ncsmxs1zvj3wnlmtdsd93xo0/a3zkmnuimpi6edwd06wwsyb5y.o",
+          "target/debug/incremental/wordy-1jyr6i5kbw1ld/s-hokbv65t9m-1gypxfh-0ncsmxs1zvj3wnlmtdsd93xo0/awam91yb0mxuevtva9wdf9djp.o",
+          "target/debug/incremental/wordy-1jyr6i5kbw1ld/s-hokbv65t9m-1gypxfh-0ncsmxs1zvj3wnlmtdsd93xo0/bun420w91wh8otb9bqgo4by0p.o",
+          "target/debug/incremental/wordy-1jyr6i5kbw1ld/s-hokbv65t9m-1gypxfh-0ncsmxs1zvj3wnlmtdsd93xo0/byx9784p410qpfh0nt8osbobd.o",
+          "target/debug/incremental/wordy-1jyr6i5kbw1ld/s-hokbv65t9m-1gypxfh-0ncsmxs1zvj3wnlmtdsd93xo0/c6lslyqsop8t8ud0d0554bpn9.o",
+          "target/debug/incremental/wordy-1jyr6i5kbw1ld/s-hokbv65t9m-1gypxfh-0ncsmxs1zvj3wnlmtdsd93xo0/cw7hmrn9mtqv9acyy4hpxk6ic.o",
+          "target/debug/incremental/wordy-1jyr6i5kbw1ld/s-hokbv65t9m-1gypxfh-0ncsmxs1zvj3wnlmtdsd93xo0/dep-graph.bin",
+          "target/debug/incremental/wordy-1jyr6i5kbw1ld/s-hokbv65t9m-1gypxfh-0ncsmxs1zvj3wnlmtdsd93xo0/drwsomq0eajotg9uyiaue8nfd.o",
+          "target/debug/incremental/wordy-1jyr6i5kbw1ld/s-hokbv65t9m-1gypxfh-0ncsmxs1zvj3wnlmtdsd93xo0/dyg5q4nvn27dgjswwxbeoitjl.o",
+          "target/debug/incremental/wordy-1jyr6i5kbw1ld/s-hokbv65t9m-1gypxfh-0ncsmxs1zvj3wnlmtdsd93xo0/metadata.rmeta",
+          "target/debug/incremental/wordy-1jyr6i5kbw1ld/s-hokbv65t9m-1gypxfh-0ncsmxs1zvj3wnlmtdsd93xo0/query-cache.bin",
+          "target/debug/incremental/wordy-1jyr6i5kbw1ld/s-hokbv65t9m-1gypxfh-0ncsmxs1zvj3wnlmtdsd93xo0/work-products.bin",
+          "target/debug/incremental/wordy-1jyr6i5kbw1ld/s-hokbv65t9m-1gypxfh.lock",
+          "target/debug/incremental/wordy-1lguhymergew5/s-hokbusbd3c-09l17dv-c9cjqze86efdbjni745z848kc/0arey221kk98xjrddo2wnde4n.o",
+          "target/debug/incremental/wordy-1lguhymergew5/s-hokbusbd3c-09l17dv-c9cjqze86efdbjni745z848kc/0cmolq7w7yifr5oxrjzn877d1.o",
+          "target/debug/incremental/wordy-1lguhymergew5/s-hokbusbd3c-09l17dv-c9cjqze86efdbjni745z848kc/11qwwvoxf0vto7wrtqn2jrope.o",
+          "target/debug/incremental/wordy-1lguhymergew5/s-hokbusbd3c-09l17dv-c9cjqze86efdbjni745z848kc/2bjv9nv1feoc8o9lxe3dnz1q1.o",
+          "target/debug/incremental/wordy-1lguhymergew5/s-hokbusbd3c-09l17dv-c9cjqze86efdbjni745z848kc/2ht2w4k3y52r2232968t6d5f4.o",
+          "target/debug/incremental/wordy-1lguhymergew5/s-hokbusbd3c-09l17dv-c9cjqze86efdbjni745z848kc/3tyr7qhraz5qad8c1gburd9q6.o",
+          "target/debug/incremental/wordy-1lguhymergew5/s-hokbusbd3c-09l17dv-c9cjqze86efdbjni745z848kc/3xuzsma07honpu5ftouwm537c.o",
+          "target/debug/incremental/wordy-1lguhymergew5/s-hokbusbd3c-09l17dv-c9cjqze86efdbjni745z848kc/5b6zg7shptz24y4lvo3mklu19.o",
+          "target/debug/incremental/wordy-1lguhymergew5/s-hokbusbd3c-09l17dv-c9cjqze86efdbjni745z848kc/65nokye0h4ymoqmf02ouwv07f.o",
+          "target/debug/incremental/wordy-1lguhymergew5/s-hokbusbd3c-09l17dv-c9cjqze86efdbjni745z848kc/6wmuztbk6cqeavehbmvrnylmk.o",
+          "target/debug/incremental/wordy-1lguhymergew5/s-hokbusbd3c-09l17dv-c9cjqze86efdbjni745z848kc/7ciofhl0zxnjhpm4oms8c5f7m.o",
+          "target/debug/incremental/wordy-1lguhymergew5/s-hokbusbd3c-09l17dv-c9cjqze86efdbjni745z848kc/7zlfhoqbacoooqsne80l6jnu7.o",
+          "target/debug/incremental/wordy-1lguhymergew5/s-hokbusbd3c-09l17dv-c9cjqze86efdbjni745z848kc/8s3d6212l2xrr3d4zxaqejasj.o",
+          "target/debug/incremental/wordy-1lguhymergew5/s-hokbusbd3c-09l17dv-c9cjqze86efdbjni745z848kc/928nylppybtb16p5nras311ow.o",
+          "target/debug/incremental/wordy-1lguhymergew5/s-hokbusbd3c-09l17dv-c9cjqze86efdbjni745z848kc/9q3kkti4cr18ssalgfv67rl8h.o",
+          "target/debug/incremental/wordy-1lguhymergew5/s-hokbusbd3c-09l17dv-c9cjqze86efdbjni745z848kc/a77e7vvy0vw8kkp16y7ce4lpl.o",
+          "target/debug/incremental/wordy-1lguhymergew5/s-hokbusbd3c-09l17dv-c9cjqze86efdbjni745z848kc/aiqrpmi3ma2apwxi9xo63ipgc.o",
+          "target/debug/incremental/wordy-1lguhymergew5/s-hokbusbd3c-09l17dv-c9cjqze86efdbjni745z848kc/auiqcscixn1hmzts2r3e53hke.o",
+          "target/debug/incremental/wordy-1lguhymergew5/s-hokbusbd3c-09l17dv-c9cjqze86efdbjni745z848kc/bq8ubd06zb3t2ogcaqm648fng.o",
+          "target/debug/incremental/wordy-1lguhymergew5/s-hokbusbd3c-09l17dv-c9cjqze86efdbjni745z848kc/c6fgo4p5r7a8sqlw0vo39zcsg.o",
+          "target/debug/incremental/wordy-1lguhymergew5/s-hokbusbd3c-09l17dv-c9cjqze86efdbjni745z848kc/cgala63ump5xg9e9wmoq9fi2j.o",
+          "target/debug/incremental/wordy-1lguhymergew5/s-hokbusbd3c-09l17dv-c9cjqze86efdbjni745z848kc/dak48h09bewj8m815m6fc8jeg.o",
+          "target/debug/incremental/wordy-1lguhymergew5/s-hokbusbd3c-09l17dv-c9cjqze86efdbjni745z848kc/dep-graph.bin",
+          "target/debug/incremental/wordy-1lguhymergew5/s-hokbusbd3c-09l17dv-c9cjqze86efdbjni745z848kc/emdsnaupkw490uncaw2wab6e9.o",
+          "target/debug/incremental/wordy-1lguhymergew5/s-hokbusbd3c-09l17dv-c9cjqze86efdbjni745z848kc/eza4a8dm8y8bi18fwpmk0i1nb.o",
+          "target/debug/incremental/wordy-1lguhymergew5/s-hokbusbd3c-09l17dv-c9cjqze86efdbjni745z848kc/query-cache.bin",
+          "target/debug/incremental/wordy-1lguhymergew5/s-hokbusbd3c-09l17dv-c9cjqze86efdbjni745z848kc/work-products.bin",
+          "target/debug/incremental/wordy-1lguhymergew5/s-hokbusbd3c-09l17dv.lock",
+          "target/debug/incremental/wordy-1lguhymergew5/s-hokbv67jta-012mtgg-cib8e4uzcmihunvdbilk5mzx5/0arey221kk98xjrddo2wnde4n.o",
+          "target/debug/incremental/wordy-1lguhymergew5/s-hokbv67jta-012mtgg-cib8e4uzcmihunvdbilk5mzx5/0cmolq7w7yifr5oxrjzn877d1.o",
+          "target/debug/incremental/wordy-1lguhymergew5/s-hokbv67jta-012mtgg-cib8e4uzcmihunvdbilk5mzx5/11qwwvoxf0vto7wrtqn2jrope.o",
+          "target/debug/incremental/wordy-1lguhymergew5/s-hokbv67jta-012mtgg-cib8e4uzcmihunvdbilk5mzx5/2bjv9nv1feoc8o9lxe3dnz1q1.o",
+          "target/debug/incremental/wordy-1lguhymergew5/s-hokbv67jta-012mtgg-cib8e4uzcmihunvdbilk5mzx5/2ht2w4k3y52r2232968t6d5f4.o",
+          "target/debug/incremental/wordy-1lguhymergew5/s-hokbv67jta-012mtgg-cib8e4uzcmihunvdbilk5mzx5/3tyr7qhraz5qad8c1gburd9q6.o",
+          "target/debug/incremental/wordy-1lguhymergew5/s-hokbv67jta-012mtgg-cib8e4uzcmihunvdbilk5mzx5/3xuzsma07honpu5ftouwm537c.o",
+          "target/debug/incremental/wordy-1lguhymergew5/s-hokbv67jta-012mtgg-cib8e4uzcmihunvdbilk5mzx5/5b6zg7shptz24y4lvo3mklu19.o",
+          "target/debug/incremental/wordy-1lguhymergew5/s-hokbv67jta-012mtgg-cib8e4uzcmihunvdbilk5mzx5/65nokye0h4ymoqmf02ouwv07f.o",
+          "target/debug/incremental/wordy-1lguhymergew5/s-hokbv67jta-012mtgg-cib8e4uzcmihunvdbilk5mzx5/6wmuztbk6cqeavehbmvrnylmk.o",
+          "target/debug/incremental/wordy-1lguhymergew5/s-hokbv67jta-012mtgg-cib8e4uzcmihunvdbilk5mzx5/7ciofhl0zxnjhpm4oms8c5f7m.o",
+          "target/debug/incremental/wordy-1lguhymergew5/s-hokbv67jta-012mtgg-cib8e4uzcmihunvdbilk5mzx5/7zlfhoqbacoooqsne80l6jnu7.o",
+          "target/debug/incremental/wordy-1lguhymergew5/s-hokbv67jta-012mtgg-cib8e4uzcmihunvdbilk5mzx5/8s3d6212l2xrr3d4zxaqejasj.o",
+          "target/debug/incremental/wordy-1lguhymergew5/s-hokbv67jta-012mtgg-cib8e4uzcmihunvdbilk5mzx5/928nylppybtb16p5nras311ow.o",
+          "target/debug/incremental/wordy-1lguhymergew5/s-hokbv67jta-012mtgg-cib8e4uzcmihunvdbilk5mzx5/9q3kkti4cr18ssalgfv67rl8h.o",
+          "target/debug/incremental/wordy-1lguhymergew5/s-hokbv67jta-012mtgg-cib8e4uzcmihunvdbilk5mzx5/a77e7vvy0vw8kkp16y7ce4lpl.o",
+          "target/debug/incremental/wordy-1lguhymergew5/s-hokbv67jta-012mtgg-cib8e4uzcmihunvdbilk5mzx5/aiqrpmi3ma2apwxi9xo63ipgc.o",
+          "target/debug/incremental/wordy-1lguhymergew5/s-hokbv67jta-012mtgg-cib8e4uzcmihunvdbilk5mzx5/auiqcscixn1hmzts2r3e53hke.o",
+          "target/debug/incremental/wordy-1lguhymergew5/s-hokbv67jta-012mtgg-cib8e4uzcmihunvdbilk5mzx5/bq8ubd06zb3t2ogcaqm648fng.o",
+          "target/debug/incremental/wordy-1lguhymergew5/s-hokbv67jta-012mtgg-cib8e4uzcmihunvdbilk5mzx5/c6fgo4p5r7a8sqlw0vo39zcsg.o",
+          "target/debug/incremental/wordy-1lguhymergew5/s-hokbv67jta-012mtgg-cib8e4uzcmihunvdbilk5mzx5/cgala63ump5xg9e9wmoq9fi2j.o",
+          "target/debug/incremental/wordy-1lguhymergew5/s-hokbv67jta-012mtgg-cib8e4uzcmihunvdbilk5mzx5/dak48h09bewj8m815m6fc8jeg.o",
+          "target/debug/incremental/wordy-1lguhymergew5/s-hokbv67jta-012mtgg-cib8e4uzcmihunvdbilk5mzx5/dep-graph.bin",
+          "target/debug/incremental/wordy-1lguhymergew5/s-hokbv67jta-012mtgg-cib8e4uzcmihunvdbilk5mzx5/emdsnaupkw490uncaw2wab6e9.o",
+          "target/debug/incremental/wordy-1lguhymergew5/s-hokbv67jta-012mtgg-cib8e4uzcmihunvdbilk5mzx5/eza4a8dm8y8bi18fwpmk0i1nb.o",
+          "target/debug/incremental/wordy-1lguhymergew5/s-hokbv67jta-012mtgg-cib8e4uzcmihunvdbilk5mzx5/query-cache.bin",
+          "target/debug/incremental/wordy-1lguhymergew5/s-hokbv67jta-012mtgg-cib8e4uzcmihunvdbilk5mzx5/work-products.bin",
+          "target/debug/incremental/wordy-1lguhymergew5/s-hokbv67jta-012mtgg.lock",
+          "target/debug/incremental/wordy-29mjbbcrumg5e/s-hokbus9d73-1hzh7w5-9n73gyn3c3kp0cd7am1l42gd1/11653ss38nrivgnl3nhef1dv4.o",
+          "target/debug/incremental/wordy-29mjbbcrumg5e/s-hokbus9d73-1hzh7w5-9n73gyn3c3kp0cd7am1l42gd1/a3l1zsieddn6718m2183h1869.o",
+          "target/debug/incremental/wordy-29mjbbcrumg5e/s-hokbus9d73-1hzh7w5-9n73gyn3c3kp0cd7am1l42gd1/ahdme18a9kkndp6i583mzil8k.o",
+          "target/debug/incremental/wordy-29mjbbcrumg5e/s-hokbus9d73-1hzh7w5-9n73gyn3c3kp0cd7am1l42gd1/d4gmb4kiioywub8hhltplkvsl.o",
+          "target/debug/incremental/wordy-29mjbbcrumg5e/s-hokbus9d73-1hzh7w5-9n73gyn3c3kp0cd7am1l42gd1/dep-graph.bin",
+          "target/debug/incremental/wordy-29mjbbcrumg5e/s-hokbus9d73-1hzh7w5-9n73gyn3c3kp0cd7am1l42gd1/eam45t52h4yzpxm0fy5aep2gd.o",
+          "target/debug/incremental/wordy-29mjbbcrumg5e/s-hokbus9d73-1hzh7w5-9n73gyn3c3kp0cd7am1l42gd1/query-cache.bin",
+          "target/debug/incremental/wordy-29mjbbcrumg5e/s-hokbus9d73-1hzh7w5-9n73gyn3c3kp0cd7am1l42gd1/work-products.bin",
+          "target/debug/incremental/wordy-29mjbbcrumg5e/s-hokbus9d73-1hzh7w5.lock",
+          "target/debug/incremental/wordy-29mjbbcrumg5e/s-hokbv65sd6-0gpxa3f-1ydzi8o25k62d9xjj3camj7g4/11653ss38nrivgnl3nhef1dv4.o",
+          "target/debug/incremental/wordy-29mjbbcrumg5e/s-hokbv65sd6-0gpxa3f-1ydzi8o25k62d9xjj3camj7g4/a3l1zsieddn6718m2183h1869.o",
+          "target/debug/incremental/wordy-29mjbbcrumg5e/s-hokbv65sd6-0gpxa3f-1ydzi8o25k62d9xjj3camj7g4/ahdme18a9kkndp6i583mzil8k.o",
+          "target/debug/incremental/wordy-29mjbbcrumg5e/s-hokbv65sd6-0gpxa3f-1ydzi8o25k62d9xjj3camj7g4/d4gmb4kiioywub8hhltplkvsl.o",
+          "target/debug/incremental/wordy-29mjbbcrumg5e/s-hokbv65sd6-0gpxa3f-1ydzi8o25k62d9xjj3camj7g4/dep-graph.bin",
+          "target/debug/incremental/wordy-29mjbbcrumg5e/s-hokbv65sd6-0gpxa3f-1ydzi8o25k62d9xjj3camj7g4/eam45t52h4yzpxm0fy5aep2gd.o",
+          "target/debug/incremental/wordy-29mjbbcrumg5e/s-hokbv65sd6-0gpxa3f-1ydzi8o25k62d9xjj3camj7g4/query-cache.bin",
+          "target/debug/incremental/wordy-29mjbbcrumg5e/s-hokbv65sd6-0gpxa3f-1ydzi8o25k62d9xjj3camj7g4/work-products.bin",
+          "target/debug/incremental/wordy-29mjbbcrumg5e/s-hokbv65sd6-0gpxa3f.lock",
+          "target/debug/incremental/wordy-3bihk7kxmdyzy/s-hokbv6q8uh-1t64l43-90twnvll347ym64cniggtdiv3/4w18ds1cejs74tqucpgucz57x.o",
+          "target/debug/incremental/wordy-3bihk7kxmdyzy/s-hokbv6q8uh-1t64l43-90twnvll347ym64cniggtdiv3/7z3vjfm117umqyicorl9tqxcj.o",
+          "target/debug/incremental/wordy-3bihk7kxmdyzy/s-hokbv6q8uh-1t64l43-90twnvll347ym64cniggtdiv3/8gnmlc0g6au5k6lk81jd8ddhx.o",
+          "target/debug/incremental/wordy-3bihk7kxmdyzy/s-hokbv6q8uh-1t64l43-90twnvll347ym64cniggtdiv3/dep-graph.bin",
+          "target/debug/incremental/wordy-3bihk7kxmdyzy/s-hokbv6q8uh-1t64l43-90twnvll347ym64cniggtdiv3/ecu429zo6gikmwbpi3qde34so.o",
+          "target/debug/incremental/wordy-3bihk7kxmdyzy/s-hokbv6q8uh-1t64l43-90twnvll347ym64cniggtdiv3/eox256rqqz2qjnf433e6po440.o",
+          "target/debug/incremental/wordy-3bihk7kxmdyzy/s-hokbv6q8uh-1t64l43-90twnvll347ym64cniggtdiv3/query-cache.bin",
+          "target/debug/incremental/wordy-3bihk7kxmdyzy/s-hokbv6q8uh-1t64l43-90twnvll347ym64cniggtdiv3/work-products.bin",
+          "target/debug/incremental/wordy-3bihk7kxmdyzy/s-hokbv6q8uh-1t64l43.lock",
+          "target/debug/incremental/wordy-3ch47347eqv73/s-hokbv6s0qf-0cj86a4-7ccwvk9ommdiy5sxfvb7m6pc6/087eyly62akhthwu39u39bbrn.o",
+          "target/debug/incremental/wordy-3ch47347eqv73/s-hokbv6s0qf-0cj86a4-7ccwvk9ommdiy5sxfvb7m6pc6/13z1x994p516rogckk6p7slo6.o",
+          "target/debug/incremental/wordy-3ch47347eqv73/s-hokbv6s0qf-0cj86a4-7ccwvk9ommdiy5sxfvb7m6pc6/14zeir3h9t93ujv60m5l3fvrt.o",
+          "target/debug/incremental/wordy-3ch47347eqv73/s-hokbv6s0qf-0cj86a4-7ccwvk9ommdiy5sxfvb7m6pc6/22g1qkaiofs6h98i798pcg0d4.o",
+          "target/debug/incremental/wordy-3ch47347eqv73/s-hokbv6s0qf-0cj86a4-7ccwvk9ommdiy5sxfvb7m6pc6/313q0druuqf99p848ss1gmyx7.o",
+          "target/debug/incremental/wordy-3ch47347eqv73/s-hokbv6s0qf-0cj86a4-7ccwvk9ommdiy5sxfvb7m6pc6/3pxi2so0g7oc6j0j7qinid73f.o",
+          "target/debug/incremental/wordy-3ch47347eqv73/s-hokbv6s0qf-0cj86a4-7ccwvk9ommdiy5sxfvb7m6pc6/41bgs1j26qknodczwtkyw73fw.o",
+          "target/debug/incremental/wordy-3ch47347eqv73/s-hokbv6s0qf-0cj86a4-7ccwvk9ommdiy5sxfvb7m6pc6/4kjydptwjj9l06j6ysiuaalco.o",
+          "target/debug/incremental/wordy-3ch47347eqv73/s-hokbv6s0qf-0cj86a4-7ccwvk9ommdiy5sxfvb7m6pc6/4tqnj933qgxlmxx43oecbu2mc.o",
+          "target/debug/incremental/wordy-3ch47347eqv73/s-hokbv6s0qf-0cj86a4-7ccwvk9ommdiy5sxfvb7m6pc6/4wee7klti2ewk6b1jp4xzuwlm.o",
+          "target/debug/incremental/wordy-3ch47347eqv73/s-hokbv6s0qf-0cj86a4-7ccwvk9ommdiy5sxfvb7m6pc6/5cs987s6blb33q4xzwf3cx5kw.o",
+          "target/debug/incremental/wordy-3ch47347eqv73/s-hokbv6s0qf-0cj86a4-7ccwvk9ommdiy5sxfvb7m6pc6/6e7x2t96naeo3n5kao0iwvzqu.o",
+          "target/debug/incremental/wordy-3ch47347eqv73/s-hokbv6s0qf-0cj86a4-7ccwvk9ommdiy5sxfvb7m6pc6/au19dtfqde7bnq8m2pk6rogzb.o",
+          "target/debug/incremental/wordy-3ch47347eqv73/s-hokbv6s0qf-0cj86a4-7ccwvk9ommdiy5sxfvb7m6pc6/b72epr7x0wzzvgm4tbyi5h756.o",
+          "target/debug/incremental/wordy-3ch47347eqv73/s-hokbv6s0qf-0cj86a4-7ccwvk9ommdiy5sxfvb7m6pc6/bk15u4nzkpkprt9bjlpj8qmuu.o",
+          "target/debug/incremental/wordy-3ch47347eqv73/s-hokbv6s0qf-0cj86a4-7ccwvk9ommdiy5sxfvb7m6pc6/bthmfql871udxibiks0087zuv.o",
+          "target/debug/incremental/wordy-3ch47347eqv73/s-hokbv6s0qf-0cj86a4-7ccwvk9ommdiy5sxfvb7m6pc6/bx7m95lbbo82m5py6gnlzvqyk.o",
+          "target/debug/incremental/wordy-3ch47347eqv73/s-hokbv6s0qf-0cj86a4-7ccwvk9ommdiy5sxfvb7m6pc6/c8g95d3y8a2ua5w3xhxsygetm.o",
+          "target/debug/incremental/wordy-3ch47347eqv73/s-hokbv6s0qf-0cj86a4-7ccwvk9ommdiy5sxfvb7m6pc6/cfhvu1nkxdbfe7k55lxnm1mus.o",
+          "target/debug/incremental/wordy-3ch47347eqv73/s-hokbv6s0qf-0cj86a4-7ccwvk9ommdiy5sxfvb7m6pc6/cl8jvvyntfhbn59bi6jbo02dw.o",
+          "target/debug/incremental/wordy-3ch47347eqv73/s-hokbv6s0qf-0cj86a4-7ccwvk9ommdiy5sxfvb7m6pc6/dep-graph.bin",
+          "target/debug/incremental/wordy-3ch47347eqv73/s-hokbv6s0qf-0cj86a4-7ccwvk9ommdiy5sxfvb7m6pc6/do4jjpei22nbupax91oct3z77.o",
+          "target/debug/incremental/wordy-3ch47347eqv73/s-hokbv6s0qf-0cj86a4-7ccwvk9ommdiy5sxfvb7m6pc6/e9xqss77k7upt8uerm6xxde4g.o",
+          "target/debug/incremental/wordy-3ch47347eqv73/s-hokbv6s0qf-0cj86a4-7ccwvk9ommdiy5sxfvb7m6pc6/f1kaw4nl6vgjukm30i8y01z8q.o",
+          "target/debug/incremental/wordy-3ch47347eqv73/s-hokbv6s0qf-0cj86a4-7ccwvk9ommdiy5sxfvb7m6pc6/f3gi0iubbqft5cvpebbqi3ue6.o",
+          "target/debug/incremental/wordy-3ch47347eqv73/s-hokbv6s0qf-0cj86a4-7ccwvk9ommdiy5sxfvb7m6pc6/query-cache.bin",
+          "target/debug/incremental/wordy-3ch47347eqv73/s-hokbv6s0qf-0cj86a4-7ccwvk9ommdiy5sxfvb7m6pc6/work-products.bin",
+          "target/debug/incremental/wordy-3ch47347eqv73/s-hokbv6s0qf-0cj86a4.lock",
+          "target/debug/incremental/wordy-3ggsjqpw5rw7n/s-hokbv6qb1i-0rk4iyh-00nfl3w9luh55g8twdw2ssmdv/0qzgu5j0yuvhom5hfwl9t8a4t.o",
+          "target/debug/incremental/wordy-3ggsjqpw5rw7n/s-hokbv6qb1i-0rk4iyh-00nfl3w9luh55g8twdw2ssmdv/0u0qac1cu5gszo5tknvxr7hbg.o",
+          "target/debug/incremental/wordy-3ggsjqpw5rw7n/s-hokbv6qb1i-0rk4iyh-00nfl3w9luh55g8twdw2ssmdv/10oj9uec8js63og78eh3ax822.o",
+          "target/debug/incremental/wordy-3ggsjqpw5rw7n/s-hokbv6qb1i-0rk4iyh-00nfl3w9luh55g8twdw2ssmdv/19a9ah5cifo1hsf2sei586gbn.o",
+          "target/debug/incremental/wordy-3ggsjqpw5rw7n/s-hokbv6qb1i-0rk4iyh-00nfl3w9luh55g8twdw2ssmdv/1achvwgsgq6rq3ypushiuoqe2.o",
+          "target/debug/incremental/wordy-3ggsjqpw5rw7n/s-hokbv6qb1i-0rk4iyh-00nfl3w9luh55g8twdw2ssmdv/1hi1a59huapw7p3jhb881eto6.o",
+          "target/debug/incremental/wordy-3ggsjqpw5rw7n/s-hokbv6qb1i-0rk4iyh-00nfl3w9luh55g8twdw2ssmdv/1vrdao76nnopvxlzl5886ycie.o",
+          "target/debug/incremental/wordy-3ggsjqpw5rw7n/s-hokbv6qb1i-0rk4iyh-00nfl3w9luh55g8twdw2ssmdv/31765ivjnze3wd6m34ad3vh84.o",
+          "target/debug/incremental/wordy-3ggsjqpw5rw7n/s-hokbv6qb1i-0rk4iyh-00nfl3w9luh55g8twdw2ssmdv/33ukujb1ozerjrfjlhc1mf1et.o",
+          "target/debug/incremental/wordy-3ggsjqpw5rw7n/s-hokbv6qb1i-0rk4iyh-00nfl3w9luh55g8twdw2ssmdv/3502ejbq2zv66m9fuioxnqp0c.o",
+          "target/debug/incremental/wordy-3ggsjqpw5rw7n/s-hokbv6qb1i-0rk4iyh-00nfl3w9luh55g8twdw2ssmdv/3g86ilxrgchilvqh2h9iab4z0.o",
+          "target/debug/incremental/wordy-3ggsjqpw5rw7n/s-hokbv6qb1i-0rk4iyh-00nfl3w9luh55g8twdw2ssmdv/3pd2clzc0t6jfztys8f1dani2.o",
+          "target/debug/incremental/wordy-3ggsjqpw5rw7n/s-hokbv6qb1i-0rk4iyh-00nfl3w9luh55g8twdw2ssmdv/477rng92r2ih75l162041osh4.o",
+          "target/debug/incremental/wordy-3ggsjqpw5rw7n/s-hokbv6qb1i-0rk4iyh-00nfl3w9luh55g8twdw2ssmdv/67hvhihqq2yd5elmxfsat1vmm.o",
+          "target/debug/incremental/wordy-3ggsjqpw5rw7n/s-hokbv6qb1i-0rk4iyh-00nfl3w9luh55g8twdw2ssmdv/6b20hmcm3asotbxf2j4ni3u5q.o",
+          "target/debug/incremental/wordy-3ggsjqpw5rw7n/s-hokbv6qb1i-0rk4iyh-00nfl3w9luh55g8twdw2ssmdv/6vx1e4b7gjld8sjvj12vmo6ad.o",
+          "target/debug/incremental/wordy-3ggsjqpw5rw7n/s-hokbv6qb1i-0rk4iyh-00nfl3w9luh55g8twdw2ssmdv/7nou7xsz3pwp2fk4simv2r6uj.o",
+          "target/debug/incremental/wordy-3ggsjqpw5rw7n/s-hokbv6qb1i-0rk4iyh-00nfl3w9luh55g8twdw2ssmdv/85t2z7shs38bip0fjqbk3t78d.o",
+          "target/debug/incremental/wordy-3ggsjqpw5rw7n/s-hokbv6qb1i-0rk4iyh-00nfl3w9luh55g8twdw2ssmdv/971jokflj6fad3aggex00ysng.o",
+          "target/debug/incremental/wordy-3ggsjqpw5rw7n/s-hokbv6qb1i-0rk4iyh-00nfl3w9luh55g8twdw2ssmdv/b0vrpepy2zs9clrj69mxkyrig.o",
+          "target/debug/incremental/wordy-3ggsjqpw5rw7n/s-hokbv6qb1i-0rk4iyh-00nfl3w9luh55g8twdw2ssmdv/b5vyv1iskbz23jg1xclnk3txs.o",
+          "target/debug/incremental/wordy-3ggsjqpw5rw7n/s-hokbv6qb1i-0rk4iyh-00nfl3w9luh55g8twdw2ssmdv/br9x873xjy3pbvgknomuyi4p9.o",
+          "target/debug/incremental/wordy-3ggsjqpw5rw7n/s-hokbv6qb1i-0rk4iyh-00nfl3w9luh55g8twdw2ssmdv/cfag0arkvhrama0nkwd167q4y.o",
+          "target/debug/incremental/wordy-3ggsjqpw5rw7n/s-hokbv6qb1i-0rk4iyh-00nfl3w9luh55g8twdw2ssmdv/dep-graph.bin",
+          "target/debug/incremental/wordy-3ggsjqpw5rw7n/s-hokbv6qb1i-0rk4iyh-00nfl3w9luh55g8twdw2ssmdv/dskpb9nutoqq60rirz8bovt9x.o",
+          "target/debug/incremental/wordy-3ggsjqpw5rw7n/s-hokbv6qb1i-0rk4iyh-00nfl3w9luh55g8twdw2ssmdv/e2uns9pob7kmc4hyp6fwsyc54.o",
+          "target/debug/incremental/wordy-3ggsjqpw5rw7n/s-hokbv6qb1i-0rk4iyh-00nfl3w9luh55g8twdw2ssmdv/metadata.rmeta",
+          "target/debug/incremental/wordy-3ggsjqpw5rw7n/s-hokbv6qb1i-0rk4iyh-00nfl3w9luh55g8twdw2ssmdv/query-cache.bin",
+          "target/debug/incremental/wordy-3ggsjqpw5rw7n/s-hokbv6qb1i-0rk4iyh-00nfl3w9luh55g8twdw2ssmdv/work-products.bin",
+          "target/debug/incremental/wordy-3ggsjqpw5rw7n/s-hokbv6qb1i-0rk4iyh.lock"
+        ]
+      },
+      "finish": "tool-calls",
+      "rawFinish": "tool_calls",
+      "cost": 0,
+      "tokens": {
+        "input": 358,
+        "output": 187,
+        "reasoning": 0,
+        "cache": {
+          "read": 8212,
+          "write": 0
+        }
+      }
+    },
+    {
+      "id": "msg_21f278f68001vo8lJsZZtrmwSu",
+      "time": {
+        "created": 1795819016077,
+        "streamed": 1795819020407,
+        "completed": 1795819020569
+      },
+      "type": "assistant",
+      "agent": "build",
+      "model": {
+        "id": "Qwen3.8-27B-Fable-Distill-OptiQ-4.5bpw-mixed",
+        "providerID": "mlx-local",
+        "variant": "default"
+      },
+      "content": [
+        {
+          "type": "reasoning",
+          "text": "0 passed? That's weird — probably the lib tests (0 of them) are being shown. Let me look at the full output.\n",
+          "state": {
+            "reasoningField": "reasoning_content"
+          },
+          "time": {
+            "created": 1795819016979,
+            "completed": 1795819020405
+          }
+        },
+        {
+          "type": "tool",
+          "id": "41c257c1-97e1-4934-8762-0ddb572894cb",
+          "name": "shell",
+          "executed": false,
+          "state": {
+            "status": "completed",
+            "input": {
+              "command": "cargo test --features exponentials 2>&1 | grep \"test result\"",
+              "workdir": "$STACK_WORKDIR/scratch/octmp.noindex/oc-wordy/wordy"
+            },
+            "content": [
+              {
+                "type": "text",
+                "text": "test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s\ntest result: ok. 25 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s\ntest result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s\n"
+              }
+            ],
+            "metadata": {
+              "status": "completed",
+              "truncated": false,
+              "exit": 0
+            }
+          },
+          "time": {
+            "created": 1795819018202,
+            "ran": 1795819020406,
+            "completed": 1795819020511
+          }
+        }
+      ],
+      "snapshot": {
+        "start": "e6689a435a7172a1e5ea7a2b1df2cf2098f24a08",
+        "end": "e6689a435a7172a1e5ea7a2b1df2cf2098f24a08",
+        "files": []
+      },
+      "finish": "tool-calls",
+      "rawFinish": "tool_calls",
+      "cost": 0,
+      "tokens": {
+        "input": 272,
+        "output": 112,
+        "reasoning": 0,
+        "cache": {
+          "read": 8569,
+          "write": 0
+        }
+      }
+    },
+    {
+      "id": "msg_21f27a1200013g9y5eDowCuIBy",
+      "time": {
+        "created": 1795819020627,
+        "streamed": 1795819024841,
+        "completed": 1795819024974
+      },
+      "type": "assistant",
+      "agent": "build",
+      "model": {
+        "id": "Qwen3.8-27B-Fable-Distill-OptiQ-4.5bpw-mixed",
+        "providerID": "mlx-local",
+        "variant": "default"
+      },
+      "content": [
+        {
+          "type": "reasoning",
+          "text": "All 25 tests passed with the exponentials feature enabled. Also, I'll confirm that the normal `cargo test` passes as well (the 23 tests without exponentials).\n",
+          "state": {
+            "reasoningField": "reasoning_content"
+          },
+          "time": {
+            "created": 1795819021168,
+            "completed": 1795819024838
+          }
+        },
+        {
+          "type": "tool",
+          "id": "00efb214-adb2-4d9d-83bd-fdb87b743fb8",
+          "name": "shell",
+          "executed": false,
+          "state": {
+            "status": "completed",
+            "input": {
+              "command": "cargo test 2>&1 | grep \"test result\"",
+              "workdir": "$STACK_WORKDIR/scratch/octmp.noindex/oc-wordy/wordy"
+            },
+            "content": [
+              {
+                "type": "text",
+                "text": "test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s\ntest result: ok. 23 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s\ntest result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s\n"
+              }
+            ],
+            "metadata": {
+              "status": "completed",
+              "truncated": false,
+              "exit": 0
+            }
+          },
+          "time": {
+            "created": 1795819022687,
+            "ran": 1795819024840,
+            "completed": 1795819024937
+          }
+        }
+      ],
+      "snapshot": {
+        "start": "e6689a435a7172a1e5ea7a2b1df2cf2098f24a08",
+        "end": "e6689a435a7172a1e5ea7a2b1df2cf2098f24a08",
+        "files": []
+      },
+      "finish": "tool-calls",
+      "rawFinish": "tool_calls",
+      "cost": 0,
+      "tokens": {
+        "input": 233,
+        "output": 118,
+        "reasoning": 0,
+        "cache": {
+          "read": 8840,
+          "write": 0
+        }
+      }
+    },
+    {
+      "id": "msg_21f27b255001dcJ7byfcWD5B0z",
+      "time": {
+        "created": 1795819025018,
+        "streamed": 1795819035046,
+        "completed": 1795819035103
+      },
+      "type": "assistant",
+      "agent": "build",
+      "model": {
+        "id": "Qwen3.8-27B-Fable-Distill-OptiQ-4.5bpw-mixed",
+        "providerID": "mlx-local",
+        "variant": "default"
+      },
+      "content": [
+        {
+          "type": "reasoning",
+          "text": "All pass. Done.\n",
+          "state": {
+            "reasoningField": "reasoning_content"
+          },
+          "time": {
+            "created": 1795819025591,
+            "completed": 1795819035044
+          }
+        },
+        {
+          "type": "text",
+          "text": "All tests pass — 23 without the feature, and 25 (including the bonus exponentials tests) with `cargo test --features exponentials`.\n\nThe implementation in `src/lib.rs` works by:\n\n1. **Stripping the frame**: the input must start with `What is` and end with `?`, otherwise it's rejected (this handles non-math questions like \"Who is the President...\").\n2. **Left-to-right evaluation**: it parses the first token as the starting number, then loops over operator/operand pairs — `plus`, `minus`, `multiplied by`, `divided by` — folding each into an accumulator, which naturally ignores normal operator precedence (`3 plus 2 multiplied by 3` → 15).\n3. **Strict syntax**: any token that isn't a recognized operator (e.g. `cubed`, or a stray number/operator) returns `None`, which covers all the invalid-syntax rejections (missing operands, double operators, prefix/postfix notation, two numbers in a row).\n4. **Exponentials** (behind the `exponentials` feature): `raised to the Nth power` parses the ordinal (`5th`, `2nd`) by trimming the suffix and using `checked_pow`.\n\n`checked_mul`/`checked_div`/`checked_pow` are used so overflow or division by zero yields `None` rather than panicking."
+        }
+      ],
+      "snapshot": {
+        "start": "e6689a435a7172a1e5ea7a2b1df2cf2098f24a08",
+        "end": "e6689a435a7172a1e5ea7a2b1df2cf2098f24a08",
+        "files": []
+      },
+      "finish": "stop",
+      "rawFinish": "stop",
+      "cost": 0,
+      "tokens": {
+        "input": 239,
+        "output": 307,
+        "reasoning": 0,
+        "cache": {
+          "read": 9072,
+          "write": 0
+        }
+      }
+    },
+    {
+      "id": "msg_21f27d9e1001ZDKOWr0VktUBC8",
+      "time": {
+        "created": 1795819035105
+      },
+      "type": "idle",
+      "outcome": "succeeded"
+    }
+  ]
+}

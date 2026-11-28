@@ -1,0 +1,192 @@
+//! Generate musical scales from a tonic and a sequence of intervals.
+//!
+//! Scales are built on the twelve-pitch chromatic scale. Each pitch can be
+//! spelled with a sharp (`#`) or a flat (`b`), and the spelling of every note
+//! in a scale is chosen so that it is consistent with the key of the tonic.
+
+/// An error returned when the tonic or interval string is malformed.
+#[derive(Debug)]
+pub struct Error;
+
+impl std::fmt::Display for Error {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "invalid tonic or interval")
+    }
+}
+
+impl std::error::Error for Error {}
+
+/// Whether a scale's notes should be spelled with sharps or flats.
+#[derive(Clone, Copy)]
+enum Mode {
+    Sharps,
+    Flats,
+}
+
+/// A musical scale: a tonic pitch plus a sequence of intervals to traverse.
+pub struct Scale {
+    /// The tonic's position in the chromatic scale (0–11, with C = 0).
+    tonic: usize,
+    /// The intervals, expressed as semitone steps (1, 2, or 3).
+    intervals: Vec<usize>,
+    /// The spelling mode derived from the tonic's key.
+    mode: Mode,
+}
+
+impl Scale {
+    /// Construct a scale from a tonic and an interval string.
+    ///
+    /// Intervals are given as a string of `m` (half step), `M` (whole step),
+    /// and `A` (augmented second) characters.
+    pub fn new(tonic: &str, intervals: &str) -> Result<Scale, Error> {
+        Ok(Scale {
+            tonic: tonic_position(tonic)?,
+            intervals: parse_intervals(intervals)?,
+            mode: determine_mode(tonic)?,
+        })
+    }
+
+    /// Construct the chromatic scale (twelve half steps) starting at `tonic`.
+    pub fn chromatic(tonic: &str) -> Result<Scale, Error> {
+        Ok(Scale {
+            tonic: tonic_position(tonic)?,
+            intervals: vec![1; 12],
+            mode: determine_mode(tonic)?,
+        })
+    }
+
+    /// Return the notes of the scale, starting and ending on the tonic.
+    pub fn enumerate(&self) -> Vec<String> {
+        let mut notes = vec![spell(self.tonic, self.mode)];
+        let mut position = self.tonic;
+        for interval in &self.intervals {
+            position = (position + interval) % 12;
+            notes.push(spell(position, self.mode));
+        }
+        notes
+    }
+}
+
+/// The semitone position (C = 0) of a natural note letter.
+fn natural_position(letter: char) -> Result<i32, Error> {
+    match letter {
+        'C' => Ok(0),
+        'D' => Ok(2),
+        'E' => Ok(4),
+        'F' => Ok(5),
+        'G' => Ok(7),
+        'A' => Ok(9),
+        'B' => Ok(11),
+        _ => Err(Error),
+    }
+}
+
+/// Compute the chromatic position (0–11) of a tonic such as `"F#"`, `"bb"`,
+/// or `"Eb"`.
+fn tonic_position(tonic: &str) -> Result<usize, Error> {
+    let mut chars = tonic.chars();
+    let letter = chars.next().ok_or(Error)?.to_ascii_uppercase();
+    let accidental = chars.next();
+    let base = natural_position(letter)?;
+    let position = match accidental {
+        Some('#') => base + 1,
+        Some('b') => base - 1,
+        _ => base,
+    };
+    Ok((((position % 12) + 12) % 12) as usize)
+}
+
+/// Parse an interval string into a sequence of semitone steps.
+fn parse_intervals(intervals: &str) -> Result<Vec<usize>, Error> {
+    intervals
+        .chars()
+        .map(|c| match c {
+            'm' => Ok(1),
+            'M' => Ok(2),
+            'A' => Ok(3),
+            _ => Err(Error),
+        })
+        .collect()
+}
+
+/// Determine the spelling mode from a tonic.
+///
+/// The mode is derived from the key signature of the tonic's major (uppercase)
+/// or minor (lowercase) key. Keys with sharps use `Mode::Sharps`; keys with
+/// flats use `Mode::Flats`. Keys with no sharps or flats default to sharps.
+fn determine_mode(tonic: &str) -> Result<Mode, Error> {
+    let mut chars = tonic.chars();
+    let letter = chars.next().ok_or(Error)?;
+    let accidental = chars.next();
+    let is_minor = letter.is_lowercase();
+
+    // Position of the natural note on the circle of fifths, where C = 0 and
+    // each step clockwise (a fifth up) is +1.
+    let base = match letter.to_ascii_uppercase() {
+        'C' => 0,
+        'D' => 2,
+        'E' => 4,
+        'F' => -1,
+        'G' => 1,
+        'A' => 3,
+        'B' => 5,
+        _ => return Err(Error),
+    };
+
+    // A sharp moves the key one full turn (7) clockwise on the circle of
+    // fifths; a flat moves it one turn counter-clockwise.
+    let circle = match accidental {
+        Some('#') => base + 7,
+        Some('b') => base - 7,
+        _ => base,
+    };
+
+    // A minor key sits three fifths below its relative major.
+    let key_signature = if is_minor { circle - 3 } else { circle };
+
+    Ok(if key_signature < 0 {
+        Mode::Flats
+    } else {
+        Mode::Sharps
+    })
+}
+
+/// Spell the note at `position` (0–11) according to `mode`.
+fn spell(position: usize, mode: Mode) -> String {
+    const LETTERS: [char; 7] = ['C', 'D', 'E', 'F', 'G', 'A', 'B'];
+    const NATURALS: [i32; 7] = [0, 2, 4, 5, 7, 9, 11];
+
+    // Collect the letters whose natural position is within a half step of
+    // `position`. Each such letter can spell this pitch (natural, sharp, or
+    // flat).
+    let mut candidates: Vec<(char, i32)> = Vec::new();
+    for (i, &letter) in LETTERS.iter().enumerate() {
+        let diff = ((position as i32 - NATURALS[i]) % 12 + 12) % 12;
+        if diff == 0 || diff == 1 || diff == 11 {
+            candidates.push((letter, diff));
+        }
+    }
+
+    // Prefer a natural spelling when one is available.
+    if let Some(&(letter, diff)) = candidates.iter().find(|(_, diff)| *diff == 0) {
+        return format_note(letter, diff);
+    }
+
+    // Otherwise the pitch lies between two natural notes; choose the spelling
+    // that matches the key's mode.
+    let chosen = match mode {
+        Mode::Sharps => candidates.iter().find(|(_, diff)| *diff == 1).unwrap(),
+        Mode::Flats => candidates.iter().find(|(_, diff)| *diff == 11).unwrap(),
+    };
+    format_note(chosen.0, chosen.1)
+}
+
+/// Render a note from its letter and its offset from the natural note.
+fn format_note(letter: char, diff: i32) -> String {
+    match diff {
+        0 => letter.to_string(),
+        1 => format!("{}#", letter),
+        11 => format!("{}b", letter),
+        _ => unreachable!("a candidate is always within a half step"),
+    }
+}

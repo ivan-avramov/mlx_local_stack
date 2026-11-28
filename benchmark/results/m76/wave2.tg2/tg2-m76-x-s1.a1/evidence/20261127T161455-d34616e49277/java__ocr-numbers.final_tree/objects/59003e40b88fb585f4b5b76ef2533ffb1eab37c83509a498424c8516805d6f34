@@ -1,0 +1,65 @@
+import java.util.HashMap;
+import java.util.List;
+import java.util.Map;
+
+class OpticalCharacterReader {
+
+    private static final Map<String, Character> DIGIT_PATTERNS = new HashMap<>();
+
+    static {
+        DIGIT_PATTERNS.put(pattern(" _ ", "| |", "|_|", "   "), '0');
+        DIGIT_PATTERNS.put(pattern("   ", "  |", "  |", "   "), '1');
+        DIGIT_PATTERNS.put(pattern(" _ ", " _|", "|_ ", "   "), '2');
+        DIGIT_PATTERNS.put(pattern(" _ ", " _|", " _|", "   "), '3');
+        DIGIT_PATTERNS.put(pattern("   ", "|_|", "  |", "   "), '4');
+        DIGIT_PATTERNS.put(pattern(" _ ", "|_ ", " _|", "   "), '5');
+        DIGIT_PATTERNS.put(pattern(" _ ", "|_ ", "|_|", "   "), '6');
+        DIGIT_PATTERNS.put(pattern(" _ ", "  |", "  |", "   "), '7');
+        DIGIT_PATTERNS.put(pattern(" _ ", "|_|", "|_|", "   "), '8');
+        DIGIT_PATTERNS.put(pattern(" _ ", "|_|", " _|", "   "), '9');
+    }
+
+    String parse(List<String> input) {
+        if (input.isEmpty() || input.size() % 4 != 0) {
+            throw new IllegalArgumentException("Number of input rows must be a positive multiple of 4");
+        }
+
+        int width = 0;
+        for (String row : input) {
+            width = Math.max(width, row.length());
+        }
+        if (width == 0 || width % 3 != 0) {
+            throw new IllegalArgumentException("Number of input columns must be a positive multiple of 3");
+        }
+
+        StringBuilder result = new StringBuilder();
+        for (int rowStart = 0; rowStart < input.size(); rowStart += 4) {
+            if (rowStart > 0) {
+                result.append(',');
+            }
+            for (int colStart = 0; colStart < width; colStart += 3) {
+                result.append(readDigit(input, rowStart, colStart));
+            }
+        }
+        return result.toString();
+    }
+
+    private char readDigit(List<String> input, int rowStart, int colStart) {
+        StringBuilder pattern = new StringBuilder();
+        for (int r = 0; r < 4; r++) {
+            String row = input.get(rowStart + r);
+            for (int c = colStart; c < colStart + 3; c++) {
+                pattern.append(c < row.length() ? row.charAt(c) : ' ');
+            }
+            if (r < 3) {
+                pattern.append('\n');
+            }
+        }
+        return DIGIT_PATTERNS.getOrDefault(pattern.toString(), '?');
+    }
+
+    private static String pattern(String... rows) {
+        return String.join("\n", rows);
+    }
+
+}

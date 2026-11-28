@@ -1,0 +1,139 @@
+#if !defined(BINARY_SEARCH_TREE_H)
+#define BINARY_SEARCH_TREE_H
+
+#include <cstddef>
+#include <memory>
+#include <vector>
+
+namespace binary_search_tree {
+
+template <typename T>
+class binary_tree;
+
+// In-order (sorted) iterator over a binary_tree<T>.
+//
+// The iterator keeps the current node plus a stack of ancestors that still
+// need to be visited. Advancing moves to the next node in in-order
+// (left, node, right) sequence.
+template <typename T>
+class binary_tree_iterator
+{
+public:
+    using difference_type = std::ptrdiff_t;
+    using value_type = T;
+    using pointer = const T*;
+    using reference = const T&;
+    using iterator_category = std::bidirectional_iterator_tag;
+
+    binary_tree_iterator() = default;
+
+    reference operator*() const { return node_->data(); }
+    pointer operator->() const { return &node_->data(); }
+
+    binary_tree_iterator& operator++()
+    {
+        // The next node is either the leftmost node of the right subtree,
+        // or the nearest ancestor that hasn't been visited yet.
+        const binary_tree<T>* cur = node_ ? node_->right().get() : nullptr;
+        while (cur)
+        {
+            stack_.push_back(cur);
+            cur = cur->left().get();
+        }
+        if (!stack_.empty())
+        {
+            node_ = stack_.back();
+            stack_.pop_back();
+        }
+        else
+        {
+            node_ = nullptr;
+        }
+        return *this;
+    }
+
+    binary_tree_iterator operator++(int)
+    {
+        binary_tree_iterator copy = *this;
+        ++(*this);
+        return copy;
+    }
+
+    bool operator==(const binary_tree_iterator& other) const
+    {
+        return node_ == other.node_;
+    }
+
+    bool operator!=(const binary_tree_iterator& other) const
+    {
+        return node_ != other.node_;
+    }
+
+private:
+    friend class binary_tree<T>;
+
+    const binary_tree<T>* node_ = nullptr;
+    std::vector<const binary_tree<T>*> stack_;
+};
+
+template <typename T>
+class binary_tree
+{
+public:
+    using iterator = binary_tree_iterator<T>;
+
+    explicit binary_tree(const T& data) : data_(data) {}
+
+    const T& data() const { return data_; }
+
+    void insert(const T& data)
+    {
+        if (data <= data_)
+        {
+            if (left_)
+                left_->insert(data);
+            else
+                left_ = std::make_unique<binary_tree<T>>(data);
+        }
+        else
+        {
+            if (right_)
+                right_->insert(data);
+            else
+                right_ = std::make_unique<binary_tree<T>>(data);
+        }
+    }
+
+    std::unique_ptr<binary_tree<T>>& left() { return left_; }
+    const std::unique_ptr<binary_tree<T>>& left() const { return left_; }
+    std::unique_ptr<binary_tree<T>>& right() { return right_; }
+    const std::unique_ptr<binary_tree<T>>& right() const { return right_; }
+
+    iterator begin() const
+    {
+        iterator it;
+        const binary_tree<T>* cur = this;
+        while (cur)
+        {
+            it.stack_.push_back(cur);
+            cur = cur->left().get();
+        }
+        if (!it.stack_.empty())
+        {
+            it.node_ = it.stack_.back();
+            it.stack_.pop_back();
+        }
+        return it;
+    }
+
+    iterator end() const { return iterator(); }
+
+private:
+    T data_;
+    std::unique_ptr<binary_tree<T>> left_;
+    std::unique_ptr<binary_tree<T>> right_;
+};
+
+}  // namespace binary_search_tree
+
+#endif // BINARY_SEARCH_TREE_H

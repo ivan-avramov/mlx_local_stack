@@ -1,0 +1,84 @@
+//
+// This is only a SKELETON file for the 'Zipper' exercise. It's been provided as a
+// convenience to get you started writing code faster.
+//
+
+export class Zipper {
+  constructor(tree, crumbs) {
+    this.tree = tree;
+    this.crumbs = crumbs;
+  }
+
+  static fromTree(tree) {
+    return new Zipper(tree, []);
+  }
+
+  toTree() {
+    let tree = this.tree;
+    for (const crumb of this.crumbs) {
+      tree = {
+        value: crumb.value,
+        left: crumb.dir === 'left' ? tree : crumb.left,
+        right: crumb.dir === 'right' ? tree : crumb.right,
+      };
+    }
+    return tree;
+  }
+
+  value() {
+    return this.tree.value;
+  }
+
+  left() {
+    if (this.tree.left === null) {
+      return null;
+    }
+    return new Zipper(this.tree.left, [
+      {
+        dir: 'left',
+        value: this.tree.value,
+        right: this.tree.right,
+      },
+      ...this.crumbs,
+    ]);
+  }
+
+  right() {
+    if (this.tree.right === null) {
+      return null;
+    }
+    return new Zipper(this.tree.right, [
+      {
+        dir: 'right',
+        value: this.tree.value,
+        left: this.tree.left,
+      },
+      ...this.crumbs,
+    ]);
+  }
+
+  up() {
+    if (this.crumbs.length === 0) {
+      return null;
+    }
+    const [crumb, ...rest] = this.crumbs;
+    const tree = {
+      value: crumb.value,
+      left: crumb.dir === 'left' ? this.tree : crumb.left,
+      right: crumb.dir === 'right' ? this.tree : crumb.right,
+    };
+    return new Zipper(tree, rest);
+  }
+
+  setValue(value) {
+    return new Zipper({ ...this.tree, value }, this.crumbs);
+  }
+
+  setLeft(left) {
+    return new Zipper({ ...this.tree, left }, this.crumbs);
+  }
+
+  setRight(right) {
+    return new Zipper({ ...this.tree, right }, this.crumbs);
+  }
+}

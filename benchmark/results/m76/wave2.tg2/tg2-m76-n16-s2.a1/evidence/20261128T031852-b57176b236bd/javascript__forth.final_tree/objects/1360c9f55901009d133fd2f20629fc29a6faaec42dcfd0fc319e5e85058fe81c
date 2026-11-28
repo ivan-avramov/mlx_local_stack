@@ -1,0 +1,108 @@
+//
+// This is only a SKELETON file for the 'Forth' exercise. It's been provided as a
+// convenience to get you started writing code faster.
+//
+
+function requireDepth(stack, n) {
+  if (stack.length < n) {
+    throw Error('Stack empty');
+  }
+}
+
+const builtins = {
+  '+': (s) => {
+    requireDepth(s, 2);
+    const b = s.pop();
+    const a = s.pop();
+    s.push(a + b);
+  },
+  '-': (s) => {
+    requireDepth(s, 2);
+    const b = s.pop();
+    const a = s.pop();
+    s.push(a - b);
+  },
+  '*': (s) => {
+    requireDepth(s, 2);
+    const b = s.pop();
+    const a = s.pop();
+    s.push(a * b);
+  },
+  '/': (s) => {
+    requireDepth(s, 2);
+    const b = s.pop();
+    const a = s.pop();
+    if (b === 0) {
+      throw Error('Division by zero');
+    }
+    s.push(Math.trunc(a / b));
+  },
+  dup: (s) => {
+    requireDepth(s, 1);
+    s.push(s[s.length - 1]);
+  },
+  drop: (s) => {
+    requireDepth(s, 1);
+    s.pop();
+  },
+  swap: (s) => {
+    requireDepth(s, 2);
+    const n = s.length;
+    [s[n - 1], s[n - 2]] = [s[n - 2], s[n - 1]];
+  },
+  over: (s) => {
+    requireDepth(s, 2);
+    s.push(s[s.length - 2]);
+  },
+};
+
+const NUMBER_RE = /^-?\d+$/;
+
+export class Forth {
+  constructor() {
+    this._stack = [];
+    this.words = {};
+  }
+
+  evaluate(input) {
+    const tokens = input.trim().split(/\s+/).filter(Boolean);
+
+    for (let i = 0; i < tokens.length; i++) {
+      const token = tokens[i].toLowerCase();
+
+      if (token === ':') {
+        const name = tokens[i + 1];
+        if (!name || NUMBER_RE.test(name.toLowerCase())) {
+          throw Error('Invalid definition');
+        }
+        const end = tokens.indexOf(';', i + 2);
+        if (end === -1) {
+          throw Error('Invalid definition');
+        }
+        this.words[name.toLowerCase()] = tokens
+          .slice(i + 2, end)
+          .map((t) => {
+            const key = t.toLowerCase();
+            return key in this.words ? this.words[key] : [t];
+          })
+          .flat();
+        i = end;
+        continue;
+      }
+
+      if (token in this.words) {
+        this.evaluate(this.words[token].join(' '));
+      } else if (NUMBER_RE.test(token)) {
+        this._stack.push(parseInt(token, 10));
+      } else if (token in builtins) {
+        builtins[token](this.stack);
+      } else {
+        throw Error('Unknown command');
+      }
+    }
+  }
+
+  get stack() {
+    return this._stack;
+  }
+}

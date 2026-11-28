@@ -1,0 +1,146 @@
+#[derive(Debug, PartialEq, Eq)]
+pub enum Error {
+    NotEnoughPinsLeft,
+    GameComplete,
+}
+
+pub struct BowlingGame {
+    rolls: Vec<u16>,
+}
+
+impl BowlingGame {
+    pub fn new() -> Self {
+        BowlingGame {
+            rolls: Vec::new(),
+        }
+    }
+
+    /// Splits the rolls so far into frames. Frames 1-9 contain one roll
+    /// (strike) or two rolls; the tenth frame contains two or three.
+    fn frames(&self) -> Vec<&[u16]> {
+        let mut frames = Vec::new();
+        let mut i = 0;
+
+        while i < self.rolls.len() {
+            if frames.len() < 9 {
+                if self.rolls[i] == 10 {
+                    frames.push(&self.rolls[i..i + 1]);
+                    i += 1;
+                } else {
+                    // The current frame may still be incomplete.
+                    let end = (i + 2).min(self.rolls.len());
+                    frames.push(&self.rolls[i..end]);
+                    i = end;
+                }
+            } else {
+                // Tenth frame: take up to three remaining rolls.
+                let end = (i + 3).min(self.rolls.len());
+                frames.push(&self.rolls[i..end]);
+                i = end;
+            }
+        }
+
+        frames
+    }
+
+    pub fn roll(&mut self, pins: u16) -> Result<(), Error> {
+        let frames = self.frames();
+
+        if frames.len() == 10 {
+            let tenth = frames[9];
+            let open = tenth.len() == 2 && tenth[0] != 10 && tenth[0] + tenth[1] != 10;
+            if tenth.len() == 3 || open {
+                return Err(Error::GameComplete);
+            }
+        }
+
+        let current = frames.last().copied().unwrap_or(&[]);
+
+        let pins_allowed = if frames.len() < 10 {
+            let complete =
+                current.len() == 2 || (current.len() == 1 && current[0] == 10);
+            if complete {
+                // Current frame is complete; the roll starts a fresh frame.
+                10
+            } else {
+                // Pins remaining in the current frame.
+                10 - current.iter().sum::<u16>()
+            }
+        } else {
+            // Tenth frame.
+            match current {
+                [] => 10,
+                [first] => {
+                    if *first == 10 {
+                        10 // Strike: fresh rack for the bonus ball.
+                    } else {
+                        10 - first
+                    }
+                }
+                [first, second] => {
+                    if *first == 10 {
+                        // After a strike, the second ball sets up the rack
+                        // for the third: fresh rack only on a second strike.
+                        if *second == 10 {
+                            10
+                        } else {
+                            10 - second
+                        }
+                    } else {
+                        10 // Spare: fresh rack for the bonus ball.
+                    }
+                }
+                _ => 0,
+            }
+        };
+
+        if pins > pins_allowed {
+            return Err(Error::NotEnoughPinsLeft);
+        }
+
+        self.rolls.push(pins);
+        Ok(())
+    }
+
+    pub fn score(&self) -> Option<u16> {
+        let frames = self.frames();
+        if frames.len() < 10 {
+            return None;
+        }
+
+        let tenth = frames[9];
+        let tenth_complete =
+            tenth.len() == 3 || (tenth.len() == 2 && tenth[0] != 10 && tenth[0] + tenth[1] != 10);
+        if !tenth_complete {
+            // Bonus balls for a strike or spare in the tenth frame are
+            // still outstanding.
+            return None;
+        }
+
+        let mut total = 0u16;
+        let mut i = 0;
+
+        for frame in 0..10 {
+            if frame < 9 {
+                if self.rolls[i] == 10 {
+                    total += 10 + self.rolls[i + 1] + self.rolls[i + 2];
+                    i += 1;
+                } else if self.rolls[i] + self.rolls[i + 1] == 10 {
+                    total += 10 + self.rolls[i + 2];
+                    i += 2;
+                } else {
+                    total += self.rolls[i] + self.rolls[i + 1];
+                    i += 2;
+                }
+            } else {
+                // Tenth frame: sum all remaining rolls.
+                while i < self.rolls.len() {
+                    total += self.rolls[i];
+                    i += 1;
+                }
+            }
+        }
+
+        Some(total)
+    }
+}

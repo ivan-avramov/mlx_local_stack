@@ -1,0 +1,110 @@
+import java.util.ArrayDeque;
+import java.util.Arrays;
+import java.util.Deque;
+
+class TwoBucket {
+
+    private final int totalMoves;
+    private final String finalBucket;
+    private final int otherBucket;
+
+    TwoBucket(int bucketOneCap, int bucketTwoCap, int desiredLiters, String startBucket) {
+        int[] result = bfs(bucketOneCap, bucketTwoCap, desiredLiters, startBucket);
+        if (result == null) {
+            throw new IllegalArgumentException("The desired number of liters cannot be measured with the given buckets.");
+        }
+        this.totalMoves = result[0];
+        this.finalBucket = result[1] == 0 ? "one" : "two";
+        this.otherBucket = result[1] == 0 ? result[3] : result[2];
+    }
+
+    int getTotalMoves() {
+        return totalMoves;
+    }
+
+    String getFinalBucket() {
+        return finalBucket;
+    }
+
+    int getOtherBucket() {
+        return otherBucket;
+    }
+
+    /**
+     * Breadth-first search over states (liters in bucket one, liters in bucket two).
+     * Returns {moves, bucketIndexWithDesired (0 = one, 1 = two), amountInBucketOne, amountInBucketTwo}
+     * or null if the goal is unreachable.
+     */
+    private static int[] bfs(int capOne, int capTwo, int goal, String startBucket) {
+        int startIdx = "one".equals(startBucket) ? 0 : 1;
+        int[] caps = {capOne, capTwo};
+
+        boolean[][] visited = new boolean[capOne + 1][capTwo + 1];
+        Deque<int[]> queue = new ArrayDeque<>();
+        int[] start = {0, 0, startIdx, 0}; // amountOne, amountTwo, startIdx, moves
+        queue.add(start);
+        visited[0][0] = true;
+
+        while (!queue.isEmpty()) {
+            int[] state = queue.poll();
+            int a = state[0], b = state[1], moves = state[3];
+
+            if (a == goal || b == goal) {
+                return new int[]{moves, a == goal ? 0 : 1, a, b};
+            }
+
+            for (int[] next : neighbors(a, b, caps, startIdx)) {
+                if (!visited[next[0]][next[1]]) {
+                    visited[next[0]][next[1]] = true;
+                    queue.add(new int[]{next[0], next[1], startIdx, moves + 1});
+                }
+            }
+        }
+        return null;
+    }
+
+    private static int[][] neighbors(int a, int b, int[] caps, int startIdx) {
+        int[][] out = new int[5][];
+        int n = 0;
+
+        // Fill bucket one
+        if (a < caps[0]) {
+            out[n++] = new int[]{caps[0], b};
+        }
+        // Fill bucket two
+        if (b < caps[1]) {
+            out[n++] = new int[]{a, caps[1]};
+        }
+        // Empty bucket one
+        if (a > 0) {
+            out[n++] = new int[]{0, b};
+        }
+        // Empty bucket two
+        if (b > 0) {
+            out[n++] = new int[]{a, 0};
+        }
+        // Pour one into two
+        int pour = Math.min(a, caps[1] - b);
+        if (pour > 0) {
+            out[n++] = new int[]{a - pour, b + pour};
+        }
+        // Pour two into one
+        pour = Math.min(b, caps[0] - a);
+        if (pour > 0) {
+            out[n++] = new int[]{a + pour, b - pour};
+        }
+
+        // Rule: the state where the starting bucket is empty and the other is full is forbidden.
+        int[][] filtered = new int[n][];
+        int m = 0;
+        for (int i = 0; i < n; i++) {
+            int[] s = out[i];
+            boolean startEmpty = s[startIdx] == 0;
+            boolean otherFull = s[1 - startIdx] == caps[1 - startIdx];
+            if (!(startEmpty && otherFull)) {
+                filtered[m++] = s;
+            }
+        }
+        return Arrays.copyOf(filtered, m);
+    }
+}

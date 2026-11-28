@@ -1,0 +1,137 @@
+//
+// This is only a SKELETON file for the 'Forth' exercise. It's been provided as a
+// convenience to get you started writing code faster.
+//
+
+const NUMBER = /^-?\d+$/;
+
+export class Forth {
+  constructor() {
+    this._stack = [];
+    this._words = {
+      '+': (s) => {
+        const b = this.pop();
+        const a = this.pop();
+        s.push(a + b);
+      },
+      '-': (s) => {
+        const b = this.pop();
+        const a = this.pop();
+        s.push(a - b);
+      },
+      '*': (s) => {
+        const b = this.pop();
+        const a = this.pop();
+        s.push(a * b);
+      },
+      '/': (s) => {
+        const b = this.pop();
+        const a = this.pop();
+        if (b === 0) {
+          throw new Error('Division by zero');
+        }
+        s.push(Math.trunc(a / b));
+      },
+      dup: (s) => {
+        const a = this.pop();
+        s.push(a, a);
+      },
+      drop: (s) => {
+        this.pop();
+      },
+      swap: (s) => {
+        const b = this.pop();
+        const a = this.pop();
+        s.push(b, a);
+      },
+      over: (s) => {
+        const b = this.pop();
+        const a = this.pop();
+        s.push(a, b, a);
+      },
+    };
+  }
+
+  evaluate(input) {
+    const tokens = input.split(/\s+/).filter((t) => t.length > 0);
+    if (tokens[0] === ':') {
+      this.define(tokens.slice(1));
+    } else {
+      for (const token of tokens) {
+        this.execute(token);
+      }
+    }
+  }
+
+  get stack() {
+    return this._stack;
+  }
+
+  define(tokens) {
+    const name = tokens[0].toLowerCase();
+    if (NUMBER.test(name)) {
+      throw new Error('Invalid definition');
+    }
+    let body = null;
+    for (const token of tokens.slice(1)) {
+      if (token === ';') {
+        if (body === null) {
+          throw new Error('Invalid definition');
+        }
+        this._words[name] = body;
+        return;
+      }
+      if (body === null) {
+        body = [];
+      }
+      body.push(this.compile(token));
+    }
+    throw new Error('Invalid definition');
+  }
+
+  compile(token) {
+    if (NUMBER.test(token)) {
+      return parseInt(token, 10);
+    }
+    const definition = this._words[token.toLowerCase()];
+    if (definition !== undefined) {
+      return () => this.run(definition);
+    }
+    return token;
+  }
+
+  run(definition) {
+    if (typeof definition === 'function') {
+      definition(this._stack);
+      return;
+    }
+    for (const element of definition) {
+      if (typeof element === 'number') {
+        this._stack.push(element);
+      } else if (typeof element === 'function') {
+        element();
+      } else {
+        this.execute(element);
+      }
+    }
+  }
+
+  execute(token) {
+    if (NUMBER.test(token)) {
+      this._stack.push(parseInt(token, 10));
+      return;
+    }
+    const definition = this._words[token.toLowerCase()];
+    if (definition === undefined) {
+      throw new Error('Unknown command');
+    }
+    this.run(definition);
+  }
+
+  pop() {
+    if (this._stack.length === 0) {
+      throw new Error('Stack empty');
+    }
+    return this._stack.pop();
+  }
+}

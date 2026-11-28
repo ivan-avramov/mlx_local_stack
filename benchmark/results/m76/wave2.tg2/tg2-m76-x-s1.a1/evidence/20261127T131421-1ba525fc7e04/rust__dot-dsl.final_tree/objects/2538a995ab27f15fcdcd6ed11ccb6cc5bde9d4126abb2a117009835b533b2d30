@@ -1,0 +1,153 @@
+pub mod graph {
+    use std::collections::HashMap;
+
+    /// A single (key, value) attribute pair. Implemented for the tuple itself
+    /// as well as references to it, so callers may pass either
+    /// `&[("key", "value")]` or slices of references to such tuples.
+    pub trait AttrPair {
+        fn for_each_attr<F: FnMut(&str, &str)>(&self, f: F);
+    }
+
+    impl AttrPair for (&str, &str) {
+        fn for_each_attr<F: FnMut(&str, &str)>(&self, mut f: F) {
+            f(self.0, self.1);
+        }
+    }
+
+    impl AttrPair for &(&str, &str) {
+        fn for_each_attr<F: FnMut(&str, &str)>(&self, mut f: F) {
+            f(self.0, self.1);
+        }
+    }
+
+    impl AttrPair for &&(&str, &str) {
+        fn for_each_attr<F: FnMut(&str, &str)>(&self, mut f: F) {
+            f(self.0, self.1);
+        }
+    }
+
+    pub mod graph_items {
+        pub mod edge {
+            use super::super::AttrPair;
+            use std::collections::HashMap;
+
+            #[derive(Debug, Clone, PartialEq)]
+            pub struct Edge {
+                from: String,
+                to: String,
+                attrs: HashMap<String, String>,
+            }
+
+            impl Edge {
+                pub fn new(from: &str, to: &str) -> Self {
+                    Edge {
+                        from: from.to_string(),
+                        to: to.to_string(),
+                        attrs: HashMap::new(),
+                    }
+                }
+
+                pub fn with_attrs<I, T>(mut self, attrs: I) -> Self
+                where
+                    I: IntoIterator<Item = T>,
+                    T: AttrPair,
+                {
+                    for pair in attrs {
+                        pair.for_each_attr(|key, value| {
+                            self.attrs.insert(key.to_string(), value.to_string());
+                        });
+                    }
+                    self
+                }
+
+                pub fn attr(&self, name: &str) -> Option<&str> {
+                    self.attrs.get(name).map(|s| s.as_str())
+                }
+            }
+        }
+
+        pub mod node {
+            use super::super::AttrPair;
+            use std::collections::HashMap;
+
+            #[derive(Debug, Clone, PartialEq)]
+            pub struct Node {
+                name: String,
+                attrs: HashMap<String, String>,
+            }
+
+            impl Node {
+                pub fn new(name: &str) -> Self {
+                    Node {
+                        name: name.to_string(),
+                        attrs: HashMap::new(),
+                    }
+                }
+
+                pub fn with_attrs<I, T>(mut self, attrs: I) -> Self
+                where
+                    I: IntoIterator<Item = T>,
+                    T: AttrPair,
+                {
+                    for pair in attrs {
+                        pair.for_each_attr(|key, value| {
+                            self.attrs.insert(key.to_string(), value.to_string());
+                        });
+                    }
+                    self
+                }
+
+                pub fn attr(&self, name: &str) -> Option<&str> {
+                    self.attrs.get(name).map(|s| s.as_str())
+                }
+
+                pub(crate) fn name(&self) -> &str {
+                    &self.name
+                }
+            }
+        }
+    }
+
+    use graph_items::edge::Edge;
+    use graph_items::node::Node;
+
+    #[derive(Debug, Clone, PartialEq, Default)]
+    pub struct Graph {
+        pub nodes: Vec<Node>,
+        pub edges: Vec<Edge>,
+        pub attrs: HashMap<String, String>,
+    }
+
+    impl Graph {
+        pub fn new() -> Self {
+            Self::default()
+        }
+
+        pub fn with_nodes(mut self, nodes: &[Node]) -> Self {
+            self.nodes = nodes.to_vec();
+            self
+        }
+
+        pub fn with_edges(mut self, edges: &[Edge]) -> Self {
+            self.edges = edges.to_vec();
+            self
+        }
+
+        pub fn with_attrs<I, T>(mut self, attrs: I) -> Self
+        where
+            I: IntoIterator<Item = T>,
+            T: AttrPair,
+        {
+            for pair in attrs {
+                pair.for_each_attr(|key, value| {
+                    self.attrs.insert(key.to_string(), value.to_string());
+                });
+            }
+            self
+        }
+
+        pub fn node(&self, name: &str) -> Option<&Node> {
+            self.nodes.iter().find(|n| n.name() == name)
+        }
+    }
+}

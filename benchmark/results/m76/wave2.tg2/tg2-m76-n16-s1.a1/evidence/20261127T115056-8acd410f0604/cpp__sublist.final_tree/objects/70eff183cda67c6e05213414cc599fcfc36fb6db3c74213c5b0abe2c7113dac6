@@ -1,0 +1,40 @@
+#include "sublist.h"
+
+#include <algorithm>
+
+namespace sublist {
+
+namespace {
+
+bool contains(std::initializer_list<int> haystack, std::initializer_list<int> needle) {
+    if (needle.size() > haystack.size()) {
+        return false;
+    }
+    const int* needle_begin = needle.begin();
+    const int* needle_end = needle.end();
+    const int* haystack_end = haystack.end();
+
+    for (const int* h = haystack.begin(); h <= haystack_end - needle.size(); ++h) {
+        if (std::equal(needle_begin, needle_end, h)) {
+            return true;
+        }
+    }
+    return false;
+}
+
+}  // namespace
+
+List_comparison sublist(std::initializer_list<int> a, std::initializer_list<int> b) {
+    if (a.size() == b.size()) {
+        if (std::equal(a.begin(), a.end(), b.begin())) {
+            return List_comparison::equal;
+        }
+        return List_comparison::unequal;
+    }
+    if (a.size() < b.size()) {
+        return contains(b, a) ? List_comparison::sublist : List_comparison::unequal;
+    }
+    return contains(a, b) ? List_comparison::superlist : List_comparison::unequal;
+}
+
+}  // namespace sublist

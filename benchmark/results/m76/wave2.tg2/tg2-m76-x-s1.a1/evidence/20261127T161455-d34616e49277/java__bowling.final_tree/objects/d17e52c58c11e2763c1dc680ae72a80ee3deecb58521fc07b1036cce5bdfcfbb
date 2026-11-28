@@ -1,0 +1,141 @@
+import java.util.ArrayList;
+import java.util.List;
+
+class BowlingGame {
+
+    private static final int PINS_PER_FRAME = 10;
+    private static final int FRAMES = 10;
+
+    private final List<Integer> rolls = new ArrayList<>();
+
+    void roll(int pins) {
+        if (gameOver()) {
+            throw new IllegalStateException("Cannot roll after game is over");
+        }
+        if (pins < 0) {
+            throw new IllegalStateException("Negative roll is invalid");
+        }
+        if (pins > PINS_PER_FRAME) {
+            throw new IllegalStateException("Pin count exceeds pins on the lane");
+        }
+
+        int[] position = position();
+        int frame = position[0];
+        int rollInFrame = position[1];
+
+        if (frame < FRAMES - 1) {
+            // Frames 1-9: the two rolls of a frame cannot exceed 10 pins.
+            if (rollInFrame == 1 && rolls.get(rolls.size() - 1) + pins > PINS_PER_FRAME) {
+                throw new IllegalStateException("Pin count exceeds pins on the lane");
+            }
+        } else {
+            // Frame 10: bonus rolls.
+            if (rollInFrame == 1) {
+                int first = rolls.get(rolls.size() - 1);
+                if (first != PINS_PER_FRAME && first + pins > PINS_PER_FRAME) {
+                    throw new IllegalStateException("Pin count exceeds pins on the lane");
+                }
+            } else if (rollInFrame == 2) {
+                int first = rolls.get(rolls.size() - 2);
+                int second = rolls.get(rolls.size() - 1);
+                // The third ball shares a rack with the second ball only when the
+                // first ball was a strike and the second was not.
+                if (first == PINS_PER_FRAME && second != PINS_PER_FRAME
+                        && second + pins > PINS_PER_FRAME) {
+                    throw new IllegalStateException("Pin count exceeds pins on the lane");
+                }
+            }
+        }
+
+        rolls.add(pins);
+    }
+
+    int score() {
+        if (!gameOver()) {
+            throw new IllegalStateException("Score cannot be taken until the end of the game");
+        }
+
+        int total = 0;
+        int rollIndex = 0;
+        for (int frame = 0; frame < FRAMES; frame++) {
+            if (frame < FRAMES - 1) {
+                if (rolls.get(rollIndex) == PINS_PER_FRAME) {
+                    // Strike: 10 plus the next two rolls.
+                    total += PINS_PER_FRAME + rolls.get(rollIndex + 1) + rolls.get(rollIndex + 2);
+                    rollIndex += 1;
+                } else if (rolls.get(rollIndex) + rolls.get(rollIndex + 1) == PINS_PER_FRAME) {
+                    // Spare: 10 plus the next roll.
+                    total += PINS_PER_FRAME + rolls.get(rollIndex + 2);
+                    rollIndex += 2;
+                } else {
+                    // Open frame.
+                    total += rolls.get(rollIndex) + rolls.get(rollIndex + 1);
+                    rollIndex += 2;
+                }
+            } else {
+                // Frame 10: the total is the sum of all its rolls.
+                while (rollIndex < rolls.size()) {
+                    total += rolls.get(rollIndex);
+                    rollIndex++;
+                }
+            }
+        }
+        return total;
+    }
+
+    private boolean gameOver() {
+        int rollIndex = 0;
+        for (int frame = 0; frame < FRAMES; frame++) {
+            if (rollIndex >= rolls.size()) {
+                return false;
+            }
+            if (frame < FRAMES - 1) {
+                if (rolls.get(rollIndex) == PINS_PER_FRAME) {
+                    rollIndex += 1;
+                } else {
+                    rollIndex += 2;
+                }
+            } else {
+                // Frame 10 needs at least two rolls; a strike or spare needs a third.
+                if (rollIndex + 1 >= rolls.size()) {
+                    return false;
+                }
+                int first = rolls.get(rollIndex);
+                int second = rolls.get(rollIndex + 1);
+                if (first == PINS_PER_FRAME || first + second == PINS_PER_FRAME) {
+                    if (rollIndex + 2 >= rolls.size()) {
+                        return false;
+                    }
+                }
+                rollIndex += 2;
+            }
+        }
+        return true;
+    }
+
+    /**
+     * Returns the current frame (0-based) and the number of rolls already made in that frame.
+     */
+    private int[] position() {
+        int rollIndex = 0;
+        for (int frame = 0; frame < FRAMES; frame++) {
+            if (rollIndex >= rolls.size()) {
+                return new int[]{frame, 0};
+            }
+            if (frame < FRAMES - 1) {
+                if (rolls.get(rollIndex) == PINS_PER_FRAME) {
+                    // A strike completes the frame with a single roll.
+                    rollIndex += 1;
+                } else {
+                    if (rollIndex + 2 > rolls.size()) {
+                        return new int[]{frame, rolls.size() - rollIndex};
+                    }
+                    rollIndex += 2;
+                }
+            } else {
+                return new int[]{frame, rolls.size() - rollIndex};
+            }
+        }
+        return new int[]{FRAMES, 0};
+    }
+}

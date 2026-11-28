@@ -1,0 +1,35 @@
+TG2_COMPILE_START 118aa8c2332a08b6
+   Compiling xorcism v0.1.0 (/work/xorcism)
+error[E0700]: hidden type for `impl Iterator<Item = u8>` captures lifetime that does not appear in bounds
+  --> src/lib.rs:39:9
+   |
+38 |       pub fn munge<Data: IntoIterator<Item = u8>>(&mut self, data: Data) -> impl Iterator<Item = u8> {
+   |                                                                             ------------------------ opaque type defined here
+39 | /         data.into_iter().map(move |byte| {
+40 | |             let key_byte = self.key[self.pos % self.key.len()];
+41 | |             self.pos += 1;
+42 | |             byte ^ key_byte
+43 | |         })
+   | |__________^
+   |
+   = note: hidden type `Map<<Data as IntoIterator>::IntoIter, {closure@src/lib.rs:39:30: 39:41}>` captures lifetime `'_`
+
+error[E0621]: explicit lifetime required in the type of `key`
+  --> src/lib.rs:13:9
+   |
+13 | /         Xorcism {
+14 | |             key: key.as_ref(),
+15 | |             pos: 0,
+16 | |         }
+   | |_________^ lifetime `'a` required
+   |
+help: add explicit lifetime `'a` to the type of `key`
+   |
+12 |     pub fn new<Key: AsRef<[u8]> + ?Sized>(key: &'a Key) -> Xorcism<'a> {
+   |                                                 ++
+
+Some errors have detailed explanations: E0621, E0700.
+For more information about an error, try `rustc --explain E0621`.
+error: could not compile `xorcism` (lib) due to 2 previous errors
+warning: build failed, waiting for other jobs to finish...
+error: could not compile `xorcism` (lib test) due to 2 previous errors

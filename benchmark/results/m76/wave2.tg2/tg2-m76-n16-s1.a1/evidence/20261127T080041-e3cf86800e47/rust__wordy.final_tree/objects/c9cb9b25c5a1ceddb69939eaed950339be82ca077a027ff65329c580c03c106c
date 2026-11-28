@@ -1,0 +1,75 @@
+/// An operation applied to the running accumulator, with its operand baked in.
+type Op = Box<dyn Fn(i32) -> Option<i32>>;
+
+fn parse_number(token: &str) -> Option<i32> {
+    token.parse::<i32>().ok()
+}
+
+/// Parse an operator starting at `token`, consuming any further tokens it needs
+/// (including its operand). Returns a closure to apply to the accumulator.
+fn parse_op<'a>(token: &str, rest: &mut impl Iterator<Item = &'a str>) -> Option<Op> {
+    match token {
+        "plus" => {
+            let rhs = parse_number(rest.next()?)?;
+            Some(Box::new(move |a: i32| a.checked_add(rhs)))
+        }
+        "minus" => {
+            let rhs = parse_number(rest.next()?)?;
+            Some(Box::new(move |a: i32| a.checked_sub(rhs)))
+        }
+        "multiplied" => {
+            if rest.next() != Some("by") {
+                return None;
+            }
+            let rhs = parse_number(rest.next()?)?;
+            Some(Box::new(move |a: i32| a.checked_mul(rhs)))
+        }
+        "divided" => {
+            if rest.next() != Some("by") {
+                return None;
+            }
+            let rhs = parse_number(rest.next()?)?;
+            if rhs == 0 {
+                return None;
+            }
+            Some(Box::new(move |a: i32| Some(a / rhs)))
+        }
+        #[cfg(feature = "exponentials")]
+        "raised" => {
+            // "raised to the 5th power"
+            if rest.next() != Some("to") || rest.next() != Some("the") {
+                return None;
+            }
+            let exponent_token = rest.next()?;
+            let digits: String = exponent_token
+                .chars()
+                .take_while(|c| c.is_ascii_digit())
+                .collect();
+            let exponent = digits.parse::<u32>().ok()?;
+            if rest.next() != Some("power") {
+                return None;
+            }
+            Some(Box::new(move |a: i32| a.checked_pow(exponent)))
+        }
+        _ => None,
+    }
+}
+
+pub fn answer(command: &str) -> Option<i32> {
+    let body = command.strip_prefix("What is")?.trim();
+    let body = body.strip_suffix('?')?;
+    let mut tokens = body.split_whitespace();
+
+    let mut acc = parse_number(tokens.next()?)?;
+    while let Some(token) = tokens.next() {
+        let op = parse_op(token, &mut tokens)?;
+        acc = op(acc)?;
+    }
+
+    // Any trailing tokens mean the syntax was invalid.
+    if tokens.next().is_some() {
+        return None;
+    }
+
+    Some(acc)
+}

@@ -1,0 +1,49 @@
+use std::collections::HashSet;
+use std::sync::{LazyLock, Mutex};
+
+use rand::RngExt;
+
+/// Every name ever handed out, so no two robots (past or present) ever
+/// share a name, even after a reset.
+static USED_NAMES: LazyLock<Mutex<HashSet<String>>> =
+    LazyLock::new(|| Mutex::new(HashSet::new()));
+
+pub struct Robot {
+    name: String,
+}
+
+impl Robot {
+    pub fn new() -> Self {
+        Robot {
+            name: unique_name(),
+        }
+    }
+
+    pub fn name(&self) -> &str {
+        &self.name
+    }
+
+    pub fn reset_name(&mut self) {
+        self.name = unique_name();
+    }
+}
+
+/// Generate a random name until one is found that has never been used.
+fn unique_name() -> String {
+    loop {
+        let candidate = random_name();
+        let mut used = USED_NAMES.lock().unwrap();
+        if used.insert(candidate.clone()) {
+            return candidate;
+        }
+    }
+}
+
+/// Two uppercase letters followed by three digits, e.g. `RX837`.
+fn random_name() -> String {
+    let mut rng = rand::rng();
+    let l1 = rng.random_range(b'A'..b'Z') as char;
+    let l2 = rng.random_range(b'A'..b'Z') as char;
+    let digits: u16 = rng.random_range(0..1000);
+    format!("{l1}{l2}{digits:03}")
+}

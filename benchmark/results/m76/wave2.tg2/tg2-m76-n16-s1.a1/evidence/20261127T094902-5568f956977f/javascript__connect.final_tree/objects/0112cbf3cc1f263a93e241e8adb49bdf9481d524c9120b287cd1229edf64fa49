@@ -1,0 +1,74 @@
+export class Board {
+  constructor(rows) {
+    this.rows = rows;
+    this.cols = rows.length ? rows[0].trim().split(' ').length : 0;
+  }
+
+  winner() {
+    if (this.cols === 0) {
+      return '';
+    }
+    return this._connects('X', 'left-right')
+      ? 'X'
+      : this._connects('O', 'top-bottom')
+        ? 'O'
+        : '';
+  }
+
+  _cell(row, col) {
+    if (row < 0 || row >= this.rows.length || col < 0 || col >= this.cols) {
+      return null;
+    }
+    return this.rows[row].trim().split(' ')[col];
+  }
+
+  _neighbors(row, col) {
+    return [
+      [row, col - 1],
+      [row, col + 1],
+      [row - 1, col],
+      [row - 1, col + 1],
+      [row + 1, col - 1],
+      [row + 1, col],
+    ];
+  }
+
+  _connects(player, direction) {
+    const rows = this.rows.length;
+    const cols = this.cols;
+    const visited = new Set();
+    const stack = [];
+
+    const count = direction === 'left-right' ? rows : cols;
+    for (let i = 0; i < count; i += 1) {
+      const start = direction === 'left-right' ? [i, 0] : [0, i];
+      if (this._cell(start[0], start[1]) === player) {
+        stack.push(start);
+      }
+    }
+
+    while (stack.length > 0) {
+      const [row, col] = stack.pop();
+      const key = `${row},${col}`;
+      if (visited.has(key)) {
+        continue;
+      }
+      visited.add(key);
+
+      if (direction === 'left-right' ? col === cols - 1 : row === rows - 1) {
+        return true;
+      }
+
+      for (const [nrow, ncol] of this._neighbors(row, col)) {
+        if (
+          !visited.has(`${nrow},${ncol}`) &&
+          this._cell(nrow, ncol) === player
+        ) {
+          stack.push([nrow, ncol]);
+        }
+      }
+    }
+
+    return false;
+  }
+}

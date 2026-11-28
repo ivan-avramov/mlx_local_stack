@@ -1,0 +1,92 @@
+//
+// This is only a SKELETON file for the 'Two Bucket' exercise. It's been provided as a
+// convenience to get you started writing code faster.
+//
+
+function gcd(a, b) {
+  while (b) {
+    [a, b] = [b, a % b];
+  }
+  return a;
+}
+
+// Pour from the bucket given by `from` (0 = one, 1 = two) into the other,
+// until the source is empty or the destination is full. Returns a new [one, two].
+function pour(state, capOne, capTwo, from) {
+  const [a, b] = state;
+  if (from === 0) {
+    const amount = Math.min(a, capTwo - b);
+    return [a - amount, b + amount];
+  }
+  const amount = Math.min(b, capOne - a);
+  return [a + amount, b - amount];
+}
+
+export class TwoBucket {
+  constructor(bucketOne, bucketTwo, goal, startBucket) {
+    this.bucketOne = bucketOne;
+    this.bucketTwo = bucketTwo;
+    this.goal = goal;
+    this.startBucket = startBucket;
+
+    if (goal > Math.max(bucketOne, bucketTwo)) {
+      throw new Error('impossible');
+    }
+    if (goal % gcd(bucketOne, bucketTwo) !== 0) {
+      throw new Error('impossible');
+    }
+  }
+
+  solve() {
+    const { bucketOne, bucketTwo, goal, startBucket } = this;
+    const startIdx = startBucket === 'one' ? 0 : 1;
+    const otherIdx = startIdx === 0 ? 1 : 0;
+
+    // The first action is filling the starting bucket.
+    const start = [0, 0];
+    start[startIdx] = startIdx === 0 ? bucketOne : bucketTwo;
+
+    // Rule: after an action you may not arrive at a state where the starting
+    // bucket is empty and the other bucket is full.
+    const forbidden = [0, 0];
+    forbidden[otherIdx] = otherIdx === 0 ? bucketOne : bucketTwo;
+
+    const queue = [{ state: start, moves: 1 }];
+    const visited = new Set([start.join(',')]);
+
+    while (queue.length > 0) {
+      const { state, moves } = queue.shift();
+      const [a, b] = state;
+
+      if (a === goal) {
+        return { moves, goalBucket: 'one', otherBucket: b };
+      }
+      if (b === goal) {
+        return { moves, goalBucket: 'two', otherBucket: a };
+      }
+
+      const nexts = [
+        pour(state, bucketOne, bucketTwo, 0), // pour one into two
+        pour(state, bucketOne, bucketTwo, 1), // pour two into one
+        [0, b], // empty one
+        [a, 0], // empty two
+        [bucketOne, b], // fill one
+        [a, bucketTwo], // fill two
+      ];
+
+      for (const next of nexts) {
+        const key = next.join(',');
+        if (visited.has(key)) {
+          continue;
+        }
+        if (next[0] === forbidden[0] && next[1] === forbidden[1]) {
+          continue;
+        }
+        visited.add(key);
+        queue.push({ state: next, moves: moves + 1 });
+      }
+    }
+
+    throw new Error('impossible');
+  }
+}

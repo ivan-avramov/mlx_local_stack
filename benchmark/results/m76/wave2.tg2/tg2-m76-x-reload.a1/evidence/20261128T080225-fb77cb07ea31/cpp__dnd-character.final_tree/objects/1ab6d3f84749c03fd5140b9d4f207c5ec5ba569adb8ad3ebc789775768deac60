@@ -1,0 +1,49 @@
+#include "dnd_character.h"
+
+#include <random>
+
+namespace dnd_character {
+
+namespace {
+
+std::mt19937& engine() {
+    static std::mt19937 rng{std::random_device{}()};
+    return rng;
+}
+
+}  // namespace
+
+int modifier(int score) {
+    // Floor division: (score - 10) / 2 rounded down.
+    int diff = score - 10;
+    return diff / 2 - (diff % 2 != 0 && diff < 0 ? 1 : 0);
+}
+
+int ability() {
+    std::uniform_int_distribution<int> die(1, 6);
+    int rolls[4];
+    for (auto& roll : rolls) {
+        roll = die(engine());
+    }
+    // Sum of the three largest dice: total minus the smallest.
+    int smallest = rolls[0];
+    int total = 0;
+    for (int roll : rolls) {
+        total += roll;
+        if (roll < smallest) {
+            smallest = roll;
+        }
+    }
+    return total - smallest;
+}
+
+Character::Character()
+    : strength{ability()},
+      dexterity{ability()},
+      constitution{ability()},
+      intelligence{ability()},
+      wisdom{ability()},
+      charisma{ability()},
+      hitpoints{10 + modifier(constitution)} {}
+
+}  // namespace dnd_character

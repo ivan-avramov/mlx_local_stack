@@ -1,0 +1,88 @@
+import java.util.ArrayList;
+import java.util.List;
+
+class BowlingGame {
+
+    private static final int PINS_PER_FRAME = 10;
+    private static final int FRAMES = 10;
+
+    private final List<Integer> rolls = new ArrayList<>();
+
+    private int frame = 0;
+    private int rollInFrame = 0;
+    private int pinsInFrame = 0;
+
+    private int tenthRolls = 0;
+    private int tenthFirstRoll = 0;
+    private int tenthLanePins = 0;
+
+    void roll(int pins) {
+        if (frame >= FRAMES) {
+            throw new IllegalStateException("Cannot roll after game is over");
+        }
+        if (pins < 0) {
+            throw new IllegalStateException("Negative roll is invalid");
+        }
+        if (pins > PINS_PER_FRAME) {
+            throw new IllegalStateException("Pin count exceeds pins on the lane");
+        }
+
+        if (frame < FRAMES - 1) {
+            if (pinsInFrame + pins > PINS_PER_FRAME) {
+                throw new IllegalStateException("Pin count exceeds pins on the lane");
+            }
+            rolls.add(pins);
+            pinsInFrame += pins;
+            if (pinsInFrame == PINS_PER_FRAME || rollInFrame == 1) {
+                frame++;
+                rollInFrame = 0;
+                pinsInFrame = 0;
+            } else {
+                rollInFrame++;
+            }
+        } else {
+            if (tenthLanePins + pins > PINS_PER_FRAME) {
+                throw new IllegalStateException("Pin count exceeds pins on the lane");
+            }
+            if (tenthRolls >= 3) {
+                throw new IllegalStateException("Cannot roll after game is over");
+            }
+            rolls.add(pins);
+            if (tenthRolls == 0) {
+                tenthFirstRoll = pins;
+            }
+            tenthLanePins += pins;
+            tenthRolls++;
+            boolean laneComplete = tenthLanePins == PINS_PER_FRAME;
+            if (tenthRolls == 3
+                    || (tenthRolls == 2 && tenthFirstRoll < PINS_PER_FRAME && !laneComplete)) {
+                frame = FRAMES;
+            }
+            if (laneComplete) {
+                tenthLanePins = 0;
+            }
+        }
+    }
+
+    int score() {
+        if (frame < FRAMES) {
+            throw new IllegalStateException("Score cannot be taken until the end of the game");
+        }
+        int total = 0;
+        int i = 0;
+        for (int f = 0; f < FRAMES; f++) {
+            if (rolls.get(i) == PINS_PER_FRAME) {
+                total += PINS_PER_FRAME + rolls.get(i + 1) + rolls.get(i + 2);
+                i++;
+            } else if (rolls.get(i) + rolls.get(i + 1) == PINS_PER_FRAME) {
+                total += PINS_PER_FRAME + rolls.get(i + 2);
+                i += 2;
+            } else {
+                total += rolls.get(i) + rolls.get(i + 1);
+                i += 2;
+            }
+        }
+        return total;
+    }
+
+}

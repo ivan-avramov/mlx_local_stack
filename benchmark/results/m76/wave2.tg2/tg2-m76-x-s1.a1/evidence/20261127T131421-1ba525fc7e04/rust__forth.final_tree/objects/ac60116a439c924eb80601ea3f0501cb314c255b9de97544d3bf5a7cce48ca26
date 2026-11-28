@@ -1,0 +1,218 @@
+use std::collections::HashMap;
+use std::rc::Rc;
+
+pub type Value = i32;
+pub type Result = std::result::Result<(), Error>;
+
+pub struct Forth {
+    stack: Vec<Value>,
+    dict: HashMap<String, Rc<Definition>>,
+}
+
+#[derive(Debug, PartialEq, Eq)]
+pub enum Error {
+    DivisionByZero,
+    StackUnderflow,
+    UnknownWord,
+    InvalidWord,
+}
+
+/// A single stack operation.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Op {
+    Add,
+    Sub,
+    Mul,
+    Div,
+    Dup,
+    Drop,
+    Swap,
+    Over,
+}
+
+/// A single compiled instruction.
+///
+/// Word references are stored as `Rc<Definition>` handles rather than being
+/// expanded into the enclosing definition. This keeps definitions small (so a
+/// definition that references itself exponentially never blows up memory) while
+/// still capturing the *current* meaning of a word at the moment the enclosing
+/// word is defined.
+#[derive(Debug)]
+enum Instruction {
+    Push(Value),
+    Op(Op),
+    Word(Rc<Definition>),
+}
+
+/// The compiled body of a word (built-in or user-defined).
+#[derive(Debug)]
+struct Definition {
+    body: Vec<Instruction>,
+}
+
+/// A lexical token produced by the tokenizer.
+#[derive(Debug)]
+enum Token {
+    Number(Value),
+    Word(String),
+}
+
+impl Forth {
+    pub fn new() -> Forth {
+        let mut dict = HashMap::new();
+        let builtin = |op: Op| Rc::new(Definition { body: vec![Instruction::Op(op)] });
+        dict.insert("+".to_string(), builtin(Op::Add));
+        dict.insert("-".to_string(), builtin(Op::Sub));
+        dict.insert("*".to_string(), builtin(Op::Mul));
+        dict.insert("/".to_string(), builtin(Op::Div));
+        dict.insert("dup".to_string(), builtin(Op::Dup));
+        dict.insert("drop".to_string(), builtin(Op::Drop));
+        dict.insert("swap".to_string(), builtin(Op::Swap));
+        dict.insert("over".to_string(), builtin(Op::Over));
+        Forth { stack: Vec::new(), dict }
+    }
+
+    pub fn stack(&self) -> &[Value] {
+        &self.stack
+    }
+
+    pub fn eval(&mut self, input: &str) -> Result {
+        let tokens: Vec<Token> = input
+            .split_whitespace()
+            .map(|t| match t.parse::<Value>() {
+                Ok(n) => Token::Number(n),
+                Err(_) => Token::Word(t.to_string()),
+            })
+            .collect();
+
+        let mut i = 0;
+        while i < tokens.len() {
+            match &tokens[i] {
+                Token::Number(n) => {
+                    self.stack.push(*n);
+                    i += 1;
+                }
+                Token::Word(name) => {
+                    if name == ":" {
+                        i += 1;
+                        self.define(&tokens, &mut i)?;
+                    } else {
+                        let key = name.to_lowercase();
+                        let def = match self.dict.get(&key) {
+                            Some(def) => Rc::clone(def),
+                            None => return Err(Error::UnknownWord),
+                        };
+                        self.execute_def(&def)?;
+                        i += 1;
+                    }
+                }
+            }
+        }
+        Ok(())
+    }
+
+    /// Handle a `: name ... ;` definition, advancing `i` past the closing `;`.
+    fn define(&mut self, tokens: &[Token], i: &mut usize) -> Result {
+        let name = tokens.get(*i).ok_or(Error::InvalidWord)?;
+        let key = match name {
+            Token::Number(_) => return Err(Error::InvalidWord),
+            Token::Word(w) => w.to_lowercase(),
+        };
+        *i += 1;
+
+        let mut body = Vec::new();
+        loop {
+            let t = tokens.get(*i).ok_or(Error::InvalidWord)?;
+            if let Token::Word(word) = t {
+                if word == ";" {
+                    *i += 1;
+                    break;
+                }
+            }
+            body.push(self.resolve(t)?);
+            *i += 1;
+        }
+
+        self.dict.insert(key, Rc::new(Definition { body }));
+        Ok(())
+    }
+
+    /// Compile a token into an instruction, capturing word references by `Rc`.
+    fn resolve(&self, token: &Token) -> std::result::Result<Instruction, Error> {
+        match token {
+            Token::Number(n) => Ok(Instruction::Push(*n)),
+            Token::Word(name) => {
+                let key = name.to_lowercase();
+                match self.dict.get(&key) {
+                    Some(def) => Ok(Instruction::Word(Rc::clone(def))),
+                    None => Err(Error::UnknownWord),
+                }
+            }
+        }
+    }
+
+    fn execute_def(&mut self, def: &Definition) -> Result {
+        for inst in &def.body {
+            match inst {
+                Instruction::Push(n) => self.stack.push(*n),
+                Instruction::Op(op) => self.do_op(*op)?,
+                Instruction::Word(d) => self.execute_def(d)?,
+            }
+        }
+        Ok(())
+    }
+
+    fn do_op(&mut self, op: Op) -> Result {
+        match op {
+            Op::Add => {
+                let b = self.pop()?;
+                let a = self.pop()?;
+                self.stack.push(a + b);
+            }
+            Op::Sub => {
+                let b = self.pop()?;
+                let a = self.pop()?;
+                self.stack.push(a - b);
+            }
+            Op::Mul => {
+                let b = self.pop()?;
+                let a = self.pop()?;
+                self.stack.push(a * b);
+            }
+            Op::Div => {
+                let b = self.pop()?;
+                let a = self.pop()?;
+                if b == 0 {
+                    return Err(Error::DivisionByZero);
+                }
+                self.stack.push(a / b);
+            }
+            Op::Dup => {
+                let a = self.pop()?;
+                self.stack.push(a);
+                self.stack.push(a);
+            }
+            Op::Drop => {
+                self.pop()?;
+            }
+            Op::Swap => {
+                let b = self.pop()?;
+                let a = self.pop()?;
+                self.stack.push(b);
+                self.stack.push(a);
+            }
+            Op::Over => {
+                let b = self.pop()?;
+                let a = self.pop()?;
+                self.stack.push(a);
+                self.stack.push(b);
+                self.stack.push(a);
+            }
+        }
+        Ok(())
+    }
+
+    fn pop(&mut self) -> std::result::Result<Value, Error> {
+        self.stack.pop().ok_or(Error::StackUnderflow)
+    }
+}

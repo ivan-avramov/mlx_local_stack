@@ -1,0 +1,292 @@
+use core::cmp::Ordering;
+use std::ops::{Add, Mul, Sub};
+
+/// Type implementing arbitrary-precision decimal arithmetic.
+///
+/// A `Decimal` stores a sign flag, the digits of its absolute value as a
+/// big-endian vector of decimal digits, and a scale (the number of digits
+/// after the decimal point). Values are normalized: there are no leading
+/// zeros, no trailing zeros in the fractional part, and zero is never marked
+/// negative (and has scale 0).
+#[derive(Debug, Clone)]
+pub struct Decimal {
+    /// Whether the value is negative (never set for zero).
+    negative: bool,
+    /// Digits of the absolute value, most significant first, no leading
+    /// zeros. Empty for zero.
+    digits: Vec<u8>,
+    /// Number of digits after the decimal point.
+    scale: usize,
+}
+
+impl Decimal {
+    /// Create a new decimal with a value of `input`.
+    ///
+    /// Returns `None` if `input` is not a valid decimal literal (it may
+    /// contain an optional `+`/`-` sign, ASCII digits, and at most one `.`).
+    pub fn try_from(input: &str) -> Option<Decimal> {
+        let mut s = input;
+        let mut negative = false;
+        if let Some(rest) = s.strip_prefix('+') {
+            s = rest;
+        } else if let Some(rest) = s.strip_prefix('-') {
+            negative = true;
+            s = rest;
+        }
+
+        let mut digits = Vec::new();
+        let mut scale = 0;
+        let mut seen_dot = false;
+        for c in s.chars() {
+            match c {
+                '.' if !seen_dot => seen_dot = true,
+                '.' => return None,
+                c => {
+                    digits.push(c.to_digit(10)? as u8);
+                    if seen_dot {
+                        scale += 1;
+                    }
+                }
+            }
+        }
+
+        Some(Decimal::new(negative, digits, scale))
+    }
+
+    /// Build a value, normalizing leading zeros, trailing fractional zeros,
+    /// and the sign/scale of zero.
+    fn new(negative: bool, mut digits: Vec<u8>, mut scale: usize) -> Decimal {
+        // Strip leading zeros.
+        if let Some(i) = digits.iter().position(|&d| d != 0) {
+            digits.drain(..i);
+        } else {
+            return Decimal {
+                negative: false,
+                digits: Vec::new(),
+                scale: 0,
+            };
+        }
+        // Strip trailing zeros of the fractional part.
+        while scale > 0 && digits.last() == Some(&0) {
+            digits.pop();
+            scale -= 1;
+        }
+        Decimal { negative, digits, scale }
+    }
+
+    /// Compare absolute values, aligning the two values to a common scale.
+    /// For big-endian digit vectors without leading zeros, the longer vector
+    /// holds the larger number; equal-length vectors compare lexicographically.
+    fn cmp_abs(&self, other: &Decimal) -> Ordering {
+        let scale = self.scale.max(other.scale);
+        let a = pad(&self.digits, scale - self.scale);
+        let b = pad(&other.digits, scale - other.scale);
+        match a.len().cmp(&b.len()) {
+            Ordering::Equal => a.cmp(&b),
+            ord => ord,
+        }
+    }
+
+    /// Total ordering of the values.
+    fn cmp(&self, other: &Decimal) -> Ordering {
+        match (self.digits.is_empty(), other.digits.is_empty()) {
+            (true, true) => return Ordering::Equal,
+            (true, false) => {
+                return if other.negative {
+                    Ordering::Greater
+                } else {
+                    Ordering::Less
+                }
+            }
+            (false, true) => {
+                return if self.negative {
+                    Ordering::Less
+                } else {
+                    Ordering::Greater
+                }
+            }
+            (false, false) => {}
+        }
+
+        let abs = self.cmp_abs(other);
+        if self.negative == other.negative {
+            if self.negative {
+                abs.reverse()
+            } else {
+                abs
+            }
+        } else if self.negative {
+            Ordering::Less
+        } else {
+            Ordering::Greater
+        }
+    }
+
+    /// Negate the value (zero stays zero).
+    fn negated(&self) -> Decimal {
+        Decimal {
+            negative: !self.negative,
+            digits: self.digits.clone(),
+            scale: self.scale,
+        }
+    }
+
+    /// Add two values.
+    fn add_values(&self, other: &Decimal) -> Decimal {
+        if self.negative == other.negative {
+            let sum = add_aligned(self, other);
+            Decimal::new(self.negative, sum, self.scale.max(other.scale))
+        } else {
+            // Opposite signs: subtract the smaller magnitude from the larger,
+            // keeping the sign of the larger.
+            let (big, small) = if self.cmp_abs(other) == Ordering::Greater {
+                (self, other)
+            } else {
+                (other, self)
+            };
+            let diff = sub_aligned(big, small);
+            Decimal::new(big.negative, diff, big.scale.max(small.scale))
+        }
+    }
+
+    /// Multiply two values.
+    fn mul_values(&self, other: &Decimal) -> Decimal {
+        if self.digits.is_empty() || other.digits.is_empty() {
+            return Decimal::new(false, Vec::new(), 0);
+        }
+        let negative = self.negative ^ other.negative;
+        Decimal::new(
+            negative,
+            mul_abs(&self.digits, &other.digits),
+            self.scale + other.scale,
+        )
+    }
+}
+
+/// Append `zeros` zeros to the least-significant end of a digit vector.
+fn pad(digits: &[u8], zeros: usize) -> Vec<u8> {
+    let mut v = digits.to_vec();
+    v.resize(v.len() + zeros, 0);
+    v
+}
+
+/// Add two values' magnitudes, aligned to a common scale.
+fn add_aligned(a: &Decimal, b: &Decimal) -> Vec<u8> {
+    let scale = a.scale.max(b.scale);
+    let a = pad(&a.digits, scale - a.scale);
+    let b = pad(&b.digits, scale - b.scale);
+    add_abs(&a, &b)
+}
+
+/// Subtract `b`'s magnitude from `a`'s, where `a >= b`, aligned to a common
+/// scale.
+fn sub_aligned(a: &Decimal, b: &Decimal) -> Vec<u8> {
+    let scale = a.scale.max(b.scale);
+    let a = pad(&a.digits, scale - a.scale);
+    let b = pad(&b.digits, scale - b.scale);
+    sub_abs(&a, &b)
+}
+
+/// Digit-wise addition of two aligned big-endian digit vectors.
+fn add_abs(a: &[u8], b: &[u8]) -> Vec<u8> {
+    let mut res = Vec::with_capacity(a.len().max(b.len()) + 1);
+    let mut carry = 0u8;
+    for i in 0..a.len().max(b.len()) {
+        let da = if i < a.len() { a[a.len() - 1 - i] as u16 } else { 0 };
+        let db = if i < b.len() { b[b.len() - 1 - i] as u16 } else { 0 };
+        let sum = da + db + carry as u16;
+        carry = (sum / 10) as u8;
+        res.push((sum % 10) as u8);
+    }
+    if carry > 0 {
+        res.push(carry);
+    }
+    res.reverse();
+    res
+}
+
+/// Subtract `b` from `a`, where `a >= b` in magnitude.
+fn sub_abs(a: &[u8], b: &[u8]) -> Vec<u8> {
+    let mut res = Vec::with_capacity(a.len());
+    let mut borrow = 0i8;
+    for i in 0..a.len() {
+        let da = a[a.len() - 1 - i] as i8;
+        let db = if i < b.len() { b[b.len() - 1 - i] as i8 } else { 0 };
+        let diff = da - db - borrow;
+        if diff < 0 {
+            res.push((diff + 10) as u8);
+            borrow = 1;
+        } else {
+            res.push(diff as u8);
+            borrow = 0;
+        }
+    }
+    res.reverse();
+    // Strip leading zeros (the result may be zero).
+    match res.iter().position(|&d| d != 0) {
+        Some(i) => res[i..].to_vec(),
+        None => Vec::new(),
+    }
+}
+
+/// Schoolbook multiplication of two big-endian digit vectors.
+fn mul_abs(a: &[u8], b: &[u8]) -> Vec<u8> {
+    let (n, m) = (a.len(), b.len());
+    // res[k] accumulates the coefficient of 10^k, least significant first.
+    let mut res = vec![0u32; n + m];
+    for i in 0..n {
+        for j in 0..m {
+            res[(n - 1 - i) + (m - 1 - j)] += a[i] as u32 * b[j] as u32;
+        }
+    }
+    // Normalize carries from least significant to most significant.
+    for k in 0..n + m - 1 {
+        res[k + 1] += res[k] / 10;
+        res[k] %= 10;
+    }
+    res.iter().rev().map(|&d| d as u8).collect()
+}
+
+impl PartialEq for Decimal {
+    fn eq(&self, other: &Decimal) -> bool {
+        self.cmp(other) == Ordering::Equal
+    }
+}
+
+impl Eq for Decimal {}
+
+impl PartialOrd for Decimal {
+    fn partial_cmp(&self, other: &Decimal) -> Option<Ordering> {
+        Some(Ord::cmp(self, other))
+    }
+}
+
+impl Ord for Decimal {
+    fn cmp(&self, other: &Decimal) -> Ordering {
+        Decimal::cmp(self, other)
+    }
+}
+
+impl Add for Decimal {
+    type Output = Decimal;
+
+    fn add(self, rhs: Decimal) -> Decimal {
+        self.add_values(&rhs)
+    }
+}
+
+impl Sub for Decimal {
+    type Output = Decimal;
+
+    fn sub(self, rhs: Decimal) -> Decimal {
+        self.add_values(&rhs.negated())
+    }
+}
+
+impl Mul for Decimal {
+    type Output = Decimal;
+
+    fn mul(self, rhs: Decimal) -> Decimal {
+        self.mul_values(&rhs)
+    }
+}

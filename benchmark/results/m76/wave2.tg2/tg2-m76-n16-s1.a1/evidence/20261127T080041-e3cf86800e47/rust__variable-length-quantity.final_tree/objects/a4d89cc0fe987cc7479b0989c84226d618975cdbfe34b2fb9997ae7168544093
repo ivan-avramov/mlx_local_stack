@@ -1,0 +1,50 @@
+#[derive(Debug, PartialEq, Eq)]
+pub enum Error {
+    IncompleteNumber,
+}
+
+/// Convert a list of numbers to a stream of bytes encoded with variable length encoding.
+pub fn to_bytes(values: &[u32]) -> Vec<u8> {
+    let mut bytes = Vec::new();
+    for &value in values {
+        // Extract the 7-bit groups, least significant first.
+        let mut groups = [0u8; 5];
+        let mut index = 0;
+        let mut remaining = value;
+        loop {
+            groups[index] = (remaining & 0x7f) as u8;
+            index += 1;
+            if remaining < 0x80 {
+                break;
+            }
+            remaining >>= 7;
+        }
+        // Emit most significant group first; every group except the last
+        // (the least significant one) sets the continuation bit.
+        for i in (0..index).rev() {
+            bytes.push(groups[i] | if i > 0 { 0x80 } else { 0 });
+        }
+    }
+    bytes
+}
+
+/// Given a stream of bytes, extract all numbers which are encoded in there.
+pub fn from_bytes(bytes: &[u8]) -> Result<Vec<u32>, Error> {
+    let mut values = Vec::new();
+    let mut value: u32 = 0;
+    let mut incomplete = false;
+    for &byte in bytes {
+        value = (value << 7) | (byte & 0x7f) as u32;
+        if byte & 0x80 == 0 {
+            values.push(value);
+            value = 0;
+            incomplete = false;
+        } else {
+            incomplete = true;
+        }
+    }
+    if incomplete {
+        return Err(Error::IncompleteNumber);
+    }
+    Ok(values)
+}

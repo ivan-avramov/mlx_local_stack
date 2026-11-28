@@ -1,0 +1,82 @@
+//
+// This is only a SKELETON file for the 'React' exercise. It's been provided as a
+// convenience to get you started writing code faster.
+//
+
+export class InputCell {
+  constructor(value) {
+    this.value = value;
+    this.dependents = [];
+  }
+
+  setValue(value) {
+    this.value = value;
+    this._recomputeDependents();
+  }
+
+  _recomputeDependents() {
+    const order = [];
+    const visited = new Set();
+
+    const visit = (cell) => {
+      if (visited.has(cell)) {
+        return;
+      }
+      visited.add(cell);
+      for (const dependent of cell.dependents) {
+        visit(dependent);
+      }
+      order.push(cell);
+    };
+
+    for (const dependent of this.dependents) {
+      visit(dependent);
+    }
+
+    // Post-order traversal lists dependents before their inputs;
+    // reversing gives a topological order for recomputation.
+    order.reverse();
+
+    for (const cell of order) {
+      const previousValue = cell.value;
+      cell.value = cell.fn(cell.inputs);
+      if (cell.value !== previousValue) {
+        for (const callback of cell.callbacks) {
+          callback.values.push(callback.fn(cell));
+        }
+      }
+    }
+  }
+}
+
+export class ComputeCell {
+  constructor(inputCells, fn) {
+    this.inputs = inputCells;
+    this.fn = fn;
+    this.value = fn(inputCells);
+    this.callbacks = [];
+    this.dependents = [];
+
+    for (const input of inputCells) {
+      input.dependents.push(this);
+    }
+  }
+
+  addCallback(cb) {
+    this.callbacks.push(cb);
+  }
+
+  removeCallback(cb) {
+    const index = this.callbacks.indexOf(cb);
+    if (index !== -1) {
+      this.callbacks.splice(index, 1);
+    }
+  }
+}
+
+export class CallbackCell {
+  constructor(fn) {
+    this.fn = fn;
+    this.values = [];
+  }
+}

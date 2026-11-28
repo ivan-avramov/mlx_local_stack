@@ -1,0 +1,86 @@
+#include "yacht.h"
+
+#include <array>
+
+namespace yacht {
+
+namespace {
+
+int count_face(const std::array<int, 7>& counts, int face) {
+    return counts[face];
+}
+
+bool is_straight(const std::array<int, 7>& counts, int first) {
+    for (int face = first; face < first + 5; ++face) {
+        if (counts[face] != 1) {
+            return false;
+        }
+    }
+    return true;
+}
+
+}  // namespace
+
+int score(std::initializer_list<int> dice, const std::string& category) {
+    std::array<int, 7> counts{};
+    int total = 0;
+    for (int face : dice) {
+        ++counts[face];
+        total += face;
+    }
+
+    if (category == "ones" || category == "twos" || category == "threes" ||
+        category == "fours" || category == "fives" || category == "sixes") {
+        const int face = category == "ones" ? 1 : category == "twos" ? 2 :
+                         category == "threes" ? 3 : category == "fours" ? 4 :
+                         category == "fives" ? 5 : 6;
+        return face * count_face(counts, face);
+    }
+
+    if (category == "full house") {
+        bool has_three = false;
+        bool has_two = false;
+        for (int face = 1; face <= 6; ++face) {
+            if (counts[face] == 3) {
+                has_three = true;
+            } else if (counts[face] == 2) {
+                has_two = true;
+            }
+        }
+        return (has_three && has_two) ? total : 0;
+    }
+
+    if (category == "four of a kind") {
+        for (int face = 1; face <= 6; ++face) {
+            if (counts[face] >= 4) {
+                return 4 * face;
+            }
+        }
+        return 0;
+    }
+
+    if (category == "little straight") {
+        return is_straight(counts, 1) ? 30 : 0;
+    }
+
+    if (category == "big straight") {
+        return is_straight(counts, 2) ? 30 : 0;
+    }
+
+    if (category == "choice") {
+        return total;
+    }
+
+    if (category == "yacht") {
+        for (int face = 1; face <= 6; ++face) {
+            if (counts[face] == 5) {
+                return 50;
+            }
+        }
+        return 0;
+    }
+
+    return 0;
+}
+
+}  // namespace yacht

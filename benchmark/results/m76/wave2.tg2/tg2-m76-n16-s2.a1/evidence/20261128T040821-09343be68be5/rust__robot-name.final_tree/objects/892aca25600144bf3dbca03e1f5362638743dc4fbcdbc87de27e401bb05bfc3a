@@ -1,0 +1,116 @@
+//! Robot factory name management.
+//!
+//! Every robot gets a random name of the form `AA###` (two uppercase letters
+//! followed by three digits). A global registry tracks every name currently
+//! handed out, and each new name is drawn at random until an unused one is
+//! found, so every existing robot is guaranteed a unique name.
+
+use std::collections::HashSet;
+use std::sync::{Mutex, OnceLock};
+
+/// A robot with a factory-assigned name.
+pub struct Robot {
+    name: String,
+}
+
+impl Robot {
+    /// Creates a new robot and assigns it a fresh, unique random name.
+    pub fn new() -> Self {
+        Robot {
+            name: registry().lock().unwrap().take_name(),
+        }
+    }
+
+    /// Returns the robot's current name.
+    pub fn name(&self) -> &str {
+        &self.name
+    }
+
+    /// Wipes the robot's name and assigns a new, unique random one.
+    pub fn reset_name(&mut self) {
+        let mut reg = registry().lock().unwrap();
+        reg.release_name(&self.name);
+        self.name = reg.take_name();
+    }
+}
+
+impl Drop for Robot {
+    fn drop(&mut self) {
+        registry().lock().unwrap().release_name(&self.name);
+    }
+}
+
+/// Global registry of every name currently held by a robot.
+static REGISTRY: OnceLock<Mutex<Registry>> = OnceLock::new();
+
+fn registry() -> &'static Mutex<Registry> {
+    REGISTRY.get_or_init(|| Mutex::new(Registry::new()))
+}
+
+struct Registry {
+    rng: SplitMix64,
+    used: HashSet<String>,
+}
+
+impl Registry {
+    fn new() -> Self {
+        Registry {
+            rng: SplitMix64::from_entropy(),
+            used: HashSet::new(),
+        }
+    }
+
+    /// Draws random names until one is found that no robot currently holds.
+    fn take_name(&mut self) -> String {
+        loop {
+            let name = self.random_name();
+            if self.used.insert(name.clone()) {
+                return name;
+            }
+        }
+    }
+
+    fn release_name(&mut self, name: &str) {
+        self.used.remove(name);
+    }
+
+    fn random_name(&mut self) -> String {
+        let x = self.rng.next_u64();
+        let l1 = b'A' + (x % 26) as u8;
+        let l2 = b'A' + ((x / 26) % 26) as u8;
+        let num = (x / 676) % 1000;
+        format!("{}{}{:03}", l1 as char, l2 as char, num)
+    }
+}
+
+/// A small, fast, well-distributed PRNG (splitmix64).
+struct SplitMix64(u64);
+
+impl SplitMix64 {
+    /// Seeds the generator from the operating system's CSPRNG
+    /// (`/dev/urandom`), falling back to the current time and process id if
+    /// it cannot be read.
+    fn from_entropy() -> Self {
+        let mut buf = [0u8; 8];
+        let seeded = std::fs::File::open("/dev/urandom")
+            .and_then(|mut f| std::io::Read::read_exact(&mut f, &mut buf))
+            .is_ok();
+        if seeded {
+            return SplitMix64(u64::from_le_bytes(buf));
+        }
+        let now = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap_or_default();
+        let mut sm = SplitMix64(now.as_nanos() as u64 ^ ((std::process::id() as u64) << 32));
+        sm.next_u64();
+        sm
+    }
+
+    fn next_u64(&mut self) -> u64 {
+        self.0 = self.0.wrapping_add(0x9E37_79B9_7F4A_7C15);
+        let mut z = self.0;
+        z = (z ^ (z >> 30)).wrapping_mul(0xBF58_476D_1CE4_E5B9);
+        z = (z ^ (z >> 27)).wrapping_mul(0x94D0_49BB_1331_11EB);
+        z ^ (z >> 31)
+    }
+}

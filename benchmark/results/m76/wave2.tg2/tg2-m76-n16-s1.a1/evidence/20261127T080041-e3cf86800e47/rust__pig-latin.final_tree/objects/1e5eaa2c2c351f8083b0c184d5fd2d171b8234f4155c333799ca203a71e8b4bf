@@ -1,0 +1,34 @@
+pub fn translate(input: &str) -> String {
+    input
+        .split_whitespace()
+        .map(translate_word)
+        .collect::<Vec<_>>()
+        .join(" ")
+}
+
+fn translate_word(word: &str) -> String {
+    // Rule 1: words beginning with a vowel, or with "xr" or "yt", just get "ay".
+    if word.starts_with(['a', 'e', 'i', 'o', 'u']) || word.starts_with("xr") || word.starts_with("yt") {
+        return format!("{word}ay");
+    }
+
+    let chars: Vec<char> = word.chars().collect();
+
+    // Find the first vowel-like character. 'y' only counts as a vowel when it
+    // is not the first letter of the word (Rules 2 and 4).
+    let mut split = chars
+        .iter()
+        .enumerate()
+        .find(|(i, &c)| matches!(c, 'a' | 'e' | 'i' | 'o' | 'u') || (*i > 0 && c == 'y'))
+        .map(|(i, _)| i)
+        .unwrap_or(chars.len());
+
+    // Rule 3: a 'u' immediately after a 'q' is part of the "qu" cluster.
+    if split > 0 && chars[split] == 'u' && chars[split - 1] == 'q' {
+        split += 1;
+    }
+
+    let rest: String = chars[split..].iter().collect();
+    let moved: String = chars[..split].iter().collect();
+    format!("{rest}{moved}ay")
+}

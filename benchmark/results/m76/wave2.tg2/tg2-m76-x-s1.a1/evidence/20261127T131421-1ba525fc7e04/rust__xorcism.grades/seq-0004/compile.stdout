@@ -1,0 +1,27 @@
+TG2_COMPILE_START 2b9ab42692a6a269
+   Compiling xorcism v0.1.0 (/work/xorcism)
+error[E0700]: hidden type for `impl Iterator<Item = u8> + 'b` captures lifetime that does not appear in bounds
+  --> src/lib.rs:42:9
+   |
+ 8 |   impl<'a> Xorcism<'a> {
+   |        -- hidden type `Map<<Data as IntoIterator>::IntoIter, {closure@src/lib.rs:42:30: 42:41}>` captures the lifetime `'a` as defined here
+...
+38 |       pub fn munge<'b, Data: IntoIterator<Item = u8>>(&'b mut self, data: Data) -> impl Iterator<Item = u8> + 'b
+   |                                                                                    ----------------------------- opaque type defined here
+...
+42 | /         data.into_iter().map(move |byte| {
+43 | |             let key_byte = self.key[self.pos % self.key.len()];
+44 | |             self.pos += 1;
+45 | |             byte ^ key_byte
+46 | |         })
+   | |__________^
+   |
+help: add a `use<...>` bound to explicitly capture `'a`
+   |
+38 |     pub fn munge<'b, Data: IntoIterator<Item = u8>>(&'b mut self, data: Data) -> impl Iterator<Item = u8> + 'b + use<'b, 'a, Data>
+   |                                                                                                                +++++++++++++++++++
+
+For more information about this error, try `rustc --explain E0700`.
+error: could not compile `xorcism` (lib test) due to 1 previous error
+warning: build failed, waiting for other jobs to finish...
+error: could not compile `xorcism` (lib) due to 1 previous error

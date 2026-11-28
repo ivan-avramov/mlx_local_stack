@@ -1,0 +1,83 @@
+#include "parallel_letter_frequency.h"
+
+#include <algorithm>
+#include <array>
+#include <cctype>
+#include <thread>
+
+namespace parallel_letter_frequency {
+
+namespace {
+
+constexpr std::size_t num_letters = 26;
+
+// A fixed-size tally of the 26 letters, indexed by letter - 'a'.
+using letter_counts = std::array<long long, num_letters>;
+
+// Tallies the letters of a single text into `counts`.
+void add_text(std::string_view text, letter_counts& counts) {
+    for (char c : text) {
+        unsigned char const uc = static_cast<unsigned char>(c);
+        if (std::isalpha(uc)) {
+            int const lower = std::tolower(uc);
+            counts[static_cast<std::size_t>(lower - 'a')]++;
+        }
+    }
+}
+
+}  // namespace
+
+std::map<char, long long> frequency(const std::vector<std::string_view>& texts) {
+    if (texts.empty()) {
+        return {};
+    }
+
+    // Use one worker thread per hardware core, but never more threads than
+    // there are texts (spawning a thread is comparatively expensive).
+    std::size_t const hw = std::thread::hardware_concurrency();
+    std::size_t const nthreads = std::min(std::max(hw, std::size_t{1}),
+                                          texts.size());
+
+    // Each worker accumulates into its own private tally, so no synchronization
+    // is needed while the texts are being processed.
+    std::vector<letter_counts> partials(nthreads);
+    std::vector<std::thread> threads;
+    threads.reserve(nthreads);
+
+    // Split the texts into contiguous chunks, one per thread.
+    std::size_t const chunk_size = (texts.size() + nthreads - 1) / nthreads;
+
+    for (std::size_t t = 0; t < nthreads; ++t) {
+        std::size_t const begin = t * chunk_size;
+        std::size_t const end = std::min(begin + chunk_size, texts.size());
+        threads.emplace_back([&texts, &partials, t, begin, end] {
+            for (std::size_t i = begin; i < end; ++i) {
+                add_text(texts[i], partials[t]);
+            }
+        });
+    }
+
+    for (auto& thread : threads) {
+        thread.join();
+    }
+
+    // Combine the per-thread tallies.
+    letter_counts total{};
+    for (auto const& partial : partials) {
+        for (std::size_t i = 0; i < num_letters; ++i) {
+            total[i] += partial[i];
+        }
+    }
+
+    // Only letters that actually occurred are reported, so that the result is
+    // empty when no letters were found.
+    std::map<char, long long> result;
+    for (std::size_t i = 0; i < num_letters; ++i) {
+        if (total[i] != 0) {
+            result[static_cast<char>('a' + i)] = total[i];
+        }
+    }
+    return result;
+}
+
+}  // namespace parallel_letter_frequency

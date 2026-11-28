@@ -1,0 +1,50 @@
+//
+// This is only a SKELETON file for the 'OCR Numbers' exercise. It's been provided as a
+// convenience to get you started writing code faster.
+//
+
+const DIGITS = [
+  [' _ ', '| |', '|_|'],
+  ['   ', '  |', '  |'],
+  [' _ ', ' _|', '|_ '],
+  [' _ ', ' _|', ' _|'],
+  ['   ', '|_|', '  |'],
+  [' _ ', '|_ ', ' _|'],
+  [' _ ', '|_ ', '|_|'],
+  [' _ ', '  |', '  |'],
+  [' _ ', '|_|', '|_|'],
+  [' _ ', '|_|', ' _|'],
+];
+
+const ROWS = 4;
+const COLS = 3;
+
+const pad = (line, width) => (line.length < width ? line + ' '.repeat(width - line.length) : line);
+
+const convertBlock = (lines) => {
+  const width = lines[0].length;
+  let result = '';
+  for (let x = 0; x < width; x += COLS) {
+    const glyph = [0, 1, 2].map((y) => lines[y].slice(x, x + COLS));
+    const index = DIGITS.findIndex((digit) => digit.every((row, i) => row === glyph[i]));
+    result += index === -1 ? '?' : String(index);
+  }
+  return result;
+};
+
+export const convert = (input) => {
+  const lines = input.split('\n');
+  if (lines.length % ROWS !== 0) {
+    throw new Error('Input data had an incorrect number of lines');
+  }
+
+  const width = Math.max(...lines.map((line) => line.length));
+  const normalized = lines.map((line) => pad(line, width));
+
+  const blocks = [];
+  for (let i = 0; i < normalized.length; i += ROWS) {
+    blocks.push(normalized.slice(i, i + ROWS));
+  }
+
+  return blocks.map(convertBlock).join(',');
+};

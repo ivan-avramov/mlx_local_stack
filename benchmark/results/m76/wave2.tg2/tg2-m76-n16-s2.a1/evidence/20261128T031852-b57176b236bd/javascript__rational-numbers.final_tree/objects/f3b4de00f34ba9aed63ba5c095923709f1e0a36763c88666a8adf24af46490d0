@@ -1,0 +1,80 @@
+//
+// This is only a SKELETON file for the 'Rational Numbers' exercise. It's been provided as a
+// convenience to get you started writing code faster.
+//
+
+const gcd = (a, b) => (b === 0 ? a : gcd(b, a % b));
+
+export class Rational {
+  constructor(a, b) {
+    if (b === 0) {
+      throw new Error('Denominator cannot be zero');
+    }
+
+    // Standard form: the denominator is always positive.
+    if (b < 0) {
+      a = -a;
+      b = -b;
+    }
+
+    // Reduce to lowest terms.
+    const divisor = gcd(Math.abs(a), Math.abs(b));
+    this.a = a / divisor;
+    this.b = b / divisor;
+  }
+
+  add(other) {
+    return new Rational(this.a * other.b + other.a * this.b, this.b * other.b);
+  }
+
+  sub(other) {
+    return new Rational(this.a * other.b - other.a * this.b, this.b * other.b);
+  }
+
+  mul(other) {
+    return new Rational(this.a * other.a, this.b * other.b);
+  }
+
+  div(other) {
+    return new Rational(this.a * other.b, other.a * this.b);
+  }
+
+  abs() {
+    return new Rational(Math.abs(this.a), this.b);
+  }
+
+  exprational(n) {
+    if (n < 0) {
+      return new Rational(this.pow(this.b, -n), this.pow(this.a, -n));
+    }
+    return new Rational(this.pow(this.a, n), this.pow(this.b, n));
+  }
+
+  expreal(x) {
+    // x^(a/b) = root(x^a, b)
+    return this.root(Math.pow(x, this.a), this.b);
+  }
+
+  reduce() {
+    return new Rational(this.a, this.b);
+  }
+
+  pow(base, exponent) {
+    let result = 1;
+    for (let i = 0; i < exponent; i += 1) {
+      result *= base;
+    }
+    return result;
+  }
+
+  root(p, q) {
+    const estimate = p < 0 && q % 2 === 1 ? -Math.pow(-p, 1 / q) : Math.pow(p, 1 / q);
+    const rounded = Math.round(estimate);
+    // Snap to the exact integer root when one exists, to avoid
+    // floating point noise (e.g. the cube root of 4096 is exactly 16).
+    if (rounded !== 0 && Math.pow(rounded, q) === p) {
+      return rounded;
+    }
+    return estimate;
+  }
+}

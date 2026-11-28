@@ -1,0 +1,50 @@
+use std::collections::HashMap;
+
+/// Price (in cents) of a group of `n` distinct books, for n = 1..=5.
+const GROUP_PRICES: [u32; 6] = [0, 800, 1520, 2160, 2560, 3000];
+
+/// Returns the lowest price for a basket described by the per-title
+/// remaining copies, kept sorted in descending order.
+fn cheapest(mut counts: [u32; 5], memo: &mut HashMap<[u32; 5], u32>) -> u32 {
+    if counts.iter().all(|&c| c == 0) {
+        return 0;
+    }
+    if let Some(&price) = memo.get(&counts) {
+        return price;
+    }
+
+    let mut best = u32::MAX;
+    let mut subset: [bool; 5] = [false; 5];
+    // Try every non-empty subset of the titles that still have copies.
+    for mask in 1..32u32 {
+        for i in 0..5 {
+            subset[i] = (mask >> i) & 1 == 1 && counts[i] > 0;
+        }
+        if subset.iter().all(|&s| !s) {
+            continue;
+        }
+        let size = subset.iter().filter(|&&s| s).count();
+        let mut next = counts;
+        for i in 0..5 {
+            if subset[i] {
+                next[i] -= 1;
+            }
+        }
+        next.sort_unstable_by(|a, b| b.cmp(a));
+        best = best.min(GROUP_PRICES[size] + cheapest(next, memo));
+    }
+
+    memo.insert(counts, best);
+    best
+}
+
+pub fn lowest_price(books: &[u32]) -> u32 {
+    let mut counts = [0u32; 5];
+    for &book in books {
+        counts[(book - 1) as usize] += 1;
+    }
+    counts.sort_unstable_by(|a, b| b.cmp(a));
+
+    let mut memo = HashMap::new();
+    cheapest(counts, &mut memo)
+}

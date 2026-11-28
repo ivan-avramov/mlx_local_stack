@@ -1,0 +1,77 @@
+//
+// This is only a SKELETON file for the 'Connect' exercise. It's been provided as a
+// convenience to get you started writing code faster.
+//
+
+export class Board {
+  constructor(rows) {
+    this.rows = rows.map((row) => row.replace(/^ +/, '').split(' '));
+  }
+
+  winner() {
+    if (this.#connects('X', 'left-right')) {
+      return 'X';
+    }
+    if (this.#connects('O', 'top-bottom')) {
+      return 'O';
+    }
+    return '';
+  }
+
+  #connects(player, direction) {
+    const rows = this.rows;
+    const height = rows.length;
+    const width = rows[0].length;
+
+    const visited = new Set();
+    const queue = [];
+
+    if (direction === 'left-right') {
+      for (let row = 0; row < height; row++) {
+        if (rows[row][0] === player) {
+          visited.add(`${row},0`);
+          queue.push([row, 0]);
+        }
+      }
+    } else {
+      for (let col = 0; col < width; col++) {
+        if (rows[0][col] === player) {
+          visited.add(`0,${col}`);
+          queue.push([0, col]);
+        }
+      }
+    }
+
+    while (queue.length > 0) {
+      const [row, col] = queue.shift();
+
+      if (direction === 'left-right' && col === width - 1) {
+        return true;
+      }
+      if (direction === 'top-bottom' && row === height - 1) {
+        return true;
+      }
+
+      for (const [r, c] of this.#neighbors(row, col)) {
+        const key = `${r},${c}`;
+        if (rows[r][c] === player && !visited.has(key)) {
+          visited.add(key);
+          queue.push([r, c]);
+        }
+      }
+    }
+
+    return false;
+  }
+
+  #neighbors(row, col) {
+    return [
+      [row, col - 1],
+      [row, col + 1],
+      [row - 1, col],
+      [row - 1, col + 1],
+      [row + 1, col],
+      [row + 1, col - 1],
+    ].filter(([r, c]) => r >= 0 && r < this.rows.length && c >= 0 && c < this.rows[r].length);
+  }
+}

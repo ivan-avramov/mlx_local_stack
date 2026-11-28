@@ -1,0 +1,62 @@
+#include "robot_name.h"
+
+#include <random>
+#include <unordered_set>
+
+namespace robot_name {
+
+namespace {
+
+std::mt19937& engine()
+{
+    static std::mt19937 engine{std::random_device{}()};
+    return engine;
+}
+
+std::unordered_set<std::string>& used_names()
+{
+    static std::unordered_set<std::string> used;
+    return used;
+}
+
+std::string generate_name()
+{
+    static const char letters[] = "ABCDEFGHIJKLMNOPQRSTUVWXYZ";
+    static const char digits[] = "0123456789";
+
+    std::uniform_int_distribution<size_t> letter_dist(0, 25);
+    std::uniform_int_distribution<size_t> digit_dist(0, 9);
+
+    auto& eng = engine();
+    std::string name;
+    name += letters[letter_dist(eng)];
+    name += letters[letter_dist(eng)];
+    name += digits[digit_dist(eng)];
+    name += digits[digit_dist(eng)];
+    name += digits[digit_dist(eng)];
+
+    // Guarantee uniqueness across all robots, including after resets.
+    while (used_names().count(name)) {
+        name = generate_name();
+    }
+    used_names().insert(name);
+    return name;
+}
+
+}  // namespace
+
+robot::robot() : _name(generate_name())
+{
+}
+
+const std::string& robot::name() const
+{
+    return _name;
+}
+
+void robot::reset()
+{
+    _name = generate_name();
+}
+
+}  // namespace robot_name

@@ -1,0 +1,41 @@
+const VOWELS: [char; 5] = ['a', 'e', 'i', 'o', 'u'];
+
+fn is_vowel(c: char) -> bool {
+    VOWELS.contains(&c)
+}
+
+fn translate_word(word: &str) -> String {
+    let lower = word.to_lowercase();
+    let chars: Vec<char> = lower.chars().collect();
+
+    // Rule 1: word begins with a vowel, or starts with "xr" or "yt".
+    if is_vowel(chars[0]) || lower.starts_with("xr") || lower.starts_with("yt") {
+        return format!("{lower}ay");
+    }
+
+    // Find where the leading consonant cluster ends.
+    // A 'y' counts as a vowel only when it is not the first letter (rule 4).
+    let mut split = chars
+        .iter()
+        .enumerate()
+        .position(|(i, &c)| is_vowel(c) || (c == 'y' && i > 0))
+        .unwrap_or(chars.len());
+
+    // Rule 3: a 'u' immediately preceded by 'q' is moved together with the 'q'.
+    if split > 0 && chars[split] == 'u' && chars[split - 1] == 'q' {
+        split += 1;
+    }
+
+    // Rule 2: move the leading consonants to the end and add "ay".
+    let moved: String = chars[..split].iter().collect();
+    let rest: String = chars[split..].iter().collect();
+    format!("{rest}{moved}ay")
+}
+
+pub fn translate(input: &str) -> String {
+    input
+        .split_whitespace()
+        .map(translate_word)
+        .collect::<Vec<_>>()
+        .join(" ")
+}

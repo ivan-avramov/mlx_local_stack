@@ -1,0 +1,92 @@
+import java.util.ArrayDeque;
+import java.util.Deque;
+import java.util.HashSet;
+import java.util.Set;
+
+class TwoBucket {
+    private final int moves;
+    private final String finalBucket;
+    private final int otherBucket;
+
+    TwoBucket(int bucketOneCap, int bucketTwoCap, int desiredLiters, String startBucket) {
+        int[] result = bfs(bucketOneCap, bucketTwoCap, desiredLiters, startBucket);
+        this.moves = result[0];
+        this.finalBucket = result[1] == 0 ? "one" : "two";
+        this.otherBucket = result[1] == 0 ? result[3] : result[2];
+    }
+
+    private int[] bfs(int capOne, int capTwo, int goal, String startBucket) {
+        boolean startOne = startBucket.equals("one");
+
+        Deque<int[]> queue = new ArrayDeque<>();
+        // state: [one, two, moves]
+        Set<String> seen = new HashSet<>();
+        queue.add(new int[] {0, 0, 0});
+        seen.add(key(0, 0));
+
+        while (!queue.isEmpty()) {
+            int[] cur = queue.poll();
+            int one = cur[0];
+            int two = cur[1];
+            int moves = cur[2];
+
+            if (one == goal || two == goal) {
+                return new int[] {moves, one == goal ? 0 : 1, one, two};
+            }
+
+            int[][] nexts = new int[][] {
+                {capOne, two}, // fill one
+                {one, capTwo}, // fill two
+                {0, two},      // empty one
+                {one, 0},      // empty two
+                pour(one, two, capOne, capTwo, true),
+                pour(one, two, capOne, capTwo, false)
+            };
+
+            for (int[] next : nexts) {
+                int nOne = next[0];
+                int nTwo = next[1];
+                if (nOne < 0 || nTwo < 0 || nOne > capOne || nTwo > capTwo) {
+                    continue;
+                }
+                // forbidden: starting bucket empty and the other bucket full
+                boolean forbidden = startOne ? (nOne == 0 && nTwo == capTwo)
+                                             : (nTwo == 0 && nOne == capOne);
+                if (forbidden) {
+                    continue;
+                }
+                String k = key(nOne, nTwo);
+                if (seen.add(k)) {
+                    queue.add(new int[] {nOne, nTwo, moves + 1});
+                }
+            }
+        }
+        throw new IllegalArgumentException("No solution");
+    }
+
+    private int[] pour(int one, int two, int capOne, int capTwo, boolean oneToTwo) {
+        if (oneToTwo) {
+            int amount = Math.min(one, capTwo - two);
+            return new int[] {one - amount, two + amount};
+        } else {
+            int amount = Math.min(two, capOne - one);
+            return new int[] {one + amount, two - amount};
+        }
+    }
+
+    private String key(int one, int two) {
+        return one + "," + two;
+    }
+
+    int getTotalMoves() {
+        return moves;
+    }
+
+    String getFinalBucket() {
+        return finalBucket;
+    }
+
+    int getOtherBucket() {
+        return otherBucket;
+    }
+}

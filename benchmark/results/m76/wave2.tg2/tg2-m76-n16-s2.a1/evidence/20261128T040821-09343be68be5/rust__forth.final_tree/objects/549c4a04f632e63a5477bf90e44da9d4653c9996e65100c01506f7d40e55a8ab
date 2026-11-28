@@ -1,0 +1,242 @@
+use std::collections::HashMap;
+
+pub type Value = i32;
+pub type Result = std::result::Result<(), Error>;
+
+pub struct Forth {
+    stack: Vec<Value>,
+    /// Each definition is a list of instructions. Definitions are only ever
+    /// appended, so an index into this vector is a stable identity for a word.
+    definitions: Vec<Vec<Instruction>>,
+    /// Maps a lowercased word name to the index of its current definition.
+    map: HashMap<String, usize>,
+}
+
+#[derive(Debug, PartialEq, Eq)]
+pub enum Error {
+    DivisionByZero,
+    StackUnderflow,
+    UnknownWord,
+    InvalidWord,
+}
+
+/// The built-in stack operations.
+#[derive(Clone, Copy)]
+enum Builtin {
+    Add,
+    Sub,
+    Mul,
+    Div,
+    Dup,
+    Drop,
+    Swap,
+    Over,
+}
+
+/// A single instruction in a definition body.
+#[derive(Clone, Copy)]
+enum Instruction {
+    /// Push a literal value onto the stack.
+    Push(Value),
+    /// Perform a built-in stack operation.
+    Op(Builtin),
+    /// Execute another definition (referenced by its stable index).
+    Call(usize),
+}
+
+impl Forth {
+    pub fn new() -> Forth {
+        let mut definitions: Vec<Vec<Instruction>> = Vec::new();
+        let mut map: HashMap<String, usize> = HashMap::new();
+
+        let builtins: &[(&str, Builtin)] = &[
+            ("+", Builtin::Add),
+            ("-", Builtin::Sub),
+            ("*", Builtin::Mul),
+            ("/", Builtin::Div),
+            ("dup", Builtin::Dup),
+            ("drop", Builtin::Drop),
+            ("swap", Builtin::Swap),
+            ("over", Builtin::Over),
+        ];
+        for (name, op) in builtins {
+            let idx = definitions.len();
+            definitions.push(vec![Instruction::Op(*op)]);
+            map.insert(name.to_string(), idx);
+        }
+
+        Forth {
+            stack: Vec::new(),
+            definitions,
+            map,
+        }
+    }
+
+    pub fn stack(&self) -> &[Value] {
+        &self.stack
+    }
+
+    pub fn eval(&mut self, input: &str) -> Result {
+        let tokens: Vec<&str> = input.split_whitespace().collect();
+        let mut i = 0;
+        while i < tokens.len() {
+            if tokens[i] == ":" {
+                // A definition: `: name body ;`
+                i += 1;
+                if i >= tokens.len() {
+                    return Err(Error::InvalidWord);
+                }
+                let name = tokens[i].to_lowercase();
+                i += 1;
+                // A word name must not be a number.
+                if is_number(&name) {
+                    return Err(Error::InvalidWord);
+                }
+                let mut body: Vec<&str> = Vec::new();
+                let mut closed = false;
+                while i < tokens.len() {
+                    if tokens[i] == ";" {
+                        closed = true;
+                        i += 1;
+                        break;
+                    }
+                    body.push(tokens[i]);
+                    i += 1;
+                }
+                if !closed {
+                    return Err(Error::InvalidWord);
+                }
+                self.define(&name, &body)?;
+            } else {
+                self.exec_token(tokens[i])?;
+                i += 1;
+            }
+        }
+        Ok(())
+    }
+
+    /// Define a new word, capturing the *current* definition of each word in
+    /// the body. This lets a definition keep referring to an earlier version
+    /// of a word even after that word is redefined.
+    fn define(&mut self, name: &str, body: &[&str]) -> Result {
+        let mut instrs: Vec<Instruction> = Vec::new();
+        for t in body {
+            if is_number(t) {
+                let v = t.parse::<Value>().map_err(|_| Error::InvalidWord)?;
+                instrs.push(Instruction::Push(v));
+            } else {
+                let lt = t.to_lowercase();
+                match self.map.get(&lt) {
+                    Some(&idx) => instrs.push(Instruction::Call(idx)),
+                    None => return Err(Error::UnknownWord),
+                }
+            }
+        }
+        let idx = self.definitions.len();
+        self.definitions.push(instrs);
+        self.map.insert(name.to_string(), idx);
+        Ok(())
+    }
+
+    fn exec_token(&mut self, token: &str) -> Result {
+        if is_number(token) {
+            let v = token.parse::<Value>().map_err(|_| Error::InvalidWord)?;
+            self.stack.push(v);
+            Ok(())
+        } else {
+            let name = token.to_lowercase();
+            match self.map.get(&name) {
+                Some(&idx) => self.exec_def(idx),
+                None => Err(Error::UnknownWord),
+            }
+        }
+    }
+
+    fn exec_def(&mut self, idx: usize) -> Result {
+        let len = self.definitions[idx].len();
+        for j in 0..len {
+            let instr = self.definitions[idx][j];
+            self.exec_instr(instr)?;
+        }
+        Ok(())
+    }
+
+    fn exec_instr(&mut self, instr: Instruction) -> Result {
+        match instr {
+            Instruction::Push(v) => {
+                self.stack.push(v);
+                Ok(())
+            }
+            Instruction::Call(idx) => self.exec_def(idx),
+            Instruction::Op(op) => self.exec_op(op),
+        }
+    }
+
+    fn exec_op(&mut self, op: Builtin) -> Result {
+        match op {
+            Builtin::Add => {
+                let b = self.pop()?;
+                let a = self.pop()?;
+                self.stack.push(a + b);
+            }
+            Builtin::Sub => {
+                let b = self.pop()?;
+                let a = self.pop()?;
+                self.stack.push(a - b);
+            }
+            Builtin::Mul => {
+                let b = self.pop()?;
+                let a = self.pop()?;
+                self.stack.push(a * b);
+            }
+            Builtin::Div => {
+                let b = self.pop()?;
+                let a = self.pop()?;
+                if b == 0 {
+                    return Err(Error::DivisionByZero);
+                }
+                self.stack.push(a / b);
+            }
+            Builtin::Dup => {
+                let a = self.pop()?;
+                self.stack.push(a);
+                self.stack.push(a);
+            }
+            Builtin::Drop => {
+                self.pop()?;
+            }
+            Builtin::Swap => {
+                let b = self.pop()?;
+                let a = self.pop()?;
+                self.stack.push(b);
+                self.stack.push(a);
+            }
+            Builtin::Over => {
+                let b = self.pop()?;
+                let a = self.pop()?;
+                self.stack.push(a);
+                self.stack.push(b);
+                self.stack.push(a);
+            }
+        }
+        Ok(())
+    }
+
+    fn pop(&mut self) -> std::result::Result<Value, Error> {
+        self.stack.pop().ok_or(Error::StackUnderflow)
+    }
+}
+
+/// A number is an optional leading `-` followed by one or more ASCII digits.
+/// A lone `-` (or any token with non-digit characters) is not a number.
+fn is_number(token: &str) -> bool {
+    let bytes = token.as_bytes();
+    if bytes.is_empty() {
+        return false;
+    }
+    let start = if bytes[0] == b'-' { 1 } else { 0 };
+    if start >= bytes.len() {
+        return false;
+    }
+    bytes[start..].iter().all(|b| b.is_ascii_digit())
+}

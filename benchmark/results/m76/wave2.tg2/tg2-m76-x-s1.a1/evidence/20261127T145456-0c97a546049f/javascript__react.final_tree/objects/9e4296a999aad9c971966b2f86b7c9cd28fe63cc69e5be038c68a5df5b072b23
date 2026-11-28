@@ -1,0 +1,100 @@
+//
+// This is a solution file for the 'React' exercise.
+//
+
+export class InputCell {
+  constructor(value) {
+    this.value = value;
+    this.dependents = new Set();
+  }
+
+  setValue(value) {
+    if (this.value === value) {
+      return;
+    }
+    this.value = value;
+    this.propagate();
+  }
+
+  propagate() {
+    // Find every compute cell reachable from this input.
+    const reachable = new Set();
+    const stack = [...this.dependents];
+    while (stack.length > 0) {
+      const cell = stack.pop();
+      if (reachable.has(cell)) {
+        continue;
+      }
+      reachable.add(cell);
+      stack.push(...cell.dependents);
+    }
+
+    // How many reachable inputs each cell still waits on before it is safe
+    // to recompute (topological ordering via Kahn's algorithm).
+    const pending = new Map();
+    for (const cell of reachable) {
+      pending.set(
+        cell,
+        cell.inputCells.filter((input) => reachable.has(input)).length,
+      );
+    }
+
+    const queue = [...reachable].filter((cell) => pending.get(cell) === 0);
+
+    while (queue.length > 0) {
+      const cell = queue.shift();
+      const previousValue = cell.value;
+      cell.value = cell.fn(cell.inputCells);
+
+      if (cell.value !== previousValue) {
+        cell.fireCallbacks();
+      }
+
+      for (const dependent of cell.dependents) {
+        if (reachable.has(dependent)) {
+          pending.set(dependent, pending.get(dependent) - 1);
+          if (pending.get(dependent) === 0) {
+            queue.push(dependent);
+          }
+        }
+      }
+    }
+  }
+}
+
+export class ComputeCell {
+  constructor(inputCells, fn) {
+    this.inputCells = inputCells;
+    this.fn = fn;
+    this.value = fn(inputCells);
+    this.callbacks = new Set();
+    this.dependents = new Set();
+
+    for (const inputCell of inputCells) {
+      inputCell.dependents.add(this);
+    }
+  }
+
+  addCallback(callback) {
+    this.callbacks.add(callback);
+  }
+
+  removeCallback(callback) {
+    this.callbacks.delete(callback);
+  }
+
+  fireCallbacks() {
+    for (const callback of this.callbacks) {
+      callback.value = callback.fn(this);
+      callback.values.push(callback.value);
+    }
+  }
+}
+
+export class CallbackCell {
+  constructor(fn) {
+    this.fn = fn;
+    this.value = undefined;
+    this.values = [];
+  }
+}

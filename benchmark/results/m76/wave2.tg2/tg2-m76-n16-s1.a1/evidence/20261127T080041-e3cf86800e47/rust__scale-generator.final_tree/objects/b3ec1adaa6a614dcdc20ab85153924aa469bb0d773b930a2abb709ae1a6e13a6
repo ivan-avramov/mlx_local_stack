@@ -1,0 +1,102 @@
+/// Tonic keys that use flats in their diatonic scales.
+/// Majors: F, Bb, Eb, Ab, Db, Gb; minors: d, g, c, f, bb, eb.
+/// All other tonics use sharps.
+const FLAT_KEYS: &[&str] = &["F", "Bb", "Eb", "Ab", "Db", "Gb", "d", "g", "c", "f", "bb", "eb"];
+
+/// Chromatic scale expressed with sharps.
+const CHROMATIC_SHARPS: &[&str] = &[
+    "C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#", "B",
+];
+
+/// Chromatic scale expressed with flats.
+const CHROMATIC_FLATS: &[&str] = &[
+    "F", "Gb", "G", "Ab", "A", "Bb", "B", "C", "Db", "D", "Eb", "E",
+];
+
+/// Normalize a tonic by uppercasing its letter while preserving
+/// the accidental, e.g. "f#" -> "F#" or "bb" -> "Bb".
+fn normalize(tonic: &str) -> String {
+    let mut chars = tonic.chars();
+    match chars.next() {
+        Some(c) => c.to_ascii_uppercase().to_string() + chars.as_str(),
+        None => String::new(),
+    }
+}
+
+/// Determine whether the tonic's diatonic scales use sharps.
+/// The tonic's case is significant here: `G` major uses sharps
+/// while `g` minor uses flats.
+fn uses_sharps(tonic: &str) -> bool {
+    !FLAT_KEYS.contains(&tonic)
+}
+
+/// Build the chromatic scale starting at the given tonic,
+/// using sharps or flats according to the tonic's key.
+fn chromatic_from(tonic: &str) -> Vec<String> {
+    let sharps = uses_sharps(tonic);
+    let tonic = normalize(tonic);
+    let chromatic: &[&str] = if sharps {
+        CHROMATIC_SHARPS
+    } else {
+        CHROMATIC_FLATS
+    };
+    let start = chromatic
+        .iter()
+        .position(|note| *note == tonic)
+        .expect("tonic must be a valid chromatic note");
+    chromatic
+        .iter()
+        .cycle()
+        .skip(start)
+        .take(12)
+        .map(|note| note.to_string())
+        .collect()
+}
+
+/// Size of an interval in half steps.
+fn interval_steps(interval: char) -> usize {
+    match interval {
+        'm' => 1, // minor second
+        'M' => 2, // major second
+        'A' => 3, // augmented second
+        _ => panic!("unknown interval {interval:?}"),
+    }
+}
+
+pub struct Scale {
+    notes: Vec<String>,
+}
+
+impl Scale {
+    /// Construct a new scale with the given tonic and interval pattern.
+    ///
+    /// Returns an `Error` if the tonic is not a valid chromatic note
+    /// or if the interval pattern contains an unrecognized interval.
+    pub fn new(tonic: &str, intervals: &str) -> Result<Scale, Error> {
+        let chromatic = chromatic_from(tonic);
+        let mut notes = vec![chromatic[0].clone()];
+        let mut index = 0;
+        for interval in intervals.chars() {
+            index = (index + interval_steps(interval)) % 12;
+            notes.push(chromatic[index].clone());
+        }
+        Ok(Scale { notes })
+    }
+
+    /// Construct a new chromatic scale with the given tonic.
+    ///
+    /// Returns an `Error` if the tonic is not a valid chromatic note.
+    pub fn chromatic(tonic: &str) -> Result<Scale, Error> {
+        let mut notes = chromatic_from(tonic);
+        notes.push(notes[0].clone());
+        Ok(Scale { notes })
+    }
+
+    /// Return the notes of the scale, starting and ending with the tonic.
+    pub fn enumerate(&self) -> Vec<String> {
+        self.notes.clone()
+    }
+}
+
+#[derive(Debug)]
+pub struct Error;

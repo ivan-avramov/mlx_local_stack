@@ -1,0 +1,55 @@
+class CircularBuffer<T> {
+
+    private final T[] buffer;
+    private int readPos;
+    private int writePos;
+    private int count;
+
+    @SuppressWarnings("unchecked")
+    CircularBuffer(final int size) {
+        this.buffer = (T[]) new Object[size];
+        this.readPos = 0;
+        this.writePos = 0;
+        this.count = 0;
+    }
+
+    T read() throws BufferIOException {
+        if (count == 0) {
+            throw new BufferIOException("Tried to read from empty buffer");
+        }
+        T data = buffer[readPos];
+        buffer[readPos] = null;
+        readPos = (readPos + 1) % buffer.length;
+        count--;
+        return data;
+    }
+
+    void write(T data) throws BufferIOException {
+        if (count == buffer.length) {
+            throw new BufferIOException("Tried to write to full buffer");
+        }
+        overwrite(data);
+    }
+
+    void overwrite(T data) {
+        if (count == buffer.length) {
+            // Buffer is full: discard the oldest element and advance the read position.
+            buffer[readPos] = null;
+            readPos = (readPos + 1) % buffer.length;
+            count--;
+        }
+        buffer[writePos] = data;
+        writePos = (writePos + 1) % buffer.length;
+        count++;
+    }
+
+    void clear() {
+        for (int i = 0; i < buffer.length; i++) {
+            buffer[i] = null;
+        }
+        readPos = 0;
+        writePos = 0;
+        count = 0;
+    }
+
+}

@@ -1,0 +1,142 @@
+//! An internal DSL for describing graphs, similar to the Graphviz DOT language.
+//!
+//! Graphs are built with the builder pattern:
+//!
+//! ```
+//! use std::collections::HashMap;
+//!
+//! use dot_dsl::graph::graph_items::edge::Edge;
+//! use dot_dsl::graph::graph_items::node::Node;
+//! use dot_dsl::graph::Graph;
+//!
+//! let graph = Graph::new()
+//!     .with_attrs(&[("bgcolor", "yellow")])
+//!     .with_nodes(&[
+//!         Node::new("a").with_attrs(&[("color", "red")]),
+//!         Node::new("b").with_attrs(&[("color", "blue")]),
+//!     ])
+//!     .with_edges(&[Edge::new("a", "b").with_attrs(&[("color", "green")])]);
+//!
+//! assert_eq!(graph.attrs, HashMap::from([("bgcolor".to_string(), "yellow".to_string())]));
+//! assert_eq!(graph.node("a").unwrap().attr("color"), Some("red"));
+//! assert_eq!(graph.edges[0].attr("color"), Some("green"));
+//! ```
+
+pub mod graph {
+    use std::collections::HashMap;
+
+    pub mod graph_items {
+        pub mod edge {
+            use std::collections::HashMap;
+
+            /// A directed edge between two nodes, with optional attributes.
+            #[derive(Debug, Clone, PartialEq)]
+            pub struct Edge {
+                pub from: String,
+                pub to: String,
+                attrs: HashMap<String, String>,
+            }
+
+            impl Edge {
+                /// Create a new edge from `from` to `to` with no attributes.
+                pub fn new(from: &str, to: &str) -> Self {
+                    Edge {
+                        from: from.to_string(),
+                        to: to.to_string(),
+                        attrs: HashMap::new(),
+                    }
+                }
+
+                /// Add attributes to the edge, returning the modified edge.
+                pub fn with_attrs(mut self, attrs: &[(&str, &str)]) -> Self {
+                    for (key, value) in attrs {
+                        self.attrs.insert(key.to_string(), value.to_string());
+                    }
+                    self
+                }
+
+                /// Look up the value of an attribute by key.
+                pub fn attr(&self, key: &str) -> Option<&str> {
+                    self.attrs.get(key).map(String::as_str)
+                }
+            }
+        }
+
+        pub mod node {
+            use std::collections::HashMap;
+
+            /// A named node with optional attributes.
+            #[derive(Debug, Clone, PartialEq)]
+            pub struct Node {
+                pub name: String,
+                attrs: HashMap<String, String>,
+            }
+
+            impl Node {
+                /// Create a new node with the given name and no attributes.
+                pub fn new(name: &str) -> Self {
+                    Node {
+                        name: name.to_string(),
+                        attrs: HashMap::new(),
+                    }
+                }
+
+                /// Add attributes to the node, returning the modified node.
+                pub fn with_attrs(mut self, attrs: &[(&str, &str)]) -> Self {
+                    for (key, value) in attrs {
+                        self.attrs.insert(key.to_string(), value.to_string());
+                    }
+                    self
+                }
+
+                /// Look up the value of an attribute by key.
+                pub fn attr(&self, key: &str) -> Option<&str> {
+                    self.attrs.get(key).map(String::as_str)
+                }
+            }
+        }
+    }
+
+    use graph_items::edge::Edge;
+    use graph_items::node::Node;
+
+    /// A graph consisting of nodes, edges and attributes.
+    #[derive(Debug, Default)]
+    pub struct Graph {
+        pub nodes: Vec<Node>,
+        pub edges: Vec<Edge>,
+        pub attrs: HashMap<String, String>,
+    }
+
+    impl Graph {
+        /// Create a new empty graph.
+        pub fn new() -> Self {
+            Self::default()
+        }
+
+        /// Set the nodes of the graph, returning the modified graph.
+        pub fn with_nodes(mut self, nodes: &[Node]) -> Self {
+            self.nodes = nodes.to_vec();
+            self
+        }
+
+        /// Set the edges of the graph, returning the modified graph.
+        pub fn with_edges(mut self, edges: &[Edge]) -> Self {
+            self.edges = edges.to_vec();
+            self
+        }
+
+        /// Add attributes to the graph, returning the modified graph.
+        pub fn with_attrs(mut self, attrs: &[(&str, &str)]) -> Self {
+            for (key, value) in attrs {
+                self.attrs.insert(key.to_string(), value.to_string());
+            }
+            self
+        }
+
+        /// Look up a node by name.
+        pub fn node(&self, name: &str) -> Option<&Node> {
+            self.nodes.iter().find(|node| node.name == name)
+        }
+    }
+}

@@ -1,0 +1,382 @@
+use std::cmp::Ordering;
+use std::ops::{Add, Mul, Sub};
+
+/// Type implementing arbitrary-precision decimal arithmetic.
+///
+/// A value is stored as a sign plus two base-10 digit vectors, both least
+/// significant digit first: the integer part (no leading zeros) and the
+/// fractional part (no trailing zeros). Zero is represented by two empty
+/// vectors with a non-negative sign.
+#[derive(Clone)]
+pub struct Decimal {
+    /// Whether the value is negative. Always `false` for zero.
+    neg: bool,
+    /// Digits of the integer part, least significant first.
+    int: Vec<u8>,
+    /// Digits of the fractional part, least significant first.
+    frac: Vec<u8>,
+}
+
+impl Decimal {
+    /// Create a new decimal with a value of `input`.
+    ///
+    /// Accepts an optional leading `+` or `-`, followed by decimal digits
+    /// with at most one `.` separating the integer and fractional parts.
+    /// Returns `None` for anything else.
+    pub fn try_from(input: &str) -> Option<Decimal> {
+        let mut s = input;
+        let mut neg = false;
+        if let Some(rest) = s.strip_prefix('+') {
+            s = rest;
+        } else if let Some(rest) = s.strip_prefix('-') {
+            neg = true;
+            s = rest;
+        }
+
+        let (int_s, frac_s) = match s.find('.') {
+            Some(i) => (&s[..i], &s[i + 1..]),
+            None => (s, ""),
+        };
+
+        let mut int = parse_digits(int_s)?;
+        let mut frac = parse_digits(frac_s)?;
+
+        // Normalize: drop the least significant zeros of each part. In the
+        // least-significant-first vectors those are at the front of the
+        // fractional part and the back of the integer part.
+        strip_front_zeros(&mut frac);
+        strip_back_zeros(&mut int);
+        if int.is_empty() && frac.is_empty() {
+            neg = false;
+        }
+
+        Some(Decimal { neg, int, frac })
+    }
+
+    fn zero() -> Decimal {
+        Decimal { neg: false, int: Vec::new(), frac: Vec::new() }
+    }
+
+    fn is_zero(&self) -> bool {
+        self.int.is_empty() && self.frac.is_empty()
+    }
+
+    fn scale(&self) -> usize {
+        self.frac.len()
+    }
+
+    /// The magnitude as a single least-significant-first digit vector:
+    /// `int * 10^scale + frac`.
+    fn magnitude(&self) -> Vec<u8> {
+        self.frac.iter().copied().chain(self.int.iter().copied()).collect()
+    }
+
+    /// Add two decimals that share a sign.
+    fn add_same_sign(&self, other: &Decimal) -> Decimal {
+        let scale = self.scale().max(other.scale());
+        let fa = pad_frac(&self.frac, scale);
+        let fb = pad_frac(&other.frac, scale);
+
+        let mut frac = Vec::with_capacity(scale);
+        let mut carry = 0u8;
+        for i in 0..scale {
+            let sum = carry + fa[i] + fb[i];
+            frac.push(sum % 10);
+            carry = sum / 10;
+        }
+
+        let mut int = add_mags(&self.int, &other.int);
+        if carry != 0 {
+            int = add_mags(&int, &[carry]);
+        }
+        strip_front_zeros(&mut frac);
+
+        Decimal { neg: self.neg, int, frac }
+    }
+
+    /// Subtract two decimals that share a sign, where `|self| >= |other|`.
+    fn sub_same_sign(&self, other: &Decimal) -> Decimal {
+        let scale = self.scale().max(other.scale());
+        let fa = pad_frac(&self.frac, scale);
+        let fb = pad_frac(&other.frac, scale);
+
+        let mut frac = Vec::with_capacity(scale);
+        let mut borrow = 0i8;
+        for i in 0..scale {
+            let mut d = fa[i] as i8 - borrow - fb[i] as i8;
+            if d < 0 {
+                d += 10;
+                borrow = 1;
+            } else {
+                borrow = 0;
+            }
+            frac.push(d as u8);
+        }
+
+        let mut int = sub_mags(&self.int, &other.int);
+        if borrow != 0 {
+            int = sub_mags(&int, &[1]);
+        }
+        strip_front_zeros(&mut frac);
+
+        Decimal { neg: self.neg, int, frac }
+    }
+
+    /// Add two decimals of any sign.
+    fn sum(&self, other: &Decimal) -> Decimal {
+        if self.is_zero() {
+            return other.clone();
+        }
+        if other.is_zero() {
+            return self.clone();
+        }
+        if self.neg == other.neg {
+            return self.add_same_sign(other);
+        }
+        match cmp_decimal_parts(&self.int, &self.frac, &other.int, &other.frac) {
+            Ordering::Equal => Decimal::zero(),
+            Ordering::Greater => self.sub_same_sign(other),
+            Ordering::Less => other.sub_same_sign(self),
+        }
+    }
+}
+
+impl PartialEq for Decimal {
+    fn eq(&self, other: &Decimal) -> bool {
+        self.neg == other.neg
+            && cmp_decimal_parts(&self.int, &self.frac, &other.int, &other.frac) == Ordering::Equal
+    }
+}
+
+impl Eq for Decimal {}
+
+impl PartialOrd for Decimal {
+    fn partial_cmp(&self, other: &Decimal) -> Option<Ordering> {
+        Some(self.cmp(other))
+    }
+}
+
+impl Ord for Decimal {
+    fn cmp(&self, other: &Decimal) -> Ordering {
+        if self.neg != other.neg {
+            // Zero is stored with `neg == false`, so the negative one is smaller.
+            return if self.neg { Ordering::Less } else { Ordering::Greater };
+        }
+        let c = cmp_decimal_parts(&self.int, &self.frac, &other.int, &other.frac);
+        if self.neg {
+            c.reverse()
+        } else {
+            c
+        }
+    }
+}
+
+impl Add for Decimal {
+    type Output = Decimal;
+    fn add(self, rhs: Decimal) -> Self::Output {
+        self.sum(&rhs)
+    }
+}
+
+impl Sub for Decimal {
+    type Output = Decimal;
+    fn sub(self, rhs: Decimal) -> Self::Output {
+        let neg_rhs = if rhs.is_zero() {
+            rhs
+        } else {
+            Decimal { neg: !rhs.neg, int: rhs.int, frac: rhs.frac }
+        };
+        self.sum(&neg_rhs)
+    }
+}
+
+impl Mul for Decimal {
+    type Output = Decimal;
+    fn mul(self, rhs: Decimal) -> Self::Output {
+        if self.is_zero() || rhs.is_zero() {
+            return Decimal::zero();
+        }
+        let m = mul_mags(&self.magnitude(), &rhs.magnitude());
+        let scale = self.scale() + rhs.scale();
+        let (int, frac) = split_magnitude(&m, scale);
+        Decimal { neg: self.neg ^ rhs.neg, int, frac }
+    }
+}
+
+impl std::fmt::Debug for Decimal {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        if self.neg {
+            write!(f, "-")?;
+        }
+        if self.int.is_empty() {
+            write!(f, "0")?;
+        } else {
+            for d in self.int.iter().rev() {
+                write!(f, "{}", d)?;
+            }
+        }
+        if !self.frac.is_empty() {
+            write!(f, ".")?;
+            for d in self.frac.iter().rev() {
+                write!(f, "{}", d)?;
+            }
+        }
+        Ok(())
+    }
+}
+
+/// Parse an ASCII decimal string (most significant first) into digits
+/// stored least significant first. Returns `None` on any non-digit byte.
+fn parse_digits(s: &str) -> Option<Vec<u8>> {
+    let mut v = Vec::with_capacity(s.len());
+    for c in s.bytes() {
+        if !(b'0'..=b'9').contains(&c) {
+            return None;
+        }
+        v.push(c - b'0');
+    }
+    v.reverse();
+    Some(v)
+}
+
+/// Pad a fractional digit vector (least significant first) with zeros on
+/// the left so it has exactly `scale` digits, aligning it at the decimal
+/// point with a longer fractional part.
+fn pad_frac(frac: &[u8], scale: usize) -> Vec<u8> {
+    let mut v = vec![0u8; scale.saturating_sub(frac.len())];
+    v.extend_from_slice(frac);
+    v
+}
+
+/// Remove least-significant zeros (the front of a least-significant-first
+/// vector), e.g. the trailing zeros of a fractional part.
+fn strip_front_zeros(v: &mut Vec<u8>) {
+    let n = v.iter().take_while(|&&d| d == 0).count();
+    if n > 0 {
+        v.drain(..n);
+    }
+}
+
+/// Remove most-significant zeros (the back of a least-significant-first
+/// vector), e.g. the leading zeros of an integer part.
+fn strip_back_zeros(v: &mut Vec<u8>) {
+    while v.last() == Some(&0) {
+        v.pop();
+    }
+}
+
+/// Add two magnitudes (least significant first digit vectors).
+fn add_mags(a: &[u8], b: &[u8]) -> Vec<u8> {
+    let mut res = Vec::with_capacity(a.len().max(b.len()) + 1);
+    let mut carry = 0u8;
+    for i in 0..a.len().max(b.len()) {
+        let sum = carry + a.get(i).copied().unwrap_or(0) + b.get(i).copied().unwrap_or(0);
+        res.push(sum % 10);
+        carry = sum / 10;
+    }
+    if carry != 0 {
+        res.push(carry);
+    }
+    strip_back_zeros(&mut res);
+    res
+}
+
+/// Subtract two magnitudes, requiring `a >= b`.
+fn sub_mags(a: &[u8], b: &[u8]) -> Vec<u8> {
+    let mut res = Vec::with_capacity(a.len());
+    let mut borrow = 0i8;
+    for i in 0..a.len() {
+        let mut d = a[i] as i8 - borrow - b.get(i).copied().unwrap_or(0) as i8;
+        if d < 0 {
+            d += 10;
+            borrow = 1;
+        } else {
+            borrow = 0;
+        }
+        res.push(d as u8);
+    }
+    strip_back_zeros(&mut res);
+    res
+}
+
+/// Schoolbook multiplication of two magnitudes.
+fn mul_mags(a: &[u8], b: &[u8]) -> Vec<u8> {
+    let mut res = vec![0u8; a.len() + b.len()];
+    for (i, &da) in a.iter().enumerate() {
+        let mut carry = 0u32;
+        for j in 0..b.len() {
+            let cur = res[i + j] as u32 + da as u32 * b[j] as u32 + carry;
+            res[i + j] = (cur % 10) as u8;
+            carry = cur / 10;
+        }
+        let mut k = i + b.len();
+        while carry > 0 {
+            let cur = res[k] as u32 + carry;
+            res[k] = (cur % 10) as u8;
+            carry = cur / 10;
+            k += 1;
+        }
+    }
+    strip_back_zeros(&mut res);
+    res
+}
+
+/// Compare two magnitudes (least significant first digit vectors).
+fn cmp_mags(a: &[u8], b: &[u8]) -> Ordering {
+    match a.len().cmp(&b.len()) {
+        Ordering::Equal => {}
+        other => return other,
+    }
+    for i in (0..a.len()).rev() {
+        match a[i].cmp(&b[i]) {
+            Ordering::Equal => {}
+            other => return other,
+        }
+    }
+    Ordering::Equal
+}
+
+/// Compare two fractional parts, aligned at the decimal point.
+///
+/// The digit closest to the decimal point is at the back of each
+/// least-significant-first vector, so comparison starts there and walks
+/// toward the least significant digits, treating missing digits as zero.
+fn cmp_frac(a: &[u8], b: &[u8]) -> Ordering {
+    let mut ia = a.len();
+    let mut ib = b.len();
+    while ia > 0 || ib > 0 {
+        let da = if ia > 0 {
+            ia -= 1;
+            a[ia]
+        } else {
+            0
+        };
+        let db = if ib > 0 {
+            ib -= 1;
+            b[ib]
+        } else {
+            0
+        };
+        match da.cmp(&db) {
+            Ordering::Equal => {}
+            other => return other,
+        }
+    }
+    Ordering::Equal
+}
+
+/// Compare the magnitudes of two decimals.
+fn cmp_decimal_parts(int_a: &[u8], frac_a: &[u8], int_b: &[u8], frac_b: &[u8]) -> Ordering {
+    match cmp_mags(int_a, int_b) {
+        Ordering::Equal => cmp_frac(frac_a, frac_b),
+        other => other,
+    }
+}
+
+/// Split a magnitude into integer and fractional parts of the given scale.
+fn split_magnitude(m: &[u8], scale: usize) -> (Vec<u8>, Vec<u8>) {
+    let int = m.iter().skip(scale).copied().collect();
+    let mut frac = m.iter().take(scale).copied().collect();
+    strip_front_zeros(&mut frac);
+    (int, frac)
+}

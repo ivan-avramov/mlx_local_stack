@@ -1,0 +1,119 @@
+//! Parse and evaluate simple math word problems.
+//!
+//! Problems have the form `What is <expression>?` where the expression is a
+//! sequence of numbers and operators, evaluated strictly left-to-right
+//! (ignoring the usual order of operations).
+
+/// The binary/unary operations supported by a word problem.
+#[derive(Debug, Clone, Copy)]
+enum Op {
+    Add,
+    Sub,
+    Mul,
+    Div,
+    #[cfg(feature = "exponentials")]
+    Pow(u32),
+}
+
+/// Return the result of the command, or `None` if the command is invalid.
+pub fn answer(command: &str) -> Option<i32> {
+    // Strip the fixed framing: "What is " ... "?"
+    let expr = command.strip_prefix("What is ")?;
+    let expr = expr.strip_suffix('?')?;
+
+    let tokens: Vec<&str> = expr.split_whitespace().collect();
+    let mut i = 0usize;
+
+    // The expression must begin with a number.
+    let mut value = parse_number(&tokens, &mut i)?;
+
+    while i < tokens.len() {
+        let op = parse_operator(&tokens, &mut i)?;
+        // Exponentiation carries its own operand (the exponent) inside the
+        // phrase "raised to the Nth power", so it needs no trailing number.
+        let rhs = match &op {
+            #[cfg(feature = "exponentials")]
+            Op::Pow(_) => 0,
+            _ => parse_number(&tokens, &mut i)?,
+        };
+        value = apply(op, value, rhs)?;
+    }
+
+    Some(value)
+}
+
+/// Parse an integer at the current position, advancing past it on success.
+fn parse_number(tokens: &[&str], i: &mut usize) -> Option<i32> {
+    let n = tokens.get(*i).copied()?.parse::<i32>().ok()?;
+    *i += 1;
+    Some(n)
+}
+
+/// Parse an operator at the current position, advancing past it on success.
+fn parse_operator(tokens: &[&str], i: &mut usize) -> Option<Op> {
+    let tok = tokens.get(*i).copied()?;
+    match tok {
+        "plus" => {
+            *i += 1;
+            Some(Op::Add)
+        }
+        "minus" => {
+            *i += 1;
+            Some(Op::Sub)
+        }
+        "multiplied" => {
+            if tokens.get(*i + 1).copied()? == "by" {
+                *i += 2;
+                Some(Op::Mul)
+            } else {
+                None
+            }
+        }
+        "divided" => {
+            if tokens.get(*i + 1).copied()? == "by" {
+                *i += 2;
+                Some(Op::Div)
+            } else {
+                None
+            }
+        }
+        #[cfg(feature = "exponentials")]
+        "raised" => {
+            // "raised to the <ordinal> power"
+            if tokens.get(*i + 1).copied()? == "to"
+                && tokens.get(*i + 2).copied()? == "the"
+            {
+                let exp = parse_ordinal(tokens.get(*i + 3).copied()?)?;
+                if tokens.get(*i + 4).copied()? == "power" {
+                    *i += 5;
+                    Some(Op::Pow(exp))
+                } else {
+                    None
+                }
+            } else {
+                None
+            }
+        }
+        _ => None,
+    }
+}
+
+/// Parse an ordinal such as "5th" or "2nd" into its numeric value.
+#[cfg(feature = "exponentials")]
+fn parse_ordinal(tok: &str) -> Option<u32> {
+    let digits = tok.trim_end_matches(|c: char| c.is_ascii_alphabetic());
+    digits.parse::<u32>().ok()
+}
+
+/// Apply an operator to two operands, returning `None` on overflow or an
+/// invalid operation (e.g. division by zero).
+fn apply(op: Op, lhs: i32, rhs: i32) -> Option<i32> {
+    match op {
+        Op::Add => lhs.checked_add(rhs),
+        Op::Sub => lhs.checked_sub(rhs),
+        Op::Mul => lhs.checked_mul(rhs),
+        Op::Div => lhs.checked_div(rhs),
+        #[cfg(feature = "exponentials")]
+        Op::Pow(exp) => lhs.checked_pow(exp),
+    }
+}

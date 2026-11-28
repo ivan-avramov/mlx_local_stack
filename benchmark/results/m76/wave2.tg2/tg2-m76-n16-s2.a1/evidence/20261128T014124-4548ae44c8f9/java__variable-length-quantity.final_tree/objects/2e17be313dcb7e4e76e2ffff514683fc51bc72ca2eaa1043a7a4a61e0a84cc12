@@ -1,0 +1,57 @@
+import java.util.ArrayList;
+import java.util.Collections;
+import java.util.List;
+
+class VariableLengthQuantity {
+
+    private static final long CONTINUATION_BIT = 0x80L;
+    private static final long PAYLOAD_MASK = 0x7fL;
+
+    List<String> encode(List<Long> numbers) {
+        List<String> result = new ArrayList<>();
+        for (long number : numbers) {
+            List<Long> bytes = encodeNumber(number);
+            for (long byteValue : bytes) {
+                result.add("0x" + Long.toHexString(byteValue));
+            }
+        }
+        return result;
+    }
+
+    List<String> decode(List<Long> bytes) {
+        List<String> result = new ArrayList<>();
+        long value = 0;
+        boolean inSequence = false;
+
+        for (long byteValue : bytes) {
+            value = (value << 7) | (byteValue & PAYLOAD_MASK);
+            inSequence = true;
+
+            if ((byteValue & CONTINUATION_BIT) == 0) {
+                result.add("0x" + Long.toHexString(value));
+                value = 0;
+                inSequence = false;
+            }
+        }
+
+        if (inSequence) {
+            throw new IllegalArgumentException("Invalid variable-length quantity encoding");
+        }
+
+        return result;
+    }
+
+    private List<Long> encodeNumber(long number) {
+        List<Long> bytes = new ArrayList<>();
+        bytes.add(number & PAYLOAD_MASK);
+        number >>= 7;
+
+        while (number > 0) {
+            bytes.add((number & PAYLOAD_MASK) | CONTINUATION_BIT);
+            number >>= 7;
+        }
+
+        Collections.reverse(bytes);
+        return bytes;
+    }
+}

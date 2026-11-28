@@ -1,0 +1,92 @@
+//
+// This is only a SKELETON file for the 'Two Bucket' exercise. It's been provided as a
+// convenience to get you started writing code faster.
+//
+
+const gcd = (a, b) => (b === 0 ? a : gcd(b, a % b));
+
+export class TwoBucket {
+  constructor(bucketOne, bucketTwo, goal, startBucket) {
+    this.bucketOne = bucketOne;
+    this.bucketTwo = bucketTwo;
+    this.goal = goal;
+    this.startBucket = startBucket;
+
+    if (goal > bucketOne && goal > bucketTwo) {
+      throw new Error('Goal is larger than both buckets');
+    }
+    if (goal % gcd(bucketOne, bucketTwo) !== 0) {
+      throw new Error('Goal is not reachable');
+    }
+  }
+
+  solve() {
+    const { bucketOne, bucketTwo, goal, startBucket } = this;
+
+    const start = startBucket === 'one'
+      ? [bucketOne, 0]
+      : [0, bucketTwo];
+
+    // Rule: after any action, the starting bucket may not be empty
+    // while the other bucket is full.
+    const isForbidden = ([a, b]) => (
+      startBucket === 'one'
+        ? a === 0 && b === bucketTwo
+        : b === 0 && a === bucketOne
+    );
+
+    const neighbors = ([a, b]) => {
+      const pourOneToTwo = Math.min(a, bucketTwo - b);
+      const pourTwoToOne = Math.min(b, bucketOne - a);
+
+      const startToOther = startBucket === 'one'
+        ? [a - pourOneToTwo, b + pourOneToTwo]
+        : [a + pourTwoToOne, b - pourTwoToOne];
+      const otherToStart = startBucket === 'one'
+        ? [a + pourTwoToOne, b - pourTwoToOne]
+        : [a - pourOneToTwo, b + pourOneToTwo];
+      const fillStart = startBucket === 'one' ? [bucketOne, b] : [a, bucketTwo];
+      const fillOther = startBucket === 'one' ? [a, bucketTwo] : [bucketOne, b];
+      const emptyStart = startBucket === 'one' ? [0, b] : [a, 0];
+      const emptyOther = startBucket === 'one' ? [a, 0] : [0, b];
+
+      return [
+        startToOther,
+        fillStart,
+        emptyOther,
+        otherToStart,
+        fillOther,
+        emptyStart,
+      ];
+    };
+
+    const visited = new Set([start.join(',')]);
+    const queue = [[start, 1]]; // the first fill counts as one move
+
+    while (queue.length > 0) {
+      const [[a, b], moves] = queue.shift();
+
+      if (a === goal || b === goal) {
+        return {
+          moves,
+          goalBucket: a === goal ? 'one' : 'two',
+          otherBucket: a === goal ? b : a,
+        };
+      }
+
+      for (const [na, nb] of neighbors([a, b])) {
+        const key = `${na},${nb}`;
+        if (visited.has(key)) {
+          continue;
+        }
+        visited.add(key);
+        if (isForbidden([na, nb])) {
+          continue;
+        }
+        queue.push([[na, nb], moves + 1]);
+      }
+    }
+
+    throw new Error('Goal is not reachable');
+  }
+}

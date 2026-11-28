@@ -1,0 +1,51 @@
+#include "robot_name.h"
+
+#include <random>
+#include <unordered_set>
+
+namespace robot_name {
+
+namespace {
+
+std::string generate_name()
+{
+    static std::mt19937 gen{std::random_device{}()};
+    static std::uniform_int_distribution<int> letter(0, 25);
+    static std::uniform_int_distribution<int> digit(0, 9);
+
+    char buf[5];
+    buf[0] = static_cast<char>('A' + letter(gen));
+    buf[1] = static_cast<char>('A' + letter(gen));
+    buf[2] = static_cast<char>('0' + digit(gen));
+    buf[3] = static_cast<char>('0' + digit(gen));
+    buf[4] = static_cast<char>('0' + digit(gen));
+    return std::string(buf, 5);
+}
+
+std::string unique_name()
+{
+    static std::unordered_set<std::string> used_names;
+    std::string name;
+    do {
+        name = generate_name();
+    } while (!used_names.insert(name).second);
+    return name;
+}
+
+}  // namespace
+
+robot::robot() : _name(unique_name())
+{
+}
+
+const std::string& robot::name() const
+{
+    return _name;
+}
+
+void robot::reset()
+{
+    _name = unique_name();
+}
+
+}  // namespace robot_name

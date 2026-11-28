@@ -1,0 +1,65 @@
+import java.util.List;
+
+class OpticalCharacterReader {
+
+    private static final String[][] DIGITS = {
+            {" _ ", "| |", "|_|"}, // 0
+            {"   ", "  |", "  |"}, // 1
+            {" _ ", " _|", "|_ "}, // 2
+            {" _ ", " _|", " _|"}, // 3
+            {"   ", "|_|", "  |"}, // 4
+            {" _ ", "|_ ", " _|"}, // 5
+            {" _ ", "|_ ", "|_|"}, // 6
+            {" _ ", "  |", "  |"}, // 7
+            {" _ ", "|_|", "|_|"}, // 8
+            {" _ ", "|_|", " _|"}  // 9
+    };
+
+    String parse(List<String> input) {
+        if (input.size() % 4 != 0) {
+            throw new IllegalArgumentException("Number of input rows must be a positive multiple of 4");
+        }
+
+        int columns = 0;
+        for (String line : input) {
+            columns = Math.max(columns, line.length());
+        }
+        if (columns % 3 != 0) {
+            throw new IllegalArgumentException("Number of input columns must be a positive multiple of 3");
+        }
+
+        StringBuilder result = new StringBuilder();
+        int rows = input.size();
+        for (int block = 0; block < rows / 4; block++) {
+            if (block > 0) {
+                result.append(',');
+            }
+            for (int col = 0; col < columns / 3; col++) {
+                StringBuilder digit = new StringBuilder();
+                for (int row = 0; row < 3; row++) {
+                    String line = input.get(block * 4 + row);
+                    int start = col * 3;
+                    int end = Math.min(start + 3, line.length());
+                    digit.append(line, start, end);
+                    for (int pad = end; pad < start + 3; pad++) {
+                        digit.append(' ');
+                    }
+                }
+                result.append(matchDigit(digit.toString()));
+            }
+        }
+        return result.toString();
+    }
+
+    private String matchDigit(String pattern) {
+        for (int i = 0; i < DIGITS.length; i++) {
+            if (DIGITS[i][0].equals(pattern.substring(0, 3))
+                    && DIGITS[i][1].equals(pattern.substring(3, 6))
+                    && DIGITS[i][2].equals(pattern.substring(6, 9))) {
+                return String.valueOf(i);
+            }
+        }
+        return "?";
+    }
+
+}

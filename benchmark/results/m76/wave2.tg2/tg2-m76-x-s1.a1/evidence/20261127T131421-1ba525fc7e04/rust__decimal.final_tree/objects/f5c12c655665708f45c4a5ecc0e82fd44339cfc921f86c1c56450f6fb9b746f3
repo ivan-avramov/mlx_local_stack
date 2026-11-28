@@ -1,0 +1,316 @@
+use std::cmp::Ordering;
+
+/// Type implementing arbitrary-precision decimal arithmetic.
+///
+/// A value is stored as a sign, a sequence of decimal digits (most
+/// significant first, with the decimal point omitted), and a scale giving
+/// the number of those digits that lie to the right of the decimal point.
+/// For example, `123.45` is stored as sign `1`, digits `[1, 2, 3, 4, 5]`,
+/// and scale `2`.
+#[derive(Clone, Debug)]
+pub struct Decimal {
+    /// `-1` for negative, `0` for zero, `1` for positive.
+    sign: i8,
+    /// Digits of the absolute value, most significant first.
+    /// Always contains at least one digit, with no leading zeros.
+    digits: Vec<u8>,
+    /// Number of digits that lie to the right of the decimal point.
+    scale: usize,
+}
+
+impl Decimal {
+    /// Create a new decimal with a value of `input`, such as `"123.45"`,
+    /// `"-0.5"`, or `"+7"`. Returns `None` if the input is not a valid
+    /// decimal number.
+    pub fn try_from(input: &str) -> Option<Decimal> {
+        let mut rest = input;
+        let mut sign: i8 = 1;
+        if let Some(r) = rest.strip_prefix('+') {
+            rest = r;
+        } else if let Some(r) = rest.strip_prefix('-') {
+            sign = -1;
+            rest = r;
+        }
+
+        let (int_part, frac_part) = match rest.find('.') {
+            Some(pos) => (&rest[..pos], &rest[pos + 1..]),
+            None => (rest, ""),
+        };
+
+        let mut digits = Vec::with_capacity(rest.len());
+        for c in int_part.chars().chain(frac_part.chars()) {
+            digits.push(c.to_digit(10)? as u8);
+        }
+        if digits.is_empty() {
+            return None;
+        }
+
+        let scale = frac_part.chars().count();
+        let digits = strip_leading_zeros(digits);
+        let sign = if digits.iter().all(|&d| d == 0) {
+            0
+        } else {
+            sign
+        };
+
+        Some(Decimal { sign, digits, scale })
+    }
+
+    /// Build a decimal from raw parts, normalizing leading zeros and
+    /// treating an all-zero value as unsigned zero.
+    fn from_parts(sign: i8, digits: Vec<u8>, scale: usize) -> Decimal {
+        let digits = strip_leading_zeros(digits);
+        if digits.iter().all(|&d| d == 0) {
+            Decimal { sign: 0, digits, scale: 0 }
+        } else {
+            Decimal { sign, digits, scale }
+        }
+    }
+
+    /// Align two decimals to a common scale, returning their digit
+    /// sequences (padded with trailing zeros) and the shared scale.
+    fn aligned(&self, other: &Decimal) -> (Vec<u8>, Vec<u8>, usize) {
+        let scale = self.scale.max(other.scale);
+        let mut a = self.digits.clone();
+        let mut b = other.digits.clone();
+        a.extend(std::iter::repeat(0).take(scale - self.scale));
+        b.extend(std::iter::repeat(0).take(scale - other.scale));
+        (a, b, scale)
+    }
+}
+
+/// Strip leading zeros from a digit vector, keeping at least one digit.
+fn strip_leading_zeros(mut digits: Vec<u8>) -> Vec<u8> {
+    let first = digits
+        .iter()
+        .position(|&d| d != 0)
+        .unwrap_or(digits.len() - 1);
+    digits.drain(..first);
+    digits
+}
+
+/// Compare two decimals by absolute value, accounting for their scales.
+fn cmp_abs(a: &Decimal, b: &Decimal) -> Ordering {
+    let scale = a.scale.max(b.scale);
+    let la = a.digits.len() + scale - a.scale;
+    let lb = b.digits.len() + scale - b.scale;
+    let n = la.max(lb);
+    for i in 0..n {
+        let x = if i >= n - la {
+            a.digits.get(i - (n - la)).copied().unwrap_or(0)
+        } else {
+            0
+        };
+        let y = if i >= n - lb {
+            b.digits.get(i - (n - lb)).copied().unwrap_or(0)
+        } else {
+            0
+        };
+        if x != y {
+            return x.cmp(&y);
+        }
+    }
+    Ordering::Equal
+}
+
+/// Compare two digit sequences of possibly different lengths as
+/// non-negative integers, left-padding the shorter one with zeros.
+fn cmp_digits(a: &[u8], b: &[u8]) -> Ordering {
+    let n = a.len().max(b.len());
+    for i in 0..n {
+        let x = if i >= n - a.len() {
+            a[i - (n - a.len())]
+        } else {
+            0
+        };
+        let y = if i >= n - b.len() {
+            b[i - (n - b.len())]
+        } else {
+            0
+        };
+        if x != y {
+            return x.cmp(&y);
+        }
+    }
+    Ordering::Equal
+}
+
+/// Add two non-negative digit sequences (most significant first).
+fn add_abs(a: &[u8], b: &[u8]) -> Vec<u8> {
+    let mut out = Vec::with_capacity(a.len().max(b.len()) + 1);
+    let mut carry: u8 = 0;
+    let mut i = 0;
+    while i < a.len() || i < b.len() || carry != 0 {
+        let x = if i < a.len() {
+            a[a.len() - 1 - i]
+        } else {
+            0
+        };
+        let y = if i < b.len() {
+            b[b.len() - 1 - i]
+        } else {
+            0
+        };
+        let sum = x + y + carry;
+        out.push(sum % 10);
+        carry = sum / 10;
+        i += 1;
+    }
+    out.reverse();
+    strip_leading_zeros(out)
+}
+
+/// Subtract two non-negative digit sequences, requiring `a >= b`.
+fn sub_abs(a: &[u8], b: &[u8]) -> Vec<u8> {
+    let mut out = Vec::with_capacity(a.len());
+    let mut borrow: u8 = 0;
+    let mut i = 0;
+    while i < a.len() {
+        let x = a[a.len() - 1 - i] as u16;
+        let y = if i < b.len() {
+            b[b.len() - 1 - i] as u16
+        } else {
+            0
+        };
+        // Compute `x - borrow - y`, adding 10 up front so the
+        // subtraction cannot underflow.
+        let diff = x + 10 - borrow as u16;
+        if diff < y + 10 {
+            borrow = 1;
+            out.push((diff - y) as u8);
+        } else {
+            borrow = 0;
+            out.push((diff - y - 10) as u8);
+        }
+        i += 1;
+    }
+    out.reverse();
+    strip_leading_zeros(out)
+}
+
+/// Multiply two non-negative digit sequences.
+fn mul_abs(a: &[u8], b: &[u8]) -> Vec<u8> {
+    let mut acc: Vec<u8> = vec![0];
+    for (i, &da) in a.iter().enumerate() {
+        if da == 0 {
+            continue;
+        }
+        // `da * b`, shifted left by the number of digits of `a` to its
+        // right. The product digits are produced least significant
+        // first, so reverse them before appending the shift zeros.
+        let shift = a.len() - 1 - i;
+        let mut partial: Vec<u8> = Vec::with_capacity(b.len() + 1);
+        let mut carry: u8 = 0;
+        for &db in b.iter().rev() {
+            let cur = carry as u16 + da as u16 * db as u16;
+            partial.push((cur % 10) as u8);
+            carry = (cur / 10) as u8;
+        }
+        if carry != 0 {
+            partial.push(carry);
+        }
+        partial.reverse();
+        partial.extend(std::iter::repeat(0).take(shift));
+        acc = add_abs(&acc, &partial);
+    }
+    acc
+}
+
+impl PartialEq for Decimal {
+    fn eq(&self, other: &Self) -> bool {
+        self.sign == other.sign && cmp_abs(self, other) == Ordering::Equal
+    }
+}
+
+impl Eq for Decimal {}
+
+impl PartialOrd for Decimal {
+    fn partial_cmp(&self, other: &Self) -> Option<Ordering> {
+        Some(self.cmp(other))
+    }
+}
+
+impl Ord for Decimal {
+    fn cmp(&self, other: &Self) -> Ordering {
+        if self.sign != other.sign {
+            return self.sign.cmp(&other.sign);
+        }
+        let abs_cmp = cmp_abs(self, other);
+        if self.sign >= 0 {
+            abs_cmp
+        } else {
+            abs_cmp.reverse()
+        }
+    }
+}
+
+impl std::ops::Add for Decimal {
+    type Output = Decimal;
+
+    fn add(self, rhs: Decimal) -> Decimal {
+        let (a, b, scale) = self.aligned(&rhs);
+        if self.sign == rhs.sign {
+            Decimal::from_parts(self.sign, add_abs(&a, &b), scale)
+        } else {
+            match cmp_digits(&a, &b) {
+                Ordering::Equal => Decimal::from_parts(0, vec![0], 0),
+                Ordering::Greater => Decimal::from_parts(self.sign, sub_abs(&a, &b), scale),
+                Ordering::Less => Decimal::from_parts(rhs.sign, sub_abs(&b, &a), scale),
+            }
+        }
+    }
+}
+
+impl std::ops::Sub for Decimal {
+    type Output = Decimal;
+
+    fn sub(self, rhs: Decimal) -> Decimal {
+        let neg = Decimal { sign: -rhs.sign, ..rhs };
+        std::ops::Add::add(self, neg)
+    }
+}
+
+impl std::ops::Mul for Decimal {
+    type Output = Decimal;
+
+    fn mul(self, rhs: Decimal) -> Decimal {
+        let digits = mul_abs(&self.digits, &rhs.digits);
+        Decimal::from_parts(
+            self.sign * rhs.sign,
+            digits,
+            self.scale + rhs.scale,
+        )
+    }
+}
+
+impl std::fmt::Display for Decimal {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        if self.sign < 0 {
+            f.write_str("-")?;
+        }
+        if self.scale == 0 {
+            for d in &self.digits {
+                write!(f, "{d}")?;
+            }
+            return Ok(());
+        }
+        let int_len = self.digits.len().saturating_sub(self.scale);
+        if int_len == 0 {
+            // The integer part is zero and leading fractional zeros were
+            // stripped, so restore them.
+            f.write_str("0.")?;
+            for _ in 0..self.scale - self.digits.len() {
+                f.write_str("0")?;
+            }
+        } else {
+            for d in &self.digits[..int_len] {
+                write!(f, "{d}")?;
+            }
+            f.write_str(".")?;
+        }
+        for d in &self.digits[int_len..] {
+            write!(f, "{d}")?;
+        }
+        Ok(())
+    }
+}

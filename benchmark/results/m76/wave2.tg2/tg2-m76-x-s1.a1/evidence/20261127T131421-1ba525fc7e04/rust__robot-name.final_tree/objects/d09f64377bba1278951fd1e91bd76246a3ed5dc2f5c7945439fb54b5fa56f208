@@ -1,0 +1,82 @@
+use std::collections::HashSet;
+use std::sync::{LazyLock, Mutex};
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::time::{SystemTime, UNIX_EPOCH};
+
+/// Names handed out so far. Names are never recycled, which guarantees that
+/// every existing robot has a unique name.
+static USED_NAMES: LazyLock<Mutex<HashSet<String>>> = LazyLock::new(|| Mutex::new(HashSet::new()));
+
+/// Mixed into the seed so that two robots created in the same nanosecond
+/// still get different random streams.
+static SEED_COUNTER: AtomicU64 = AtomicU64::new(0);
+
+/// A small xorshift64* PRNG, seeded from the system clock.
+struct Rng(u64);
+
+impl Rng {
+    fn new() -> Self {
+        let mut seed = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .map(|d| d.as_nanos() as u64)
+            .unwrap_or(0x9E37_79B9_7F4A_7C15);
+        seed ^= SEED_COUNTER
+            .fetch_add(1, Ordering::Relaxed)
+            .wrapping_mul(0x9E37_79B9_7F4A_7C15);
+        if seed == 0 {
+            seed = 0x9E37_79B9_7F4A_7C15;
+        }
+        Rng(seed)
+    }
+
+    fn next(&mut self) -> u64 {
+        let mut x = self.0;
+        x ^= x >> 12;
+        x ^= x << 25;
+        x ^= x >> 27;
+        self.0 = x;
+        x.wrapping_mul(0x2545_F491_4F6C_DD1D)
+    }
+
+    /// A uniform value in `0..n`.
+    fn below(&mut self, n: u64) -> u64 {
+        self.next() % n
+    }
+}
+
+/// Draw a random name that no robot currently holds.
+fn take_name() -> String {
+    let mut rng = Rng::new();
+    loop {
+        let name = format!(
+            "{}{}{:03}",
+            (b'A' + rng.below(26) as u8) as char,
+            (b'A' + rng.below(26) as u8) as char,
+            rng.below(1000),
+        );
+        let mut used = USED_NAMES.lock().unwrap();
+        if used.insert(name.clone()) {
+            return name;
+        }
+    }
+}
+
+pub struct Robot {
+    name: String,
+}
+
+impl Robot {
+    pub fn new() -> Self {
+        Robot {
+            name: take_name(),
+        }
+    }
+
+    pub fn name(&self) -> &str {
+        &self.name
+    }
+
+    pub fn reset_name(&mut self) {
+        self.name = take_name();
+    }
+}

@@ -1,0 +1,59 @@
+//
+// This is only a SKELETON file for the 'OCR Numbers' exercise. It's been provided as a
+// convenience to get you started writing code faster.
+//
+
+// The binary font is four rows tall and three columns wide. The fourth row is
+// always blank, so each glyph is described by its first three rows.
+const GLYPHS = {
+  0: [' _ ', '| |', '|_|'],
+  1: ['   ', '  |', '  |'],
+  2: [' _ ', ' _|', '|_ '],
+  3: [' _ ', ' _|', ' _|'],
+  4: ['   ', '|_|', '  |'],
+  5: [' _ ', '|_ ', ' _|'],
+  6: [' _ ', '|_ ', '|_|'],
+  7: [' _ ', '  |', '  |'],
+  8: [' _ ', '|_|', '|_|'],
+  9: [' _ ', '|_|', ' _|'],
+};
+
+// Maps each glyph (its four rows concatenated into a 12-character string) to the
+// digit it represents.
+const DIGITS = Object.fromEntries(
+  Object.entries(GLYPHS).map(([digit, rows]) => [
+    [...rows, '   '].join(''),
+    digit,
+  ]),
+);
+
+export const convert = (input) => {
+  const rows = input.split('\n');
+
+  if (rows.length % 4 !== 0) {
+    throw new Error('Input height must be a multiple of 4');
+  }
+
+  const width = rows[0].length;
+  if (rows.some((row) => row.length !== width)) {
+    throw new Error('Input rows must have the same length');
+  }
+  if (width % 3 !== 0) {
+    throw new Error('Input width must be a multiple of 3');
+  }
+
+  const lines = [];
+  for (let g = 0; g < rows.length; g += 4) {
+    const group = rows.slice(g, g + 4);
+    let line = '';
+    for (let c = 0; c < width; c += 3) {
+      const pattern = group.map((row) => row.slice(c, c + 3)).join('');
+      line += Object.prototype.hasOwnProperty.call(DIGITS, pattern)
+        ? DIGITS[pattern]
+        : '?';
+    }
+    lines.push(line);
+  }
+
+  return lines.join(',');
+};

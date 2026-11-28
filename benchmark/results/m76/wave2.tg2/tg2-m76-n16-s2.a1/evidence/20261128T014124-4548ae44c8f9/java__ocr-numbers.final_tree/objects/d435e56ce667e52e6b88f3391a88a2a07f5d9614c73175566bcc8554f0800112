@@ -1,0 +1,60 @@
+import java.util.HashMap;
+import java.util.List;
+import java.util.Map;
+
+class OpticalCharacterReader {
+
+    private static final Map<String, Character> DIGIT_PATTERNS = new HashMap<>();
+
+    static {
+        addDigit("0", " _ ", "| |", "|_|", "   ");
+        addDigit("1", "   ", "  |", "  |", "   ");
+        addDigit("2", " _ ", " _|", "|_ ", "   ");
+        addDigit("3", " _ ", " _|", " _|", "   ");
+        addDigit("4", "   ", "|_|", "  |", "   ");
+        addDigit("5", " _ ", "|_ ", " _|", "   ");
+        addDigit("6", " _ ", "|_ ", "|_|", "   ");
+        addDigit("7", " _ ", "  |", "  |", "   ");
+        addDigit("8", " _ ", "|_|", "|_|", "   ");
+        addDigit("9", " _ ", "|_|", " _|", "   ");
+    }
+
+    private static void addDigit(String digit, String row1, String row2, String row3, String row4) {
+        DIGIT_PATTERNS.put(row1 + row2 + row3 + row4, digit.charAt(0));
+    }
+
+    String parse(List<String> input) {
+        if (input == null || input.isEmpty() || input.size() % 4 != 0) {
+            throw new IllegalArgumentException("Number of input rows must be a positive multiple of 4");
+        }
+
+        for (String line : input) {
+            if (line.length() == 0 || line.length() % 3 != 0) {
+                throw new IllegalArgumentException("Number of input columns must be a positive multiple of 3");
+            }
+        }
+
+        StringBuilder result = new StringBuilder();
+
+        for (int rowGroup = 0; rowGroup < input.size(); rowGroup += 4) {
+            if (result.length() > 0) {
+                result.append(',');
+            }
+
+            int columns = input.get(rowGroup).length();
+
+            for (int column = 0; column < columns; column += 3) {
+                StringBuilder pattern = new StringBuilder();
+                for (int row = 0; row < 4; row++) {
+                    pattern.append(input.get(rowGroup + row), column, column + 3);
+                }
+
+                Character digit = DIGIT_PATTERNS.get(pattern.toString());
+                result.append(digit == null ? '?' : digit);
+            }
+        }
+
+        return result.toString();
+    }
+
+}

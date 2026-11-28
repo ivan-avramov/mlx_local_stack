@@ -1,0 +1,112 @@
+//
+// A small evaluator for a subset of Forth.
+//
+
+const _pop = (s) => {
+  if (s.length === 0) throw new Error('Stack empty');
+  return s.pop();
+};
+
+const _peek = (s, n) => {
+  if (s.length < n) throw new Error('Stack empty');
+  return s[s.length - n];
+};
+
+const isNumber = (token) => /^-?\d+$/.test(token);
+
+export class Forth {
+  constructor() {
+    this._stack = [];
+    this._words = Object.create(null);
+    this._builtins = Object.create(null);
+    Object.assign(this._builtins, {
+      '+': (s) => {
+        const b = _pop(s);
+        const a = _pop(s);
+        s.push(a + b);
+      },
+      '-': (s) => {
+        const b = _pop(s);
+        const a = _pop(s);
+        s.push(a - b);
+      },
+      '*': (s) => {
+        const b = _pop(s);
+        const a = _pop(s);
+        s.push(a * b);
+      },
+      '/': (s) => {
+        const b = _pop(s);
+        const a = _pop(s);
+        if (b === 0) throw new Error('Division by zero');
+        s.push(Math.trunc(a / b));
+      },
+      dup: (s) => {
+        const a = _pop(s);
+        s.push(a, a);
+      },
+      drop: (s) => {
+        _pop(s);
+      },
+      swap: (s) => {
+        const b = _pop(s);
+        const a = _pop(s);
+        s.push(b, a);
+      },
+      over: (s) => {
+        s.push(_peek(s, 2));
+      },
+    });
+  }
+
+  get stack() {
+    return this._stack;
+  }
+
+  _resolve(token) {
+    if (isNumber(token)) {
+      const n = parseInt(token, 10);
+      return (s) => s.push(n);
+    }
+    const key = token.toLowerCase();
+    if (key in this._words) {
+      const body = this._words[key];
+      return (s) => {
+        for (const t of body) t(s);
+      };
+    }
+    if (key in this._builtins) {
+      return this._builtins[key];
+    }
+    throw new Error('Unknown command');
+  }
+
+  evaluate(input) {
+    const tokens = input.trim().split(/\s+/).filter((t) => t.length > 0);
+    let i = 0;
+    while (i < tokens.length) {
+      const token = tokens[i];
+      if (token === ':') {
+        i += 1;
+        const name = tokens[i];
+        if (name === undefined || isNumber(name)) {
+          throw new Error('Invalid definition');
+        }
+        i += 1;
+        const body = [];
+        while (i < tokens.length && tokens[i] !== ';') {
+          body.push(this._resolve(tokens[i]));
+          i += 1;
+        }
+        if (i >= tokens.length) {
+          throw new Error('Invalid definition');
+        }
+        i += 1; // skip ';'
+        this._words[name.toLowerCase()] = body;
+      } else {
+        this._resolve(token)(this._stack);
+        i += 1;
+      }
+    }
+  }
+}

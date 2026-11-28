@@ -1,0 +1,67 @@
+//
+// This is a solution file for the 'Connect' exercise.
+//
+
+export class Board {
+  constructor(rows) {
+    this.grid = rows.map((row) => row.trim().split(' '));
+    this.rows = rows.length;
+    this.cols = this.grid[0].length;
+  }
+
+  winner() {
+    if (this.connected('X', 'horizontal')) {
+      return 'X';
+    }
+    if (this.connected('O', 'vertical')) {
+      return 'O';
+    }
+    return '';
+  }
+
+  connected(player, direction) {
+    const { rows, cols } = this;
+    const limit = direction === 'horizontal' ? cols - 1 : rows - 1;
+    const edgeOf = (r, c) => (direction === 'horizontal' ? c : r);
+    const seen = new Set();
+    const queue = [];
+
+    for (let r = 0; r < rows; r++) {
+      for (let c = 0; c < cols; c++) {
+        if (this.grid[r][c] === player && edgeOf(r, c) === 0) {
+          seen.add(`${r},${c}`);
+          queue.push([r, c]);
+        }
+      }
+    }
+
+    while (queue.length > 0) {
+      const [r, c] = queue.shift();
+      if (edgeOf(r, c) === limit) {
+        return true;
+      }
+
+      const neighbors = [
+        [r, c - 1],
+        [r, c + 1],
+        [r - 1, c],
+        [r - 1, c + 1],
+        [r + 1, c - 1],
+        [r + 1, c],
+      ];
+
+      for (const [nr, nc] of neighbors) {
+        if (nr < 0 || nr >= rows || nc < 0 || nc >= cols) {
+          continue;
+        }
+        const key = `${nr},${nc}`;
+        if (this.grid[nr][nc] === player && !seen.has(key)) {
+          seen.add(key);
+          queue.push([nr, nc]);
+        }
+      }
+    }
+
+    return false;
+  }
+}

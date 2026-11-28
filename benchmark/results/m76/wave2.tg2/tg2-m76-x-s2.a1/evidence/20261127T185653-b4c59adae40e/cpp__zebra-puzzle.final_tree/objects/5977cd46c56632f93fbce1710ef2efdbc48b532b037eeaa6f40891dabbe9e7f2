@@ -1,0 +1,195 @@
+#include "zebra_puzzle.h"
+
+#include <array>
+
+namespace zebra_puzzle {
+
+namespace {
+
+constexpr int kHouses = 5;
+
+// Attribute values for each house; -1 means "not yet assigned".
+enum Color { Red = 0, Green, Ivory, Yellow, Blue, ColorCount };
+enum Nationality { Englishman = 0, Spaniard, Ukrainian, Norwegian, Japanese, NationalityCount };
+enum Drink { Coffee = 0, Tea, Milk, OrangeJuice, Water, DrinkCount };
+enum Pet { Dog = 0, Snail, Fox, Horse, Zebra, PetCount };
+enum Hobby { Dancing = 0, Painter, Reading, Football, Chess, HobbyCount };
+
+struct House {
+    int color = -1;
+    int nationality = -1;
+    int drink = -1;
+    int pet = -1;
+    int hobby = -1;
+};
+
+const char* const kNationalityNames[] = {
+    "Englishman", "Spaniard", "Ukrainian", "Norwegian", "Japanese",
+};
+
+int valueOf(const House& h, int attribute) {
+    switch (attribute) {
+        case 0: return h.color;
+        case 1: return h.nationality;
+        case 2: return h.drink;
+        case 3: return h.pet;
+        default: return h.hobby;
+    }
+}
+
+// Returns true if no assigned house contradicts any of the 15 statements.
+// Unassigned values (-1) never contradict anything, so this is safe to call
+// while a house is only partially filled in.
+bool consistent(const std::array<House, kHouses>& h) {
+    // Each attribute value is used at most once.
+    for (int a = 0; a < 5; ++a) {
+        bool seen[5] = {false, false, false, false, false};
+        for (int i = 0; i < kHouses; ++i) {
+            int v = valueOf(h[i], a);
+            if (v >= 0) {
+                if (seen[v]) return false;
+                seen[v] = true;
+            }
+        }
+    }
+
+    for (int i = 0; i < kHouses; ++i) {
+        const House& x = h[i];
+        // The biconditionals below only apply once both sides are assigned;
+        // an unassigned side (-1) may still be filled in to satisfy them.
+        // 2. The Englishman lives in the red house.
+        if (x.nationality != -1 && x.color != -1 &&
+            (x.nationality == Englishman) != (x.color == Red)) {
+            return false;
+        }
+        // 3. The Spaniard owns the dog.
+        if (x.nationality != -1 && x.pet != -1 &&
+            (x.nationality == Spaniard) != (x.pet == Dog)) {
+            return false;
+        }
+        // 4. The person in the green house drinks coffee.
+        if (x.color != -1 && x.drink != -1 &&
+            (x.color == Green) != (x.drink == Coffee)) {
+            return false;
+        }
+        // 5. The Ukrainian drinks tea.
+        if (x.nationality != -1 && x.drink != -1 &&
+            (x.nationality == Ukrainian) != (x.drink == Tea)) {
+            return false;
+        }
+        // 7. The snail owner likes to go dancing.
+        if (x.pet != -1 && x.hobby != -1 &&
+            (x.pet == Snail) != (x.hobby == Dancing)) {
+            return false;
+        }
+        // 8. The person in the yellow house is a painter.
+        if (x.color != -1 && x.hobby != -1 &&
+            (x.color == Yellow) != (x.hobby == Painter)) {
+            return false;
+        }
+        // 13. The person who plays football drinks orange juice.
+        if (x.hobby != -1 && x.drink != -1 &&
+            (x.hobby == Football) != (x.drink == OrangeJuice)) {
+            return false;
+        }
+        // 14. The Japanese person plays chess.
+        if (x.nationality != -1 && x.hobby != -1 &&
+            (x.nationality == Japanese) != (x.hobby == Chess)) {
+            return false;
+        }
+
+        // 6. The green house is immediately to the right of the ivory house.
+        if (x.color == Green &&
+            (i == 0 || (h[i - 1].color != Ivory && h[i - 1].color != -1))) {
+            return false;
+        }
+        if (x.color == Ivory &&
+            (i == kHouses - 1 || (h[i + 1].color != Green && h[i + 1].color != -1))) {
+            return false;
+        }
+        // 15. The Norwegian lives next to the blue house.
+        if (x.nationality == Norwegian) {
+            bool leftOk = i > 0 && (h[i - 1].color == Blue || h[i - 1].color == -1);
+            bool rightOk = i < kHouses - 1 && (h[i + 1].color == Blue || h[i + 1].color == -1);
+            if (!leftOk && !rightOk) return false;
+        }
+        // 11. The person who enjoys reading lives next to the person with the fox.
+        if (x.hobby == Reading) {
+            bool leftOk = i > 0 && (h[i - 1].pet == Fox || h[i - 1].pet == -1);
+            bool rightOk = i < kHouses - 1 && (h[i + 1].pet == Fox || h[i + 1].pet == -1);
+            if (!leftOk && !rightOk) return false;
+        }
+        if (x.pet == Fox) {
+            bool leftOk = i > 0 && (h[i - 1].hobby == Reading || h[i - 1].hobby == -1);
+            bool rightOk = i < kHouses - 1 && (h[i + 1].hobby == Reading || h[i + 1].hobby == -1);
+            if (!leftOk && !rightOk) return false;
+        }
+        // 12. The painter's house is next to the house with the horse.
+        if (x.hobby == Painter) {
+            bool leftOk = i > 0 && (h[i - 1].pet == Horse || h[i - 1].pet == -1);
+            bool rightOk = i < kHouses - 1 && (h[i + 1].pet == Horse || h[i + 1].pet == -1);
+            if (!leftOk && !rightOk) return false;
+        }
+        if (x.pet == Horse) {
+            bool leftOk = i > 0 && (h[i - 1].hobby == Painter || h[i - 1].hobby == -1);
+            bool rightOk = i < kHouses - 1 && (h[i + 1].hobby == Painter || h[i + 1].hobby == -1);
+            if (!leftOk && !rightOk) return false;
+        }
+    }
+
+    // 9. The person in the middle house drinks milk.
+    if (h[2].drink != -1 && h[2].drink != Milk) return false;
+    // 10. The Norwegian lives in the first house.
+    if (h[0].nationality != -1 && h[0].nationality != Norwegian) return false;
+
+    return true;
+}
+
+// Fills houses in order; returns true once every house is assigned consistently.
+bool search(std::array<House, kHouses>& h, int i) {
+    if (i == kHouses) return true;
+    for (int color = 0; color < ColorCount; ++color) {
+        h[i] = House{};  // start from a clean, fully-unassigned house
+        h[i].color = color;
+        if (!consistent(h)) continue;
+        for (int nationality = 0; nationality < NationalityCount; ++nationality) {
+            h[i].nationality = nationality;
+            h[i].drink = h[i].pet = h[i].hobby = -1;
+            if (!consistent(h)) continue;
+            for (int drink = 0; drink < DrinkCount; ++drink) {
+                h[i].drink = drink;
+                h[i].pet = h[i].hobby = -1;
+                if (!consistent(h)) continue;
+                for (int pet = 0; pet < PetCount; ++pet) {
+                    h[i].pet = pet;
+                    h[i].hobby = -1;
+                    if (!consistent(h)) continue;
+                    for (int hobby = 0; hobby < HobbyCount; ++hobby) {
+                        h[i].hobby = hobby;
+                        if (!consistent(h)) continue;
+                        if (search(h, i + 1)) return true;
+                    }
+                }
+            }
+        }
+    }
+    h[i] = House{};
+    return false;
+}
+
+}  // namespace
+
+Solution solve() {
+    std::array<House, kHouses> houses{};
+    // The puzzle has a unique solution, so the search is guaranteed to succeed.
+    search(houses, 0);
+
+    Solution solution;
+    for (const House& house : houses) {
+        if (house.drink == Water) solution.drinksWater = kNationalityNames[house.nationality];
+        if (house.pet == Zebra) solution.ownsZebra = kNationalityNames[house.nationality];
+    }
+    return solution;
+}
+
+}  // namespace zebra_puzzle

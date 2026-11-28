@@ -1,0 +1,88 @@
+import java.util.ArrayDeque;
+import java.util.Deque;
+import java.util.HashSet;
+import java.util.Set;
+
+class TwoBucket {
+    private final int totalMoves;
+    private final String finalBucket;
+    private final int otherBucket;
+
+    TwoBucket(int bucketOneCap, int bucketTwoCap, int desiredLiters, String startBucket) {
+        int[] result = solve(bucketOneCap, bucketTwoCap, desiredLiters, startBucket);
+        this.totalMoves = result[0];
+        this.finalBucket = result[1] == 0 ? "one" : "two";
+        this.otherBucket = result[1] == 0 ? result[3] : result[2];
+    }
+
+    int getTotalMoves() {
+        return totalMoves;
+    }
+
+    String getFinalBucket() {
+        return finalBucket;
+    }
+
+    int getOtherBucket() {
+        return otherBucket;
+    }
+
+    private static int[] solve(int capOne, int capTwo, int goal, String startBucket) {
+        boolean startOne = startBucket.equals("one");
+        Deque<int[]> queue = new ArrayDeque<>();
+        Set<String> visited = new HashSet<>();
+        queue.add(new int[] {0, 0, 0});
+        visited.add(key(0, 0));
+
+        while (!queue.isEmpty()) {
+            int[] state = queue.poll();
+            int a = state[0];
+            int b = state[1];
+            int moves = state[2];
+
+            if (a == goal || b == goal) {
+                return new int[] {moves, a == goal ? 0 : 1, a, b};
+            }
+
+            for (int[] next : successors(a, b, capOne, capTwo, startOne)) {
+                if (visited.add(key(next[0], next[1]))) {
+                    queue.add(new int[] {next[0], next[1], moves + 1});
+                }
+            }
+        }
+
+        throw new IllegalArgumentException("No solution exists");
+    }
+
+    private static int[][] successors(int a, int b, int capOne, int capTwo, boolean startOne) {
+        int[][] candidates = {
+                {capOne, b},      // fill bucket one
+                {a, capTwo},      // fill bucket two
+                {0, b},           // empty bucket one
+                {a, 0},           // empty bucket two
+                {a - Math.min(a, capTwo - b), b + Math.min(a, capTwo - b)}, // pour one into two
+                {a + Math.min(b, capOne - a), b - Math.min(b, capOne - a)}  // pour two into one
+        };
+
+        int[][] result = new int[candidates.length][];
+        int count = 0;
+        for (int[] next : candidates) {
+            if (next[0] == a && next[1] == b) {
+                continue; // no change is not an action
+            }
+            // After an action, the starting bucket must not be empty while the other is full.
+            if (startOne && next[0] == 0 && next[1] == capTwo) {
+                continue;
+            }
+            if (!startOne && next[1] == 0 && next[0] == capOne) {
+                continue;
+            }
+            result[count++] = next;
+        }
+        return java.util.Arrays.copyOf(result, count);
+    }
+
+    private static String key(int a, int b) {
+        return a + "," + b;
+    }
+}

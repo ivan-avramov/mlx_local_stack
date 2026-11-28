@@ -1,0 +1,269 @@
+use std::cmp::Ordering;
+use std::ops::{Add, Mul, Neg, Sub};
+
+/// Type implementing arbitrary-precision decimal arithmetic.
+///
+/// A decimal is stored as a sign, a big-endian vector of decimal digits
+/// holding the absolute value (with no leading zeros), and a *scale*: the
+/// number of digits that fall after the decimal point. For example, `123.45`
+/// is stored as digits `[1, 2, 3, 4, 5]` with scale `2`. Zero is stored as an
+/// empty digit vector.
+#[derive(Clone, Debug)]
+pub struct Decimal {
+    negative: bool,
+    digits: Vec<u8>,
+    scale: usize,
+}
+
+impl Decimal {
+    /// Create a new decimal with a value of `input`, e.g. `"123.45"`,
+    /// `"-0.5"`, or `"+1"`. Returns `None` if the input is not a valid
+    /// decimal literal.
+    pub fn try_from(input: &str) -> Option<Decimal> {
+        let mut s = input.trim();
+        if s.is_empty() {
+            return None;
+        }
+        let mut negative = false;
+        if let Some(rest) = s.strip_prefix('-') {
+            negative = true;
+            s = rest;
+        } else if let Some(rest) = s.strip_prefix('+') {
+            s = rest;
+        }
+        let (int_part, frac_part) = match s.find('.') {
+            Some(pos) => (&s[..pos], &s[pos + 1..]),
+            None => (s, ""),
+        };
+        let mut digits = Vec::with_capacity(s.len());
+        for ch in int_part.chars().chain(frac_part.chars()) {
+            digits.push(ch.to_digit(10)? as u8);
+        }
+        if digits.is_empty() {
+            return None;
+        }
+        let (digits, scale) = normalize(digits, frac_part.len());
+        Some(Decimal {
+            negative: !digits.is_empty() && negative,
+            digits,
+            scale,
+        })
+    }
+
+    /// Total ordering between two decimals.
+    fn total_cmp(&self, other: &Decimal) -> Ordering {
+        let self_zero = self.digits.is_empty();
+        let other_zero = other.digits.is_empty();
+        if self_zero && other_zero {
+            return Ordering::Equal;
+        }
+        if self_zero {
+            return if other.negative { Ordering::Greater } else { Ordering::Less };
+        }
+        if other_zero {
+            return if self.negative { Ordering::Less } else { Ordering::Greater };
+        }
+        if self.negative != other.negative {
+            return if self.negative { Ordering::Less } else { Ordering::Greater };
+        }
+        let (a, b, _) = align(self, other);
+        let ord = a.cmp(&b);
+        if self.negative {
+            ord.reverse()
+        } else {
+            ord
+        }
+    }
+}
+
+impl PartialEq for Decimal {
+    fn eq(&self, other: &Self) -> bool {
+        self.total_cmp(other) == Ordering::Equal
+    }
+}
+
+impl Eq for Decimal {}
+
+impl PartialOrd for Decimal {
+    fn partial_cmp(&self, other: &Self) -> Option<Ordering> {
+        Some(self.total_cmp(other))
+    }
+}
+
+impl Ord for Decimal {
+    fn cmp(&self, other: &Self) -> Ordering {
+        self.total_cmp(other)
+    }
+}
+
+impl Add for Decimal {
+    type Output = Decimal;
+
+    fn add(self, rhs: Decimal) -> Decimal {
+        if self.negative == rhs.negative {
+            let (a, b, scale) = align(&self, &rhs);
+            let (digits, scale) = normalize(add_digits(&a, &b), scale);
+            Decimal {
+                negative: self.negative,
+                digits,
+                scale,
+            }
+        } else {
+            // Opposite signs: subtract the smaller magnitude from the larger.
+            let (a, b, scale) = align(&self, &rhs);
+            match a.cmp(&b) {
+                Ordering::Equal => Decimal {
+                    negative: false,
+                    digits: vec![],
+                    scale: 0,
+                },
+                Ordering::Greater => {
+                    let (digits, scale) = normalize(sub_digits(&a, &b), scale);
+                    Decimal {
+                        negative: self.negative,
+                        digits,
+                        scale,
+                    }
+                }
+                Ordering::Less => {
+                    let (digits, scale) = normalize(sub_digits(&b, &a), scale);
+                    Decimal {
+                        negative: rhs.negative,
+                        digits,
+                        scale,
+                    }
+                }
+            }
+        }
+    }
+}
+
+impl Sub for Decimal {
+    type Output = Decimal;
+
+    fn sub(self, rhs: Decimal) -> Decimal {
+        Add::add(self, -rhs)
+    }
+}
+
+impl Mul for Decimal {
+    type Output = Decimal;
+
+    fn mul(self, rhs: Decimal) -> Decimal {
+        if self.digits.is_empty() || rhs.digits.is_empty() {
+            return Decimal {
+                negative: false,
+                digits: vec![],
+                scale: 0,
+            };
+        }
+        let digits = mul_digits(&self.digits, &rhs.digits);
+        let (digits, scale) = normalize(digits, self.scale + rhs.scale);
+        Decimal {
+            negative: self.negative ^ rhs.negative,
+            digits,
+            scale,
+        }
+    }
+}
+
+impl Neg for Decimal {
+    type Output = Decimal;
+
+    fn neg(self) -> Decimal {
+        Decimal {
+            negative: !self.negative,
+            digits: self.digits,
+            scale: self.scale,
+        }
+    }
+}
+
+/// Strip leading zeros from `digits`, then drop trailing zeros together with
+/// their scale so that the representation is canonical.
+fn normalize(mut digits: Vec<u8>, mut scale: usize) -> (Vec<u8>, usize) {
+    let first = digits.iter().position(|&d| d != 0).unwrap_or(digits.len());
+    digits.drain(..first);
+    if digits.is_empty() {
+        return (digits, 0);
+    }
+    while scale > 0 && digits.last() == Some(&0) {
+        digits.pop();
+        scale -= 1;
+    }
+    (digits, scale)
+}
+
+/// Represent both decimals with the same (maximum) scale and the same total
+/// digit count, so that the resulting equal-length, big-endian digit vectors
+/// can be compared or combined digit by digit.
+fn align(a: &Decimal, b: &Decimal) -> (Vec<u8>, Vec<u8>, usize) {
+    let scale = a.scale.max(b.scale);
+    let la = a.digits.len() + (scale - a.scale);
+    let lb = b.digits.len() + (scale - b.scale);
+    let len = la.max(lb);
+    let build = |digits: &[u8], l: usize| {
+        let mut v = vec![0u8; len - l];
+        v.extend_from_slice(digits);
+        v.extend(std::iter::repeat(0u8).take(l - digits.len()));
+        v
+    };
+    (build(&a.digits, la), build(&b.digits, lb), scale)
+}
+
+/// Add two equal-length, big-endian digit vectors.
+fn add_digits(a: &[u8], b: &[u8]) -> Vec<u8> {
+    debug_assert_eq!(a.len(), b.len());
+    let mut result = Vec::with_capacity(a.len() + 1);
+    let mut carry = 0u8;
+    for i in (0..a.len()).rev() {
+        let sum = a[i] + b[i] + carry;
+        result.push(sum % 10);
+        carry = sum / 10;
+    }
+    if carry > 0 {
+        result.push(carry);
+    }
+    result.reverse();
+    result
+}
+
+/// Subtract two equal-length, big-endian digit vectors, assuming `a >= b`.
+fn sub_digits(a: &[u8], b: &[u8]) -> Vec<u8> {
+    debug_assert_eq!(a.len(), b.len());
+    let mut result = Vec::with_capacity(a.len());
+    let mut borrow = 0i8;
+    for i in (0..a.len()).rev() {
+        let diff = a[i] as i8 - b[i] as i8 - borrow;
+        if diff < 0 {
+            result.push((diff + 10) as u8);
+            borrow = 1;
+        } else {
+            result.push(diff as u8);
+            borrow = 0;
+        }
+    }
+    result.reverse();
+    result
+}
+
+/// Schoolbook multiplication of two big-endian digit vectors.
+fn mul_digits(a: &[u8], b: &[u8]) -> Vec<u8> {
+    let mut result = vec![0u8; a.len() + b.len()];
+    for i in 0..a.len() {
+        let ai = a[a.len() - 1 - i] as u32;
+        let mut carry = 0u32;
+        for j in 0..=b.len() {
+            let bj = if j < b.len() {
+                b[b.len() - 1 - j] as u32
+            } else {
+                0
+            };
+            let cur = result[i + j] as u32 + ai * bj + carry;
+            result[i + j] = (cur % 10) as u8;
+            carry = cur / 10;
+        }
+    }
+    result.reverse();
+    result
+}

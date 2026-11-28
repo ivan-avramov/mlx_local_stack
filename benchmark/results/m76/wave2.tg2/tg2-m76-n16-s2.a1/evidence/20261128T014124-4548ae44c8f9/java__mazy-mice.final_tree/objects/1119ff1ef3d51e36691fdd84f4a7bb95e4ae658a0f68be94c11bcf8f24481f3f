@@ -1,0 +1,164 @@
+import java.util.Random;
+
+public class MazeGenerator {
+
+    private static final char EMPTY_CELL = ' ';
+    private static final char ARROW = '⇨';
+    private static final int MIN_SIZE = 5;
+    private static final int MAX_SIZE = 100;
+
+    // Direction deltas in cell coordinates (row, column).
+    private static final int[] DR = {-1, 1, 0, 0};
+    private static final int[] DC = {0, 0, -1, 1};
+
+    public char[][] generatePerfectMaze(int rows, int columns) {
+        return generatePerfectMaze(rows, columns, new Random());
+    }
+
+    public char[][] generatePerfectMaze(int rows, int columns, int seed) {
+        return generatePerfectMaze(rows, columns, new Random(seed));
+    }
+
+    private char[][] generatePerfectMaze(int rows, int columns, Random random) {
+        validateDimensions(rows, columns);
+
+        int height = 2 * rows + 1;
+        int width = 2 * columns + 1;
+
+        // wall[x][y] is true wherever a wall currently stands.
+        boolean[][] wall = new boolean[height][width];
+        for (boolean[] row : wall) {
+            java.util.Arrays.fill(row, true);
+        }
+
+        carveMaze(wall, rows, columns, random);
+
+        char[][] maze = new char[height][width];
+        for (int x = 0; x < height; x++) {
+            for (int y = 0; y < width; y++) {
+                maze[x][y] = wall[x][y] ? boxDrawingChar(wall, x, y) : EMPTY_CELL;
+            }
+        }
+
+        // Open a single entrance on the left and a single exit on the right.
+        maze[randomCellRow(random, rows)][0] = ARROW;
+        maze[randomCellRow(random, rows)][width - 1] = ARROW;
+
+        return maze;
+    }
+
+    private void validateDimensions(int rows, int columns) {
+        if (rows < MIN_SIZE || rows > MAX_SIZE || columns < MIN_SIZE || columns > MAX_SIZE) {
+            throw new IllegalArgumentException(
+                    "Rows and columns must be between " + MIN_SIZE + " and " + MAX_SIZE + ".");
+        }
+    }
+
+    /**
+     * Carves a perfect maze (a spanning tree of the cell grid) using an iterative
+     * recursive-backtracker. The resulting maze has exactly one path between any two
+     * cells and no isolated sections.
+     */
+    private void carveMaze(boolean[][] wall, int rows, int columns, Random random) {
+        boolean[][] visited = new boolean[rows][columns];
+        int[] stackR = new int[rows * columns];
+        int[] stackC = new int[rows * columns];
+
+        int top = 0;
+        stackR[top] = 0;
+        stackC[top] = 0;
+        top++;
+        visited[0][0] = true;
+        wall[1][1] = false;
+
+        while (top > 0) {
+            int r = stackR[top - 1];
+            int c = stackC[top - 1];
+
+            boolean carved = false;
+            for (int direction : randomOrder(random)) {
+                int nr = r + DR[direction];
+                int nc = c + DC[direction];
+                if (nr < 0 || nr >= rows || nc < 0 || nc >= columns || visited[nr][nc]) {
+                    continue;
+                }
+                // Remove the wall between the current cell and the neighbour.
+                wall[2 * r + 1 + (nr - r)][2 * c + 1 + (nc - c)] = false;
+                visited[nr][nc] = true;
+                wall[2 * nr + 1][2 * nc + 1] = false;
+                stackR[top] = nr;
+                stackC[top] = nc;
+                top++;
+                carved = true;
+                break;
+            }
+
+            if (!carved) {
+                top--; // Dead end: this cell is fully explored.
+            }
+        }
+    }
+
+    /** Returns the four directions in a random order. */
+    private int[] randomOrder(Random random) {
+        int[] order = {0, 1, 2, 3};
+        for (int i = 3; i > 0; i--) {
+            int j = random.nextInt(i + 1);
+            int tmp = order[i];
+            order[i] = order[j];
+            order[j] = tmp;
+        }
+        return order;
+    }
+
+    /** Picks a random cell row, expressed as a character-grid row (always odd). */
+    private int randomCellRow(Random random, int rows) {
+        return 2 * random.nextInt(rows) + 1;
+    }
+
+    /**
+     * Chooses the box-drawing character for a wall position based on which of the four
+     * neighbouring positions are also walls.
+     */
+    private char boxDrawingChar(boolean[][] wall, int x, int y) {
+        boolean up = x > 0 && wall[x - 1][y];
+        boolean down = x < wall.length - 1 && wall[x + 1][y];
+        boolean left = y > 0 && wall[x][y - 1];
+        boolean right = y < wall[0].length - 1 && wall[x][y + 1];
+
+        if (up && down && left && right) {
+            return '┼';
+        }
+        if (up && left && right) {
+            return '┴';
+        }
+        if (down && left && right) {
+            return '┬';
+        }
+        if (up && down && right) {
+            return '├';
+        }
+        if (up && down && left) {
+            return '┤';
+        }
+        if (up && down) {
+            return '│';
+        }
+        if (left && right) {
+            return '─';
+        }
+        if (down && right) {
+            return '┌';
+        }
+        if (down && left) {
+            return '┐';
+        }
+        if (up && right) {
+            return '└';
+        }
+        if (up && left) {
+            return '┘';
+        }
+        return EMPTY_CELL;
+    }
+}

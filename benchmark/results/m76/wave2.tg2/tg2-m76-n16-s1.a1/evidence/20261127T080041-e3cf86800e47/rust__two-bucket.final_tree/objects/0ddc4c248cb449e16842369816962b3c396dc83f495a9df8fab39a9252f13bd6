@@ -1,0 +1,95 @@
+#[derive(PartialEq, Eq, Debug)]
+pub enum Bucket {
+    One,
+    Two,
+}
+
+/// A struct to hold your results in.
+#[derive(PartialEq, Eq, Debug)]
+pub struct BucketStats {
+    /// The total number of "moves" it should take to reach the desired number of liters, including
+    /// the first fill.
+    pub moves: u8,
+    /// Which bucket should end up with the desired number of liters? (Either "one" or "two")
+    pub goal_bucket: Bucket,
+    /// How many liters are left in the other bucket?
+    pub other_bucket: u8,
+}
+
+/// Solve the bucket problem
+pub fn solve(
+    capacity_1: u8,
+    capacity_2: u8,
+    goal: u8,
+    start_bucket: &Bucket,
+) -> Option<BucketStats> {
+    // The goal must fit in at least one bucket.
+    if goal > capacity_1 && goal > capacity_2 {
+        return None;
+    }
+
+    // Breadth-first search over (bucket_one_liters, bucket_two_liters) states.
+    // BFS guarantees the first time we reach the goal it is via the fewest actions.
+    let mut visited = vec![false; (capacity_1 as usize + 1) * (capacity_2 as usize + 1)];
+    let mut queue = std::collections::VecDeque::new();
+    queue.push_back((0u8, 0u8, 0u8)); // (liters in bucket one, liters in bucket two, moves)
+
+    while let Some((a, b, moves)) = queue.pop_front() {
+        if a == goal {
+            return Some(BucketStats {
+                moves,
+                goal_bucket: Bucket::One,
+                other_bucket: b,
+            });
+        }
+        if b == goal {
+            return Some(BucketStats {
+                moves,
+                goal_bucket: Bucket::Two,
+                other_bucket: a,
+            });
+        }
+
+        for (next_a, next_b) in successors(a, b, capacity_1, capacity_2, start_bucket) {
+            let index = next_a as usize * (capacity_2 as usize + 1) + next_b as usize;
+            if !visited[index] {
+                visited[index] = true;
+                queue.push_back((next_a, next_b, moves + 1));
+            }
+        }
+    }
+
+    None
+}
+
+/// All states reachable from `(a, b)` in a single action, skipping the
+/// forbidden state where the starting bucket is empty and the other is full.
+fn successors(
+    a: u8,
+    b: u8,
+    capacity_1: u8,
+    capacity_2: u8,
+    start_bucket: &Bucket,
+) -> Vec<(u8, u8)> {
+    let forbidden = match start_bucket {
+        Bucket::One => (0, capacity_2),
+        Bucket::Two => (capacity_1, 0),
+    };
+
+    // Fill bucket one, fill bucket two, empty bucket one, empty bucket two,
+    // pour one into two, pour two into one.
+    let states = [
+        (capacity_1, b),
+        (a, capacity_2),
+        (0, b),
+        (a, 0),
+        (a - a.min(capacity_2 - b), b + a.min(capacity_2 - b)),
+        (a + b.min(capacity_1 - a), b - b.min(capacity_1 - a)),
+    ];
+
+    states
+        .iter()
+        .copied()
+        .filter(move |state| *state != forbidden)
+        .collect()
+}

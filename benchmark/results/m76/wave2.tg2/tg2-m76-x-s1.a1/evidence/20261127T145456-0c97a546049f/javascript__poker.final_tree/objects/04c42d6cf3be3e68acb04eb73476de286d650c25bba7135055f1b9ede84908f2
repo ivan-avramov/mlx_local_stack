@@ -1,0 +1,77 @@
+//
+// This is only a SKELETON file for the 'Poker' exercise. It's been provided as a
+// convenience to get you started writing code faster.
+//
+
+const RANKS = { '2': 2, '3': 3, '4': 4, '5': 5, '6': 6, '7': 7, '8': 8, '9': 9, '10': 10, J: 11, Q: 12, K: 13, A: 14 };
+
+const parseCard = (card) => {
+  const suit = card[card.length - 1];
+  const rank = RANKS[card.slice(0, -1)];
+  return { rank, suit };
+};
+
+// Returns a score array: [category, ...tiebreakers], compared lexicographically.
+// Categories: 9 straight flush, 8 four of a kind, 7 full house, 6 flush,
+//             5 straight, 4 three of a kind, 3 two pair, 2 one pair, 1 high card.
+const scoreHand = (hand) => {
+  const cards = hand.split(' ').map(parseCard);
+  const ranks = cards.map((c) => c.rank).sort((a, b) => b - a);
+  const isFlush = cards.every((c) => c.suit === cards[0].suit);
+
+  // Group ranks by count, e.g. [4, 1] for four of a kind.
+  const counts = new Map();
+  for (const r of ranks) counts.set(r, (counts.get(r) || 0) + 1);
+  const groups = [...counts.entries()].sort((a, b) => b[1] - a[1] || b[0] - a[0]);
+  const pattern = groups.map(([, n]) => n);
+
+  // Straight detection (ace can be high or low).
+  let straightHigh = 0;
+  const uniq = [...new Set(ranks)];
+  if (uniq.length === 5) {
+    if (uniq[0] - uniq[4] === 4) {
+      straightHigh = uniq[0];
+    } else if (uniq.includes(14) && uniq.includes(2)) {
+      straightHigh = 5; // A-2-3-4-5, the lowest straight
+    }
+  }
+
+  if (straightHigh > 0) {
+    return isFlush ? [9, straightHigh] : [5, straightHigh];
+  }
+
+  if (isFlush) {
+    return [6, ...ranks];
+  }
+
+  if (pattern[0] === 4) {
+    return [8, groups[0][0], groups[1][0]];
+  }
+  if (pattern[0] === 3 && pattern[1] === 2) {
+    return [7, groups[0][0], groups[1][0]];
+  }
+  if (pattern[0] === 3) {
+    return [4, groups[0][0], ...groups.slice(1).map(([r]) => r)];
+  }
+  if (pattern[0] === 2 && pattern[1] === 2) {
+    return [3, groups[0][0], groups[1][0], groups[2][0]];
+  }
+  if (pattern[0] === 2) {
+    return [2, groups[0][0], ...groups.slice(1).map(([r]) => r)];
+  }
+  return [1, ...ranks];
+};
+
+const compareScores = (a, b) => {
+  for (let i = 0; i < Math.max(a.length, b.length); i++) {
+    const diff = (a[i] ?? 0) - (b[i] ?? 0);
+    if (diff !== 0) return diff;
+  }
+  return 0;
+};
+
+export const bestHands = (hands) => {
+  const scored = hands.map((hand) => ({ hand, score: scoreHand(hand) }));
+  const best = scored.reduce((max, s) => (compareScores(s.score, max.score) > 0 ? s : max));
+  return scored.filter((s) => compareScores(s.score, best.score) === 0).map((s) => s.hand);
+};

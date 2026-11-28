@@ -1,0 +1,43 @@
+#include "dnd_character.h"
+
+#include <algorithm>
+#include <array>
+#include <numeric>
+#include <random>
+
+namespace dnd_character {
+
+namespace {
+
+int roll_die() {
+    static std::mt19937 engine{std::random_device{}()};
+    static std::uniform_int_distribution<int> die(1, 6);
+    return die(engine);
+}
+
+}  // namespace
+
+int modifier(int score) {
+    int diff = score - 10;
+    return diff / 2 - (diff < 0 && diff % 2 != 0 ? 1 : 0);
+}
+
+int ability() {
+    std::array<int, 4> rolls;
+    for (auto& roll : rolls) {
+        roll = roll_die();
+    }
+    auto lowest = std::min_element(rolls.begin(), rolls.end());
+    return std::accumulate(rolls.begin(), rolls.end(), 0) - *lowest;
+}
+
+Character::Character()
+    : strength{ability()}
+    , dexterity{ability()}
+    , constitution{ability()}
+    , intelligence{ability()}
+    , wisdom{ability()}
+    , charisma{ability()}
+    , hitpoints{10 + modifier(constitution)} {}
+
+}  // namespace dnd_character

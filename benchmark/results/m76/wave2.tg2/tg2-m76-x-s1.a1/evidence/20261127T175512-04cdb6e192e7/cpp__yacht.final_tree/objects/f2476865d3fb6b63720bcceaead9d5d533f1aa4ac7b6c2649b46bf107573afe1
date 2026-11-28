@@ -1,0 +1,53 @@
+#include "yacht.h"
+
+namespace yacht {
+
+int score(const std::array<int, 5>& dice, const std::string& category) {
+    // counts[f] = how many dice show face f (1..6)
+    std::array<int, 7> counts{};
+    int total = 0;
+    for (int face : dice) {
+        ++counts[face];
+        total += face;
+    }
+
+    if (category == "yacht") {
+        return counts[dice[0]] == 5 ? 50 : 0;
+    }
+    if (category == "full house") {
+        bool has_three = false;
+        bool has_two = false;
+        for (int c : counts) {
+            if (c == 3) has_three = true;
+            if (c == 2) has_two = true;
+        }
+        return (has_three && has_two) ? total : 0;
+    }
+    if (category == "four of a kind") {
+        for (int face = 1; face <= 6; ++face) {
+            if (counts[face] >= 4) return 4 * face;
+        }
+        return 0;
+    }
+    if (category == "little straight") {
+        return (counts[1] && counts[2] && counts[3] && counts[4] && counts[5]) ? 30 : 0;
+    }
+    if (category == "big straight") {
+        return (counts[2] && counts[3] && counts[4] && counts[5] && counts[6]) ? 30 : 0;
+    }
+    if (category == "choice") {
+        return total;
+    }
+
+    // "ones" .. "sixes": value of the face times how many show it
+    int face = 0;
+    if (category == "ones") face = 1;
+    else if (category == "twos") face = 2;
+    else if (category == "threes") face = 3;
+    else if (category == "fours") face = 4;
+    else if (category == "fives") face = 5;
+    else if (category == "sixes") face = 6;
+    return face * counts[face];
+}
+
+}  // namespace yacht

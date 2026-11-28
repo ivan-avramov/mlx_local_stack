@@ -1,0 +1,77 @@
+const ONES: [&str; 20] = [
+    "zero", "one", "two", "three", "four", "five", "six", "seven", "eight", "nine", "ten",
+    "eleven", "twelve", "thirteen", "fourteen", "fifteen", "sixteen", "seventeen",
+    "eighteen", "nineteen",
+];
+
+const TENS: [&str; 10] = [
+    "", "", "twenty", "thirty", "forty", "fifty", "sixty", "seventy", "eighty", "ninety",
+];
+
+const SCALES: [&str; 7] = [
+    "", "thousand", "million", "billion", "trillion", "quadrillion", "quintillion",
+];
+
+/// Spell out a value from 0 to 99.
+fn below_hundred(n: u64) -> String {
+    if n < 20 {
+        ONES[n as usize].to_string()
+    } else {
+        let tens = TENS[(n / 10) as usize];
+        let ones = n % 10;
+        if ones == 0 {
+            tens.to_string()
+        } else {
+            format!("{}-{}", tens, ONES[ones as usize])
+        }
+    }
+}
+
+/// Spell out a value from 0 to 999.
+fn below_thousand(mut n: u64) -> String {
+    let mut out = String::new();
+    if n >= 100 {
+        out.push_str(ONES[(n / 100) as usize]);
+        out.push_str(" hundred");
+        n %= 100;
+        if n > 0 {
+            out.push(' ');
+            out.push_str(&below_hundred(n));
+        }
+    } else {
+        out.push_str(&below_hundred(n));
+    }
+    out
+}
+
+/// Spell out a chunk of 0 to 999, appending the scale word when the chunk is
+/// nonzero and a scale is present.
+fn chunk(n: u64, scale: &str) -> Option<String> {
+    if n == 0 {
+        return None;
+    }
+    if scale.is_empty() {
+        Some(below_thousand(n))
+    } else {
+        Some(format!("{} {}", below_thousand(n), scale))
+    }
+}
+
+pub fn encode(n: u64) -> String {
+    if n == 0 {
+        return "zero".to_string();
+    }
+
+    let mut parts: Vec<String> = Vec::new();
+    let mut value = n;
+
+    for scale in SCALES.iter() {
+        if let Some(part) = chunk(value % 1000, scale) {
+            parts.push(part);
+        }
+        value /= 1000;
+    }
+
+    parts.reverse();
+    parts.join(" ")
+}

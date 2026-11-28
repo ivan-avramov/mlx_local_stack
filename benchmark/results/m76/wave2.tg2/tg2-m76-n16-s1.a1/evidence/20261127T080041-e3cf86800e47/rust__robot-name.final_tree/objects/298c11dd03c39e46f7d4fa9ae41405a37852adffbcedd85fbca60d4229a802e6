@@ -1,0 +1,104 @@
+//! Robot factory settings: each robot gets a random name of the form
+//! two uppercase letters followed by three digits (e.g. `RX837`).
+//!
+//! Names are drawn from a shared global registry so that every live
+//! robot always has a unique name.
+
+use std::collections::HashSet;
+use std::sync::Mutex;
+
+/// Global registry of names currently in use, plus the PRNG state.
+static REGISTRY: std::sync::LazyLock<Mutex<Registry>> =
+    std::sync::LazyLock::new(|| Mutex::new(Registry::new()));
+
+pub struct Robot {
+    name: String,
+}
+
+impl Robot {
+    pub fn new() -> Self {
+        let name = REGISTRY.lock().unwrap().take_name();
+        Robot { name }
+    }
+
+    pub fn name(&self) -> &str {
+        &self.name
+    }
+
+    pub fn reset_name(&mut self) {
+        let mut registry = REGISTRY.lock().unwrap();
+        registry.used.remove(&self.name);
+        self.name = registry.take_name();
+    }
+}
+
+struct Registry {
+    used: HashSet<String>,
+    rng: Rng,
+}
+
+impl Registry {
+    fn new() -> Self {
+        Registry {
+            used: HashSet::new(),
+            rng: Rng::new(),
+        }
+    }
+
+    /// Generate a random name that is not currently in use, and record it.
+    fn take_name(&mut self) -> String {
+        loop {
+            let name = random_name(&mut self.rng);
+            if self.used.insert(name.clone()) {
+                return name;
+            }
+        }
+    }
+}
+
+/// A small xorshift64 PRNG, seeded once from system time and stack
+/// entropy, shared across all robots so consecutive names differ.
+struct Rng(u64);
+
+impl Rng {
+    fn new() -> Self {
+        use std::time::{SystemTime, UNIX_EPOCH};
+        let t = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .map(|d| d.as_nanos() as u64)
+            .unwrap_or(0);
+        let addr = &t as *const u64 as u64;
+        let seed = t ^ addr.rotate_left(32) ^ 0x9E37_79B9_7F4A_7C15;
+        // xorshift64 has 0 as a fixed point; never seed with it.
+        Rng(seed | 1)
+    }
+
+    fn next_u64(&mut self) -> u64 {
+        let s = &mut self.0;
+        *s ^= *s >> 12;
+        *s ^= *s << 25;
+        *s ^= *s >> 27;
+        *s = s.wrapping_mul(0x2545_F491_4F6C_DD1D);
+        *s
+    }
+
+    fn next_below(&mut self, bound: u64) -> u64 {
+        // Rejection sampling to avoid modulo bias.
+        let limit = u64::MAX - (u64::MAX % bound);
+        loop {
+            let x = self.next_u64();
+            if x < limit {
+                return x % bound;
+            }
+        }
+    }
+}
+
+const LETTERS: &[u8] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZ";
+
+fn random_name(rng: &mut Rng) -> String {
+    let l1 = LETTERS[rng.next_below(26) as usize] as char;
+    let l2 = LETTERS[rng.next_below(26) as usize] as char;
+    let digits = rng.next_below(1000);
+    format!("{}{}{:03}", l1, l2, digits)
+}

@@ -1,0 +1,177 @@
+//
+// This is only a SKELETON file for the 'Zebra Puzzle' exercise. It's been provided as a
+// convenience to get you started writing code faster.
+//
+
+const NATIONALITIES = ['Englishman', 'Spaniard', 'Ukrainian', 'Norwegian', 'Japanese'];
+const COLORS = ['Red', 'Green', 'Ivory', 'Yellow', 'Blue'];
+const BEVERAGES = ['Coffee', 'Tea', 'Milk', 'Orange juice', 'Water'];
+const PETS = ['Dog', 'Snails', 'Fox', 'Horse', 'Zebra'];
+const HOBBIES = ['Dancing', 'Painting', 'Reading', 'Fishing', 'Chess'];
+
+// Each house is an object with the five attributes, initially all null.
+function makeHouses() {
+  return Array.from({ length: 5 }, () => ({
+    nationality: null,
+    color: null,
+    beverage: null,
+    pet: null,
+    hobby: null,
+  }));
+}
+
+// Clue 2-5, 7-8, 13-14: "same house" biconditionals.
+// A pair (attrA, valA, attrB, valB) means: a house has attrA === valA
+// if and only if it has attrB === valB.
+const SAME_HOUSE_RULES = [
+  ['nationality', 'Englishman', 'color', 'Red'], // 2
+  ['nationality', 'Spaniard', 'pet', 'Dog'], // 3
+  ['color', 'Green', 'beverage', 'Coffee'], // 4
+  ['nationality', 'Ukrainian', 'beverage', 'Tea'], // 5
+  ['pet', 'Snails', 'hobby', 'Dancing'], // 7
+  ['color', 'Yellow', 'hobby', 'Painting'], // 8
+  ['hobby', 'Fishing', 'beverage', 'Orange juice'], // 13
+  ['nationality', 'Japanese', 'hobby', 'Chess'], // 14
+];
+
+// Returns false only when a rule is definitely violated by the current
+// assignments; an undetermined attribute is treated as still satisfiable.
+function sameHouseRulesHold(houses) {
+  for (const house of houses) {
+    for (const [attrA, valA, attrB, valB] of SAME_HOUSE_RULES) {
+      if (house[attrA] === null || house[attrB] === null) continue;
+      if ((house[attrA] === valA) !== (house[attrB] === valB)) return false;
+    }
+  }
+  return true;
+}
+
+// Clue 6: the green house is immediately to the right of the ivory house.
+function greenRightOfIvory(houses) {
+  let green = null;
+  let ivory = null;
+  houses.forEach((h, i) => {
+    if (h.color === 'Green') green = i;
+    if (h.color === 'Ivory') ivory = i;
+  });
+  if (green !== null && ivory !== null) return ivory === green - 1;
+  for (let i = 1; i < 5; i++) {
+    if (houses[i].color === 'Green' && houses[i - 1].color && houses[i - 1].color !== 'Ivory') {
+      return false;
+    }
+    if (houses[i - 1].color === 'Ivory' && houses[i].color && houses[i].color !== 'Green') {
+      return false;
+    }
+  }
+  return true;
+}
+
+// "Next to" constraints (clues 11, 12, 15): every house with attrA === valA
+// must have a neighbor with attrB === valB, and vice versa. A violation is
+// reported only when all neighbors are determined and none matches.
+function nextTo(houses, attrA, valA, attrB, valB) {
+  for (let i = 0; i < 5; i++) {
+    const neighbors = [houses[i - 1], houses[i + 1]].filter(Boolean);
+    if (houses[i][attrA] === valA &&
+        !neighbors.some((n) => n[attrB] === valB) &&
+        neighbors.every((n) => n[attrB] !== null)) {
+      return false;
+    }
+    if (houses[i][attrB] === valB &&
+        !neighbors.some((n) => n[attrA] === valA) &&
+        neighbors.every((n) => n[attrA] !== null)) {
+      return false;
+    }
+  }
+  return true;
+}
+
+function allConstraintsHold(houses) {
+  return (
+    sameHouseRulesHold(houses) &&
+    greenRightOfIvory(houses) &&
+    nextTo(houses, 'hobby', 'Reading', 'pet', 'Fox') && // 11
+    nextTo(houses, 'hobby', 'Painting', 'pet', 'Horse') && // 12
+    nextTo(houses, 'nationality', 'Norwegian', 'color', 'Blue') // 15
+  );
+}
+
+function solve() {
+  const houses = makeHouses();
+
+  // Clue 9: the middle house drinks milk.
+  houses[2].beverage = 'Milk';
+  // Clue 10: the Norwegian lives in the first house.
+  houses[0].nationality = 'Norwegian';
+
+  const attributes = ['nationality', 'color', 'beverage', 'pet', 'hobby'];
+  const domains = {
+    nationality: NATIONALITIES,
+    color: COLORS,
+    beverage: BEVERAGES,
+    pet: PETS,
+    hobby: HOBBIES,
+  };
+
+  function backtrack(index) {
+    if (index === 5) {
+      return allConstraintsHold(houses);
+    }
+    const house = houses[index];
+    // Remember the house's pre-filled values so backtracking restores them.
+    const saved = {};
+    for (const attr of attributes) saved[attr] = house[attr];
+
+    function assign(values) {
+      for (const attr of attributes) {
+        house[attr] = values[attr];
+      }
+    }
+
+    for (const nat of domains.nationality) {
+      if (saved.nationality && saved.nationality !== nat) continue;
+      for (const color of domains.color) {
+        if (saved.color && saved.color !== color) continue;
+        for (const beverage of domains.beverage) {
+          if (saved.beverage && saved.beverage !== beverage) continue;
+          for (const pet of domains.pet) {
+            if (saved.pet && saved.pet !== pet) continue;
+            for (const hobby of domains.hobby) {
+              if (saved.hobby && saved.hobby !== hobby) continue;
+              // Each value may appear in at most one house.
+              const clash = houses.some((other, j) =>
+                j !== index &&
+                (other.nationality === nat || other.color === color ||
+                 other.beverage === beverage || other.pet === pet ||
+                 other.hobby === hobby));
+              if (clash) continue;
+              assign({ nationality: nat, color, beverage, pet, hobby });
+              if (allConstraintsHold(houses) && backtrack(index + 1)) return true;
+              assign(saved);
+            }
+          }
+        }
+      }
+    }
+    return false;
+  }
+
+  backtrack(0);
+  return houses;
+}
+
+export class ZebraPuzzle {
+  constructor() {
+    this.solution = solve();
+  }
+
+  waterDrinker() {
+    const house = this.solution.find((h) => h.beverage === 'Water');
+    return house.nationality;
+  }
+
+  zebraOwner() {
+    const house = this.solution.find((h) => h.pet === 'Zebra');
+    return house.nationality;
+  }
+}
