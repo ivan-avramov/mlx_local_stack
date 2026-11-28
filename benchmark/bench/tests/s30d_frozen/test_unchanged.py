@@ -83,11 +83,20 @@ def hook(repo, *args):
 
 
 def test_7_the_hook_still_flags_an_unmarked_vector_in_a_staged_diff(tmp_path, repo):
-    """[INV] the hook reads the staged diff with its own line marker; the HEAD-committed exempt literal does not reach it."""
-    repo.write("notes.txt", f"run {VEC}\n")
-    repo.git("add", "notes.txt")
-    r = hook(repo)
-    assert r.returncode == 1 and "mDNS hostname" in r.stderr, (r.returncode, r.stderr)
+    """[INV] the hook reads the staged diff with its own line marker; the HEAD-committed exempt literal does not reach it.
+    Amended for S30-P12 v2.2 (the test name is historical): the hook changes by exactly the exact-name rule, so the exact complete
+    name alone on a staged line passes, while every non-exempt form of the vector, in the same shape (an unmarked line in `notes.txt`),
+    is still refused as an mDNS finding: a prefixed name, a longer name, another `.local` host."""
+    def staged(line):
+        repo.write("notes.txt", f"{line}\n")
+        repo.git("add", "notes.txt")
+        return hook(repo)
+
+    r = staged(f"run {VEC}")
+    assert (r.returncode, r.stderr) == (0, ""), (r.returncode, r.stderr)
+    for line in (f"run ls corp.{S.STRAY}", f"run ls my-{S.STRAY}", f"run {VEC}.example", f"run ls -{S.STRAY}", f"run {S.OTHER}"):
+        r = staged(line)
+        assert r.returncode == 1 and "mDNS hostname" in r.stderr, (line, r.returncode, r.stderr)
 
 
 def test_7_the_hook_still_passes_a_marked_line(tmp_path, repo):
@@ -106,13 +115,18 @@ def test_7_the_hook_flags_a_new_unmarked_literal_added_to_the_list_file(tmp_path
 
 
 def test_7_piicheck_api_is_unchanged(tmp_path):
-    """[INV] the module's own scanning functions: the vector is an mDNS match, the line marker suppresses it, the diff scan is line-based."""
+    """[INV] the module's own scanning functions. Whole-file API (`violations`) unchanged: the vector is an mDNS match, the line marker
+    suppresses it. Amended for S30-P12 v2.2 (the test name is historical): the diff scan is line-based and, by the exact-name rule only,
+    does NOT report the exact complete name, while it still reports every non-exempt form (a prefixed name, another `.local` host)."""
     found = piicheck.violations(VEC, path="x.json")
     assert [v.why for v in found] == ["mDNS hostname"] and found[0].match == S.STRAY
     assert piicheck.violations(f"{VEC}  # {S.MARKER}") == []
     assert piicheck.violations(S.CTRL) == []
-    diff = f"+++ b/f.txt\n@@ -0,0 +1,2 @@\n+{VEC}\n+{VEC}  # {S.MARKER}\n"
-    assert [(v.line, v.why) for v in piicheck.diff_violations(diff)] == [(1, "mDNS hostname")]
+    prefixed, other = f"ls corp.{S.STRAY}", S.OTHER
+    diff = f"+++ b/f.txt\n@@ -0,0 +1,4 @@\n+{VEC}\n+{VEC}  # {S.MARKER}\n+{prefixed}\n+{other}\n"
+    assert [(v.line, v.why, v.match) for v in piicheck.diff_violations(diff)] == [
+        (3, "mDNS hostname", S.STRAY), (4, "mDNS hostname", S.mdns("my-laptop"))]
+    assert piicheck.diff_violations(f"+++ b/f.txt\n@@ -0,0 +1 @@\n+{VEC}\n") == []
 
 
 # ------------------------------------------------------------------------------------------------ gates that stay

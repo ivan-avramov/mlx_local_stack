@@ -1,30 +1,42 @@
-# S30-P12 the commit hook and the marked harness vectors — four-eyes record
+# S30-P12 the commit hook and the harness's Exercism `.local` file-name vector — four-eyes record
 
 ```
-[four-eyes 0.7.0] outcome: in progress (fix round 4 pending, after the A8 decider); mode: strict (the PII commit hook, a data boundary)
-designer, implementer, fixes: Claude Code claude-opus-5-5 (designer); claude -p claude-opus-5-5 (implementer, fix rounds 1–3)
-test-writer: claude -p claude-sonnet-5-5 (deliveries 1–3); frozen 2026-11-27T05:07:25Z; fix-round tests added (test_fix_rounds.py)
-panel: design opinion r1, verify r2, verify r3 (S31-P2, the AGENTS cap) — sol: cursor-agent gpt-5.6-sol-high, glm: cursor-agent glm-5.2-high; briefed; fresh sessions; user instructions unconfirmed
-shared: designer, implementer, fixes, test-writer are Anthropic; not covered beyond the Sol / GLM rounds
-go / accept: the designer (C394, C398); commit: none yet; push: none
+[four-eyes 0.7.0] outcome: completed (v2.2); mode: strict (the PII commit hook, a data boundary)
+v1 (stopped, S31-P4): implementer / fixes claude -p claude-opus-5-5; test-writer claude -p claude-sonnet-5-5; panel design r1, verify r2, verify r3
+v2: designer Claude Code claude-opus-5-5; implementer claude -p claude-opus-5-5 (fix round 1: a fresh session ee52695a)
+test-writer: claude -p claude-sonnet-5-5, session 8bfd9167, continued (delivery 1, two amendments before reveal, review); tests frozen 2026-11-28T19:19:16Z, candidate revealed after
+panel: v2 design opinion r1 and change verify r2 — sol: cursor-agent gpt-5.6-sol-high, glm: cursor-agent glm-5.2-high; briefed; fresh sessions; user instructions unconfirmed
+shared: designer, implementer, test-writer are Anthropic; not covered beyond the Sol / GLM rounds
+go / accept: the designer (C394, C398; the operator: "go for another fix round … evaluate if we're ratholing", S31-P4); push: none
 ```
+
+## v1 (HEAD-sourced marked-vector filter; stopped, superseded by v2 — S31-P4)
 
 | id | source | finding | disposition |
 |---|---|---|---|
 | r1 set | design r1 | per-line filter, injected vectors, real line numbers; containment per added line; `benchmark/results/` only; complete hostname span; two JSON spellings; invocation root and order; vectors committed first | adopted (spec v1.1) |
 | change round | test-writer | an added `++ b/benchmark/results/y` line parsed as a header | adopted: headers only in a file's header block |
-| R2-1 (Sol P1) | verify r2 | `splitlines()` splits on form-feed / U+2028 …, synthesizing a `diff --git` that skips later lines | adopted (fix round 2): split on `"\n"` only |
-| R2-2 (Sol P2) | verify r2 | ASCII-only left span extension suppresses a Unicode-prefixed vector hostname | adopted (fix round 2): Unicode label characters |
-| R2-4, R2-5 | verify r2 | `<unknown>` path reset; whole-file vs per-line parity for a newline vector | ratified / accepted residuals |
-| R2-6 | verify r2 | no permanent regressions for the spoofs | adopted: 193 tests (test-writer delivery 3) |
-| R2-8, R2-9 | verify r2 (GLM) | headerless diff; prefix without slash | declined (git always emits a `diff ` header; the constant has the slash) |
-| fix round 3 | test-writer | `violation_spans` re-split an added line, misreporting line numbers | adopted: one added line = one unit |
-| Sol P2 | verify r3 | `text=True` universal newlines turn a lone CR into a line break → synthetic header skips later lines (hook `_main`, `local_gate._git`); reproduced, a regression vs `main` | adopted → fix round 4 |
-| Sol P3 | verify r3 | a combining mark glued before a vector-initial hostname escapes the span; reproduced | adopted (adapted) → fix round 4 |
-| Sol P4 | verify r3 | the pre-push scan's merge commits (`diff --cc`) never reset the header state → later files scanned under a stale path; reproduced, a regression vs `main` | adopted → fix round 4 |
-| Sol P5 | verify r3 | `\ No newline at end of file` advances the line counter | declined here: pre-existing, line number only → phase 6 |
-| GLM F1–F4 | verify r3 | quoted non-ASCII path (R2-4); newline vector, subdirectory cwd, binary line tests | declined: accepted residual / scope requests |
+| R2-1, R2-2 | verify r2 (Sol) | `splitlines()` synthesizes headers; ASCII-only span extension | adopted (fix round 2) |
+| R2-4 … R2-9 | verify r2 | path reset; newline vector parity; regressions; headerless diff; prefix slash | ratified / residual / adopted / declined |
+| fix round 3 | test-writer | per-line re-split misreports line numbers | adopted |
+| Sol r3 P2 / P3 / P4 | verify r3 | lone CR via `text=True`; glued combining mark; combined diffs (`diff --cc`) — each a regression vs `main` | adopted, then superseded: v2 removes the parser change that caused them |
 
-Tests: frozen `s30e_frozen` 607 / 607 on candidate 4; `s30e_frozen` + `s30d_frozen` + `test_pii_check` 1328 passed, 46 skipped.
+## v2 (exact-name exemption in `diff_violations`)
 
-Raw briefs, helper reports and panel outputs (they quote the patterns under review verbatim, so they are not committed): `$STACK_WORKDIR/fe-s30e/`.
+| id | source | finding | disposition |
+|---|---|---|---|
+| Sol P1, GLM F1 / F4 | design r1 | left boundary only: `exercism.local.example` would pass | adopted: both boundaries | <!-- allow-pii-pattern -->
+| Sol P2, GLM F3 | design r1 | criterion 2 listed cases the baseline never matches | adopted: split by the baseline's behaviour |
+| Sol P3 | design r1 | real records not pinned | adopted: path + sha256 |
+| GLM F2, F5 | design r1 | residual at the constant; boundary on the scanned string | adopted |
+| implementer | build | the rule in the shared scan breaks 336 accepted S30-P10 harvest tests | adopted (S31-P7, v2.2): `diff_violations` only |
+| designer | build | two S30-P10 tests pinned "the hook is unchanged" | judged invalid; amended by the test-writer, intent kept (non-exempt forms still refuse; whole-file API unchanged) |
+| TW F1 / F3, GLM minors | review, verify r2 | `_MDNS_WHY` in the pattern tuple; `violation_spans` routing; untested constant | declined (value identical; cosmetic) |
+| TW F2, GLM minor | review, verify r2 | the docstring does not mention the exemption | adopted by the designer at apply (one sentence) |
+| Sol | verify r2 | — | NOTHING OF SUBSTANCE |
+
+Tests: frozen `s31_frozen` 436 (baseline 108 fail) → 436 / 436 on the candidate; `s30d_frozen` 709 passed, 46 skipped (the two
+amended tests fail on the baseline by design); every other suite importing `piicheck` 469 passed. On `main` the real-record
+tests skip (the reference copies live in the build worktree). Residual: a real host named `exercism` would pass the hook.
+
+Raw briefs, helper reports and panel outputs (they quote the patterns under review verbatim): `$STACK_WORKDIR/fe-s30e/`, `fe-s31a/`.

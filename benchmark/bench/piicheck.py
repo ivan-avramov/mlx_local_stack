@@ -32,6 +32,7 @@ from __future__ import annotations
 
 import fnmatch
 import re
+import unicodedata
 from dataclasses import dataclass
 
 # A line whose PURPOSE is to document or test these patterns must be able to contain them.
@@ -58,6 +59,12 @@ PLACEHOLDER_USERS = frozenset({"remoteuser", "user", "username", "youruser", "me
                                # committed result rows — a dataset directory, not a person.
                                "datasets"})
 
+# S30-P12: `.local` names that are file names, not hosts. The tg2 carrier's allowed-command test vector
+# lists a file of an Exercism exercise directory under this name. Exempt only as a complete hostname (see
+# `_is_exempt_local_name`). Residual: a real mDNS host of this name would pass.
+EXEMPT_LOCAL_NAMES = frozenset({"exercism.local"})
+_MDNS_WHY = "mDNS hostname"
+
 # A line whose PURPOSE is this check's own pattern name, kept separate from the `why` string a
 # reader sees — used ONLY to selectively suppress the `/home/` pattern (and no other) in the
 # narrow set of files matched by `_GUEST_OS_HOME_EXEMPT_GLOBS` below.
@@ -76,7 +83,7 @@ _PATTERNS: tuple[tuple[str, str], ...] = (
     (r"\bsk-[A-Za-z0-9_-]{20,}", "API key"),
     (r"\bghp_[A-Za-z0-9]{20,}", "GitHub token"),
     (r"\bAKIA[A-Z0-9]{16}\b", "AWS access key id"),
-    (r"\b[a-z0-9][a-z0-9-]{2,}\.local\b", "mDNS hostname"),
+    (r"\b[a-z0-9][a-z0-9-]{2,}\.local\b", _MDNS_WHY),
 )
 _COMPILED = tuple((re.compile(p), why) for p, why in _PATTERNS)
 
@@ -119,6 +126,19 @@ _MODEL_OUTPUT_HOME_EXEMPT_RES = tuple(re.compile(r) for r in (
 def _is_guest_os_home_exempt(path: str) -> bool:
     return (any(fnmatch.fnmatchcase(path, g) for g in _GUEST_OS_HOME_EXEMPT_GLOBS)
             or any(rx.search(path) for rx in _MODEL_OUTPUT_HOME_EXEMPT_RES))
+
+
+def _hostname_continues(ch: str) -> bool:
+    """True if `ch`, adjacent to a match, would make it part of a longer hostname-like token."""
+    return ch in ".-_" or unicodedata.category(ch)[0] in "LM" or unicodedata.category(ch) == "Nd"
+
+
+def _is_exempt_local_name(s: str, start: int, end: int) -> bool:
+    """True if `s[start:end]` is an `EXEMPT_LOCAL_NAMES` name standing alone in `s` as a complete hostname."""
+    if s[start:end] not in EXEMPT_LOCAL_NAMES:
+        return False
+    return not ((start > 0 and _hostname_continues(s[start - 1]))
+                or (end < len(s) and _hostname_continues(s[end])))
 
 
 def is_exempt(path: str) -> bool:
@@ -171,6 +191,9 @@ def diff_violations(diff: str) -> list[Violation]:
 
     Only `+` content is scanned. A commit that REMOVES a leak must never be blocked — otherwise
     the scrub commit is itself unmergeable. `+++` headers begin with `+` but are not content.
+
+    S30-P12: unlike `violations`, an mDNS match that is an `EXEMPT_LOCAL_NAMES` name standing alone
+    as a complete hostname on the added line is not reported (`_is_exempt_local_name`).
     """
     out: list[Violation] = []
     path, new_line = "<unknown>", 0
@@ -187,7 +210,9 @@ def diff_violations(diff: str) -> list[Violation]:
             continue
         if raw.startswith("+"):
             if not is_exempt(path):
-                out.extend(violations(raw[1:], path=path, line=new_line))
+                text = raw[1:]
+                out.extend(v for v, start, end in violation_spans(text, path=path, line=new_line)
+                           if not (v.why == _MDNS_WHY and _is_exempt_local_name(text, start, end)))
             new_line += 1
         elif raw.startswith("-"):
             continue
