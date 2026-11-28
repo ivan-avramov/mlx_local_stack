@@ -4,7 +4,8 @@ v1.0 (designer, before any A8 verdict was computed on the C397-identity data). v
 re-reviewed: both v8 writers through one measured helper (Sol P1); `build_problems` stops requiring the typed id (Sol P2, GLM F1);
 `ToolchainError` → a refusal (Sol P3, GLM F7); the erratum's full schema and validation matrix (Sol P4, GLM F8); a direct rule 3.6
 assertion (Sol P5); the output key (Sol P6, GLM F4); read as a hashed input (GLM F3); criterion 4 scoped (GLM F6); the trust model
-stated (Sol P7, GLM F2: an audited designer assertion, not a verification). Declined: GLM F5 (the erratum lives beside its v8; one
+stated (Sol P7, GLM F2: an audited designer assertion, not a verification). v1.2 (change verify r2): "non-blank"
+wording (Sol P2, GLM F3). Declined: GLM F5 (the erratum lives beside its v8; one
 naming another v8 is a contradiction and refuses).
 
 ## Goal
@@ -31,7 +32,7 @@ unchanged; and no later v8 can carry a typed toolchain id that differs from the 
   hashed input that `check_b8_a8` re-hashes. A JSON object sealed by `p426_hooks.seal` with exactly these keys: `kind` =
   `"v8_erratum"`; `v8_sha256` = the published v8 record's `sha256`; `field` = `"grader_image_id"` (the only correctable field);
   `declared` = the v8 record's value of that field, a full lowercase `sha256:<64 hex>`; `corrected` = the same format and != `declared`;
-  `reason`, `ruling` = non-empty strings; `evidence` = a non-empty list of non-empty strings; `sha256` (the seal). Any deviation (not
+  `reason`, `ruling` = non-blank strings; `evidence` = a non-empty list of non-blank strings; `sha256` (the seal). Any deviation (not
   JSON / not an object, a missing or extra key, a type or format, the seal, the v8 sha, the field, `declared` != v8, `corrected` ==
   `declared`) → B8-A8 refuses, naming it (never silently ignored). A valid erratum replaces the v8 value of `grader_image_id` in rule
   3.6's v8 identity check only; every leg manifest is still checked against `corrected`.

@@ -110,7 +110,7 @@ class FOps:
         self.state = {str(off): dict(head=OFF_HEAD, clean=True, gitlinks=dict(gl)),
                       str(on): dict(head=ON_HEAD, clean=True, gitlinks=dict(gl))}
         self.ident = {k: "d" * 64 for k in ("probe_code_sha256", "scaffold_policy_sha256", "generation_identity_sha256")}
-        self.inputs = dict(build="s2", production_ref=BUILD["production_ref"], grader_image_id="sha256:" + "e" * 64,
+        self.inputs = dict(build="s2", production_ref=BUILD["production_ref"], grader_image_id="sha256:" + "f" * 64,   # = the conftest's mocked measured id
                            frozen_prompt_date=DATE, stack_suite_receipt_sha256="f" * 64)
         self.walls = dict(w_python_s=400.0, w_go_s=500.0, max_request_elapsed_s=60.0)
 

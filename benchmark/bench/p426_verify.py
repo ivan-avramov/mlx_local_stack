@@ -2957,6 +2957,76 @@ def _a8_amendment(reader, run):
         return "<unreadable>"
 
 
+A8_ERRATUM_REL = f"{A8_NS}/run/v8_erratum.json"
+A8_ERRATUM_KIND = "v8_erratum"
+A8_ERRATUM_FIELDS = ("grader_image_id",)                 # S31-P6: the only correctable v8 field
+A8_ERRATUM_KEYS = ("kind", "v8_sha256", "field", "declared", "corrected", "reason", "ruling", "evidence", "sha256")
+A8_ERRATUM_IMAGE_RE = re.compile(r"sha256:[0-9a-f]{64}")
+
+
+def _nonempty_str(v):
+    return isinstance(v, str) and bool(v.strip())
+
+
+def a8_v8_erratum_problems(doc, v8):
+    """S31-P6: why `doc` is not a valid sealed erratum of the v8 record `v8` — [] when it is."""
+    from bench import p426_hooks as ph
+
+    if not isinstance(doc, dict):
+        return ["is not a JSON object"]
+    problems = []
+    missing = [k for k in A8_ERRATUM_KEYS if k not in doc]
+    extra = sorted(k for k in doc if k not in A8_ERRATUM_KEYS)
+    if missing:
+        problems.append(f"missing key(s) {missing}")
+    if extra:
+        problems.append(f"extra key(s) {extra}")
+    if not ph.sealed_ok(doc):
+        problems.append("does not verify as a sealed record (sha256)")
+    if doc.get("kind") != A8_ERRATUM_KIND:
+        problems.append(f"kind {doc.get('kind')!r} != {A8_ERRATUM_KIND!r}")
+    v8_sha = v8.get("sha256") if isinstance(v8, dict) else None
+    if not (isinstance(v8_sha, str) and doc.get("v8_sha256") == v8_sha):
+        problems.append(f"v8_sha256 {str(doc.get('v8_sha256'))[:16]!r} != the v8 record's sha256 {str(v8_sha)[:16]!r}")
+    field = doc.get("field")
+    if field not in A8_ERRATUM_FIELDS:
+        problems.append(f"field {field!r} is not correctable (only {list(A8_ERRATUM_FIELDS)})")
+    declared, corrected = doc.get("declared"), doc.get("corrected")
+    for key, val in (("declared", declared), ("corrected", corrected)):
+        if not (isinstance(val, str) and A8_ERRATUM_IMAGE_RE.fullmatch(val)):
+            problems.append(f"{key} {str(val)[:80]!r} is not a full lowercase sha256:<64 hex>")
+    if field in A8_ERRATUM_FIELDS and isinstance(v8, dict) and declared != v8.get(field):
+        problems.append(f"declared {str(declared)[:24]!r} != the v8 record's {field} {str(v8.get(field))[:24]!r}")
+    if corrected == declared:
+        problems.append("corrected == declared")
+    for key in ("reason", "ruling"):
+        if not _nonempty_str(doc.get(key)):
+            problems.append(f"{key} is not a non-empty string")
+    ev = doc.get("evidence")
+    if not (isinstance(ev, list) and ev and all(_nonempty_str(e) for e in ev)):
+        problems.append("evidence is not a non-empty list of non-empty strings")
+    return problems
+
+
+def _a8_v8_erratum(reader, run, v8):
+    """S31-P6: the designer's sealed erratum (`run/v8_erratum.json`), a hashed B8-A8 input when present; None when absent.
+    Any deviation refuses, naming it (never silently ignored). Returns (doc, file_sha256) or (None, None)."""
+    path = run / "v8_erratum.json"
+    if path.is_symlink() or (path.exists() and not path.is_file()):
+        raise RefusalError(f"{A8_ERRATUM_REL} is not a regular file")
+    data = reader.try_read_bytes(path)
+    if data is None:
+        return None, None
+    try:
+        doc = json.loads(data.decode("utf-8"))
+    except (UnicodeDecodeError, ValueError):
+        raise RefusalError(f"{A8_ERRATUM_REL} is not readable JSON") from None
+    problems = a8_v8_erratum_problems(doc, v8)
+    if problems:
+        raise RefusalError(f"{A8_ERRATUM_REL} is not a valid erratum of {A8_NS}/run/v8_base.json: " + "; ".join(problems))
+    return doc, hashlib.sha256(data).hexdigest()
+
+
 def a8_recorded_pilot_dossier_sha256(reader, seq, ref, test):
     """S29 v1.1 R1: (byte sha256 of the pilot pair's dossier file the sequencer recorded in `sequence.json`, read through `reader`
     so it is a hashed input; None) — or (None, why) when the pilot record or its dossier is missing. Independent of B8-A8's own
@@ -3087,12 +3157,18 @@ def a8_v8_pin_reasons(v8, draw_sha256):
     return reasons
 
 
-def a8_v8_identity_reasons(reader, arm, att, session, v8):
+def a8_v8_identity_reasons(reader, arm, att, session, v8, erratum=None):
     """r1 B4 (one v8-binding validator per attempt): every invocation manifest of the attempt carries v8's identity
     (`A8_V8_IDENTITY`: probe code, scaffold policy, generation identity, draw / universe / grader-image pins) and names the
     registry pick `ENTRY` (r2 D3), as does every row and the schedule's first pick; a missing value on either side is a
-    mismatch. Each mismatch is a REASON."""
+    mismatch. Each mismatch is a REASON. S31-P6: a validated `erratum` replaces v8's value of its `field` here only."""
     name, want_model = att["name"], ENTRY                # r2 D3: the registry pick, not the attempt's own schedule
+    corrected_key = None
+    if erratum is not None:
+        if erratum.get("field") not in A8_ERRATUM_FIELDS or erratum.get("declared") != v8.get(erratum.get("field")):
+            raise RefusalError(f"{A8_ERRATUM_REL} does not correct this v8 record")
+        corrected_key = erratum["field"]
+        v8 = dict(v8, **{corrected_key: erratum["corrected"]})
     reasons = []
     picks = att["schedule"].get("picks")
     if not (isinstance(picks, list) and picks and picks[0] == ENTRY):
@@ -3103,7 +3179,8 @@ def a8_v8_identity_reasons(reader, arm, att, session, v8):
         for key, path in A8_V8_IDENTITY:
             got, want = _get(man, path), v8.get(key)
             if want is None or got != want:
-                reasons.append(f"rule 3.6: {arm} {name} {fname}: {'.'.join(path)} {str(got)[:24]!r} != v8_base {key} "
+                src = f"v8_erratum corrected {key}" if key == corrected_key else f"v8_base {key}"
+                reasons.append(f"rule 3.6: {arm} {name} {fname}: {'.'.join(path)} {str(got)[:24]!r} != {src} "
                                f"{str(want)[:24]!r}")
         if man.get("model") != want_model:
             reasons.append(f"rule 3.6: {arm} {name} {fname}: model {man.get('model')!r} != the registry pick {want_model!r}")
@@ -3159,7 +3236,7 @@ def _a8_incomplete(session, reasons, ref, test):
 
 
 def _a8_session(reader, seq, v8, v8_reasons, session, draw, ref, test, amendment=None, pilot_dossier_sha256=None,
-                pilot_dossier_problem=None):
+                pilot_dossier_problem=None, erratum=None):
     """One A8 session record: `incomplete` (no pair record, a leg not harvested, a PAUSED leg) or the A7 rules + §3.3 / §3.6 /
     §9 on its two attempts (`accepted` / `rejected` with every reason). Returns (record, {arm: attempt} | None)."""
     for arm in (ref, test):
@@ -3197,7 +3274,7 @@ def _a8_session(reader, seq, v8, v8_reasons, session, draw, ref, test, amendment
         reasons += _leg_reasons(arm, a) + _sequence_leg_reasons(seq, arm, names[arm]) + _commit_reasons(v8, arm, a)
         reasons += _harvest_reasons_kv(reader, arm, a)
         reasons += _a8_plan_reasons(arm, a, session, v8, draw, amendment, pilot_dossier_sha256, pilot_dossier_problem)
-        reasons += a8_v8_identity_reasons(reader, arm, a, session, v8) + a8_seed_reasons(arm, a, session)
+        reasons += a8_v8_identity_reasons(reader, arm, a, session, v8, erratum) + a8_seed_reasons(arm, a, session)
         reasons += [f"{arm} {a['name']} {r}" for r in a["slot_reasons"]]
         reasons += final_tree_reasons(arm, a, KV_REPO_PREFIX, A8_NS)
     dossier_rel = sp.get("dossier") or f"pairs/{session}__{ref}-a1__{test}-a1.json"
@@ -3373,6 +3450,7 @@ def verify_a8_kv(results_root, base_b8_sha256=None, draw_path=None):
         raise RefusalError(f"the pinned tg2 draw ({TG2_DRAW_REL}) is missing or unreadable") from None
     v8_reasons += a8_v8_pin_reasons(v8, hashlib.sha256(draw_bytes).hexdigest())
     amendment = _a8_amendment(reader, run)               # S29 R3: a hashed input when published
+    erratum, erratum_file_sha256 = _a8_v8_erratum(reader, run, v8)     # S31-P6: a hashed input when published
     confirm = kv_a8_sessions()
     # S29 v1.1 R1: a decider attempt's amendment must name the pilot dossier the sequencer recorded (its byte sha, a hashed
     # input), whether or not B8-A8 accepts the pilot pair
@@ -3381,7 +3459,7 @@ def verify_a8_kv(results_root, base_b8_sha256=None, draw_path=None):
     out_pairs, atts = [], {}
     for session in confirm + A8_DIAGNOSTIC:
         rec, a = _a8_session(reader, seq, v8, v8_reasons, session, draw, ref, test, amendment, pilot_dossier_sha256,
-                             pilot_dossier_problem)
+                             pilot_dossier_problem, erratum)
         out_pairs.append(rec)
         if a is not None:
             atts[session] = a
@@ -3396,7 +3474,11 @@ def verify_a8_kv(results_root, base_b8_sha256=None, draw_path=None):
     latency = _a8_latency(reader)
     status = "complete" if all(by[s]["accepted"] is True for s in confirm) else "incomplete"
     inputs = {f"{KV_ROOT}/{k}": v for k, v in reader.inputs.items()}
-    return dict(axis=A8_AXIS, lever="kv", corpus="tg2", version=A8_VERSION, pair=[ref, test], label=pair_label(ref, test),
+    extra = {}
+    if erratum is not None:                              # S31-P6: reported only when present (absent: byte-identical)
+        extra["v8_erratum"] = dict(file_sha256=erratum_file_sha256, sha256=erratum["sha256"], field=erratum["field"],
+                                   declared=erratum["declared"], corrected=erratum["corrected"], ruling=erratum["ruling"])
+    return dict(**extra, axis=A8_AXIS, lever="kv", corpus="tg2", version=A8_VERSION, pair=[ref, test], label=pair_label(ref, test),
                 generator="bench.p426_verify", status=status, sessions=list(confirm), pairs=out_pairs, recheck=recheck,
                 latency=latency, base_b8_sha256=base_b8_sha256, inputs=dict(sorted(inputs.items())),
                 repo_inputs={TG2_DRAW_REL: hashlib.sha256(draw_bytes).hexdigest()},

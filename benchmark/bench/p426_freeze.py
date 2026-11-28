@@ -962,11 +962,26 @@ def build_problems(inputs, gitlinks) -> list:
         problems.append(f"production_ref {str(inputs.get('production_ref'))[:12]} is not build {build}'s {expected['production_ref'][:12]}")
     if not datefreeze.valid(inputs.get("frozen_prompt_date")):
         problems.append("frozen_prompt_date is required ('Www Mmm DD YYYY', never defaulted)")
-    if not (isinstance(inputs.get("grader_image_id"), str) and inputs["grader_image_id"]):
-        problems.append("grader_image_id is missing")
     if not re.fullmatch(r"[0-9a-f]{64}", str(inputs.get("stack_suite_receipt_sha256"))):
         problems.append("stack_suite_receipt_sha256 is missing (no stack suite receipt)")
     return problems
+
+
+def measured_grader_image_id(inputs) -> str:
+    """S31-P6: v8's `grader_image_id` is the toolchain grader image `bench.toolchain` measures, never a typed value. A
+    `build_inputs` `grader_image_id` that differs refuses naming both; absent is accepted; a `ToolchainError` refuses."""
+    from . import toolchain
+    try:
+        measured = toolchain.grader_image_id()
+    except toolchain.ToolchainError as exc:
+        raise Refusal(f"the toolchain grader image id cannot be measured: {exc}") from None
+    if not (isinstance(measured, str) and toolchain.IMAGE_ID.fullmatch(measured)):
+        raise Refusal(f"the toolchain grader image id {str(measured)[:80]!r} is not a sha256:<64 hex> image id")
+    typed = inputs.get("grader_image_id") if isinstance(inputs, dict) else None
+    if typed is not None and typed != measured:
+        raise Refusal(f"build_inputs grader_image_id {typed!r} != the measured toolchain grader image id {measured!r} "
+                      f"({toolchain.GRADER_IMAGE})")
+    return measured
 
 
 def positives_problems(doc, *, arm, commit, identity, frozen_prompt_date, image_id, cancel_path_sha256=None) -> list:
@@ -1071,6 +1086,7 @@ def cmd_v8_tg2(a, ops, checks, wd):
         problems.append("the committed tg2 draw is not the pinned one (TG2_DRAW_SHA256)")
     if problems:
         raise Refusal("; ".join(problems))
+    grader_image_id = measured_grader_image_id(inputs)
     elapsed = [e for e in (request_elapsed_max(a.r2), request_elapsed_max(a.r3)) if e is not None]
     settle = max(float(chain_core.P426_SETTLE_BOUND_S), 2 * max(elapsed)) if elapsed else float(chain_core.P426_SETTLE_BOUND_S)
     run_checks(checks, "v8", off_worktree=off, on_worktree=on, build=inputs["build"], production_ref=inputs["production_ref"],
@@ -1086,7 +1102,7 @@ def cmd_v8_tg2(a, ops, checks, wd):
     return write_record(a.out, dict(
         kind=KIND_V8, build=inputs["build"], **kv, corpus="tg2", **named,
         gitlinks=gitlinks, production_ref=inputs["production_ref"], pins_sha256=pins[ref],
-        grader_image_id=inputs["grader_image_id"], frozen_prompt_date=inputs["frozen_prompt_date"],
+        grader_image_id=grader_image_id, frozen_prompt_date=inputs["frozen_prompt_date"],
         pilot_deadline_s=TG2_PILOT_DEADLINE_S, settle_bound_s=settle, generic_pred_s=chain_core.GENERIC_PRED_S,
         volatile_env_keys=list(VOLATILE_ENV_KEYS), rehearsal_manifest_sha256=manifest["sha256"],
         rehearsal_receipts=dict(r2=receipts(a.r2), r3=receipts(a.r3)),
@@ -1138,6 +1154,7 @@ def cmd_v8(a, ops, checks, wd):
         problems.append("R1's item records carry no request elapsed_s (the settle bound cannot be derived)")
     if problems:
         raise Refusal("; ".join(problems))
+    grader_image_id = measured_grader_image_id(inputs)
     settle = max(float(chain_core.P426_SETTLE_BOUND_S), 2 * max(max(r1), walls["max_request_elapsed_s"]))      # spec 16.8: derived
     run_checks(checks, "v8", off_worktree=off, on_worktree=on, build=inputs["build"], production_ref=inputs["production_ref"],
                gitlinks=dict(gitlinks), off_head=st[r0]["head"], suite_receipt=inputs.get("stack_suite_receipt"),
@@ -1151,7 +1168,7 @@ def cmd_v8(a, ops, checks, wd):
     return write_record(a.out, dict(
         kind=KIND_V8, build=inputs["build"], **kv, **named,
         gitlinks=gitlinks, production_ref=inputs["production_ref"], pins_sha256=pins[r0],
-        grader_image_id=inputs["grader_image_id"], frozen_prompt_date=inputs["frozen_prompt_date"],
+        grader_image_id=grader_image_id, frozen_prompt_date=inputs["frozen_prompt_date"],
         pilot_deadline_s=deadline_formula({"python": PILOT_N}, {"python": walls["w_python_s"], "go": walls["w_go_s"]}),
         settle_bound_s=settle, generic_pred_s=chain_core.GENERIC_PRED_S, volatile_env_keys=list(VOLATILE_ENV_KEYS),
         r1_env_difference=diffs, rehearsal_manifest_sha256=manifest["sha256"],
