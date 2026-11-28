@@ -16,6 +16,7 @@ import subprocess
 import sys
 import time
 from pathlib import Path
+from tempfile import TemporaryDirectory
 
 import psutil
 import pytest
@@ -314,8 +315,10 @@ def test_x13_a_process_that_is_really_still_alive_stays_a_survivor_and_uncertain
 
 # ------------------------------------------------------------------------------------------------ X10 / X8: the chain's scan, real processes
 def _scan(**kw):
-    ops = co.ChainOps.__new__(co.ChainOps)
-    return ops.owned_scan(deadline_s=20.0, **kw)
+    with TemporaryDirectory() as directory:
+        root = Path(directory)
+        ops = co.ChainOps(root, root, root / "overlay.yaml", log=lambda message: None)
+        return ops.owned_scan(deadline_s=20.0, **kw)
 
 
 @pytest.fixture
