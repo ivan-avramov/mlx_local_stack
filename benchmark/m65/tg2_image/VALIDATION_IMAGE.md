@@ -33,3 +33,5 @@ python m65/tg2_image/acceptance.py "$POLYGLOT_DIR"
 ```
 
 Run the suites serially because the grader checks for active resources from other grades. Qualification requires all 28 S29 cases to pass with zero skips and all 15 offline reference cases to pass. Retain both logs and the JUnit report. The pytest log and JUnit report record the execution ID returned by the production grader. The offline report logs the selected image with the acceptance verdict.
+
+On November 27, 2026, the exact 28 historical cases passed with zero skips. All 15 offline reference cases passed (264 leaves), and 127 compatibility tests passed. Sixteen parsed grades recorded the qualified image ID. Unpacking the archive into an empty OCI layout verified all 21 layer digests and filesystem IDs. Loading it into the existing Docker engine returned that same image ID. Both the base and candidate read the original universe. Strict regeneration reports the same pre-existing difference between the historical and current freezer sources. [Qualification receipt](validation-image-receipt.json)
