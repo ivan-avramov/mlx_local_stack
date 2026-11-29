@@ -34,10 +34,13 @@ BASELINE_COMMIT = "ab202f84ff54af9d6f26950366261961b759964e"
 SEED = 3_1_12
 REPO_ROOT = Path(__file__).resolve().parents[4]
 REFERENCE = REPO_ROOT / ".s31a-material" / "reference"
+_HAVE_SCRATCH = (REFERENCE / "positives.json").is_file()      # S31: else the same run files as committed under benchmark/results
 
 # the two real run records of the specification (criterion 1): directory, published path, positives.json sha256 prefix
-RUN_A = (REFERENCE, "benchmark/results/m76/wave2.tg2-s30-runaway-unaccounted/run", "aaba61b2577e9dc9")
-RUN_B = (REFERENCE / "c397", "benchmark/results/p426/wave2.tg2/run", "e80cc8a8f61c48f4")
+RUN_A = (REFERENCE if _HAVE_SCRATCH else REPO_ROOT / "benchmark/results/m76/wave2.tg2-s30-runaway-unaccounted/run",
+         "benchmark/results/m76/wave2.tg2-s30-runaway-unaccounted/run", "aaba61b2577e9dc9")
+RUN_B = (REFERENCE / "c397" if _HAVE_SCRATCH else REPO_ROOT / "benchmark/results/m76/wave2.tg2/run",
+         "benchmark/results/p426/wave2.tg2/run", "e80cc8a8f61c48f4")
 
 
 # ------------------------------------------------------------------------------------------------ PII-shaped data, built not written

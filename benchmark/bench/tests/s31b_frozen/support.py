@@ -16,7 +16,8 @@ REPO = BENCH.parent
 M76 = BENCH / "results" / "m76"
 REAL_TG2 = M76 / "wave2.tg2"
 ERRATUM_REL = "m76/wave2.tg2/run/v8_erratum.json"          # rows-root relative, as B8-A8's `inputs` key it
-MATERIAL_ERRATUM = REPO / ".s31b-material" / "v8_erratum.json"
+_SCRATCH_ERRATUM = REPO / ".s31b-material" / "v8_erratum.json"
+MATERIAL_ERRATUM = _SCRATCH_ERRATUM if _SCRATCH_ERRATUM.is_file() else REPO / "benchmark/results" / ERRATUM_REL   # S31: as committed
 
 DECLARED = "sha256:98559f41e4c63683d1154253ebe09050264d35e42a8bbb3b15b2e52bea21bf44"     # the v8 record's mis-entered value
 CORRECTED = "sha256:6ed3b12a7b96b9ba3590e073e1f156045cba35314f3fd0fb428f8376852a60b1"    # what every leg manifest records

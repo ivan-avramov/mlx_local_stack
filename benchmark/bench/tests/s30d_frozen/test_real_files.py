@@ -17,7 +17,9 @@ from bench.tests.s30d_frozen import s30d_support as S
 from bench.tests.s30d_frozen.s30d_support import assert_refused
 
 HERE = Path(__file__).resolve()
-REF = Path(os.environ.get("S30D_REFERENCE_DIR") or HERE.parents[4] / ".s30d-material" / "reference")
+_SCRATCH_REF = HERE.parents[4] / ".s30d-material" / "reference"
+_COMMITTED_REF = HERE.parents[4] / "benchmark/results/m76/wave2.tg2-s30-runaway-unaccounted/run"   # S31: the same run files, committed
+REF = Path(os.environ.get("S30D_REFERENCE_DIR") or (_SCRATCH_REF if (_SCRATCH_REF / "positives.json").is_file() else _COMMITTED_REF))
 REAL_SOURCE = HERE.parents[2] / "tg2_testable.py"                          # benchmark/bench/tg2_testable.py of this tree
 NAMES = ["positives.json", "amendment.json", "host_env.json", "recheck-s1.json", "sequence.json", "v8_base.json"]
 

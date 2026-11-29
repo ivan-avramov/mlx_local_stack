@@ -29,7 +29,7 @@ def _real_files():
 
 REAL_FILES = _real_files()
 RUNS = {"A": S.RUN_A, "B": S.RUN_B}
-NEEDS_REFERENCE = pytest.mark.skipif(not S.REFERENCE.is_dir(), reason=f"real run files absent: {S.REFERENCE}")
+NEEDS_REFERENCE = pytest.mark.skipif(not (S.RUN_A[0].is_dir() and S.RUN_B[0].is_dir()), reason=f"real run files absent: {S.REFERENCE}")
 
 
 def _bytes(label, name):
