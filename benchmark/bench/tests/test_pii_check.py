@@ -147,5 +147,5 @@ def test_the_committed_corpus_is_clean():
                 text = (root / f).read_text(errors="replace")
             except (OSError, IsADirectoryError):
                 continue
-        hits += piicheck.violations(text, path=f)
+        hits += piicheck.commit_violations(text, path=f)     # S31: the commit hook's rule (one definition)
     assert hits == [], hits[:10]

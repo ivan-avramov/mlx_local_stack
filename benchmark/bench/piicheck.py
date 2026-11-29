@@ -186,6 +186,14 @@ def violations(text: str, *, path: str = "<text>", line: int = 0) -> list[Violat
     return [v for v, _, _ in violation_spans(text, path=path, line=line)]
 
 
+def commit_violations(text: str, *, path: str = "<text>", line: int = 0) -> list[Violation]:
+    """What the commit-time scan reports for committed `text`: `violations` less each mDNS match that is an
+    `EXEMPT_LOCAL_NAMES` name standing alone as a complete hostname (S30-P12). One definition for the commit hook
+    (`diff_violations`, per added line) and the repository-wide regression over committed files."""
+    return [v for v, start, end in violation_spans(text, path=path, line=line)
+            if not (v.why == _MDNS_WHY and _is_exempt_local_name(text, start, end))]
+
+
 def diff_violations(diff: str) -> list[Violation]:
     """Findings on ADDED lines of a unified diff, at their NEW-file line number.
 
@@ -193,7 +201,7 @@ def diff_violations(diff: str) -> list[Violation]:
     the scrub commit is itself unmergeable. `+++` headers begin with `+` but are not content.
 
     S30-P12: unlike `violations`, an mDNS match that is an `EXEMPT_LOCAL_NAMES` name standing alone
-    as a complete hostname on the added line is not reported (`_is_exempt_local_name`).
+    as a complete hostname on the added line is not reported (`commit_violations`).
     """
     out: list[Violation] = []
     path, new_line = "<unknown>", 0
@@ -210,9 +218,7 @@ def diff_violations(diff: str) -> list[Violation]:
             continue
         if raw.startswith("+"):
             if not is_exempt(path):
-                text = raw[1:]
-                out.extend(v for v, start, end in violation_spans(text, path=path, line=new_line)
-                           if not (v.why == _MDNS_WHY and _is_exempt_local_name(text, start, end)))
+                out.extend(commit_violations(raw[1:], path=path, line=new_line))
             new_line += 1
         elif raw.startswith("-"):
             continue

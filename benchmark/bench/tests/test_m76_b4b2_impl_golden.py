@@ -228,10 +228,7 @@ def test_pilot_export_prompt_check(monkeypatch):
     reader = V.Reader(M76)
     pinned = json.loads((BENCH / "m65" / "tg2_universe.json").read_text())["polyglot_sha"]   # as the B4b-1 support does
     corpus = P.a8_corpus(root, polyglot_sha=lambda r: pinned)
-    # S29 (changed): these recorded exports are of the pre-S29 tg2 identity; rebuild their prompt with its helper sentences
-    from bench import corpus_tg2
-    from bench.tests.test_s29c_impl_identity import PRE_S29_HINTS
-    monkeypatch.setattr(corpus_tg2, "HINTS", dict(PRE_S29_HINTS))
+    # S31: the recorded pilot exports are of the C397 identity (post-S29 prompts): the rebuild uses the current hints
     n = 0
     for arm in ("n16", "x"):
         att = V._a8_load_attempt(reader, f"tg2-m76-{arm}-pilot.a1", "pilot", arm)
