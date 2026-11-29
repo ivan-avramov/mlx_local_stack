@@ -1,100 +1,72 @@
-# Handoff — 2026-11-27 (session 30 → 31: the C397-identity A8 decider RUNNING)
+# Handoff — 2026-11-29 (session 31 → 32: M76 X SHIPPED; stage 4 next)
 
 THE one handoff. Read this, then `docs/PLAN.md` row **M85** and M76, then `docs/open-questions.md` top entries (newest first:
-S30-P17 … S30-P1, C398 … C394). Model names: FULL registry names only. Review rounds: 3 per artifact. Label points `S31-P<n>`.
-Decisions: session 30 ruled C394 – C398 (next **C399**).
+C399, S31-P9 … S31-P1). Model names: FULL registry names only. Review rounds: 3 per artifact. Label points `S32-P<n>`.
+Decisions: session 31 ruled C399 (next **C400**).
 
 Operator stance (C385, C390, C394, C398): bias for quality; declarative, intent-oriented solutions; the designer decides everything
-within its authority as recorded lead calls — incl. process calls (review rounds within the cap, tests, four-eyes logistics, Go /
-Accept); the operator sees only major calls (picks / ship, pushes, phase 4 / 5, anything AGENTS reserves). Every push needs its own
-word. Confirm in the first reply that C394 / C398 carry into session 31.
+within its authority as recorded lead calls (process calls, review rounds within the cap, tests, four-eyes Go / Accept); the operator
+sees only major calls (picks / ship, pushes, phase 4 / 5, anything AGENTS reserves). Every push needs its own word. A change that
+alters what the daily driver serves (this checkout's `main_models.yaml`) waits off `main` until the operator approves (S31-P9).
+S31 (operator): watch for ratholing — size a fix to the data, question the constraint when rounds keep finding one defect class.
 
 ## Goal
 
-Certify `Qwen3.8-27B-Fable-Distill-OptiQ-4.5bpw-mixed` on TQ4 KV + `tq4_attention: m72_exact` + MTP ON (X) as the shipped default
-(−13 GB at 256K). A1 / A5 / A7 PASS (stage 3a) and carry to the new stack (S29-P34). A8 (tg2) reruns on the C397 identity (a model
-runaway is an item outcome, never a voided leg), build s4. Readout: C379 + C392 + the pre-registered S30-P13 sensitivity readout.
+M76 is decided: `Qwen3.8-27B-Fable-Distill-OptiQ-4.5bpw-mixed` ships TQ4 KV + `tq4_attention: m72_exact` + MTP ON (X), CERTIFIED M76
+2026-11-29 (C399). Next: M76 stage 4 (V = `m72_v1` vs X, C396 (2)), then phase 6 and the C395 `release/0.7.0` reconciliation.
 
-## Ruled this session (details in open-questions)
+## Ruled / recorded this session
 
-- **C395:** `release/0.7.0` perf work out of M76; after M76: reconcile it → pre-registered carry-over identity check → serial prefix
-  reuse as its own lever on X (prerequisite: checkpoint support for TQ4 caches; today `_serial_text_apc` is off when `kv_bits` is set).
-- **C396:** ship X subject to the A8 readout (PASS → the ship change as one push point; C392 flag → PROVISIONAL; HOLD / FAIL →
-  the operator). Stage 4 (V = `m72_v1` vs X) RUNS after the ship decision on s4 (X reruns on A1 / A5 / A7 by the sentinel, ≈ 2
-  GPU-days), with trend calls to the operator at each axis boundary.
-- **C397:** fix the platform for model runaways (option B), new tg2 identity, rerun the decider. Server-side `finish_reason: "length"`
-  for a budget-cut tool call (and the ≈ 4 min finish delay on a 100K-token call) → a separate proposal bundled with the C395 stack.
-- **C398:** process calls are the designer's; a third Sol / GLM verify where useful (within the 3-round cap).
-
-## FIRST (in order)
-
-1. **The decider is RUNNING** (launched 2026-11-27 15:06Z, `$STACK_WORKDIR/m76/p426/wave2.tg2/launch_s30.sh`; sequencer pid in
-   `wave2.tg2/sequencer.pid`; log `wave2.tg2/sequence.log`). Arms N16 `6ab9ea24b`, X `b63ccb7fd` (`worktrees/m76-g3-{n16,x}`); v8
-   `6455e296…`; positives `bdd259db…`; rehearsal manifest `20261127d` (R2 INVALID as injected, R3 VALID, R4 PROMOTED). Relaunch /
-   resume ONLY with `launch_s30.sh` (+ flags): never from a raw shell (session env splits pairs at the env pair gate), never with
-   BUSY strings (`run_tg2_chain`, `bench.p426_wave2`, `mlx_vlm.server`, …) anywhere in your own command line (the gate / chain busy
-   detectors match your shell's argv).
-2. Expected stop: re-check s1 outside the grid → acknowledge with `launch_s30.sh --recheck-ack <sha> --recheck-ack-by designer
-   --recheck-ack-ruling C398` after reading `run/recheck-s1.json` (S30-P6 did the same; outside on the safe side is fine). A leg with
-   a model runaway now continues (`PROMOTED … tool_call_runaway` in its RUNLOG) — check each one is real (server log) when you see it.
-3. Never run helper test suites (four-eyes) beside a gate or a leg (S30-P16). Power 140 W / 28 V; one docker suite at a time.
-4. **S30-P12** (the commit hook applies S30-P10's marked-vector exemption): candidate 4 in `$STACK_WORKDIR/fe-s30e/impl` (diff
-   `fe-s30e/candidate4.diff`), 607 / 607 frozen tests (`fe-s30e/frozen/s30e_frozen`); design opinion r1 + verify r2 done, fix rounds
-   1–3 done (header block parsing; `"\n"`-only split; Unicode labels; per-added-line scanning). Remaining: verify r3 (Sol + GLM) on
-   candidate 4 — run it between legs ONLY if no gate / leg is affected (it is read-only, cursor-agent), then Accept, then merge into
-   `main` AFTER the decider (it also tightens the harvest gate: no harness change under a live run). Needed to commit any
-   `positives.json` (the hook refuses its marked `.local` test vector until then).
+- **C399:** ship X; one push of `main` + `evidence` on a green full gate.
+- S31-P4 / P7: S30-P12 re-scoped to an exact-name hook exemption (`exercism.local`, `diff_violations` only) — merged `c2a8e1f96`.
+- S31-P6: the v8 record's `grader_image_id` was mis-typed in `build_inputs.json` (the tg2 grader's id); B8-A8 accepts a sealed
+  erratum (`run/v8_erratum.json`, `13e226c0`) for that one field; v8 freezes now MEASURE the id (`0b61f09db`).
+- S31-P5: re-check s1 acknowledged (safe side). S31-P8: panel complete (576 A8 verdicts; A2 `p0096` re-judged), 0 flags.
 
 ## State
 
-- `main` pushed at `096a41a33`. Local, unpushed: S29 + S30 commits through `a4aba0fbb` (C397 `49a0b3c84`, S30-P3 `49f6df2db`, S30-P5
-  `08e3695fd`, S30-P10 `cd4347db3`, the R4 fixes `bc66741d2` (schedule) / `30f2747f4` (budget 560) / `f268eac36` (shape), docs,
-  data moves; the arms carry the same changes as cherry-picks on `096a41a33`). Real-record tests on `main` fail until the rerun's data lands (B8-A8 / SIGNALS point at the moved S28 records) — that
-  is why the arms sit on `096a41a33` + cherry-picks.
-- Superseded: `benchmark/results/m76/wave2.tg2-s30-runaway-unaccounted/` (the stopped S29-identity run, committed `5f94d3b19`; its
-  `run/` files are in the working tree, UNTRACKED — commit them once S30-P12 is merged).
-- The new run's harvests use `main`'s harvest code (S30-P3 and S30-P10 merged), so its end-of-run publication should pass; COMMITTING
-  its records still needs S30-P12.
-- Host: Homebrew upgrade 2026-11-25 05:13Z (node _4, rg 16.0, uv 0.13.10; the probe pins opencode 2.0.20).
-- Latency logger `$STACK_WORKDIR/m76/p426/exec-latency-s29/` (pid file) running since S29: after the decider stop it and seal
-  `run/exec_latency.json` per run window (S29 format: `benchmark/results/m76/wave2.tg2-s28-cpp-untestable/run/exec_latency.json`).
-- `evidence` (pushed `162f5a584`): move superseded A8 evidence paths (`wave2.tg2/…` → the two superseded namespaces) BEFORE committing
-  the new run's evidence (same paths would collide).
+- Readout (`benchmark/results/m76/SIGNALS.md`): A8 PASS +2.5 pp [−3.1, +9.4], loss bound 3.1 pp at α* 0.001; per language cpp +5,
+  java +5, javascript 0, rust 0 pp; 0 promoted `tool_call_runaway`; panel A8 0.495 / 0.502. Costs: −13 GB at 256K, decode 0.80× at
+  8K–128K / 0.97× beyond, prefill 0.95–0.98×.
+- `main`: the ship change `b817de144`, tests `4359c3041`, this handoff; push of `main` (`096a41a33..`) and `evidence`
+  (`162f5a584..f4fb16881`) per C399 after the gate — check `git log origin/main` for whether it happened.
+- `evidence` (local commits): `5e16e6b04` S28 namespace move, `ca7290bd9` stopped-run evidence, `f4fb16881` C397 evidence + the
+  pre-freeze rehearsal manifests the erratum cites.
+- Local branch `archive/s31-ship-on-main` = the superseded tip with the ship change on `main` (S31-P9); remove after the push.
+- Host: Homebrew last upgraded 2026-11-25 05:13Z; the decider is over, so host updates are free again.
 
-## Next, after the decider
+## Next (in order)
 
-1. Harvest / publish → seal exec latency → merge S30-P12 → commit the run's records (+ the stopped run's `run/` files) → B8 / B8-A8 →
-   signals with C392 + the S30-P13 sensitivity readout (X s2 `rust/react` forced to fail if it passed; both verdicts to the operator if
-   they differ) → README (runaway tax incl. `tool_call_runaway`; the S29-identity X runaway reported descriptively).
-2. The subjective panel (C161: A2's missing verdict, A8-s1 / A8-s2 as build s4 via S30-P5), exported in place under
-   `benchmark/results/m76/panel/` beside `B8-A8.json`; two families, both orders.
-3. Phase 4 per C396 → the ship change + push point to the operator (with the X-vs-prefix-reuse trade-off of C395). Then stage 4 (C396).
-4. Phase 6 (CPU): M68 / P503 + S29-P9 + Y10 (+ `test_runserver_term` under load, S30-P16; `test_a_real_p426_leg_harvests_without_a_scrub_
-   refusal` fails under the interactive session env, passes in the gate — S30-P4); vmmap census bound; C357 PII hook; tg1 carrier audit;
-   G3, C149, P478, P402; arm prep checks the pair's inventory digest + interactive-session env volatile in the pair gate (S30-P2).
+1. **Stage 4 prep (C396 (2)):** the F45 arm builder (`bench.p475_kv`) refuses the shipped registry as its base (the base entry
+   already has `tq4_attention`; tests now read the native16 base from git at `9076bcfce`) — stage 4 needs arms built on the X-shipped
+   registry (V vs X, the sentinel X reruns on A1 / A5 / A7, ≈ 2 GPU-days, trend calls to the operator at each axis boundary). Own
+   proposal (it changes how arms derive from the registry), then arm build → v8 (now measured grader id) → legs.
+2. C395 after M76: reconcile `release/0.7.0` (+ its `sable-docs` base) into the fork mains → carry-over identity check → serial
+   prefix reuse on X (prerequisite: TQ4 checkpoint support; today `_serial_text_apc` is off when `kv_bits` is set).
+3. Phase 6 (CPU): M68 / P503 + S29-P9 + Y10 (+ `test_runserver_term` under load, S30-P16; `test_a_real_p426_leg_harvests_without_a_
+   scrub_refusal` fails under the interactive session env, passes in the gate — S30-P4); `piicheck` `\ No newline` line count (Sol
+   r3 P5); vmmap census bound; C357 PII hook; tg1 carrier audit; G3, C149, P478, P402; arm prep checks the pair's inventory digest +
+   session env volatile in the pair gate (S30-P2); collapse S30-P10's harvest vector filter into the exact-name rule (S31-P7).
+4. Server-side `finish_reason: "length"` for a budget-cut tool call (C397 separate proposal), bundled with the C395 stack.
 
 ## Worktrees and scratch (each: resolution)
 
-- `worktrees/m76-g3-{n16,x}`: the C397-identity arms (branches `m76-g3-*`) — keep until the A8 readout.
-- `worktrees/m76-g2-{n16,x}`: old-stack arms — remove after the A8 readout.
-- `fe-s30e/{impl,tests}` (worktrees): S30-P12 build — Accept, merge, records to `docs/reviews/s30-hook-allowed-vectors/` (ledger only;
-  raw reports quote PII patterns → keep in scratch), then remove (`unlink` the `src/*` and `.venv-bench` symlinks first).
+- `worktrees/m76-g3-{n16,x}`, `m76-g2-{n16,x}`, `m76-ship`: remove after the push (keep `m76-g3-x` if stage 4 reuses it).
+- `worktrees/evidence-s31`: remove after the push.
+- `fe-s30e/`, `fe-s31a/`, `fe-s31b/`, `fe-s31c/` (worktrees `impl` / `tests`): records kept in `docs/reviews/`; raw material stays
+  in scratch (quotes PII patterns); remove the worktrees (`unlink` the `.venv-bench` symlinks first).
 - `m76-w2-*`, `m76-q-*`, `m76-f45-*`: keep until stage 4 is done.
-- Scratch, keep until the readout: `m76/p426/{wave2.tg2,wave2.tg2-s30-runaway-unaccounted,wave2.tg2-s28-cpp-untestable,tg2-s29,tg2-s30,
-  tg2-s30b,rehearsal.tg2,exec-latency-s29,s30-gate}/`, `m76/carry-over/`, `s29-cpp-read/`, `fe-s30{a,b,c,d,f}/` (helper outputs;
-  `fe-s30d/record/` holds S30-P10's raw review record).
+- Scratch to keep: `m76/p426/{wave2.tg2,wave2.tg2-s30-runaway-unaccounted,rehearsal.tg2,exec-latency-s29}/`,
+  `m76/panel-a2-p0096-first-attempt/`.
 
-## Rules learned (session 30)
+## Rules learned (session 31)
 
-- Launch sequencers / gates only through the env-stripping launchers; never put BUSY strings in your own command line.
-- The opencv clobber race recurs on every arm build; check arms with the gate's own `_inventory` digest, never `pip freeze`.
-- No harness code on `main` changes while a run is live (each leg's harvest runs `bench.p426_harvest` from `$STACK_REPO`).
-- A model outcome can surface in a stream shape the harness does not know: classify by the server's own record, never void a leg.
-- A real-engine known positive finds what replaying one real record cannot (R4 found two defects in an accepted, triple-reviewed build).
-- Never run helper test suites beside a gate or a leg; a load-sensitive test failure is root-caused, then rerun on a quiet box.
-- Guards that refuse correct records get fixed, not bypassed (no `--no-verify`; no bulk-marking of hook-flagged lines).
-- zsh: `${=VAR}` to split; guard `rmdir` / `rm` targets with `${VAR:?}`; the box's local time is PST (logs mix local and UTC).
+- Size a guard fix to the data: list what the real records trip before designing a mechanism (S31-P4).
+- A typed box-ops input that names a measured fact is a defect waiting: freezes measure, inputs may only confirm (S31-P6).
+- A change to the served registry is a daily-driver change: prepare it off `main` until the operator's word (S31-P9).
+- Judge contexts hold one order per item (S26-P18); a failed judge call with no output is a one-item harness fault (S31-P8).
+- Launch sequencers / gates only through the env-stripping launchers; no BUSY strings in your own command line (S30).
 
 ## Archives (local, no push)
 
-Unchanged from session 28 (`$STACK_WORKDIR/archive/*`, branches `archive/*`).
+Unchanged from session 28 (`$STACK_WORKDIR/archive/*`, branches `archive/*`), plus `archive/s31-ship-on-main`.
