@@ -1,6 +1,6 @@
 # S31-P13 — M76 stage 4 part 1: V vs X on A1 / A5 / A7 (four-eyes strict)
 
-v1.1 (designer, C400) — design review r1 (Sol P1–P10, GLM F1–F10, S1, S2) adopted, not re-reviewed; GLM F11 declined (no reuse). Authority: C396 (2) (stage 4 runs on build s4, X reruns beside V, trend calls at each axis boundary), C400
+v1.1 (designer, C400) — design review r1 (Sol P1–P10, GLM F1–F10, S1, S2) adopted, not re-reviewed; GLM F11 declined (no reuse). v1.2 (change review, the test-writer): the interfaces the candidate needs are recorded (`--arm-root n16=<base>`, worktrees `m76-st4-<arm>`, the tg1 rehearsal scratch `m76/p426/rehearsal/st4/` inside the chain's rehearsal root); "default 3" is behavioural (an internal absent / `None` sentinel is allowed); B8 re-checks X = the shipped entry. Authority: C396 (2) (stage 4 runs on build s4, X reruns beside V, trend calls at each axis boundary), C400
 (build the run machinery), `docs/specs/m76-tq4-certification.md` §7 stage 4 / §8.
 
 ## Goal
@@ -52,6 +52,8 @@ readout beside, never over, stage 3's records.
 8. **Stage binding.** Every consumer binds the expected stage: a stage-3 record (B8, frozen, v8, rows, attempts) passed to a stage-4
    consumer, or the reverse, refuses; any output path that resolves into the other stage's namespace refuses (never overwrites).
 9. All existing guards apply unchanged (pair gate, receipts, fingerprints, harvest, PII, the env-stripped launchers).
+10. **Readout re-check.** The stage-4 B8 re-checks, from the arm commits it reads, that X's entry hashes to the shipped-entry hash
+    the frozen record holds (and V = X + `m72_v1`); a mismatch is a reason (never a pass).
 
 ## Assumptions
 
@@ -64,7 +66,8 @@ readout beside, never over, stage 3's records.
 
 ## Interfaces
 
-- Sequencers: `python -m bench.p426_wave1 … --lever kv --pair x,v --stage 4` and `python -m bench.p426_wave2 … --lever kv --corpus
+- Sequencers: `python -m bench.p426_wave1 … --lever kv --pair x,v --stage 4 --arm-root n16=<base worktree>` (worktrees
+  `$STACK_WORKDIR/worktrees/m76-st4-<arm>`) and `python -m bench.p426_wave2 … --lever kv --corpus
   tg1 --pair x,v --stage 4` run; the same without `--stage 4` (stage 3) refuse a pair naming V as today; `--corpus tg2` with V refuses.
 - Consumers: `p426_verify … --lever kv all --pair x,v --stage 4`, `p426_signals all --lever kv --stage 4 …`, `p426_panel --lever kv
   kv-export … --stage 4` read and write only stage-4 paths; without `--stage` they behave exactly as today.
