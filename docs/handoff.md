@@ -28,11 +28,12 @@ M76 is decided: `Qwen3.8-27B-Fable-Distill-OptiQ-4.5bpw-mixed` ships TQ4 KV + `t
 - Readout (`benchmark/results/m76/SIGNALS.md`): A8 PASS +2.5 pp [−3.1, +9.4], loss bound 3.1 pp at α* 0.001; per language cpp +5,
   java +5, javascript 0, rust 0 pp; 0 promoted `tool_call_runaway`; panel A8 0.495 / 0.502. Costs: −13 GB at 256K, decode 0.80× at
   8K–128K / 0.97× beyond, prefill 0.95–0.98×.
-- `main`: the ship change `b817de144`, tests `4359c3041`, this handoff; push of `main` (`096a41a33..`) and `evidence`
-  (`162f5a584..f4fb16881`) per C399 after the gate — check `git log origin/main` for whether it happened.
-- `evidence` (local commits): `5e16e6b04` S28 namespace move, `ca7290bd9` stopped-run evidence, `f4fb16881` C397 evidence + the
-  pre-freeze rehearsal manifests the erratum cites.
-- Local branch `archive/s31-ship-on-main` = the superseded tip with the ship change on `main` (S31-P9); remove after the push.
+- **Pushed (C399), 2026-11-29:** `main` `096a41a33..22ec6d50f` (full gate PASS receipt `stack-22ec6d50f…-ee514674f361.json`, after
+  two failed gates fixed test-first, S31-P10) and `evidence` `162f5a584..f4fb16881`. Local commits after `22ec6d50f`: this handoff
+  update only (unpushed).
+- The daily driver serves X from this checkout's `main_models.yaml` on its next start.
+- Removed: `worktrees/m76-ship`, `worktrees/evidence-s31`, the `fe-s30e` / `fe-s31a` / `fe-s31b` / `fe-s31c` worktrees, branches
+  `m76/ship-x`, `archive/s31-ship-on-main` (raw review material stays in those scratch dirs).
 - Host: Homebrew last upgraded 2026-11-25 05:13Z; the decider is over, so host updates are free again.
 
 ## Next (in order)
@@ -51,10 +52,8 @@ M76 is decided: `Qwen3.8-27B-Fable-Distill-OptiQ-4.5bpw-mixed` ships TQ4 KV + `t
 
 ## Worktrees and scratch (each: resolution)
 
-- `worktrees/m76-g3-{n16,x}`, `m76-g2-{n16,x}`, `m76-ship`: remove after the push (keep `m76-g3-x` if stage 4 reuses it).
-- `worktrees/evidence-s31`: remove after the push.
-- `fe-s30e/`, `fe-s31a/`, `fe-s31b/`, `fe-s31c/` (worktrees `impl` / `tests`): records kept in `docs/reviews/`; raw material stays
-  in scratch (quotes PII patterns); remove the worktrees (`unlink` the `.venv-bench` symlinks first).
+- `worktrees/m76-g3-{n16,x}`, `m76-g2-{n16,x}`: remove when stage 4's arms are built (keep `m76-g3-x` if stage 4 reuses it).
+- `fe-s30e/`, `fe-s31a/`, `fe-s31b/`, `fe-s31c/`, `fe-s31d/`: raw review material only (quotes PII patterns; records in `docs/reviews/`).
 - `m76-w2-*`, `m76-q-*`, `m76-f45-*`: keep until stage 4 is done.
 - Scratch to keep: `m76/p426/{wave2.tg2,wave2.tg2-s30-runaway-unaccounted,rehearsal.tg2,exec-latency-s29}/`,
   `m76/panel-a2-p0096-first-attempt/`.
