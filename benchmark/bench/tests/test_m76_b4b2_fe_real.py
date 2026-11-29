@@ -105,9 +105,12 @@ def test_partial_signals_regenerate_byte_identically(tmp_path):
     assert (tmp_path / "S.json").read_bytes() == (M76 / "SIGNALS-partial.json").read_bytes()
 
 
-# (b) the committed frozen stage-3 panel is unchanged by the A8 work (its members are A1–A5 and A7-s1..s3, none A8)
-def test_the_frozen_panel_has_no_a8_member():
-    assert sorted(p.name for p in (M76 / "panel").iterdir() if p.is_dir()) == ["A1", "A2", "A3", "A4", "A5", "A7-s1", "A7-s2", "A7-s3"]
+# (b) the committed panel's members are the frozen stage-3 ones (A1–A5, A7-s1..s3) plus exactly B8-A8's accepted A8 decider
+# sessions (A8-s1, A8-s2, judged after the C397-identity readout) — no other A8 member, no other session
+def test_the_panel_members_are_the_frozen_ones_plus_the_a8_deciders():
+    assert sorted(p.name for p in (M76 / "panel").iterdir() if p.is_dir()) == [
+        "A1", "A2", "A3", "A4", "A5", "A7-s1", "A7-s2", "A7-s3", "A8-s1", "A8-s2"]
+    assert a8_panel_members(V.verify_a8_kv(M76, sha(M76 / "B8.json"))) == ["A8-s1", "A8-s2"]
 
 
 # ------------------------------------------------------------------------------------------------------------------ §7.2 projection
@@ -118,9 +121,17 @@ def projection(sig):
     sig["header"] = {k: v for k, v in sig["header"].items() if "sha" not in k and "n_inputs" not in k and "a8" not in k.lower()}
     for k in ("inputs", "inputs_a8", "flags"):          # the candidate adds `inputs_a8` beside B8's `inputs`
         sig.pop(k, None)
-    for m in ((sig.get("panel") or {}).get("members") or {}).values():
+    panel = sig.get("panel") or {}
+    members = panel.get("members") or {}
+    for k in [k for k in members if str(k).startswith("A8-")]:     # the judged A8 panel members (B8-A8's sessions)
+        members.pop(k)
+    for m in members.values():
         m.pop("holm_p", None)
-    comp = (sig.get("panel") or {}).get("completeness")
+    for k in ("family", "tested"):                      # B8-A8 adds its `A8-<session>` members to the family / tested lists
+        if isinstance(panel.get(k), list):
+            panel[k] = _non_a8(panel[k])
+    panel.pop("m", None)                                # Holm's m grows by the tested A8 members; checked in the test
+    comp = panel.get("completeness")
     if isinstance(comp, dict):                          # B8-A8 adds its `A8-<session>` members to the expected / missing lists
         for k in ("expected", "missing_members"):
             comp[k] = _non_a8(comp.get(k))
@@ -176,6 +187,13 @@ def test_a8_record_changes_only_the_a8_parts_of_the_real_sheet(committed, partia
     gc, wc = got["panel"]["completeness"], want["panel"]["completeness"]
     assert gc["expected"] == wc["expected"] + members
     assert gc["missing_members"] == wc["missing_members"] + [m for m in members if not (M76 / "panel" / m).is_dir()]
+    # the A8 panel content is exactly B8-A8's members: in the family, tested and scored when judged, and Holm's m grows by them
+    gp, wp = got["panel"], want["panel"]
+    assert not [m for m in wp["family"] + wp["tested"] + list(wp["members"]) if str(m).startswith("A8-")]
+    assert gp["family"] == wp["family"] + members
+    a8_tested = [m for m in members if gp["members"][m]["tested"]]
+    assert gp["tested"] == wp["tested"] + a8_tested
+    assert gp["m"] == len(gp["tested"]) == wp["m"] + len(a8_tested)
     assert flags_without_a8(got["flags"]) == flags_without_a8(want["flags"])
 
 
@@ -222,7 +240,7 @@ def test_the_real_record_binds_b8_and_its_inputs(real_doc):
 
 
 # (c) the decider ran on the amendment (S29 rule 3.6): every selected decider attempt's chain names the sealed post-pilot
-# amendment, which binds this v8 base and the accepted pilot's dossier; X s1 a1 / a2 (INVALID before any item) are not selected;
+# amendment, which binds this v8 base and the accepted pilot's dossier; the selected attempts are the sequencer's VALID ones;
 # the s1 / s2 / reload pairs are accepted on it, the pilot on the v8 base
 def test_the_real_decider_pairs_are_accepted_on_the_amendment(real_doc):
     got = sessions(real_doc)
@@ -239,9 +257,14 @@ def test_the_real_decider_pairs_are_accepted_on_the_amendment(real_doc):
     for arm in PAIR:
         chain = json.loads((TG2 / got["pilot"]["attempts"][arm] / "chain.json").read_text())
         assert chain["frozen_record"]["sha256"] == v8["sha256"]
+    # C397 identity: every leg ran once (a1, VALID); the selected attempt of every session and arm is that sequencer-recorded
+    # VALID attempt (the S28 run's INVALID x-s1 a1 / a2 now live in wave2.tg2-s28-cpp-untestable/)
     seq = json.loads((TG2 / "run" / "sequence.json").read_text())
-    assert {(l["leg"], l["attempt"]): l["state"] for l in seq["legs"]}[("tg2-m76-x-s1", 2)] == "INVALID"      # the premise
-    assert got["s1"]["attempts"]["x"] not in ("tg2-m76-x-s1.a1", "tg2-m76-x-s1.a2")
+    state = {(l["leg"], l["attempt"]): l["state"] for l in seq["legs"]}
+    for s in ("pilot", "s1", "s2", "reload"):
+        for arm in PAIR:
+            leg = f"tg2-m76-{arm}-{s}"
+            assert got[s]["attempts"][arm] == f"{leg}.a1" and state[(leg, 1)] == "VALID", (s, arm, got[s]["attempts"])
 
 
 # (c) the new-identity pilot pair is accepted as a whole record: both arms' four rows, the dossier, the harvest, provenance

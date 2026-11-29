@@ -245,7 +245,13 @@ def test_the_real_n16_s1_attempt_satisfies_every_per_attempt_binding():
     v8 = json.loads((M76 / "wave2.tg2" / "run" / "v8_base.json").read_text())
     assert len(att["rows"]) + len(att["dnf"]) == 80 and att["planned"] == 80
     assert att["slot_reasons"] == [] and V.a8_seed_reasons("n16", att, "s1") == []
-    assert V.a8_v8_identity_reasons(reader, "n16", att, "s1", v8) == []
+    # C397 identity (S31-P6): v8 carries the wrong grader_image_id; B8-A8 reads the sealed erratum and so does this check. Without
+    # it the only mismatches are that one field; with it there are none
+    erratum, _ = V._a8_v8_erratum(reader, M76 / "wave2.tg2" / "run", v8)
+    assert erratum is not None and erratum["field"] == "grader_image_id"
+    bare = V.a8_v8_identity_reasons(reader, "n16", att, "s1", v8)
+    assert bare and all("v8_base grader_image_id" in r for r in bare), bare
+    assert V.a8_v8_identity_reasons(reader, "n16", att, "s1", v8, erratum) == []
     assert V.final_tree_reasons("n16", att, V.KV_REPO_PREFIX, V.A8_NS) == []
     from bench import schedules
     schedules.check_tg2_p426(att["schedule"], W.draw_doc(), "s1")

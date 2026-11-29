@@ -14,7 +14,11 @@ from bench import kv_line
 from bench import p475_kv as K
 from bench.tests import test_m76_b1_impl_support as S
 
-REAL = (S.REPO / "main_models.yaml").read_text()
+# the f45 base: the native16 registry the M76 ship change (C396) replaced, vendored (today's entry is its X arm; see
+# test_m76_b1_fe_support.test_the_shipped_entry_is_the_f45_x_arm_of_the_base)
+from bench.tests.test_m76_b1_fe_support import REAL_REGISTRY as _F45_BASE  # noqa: E402
+
+REAL = _F45_BASE.read_text()
 
 
 # ---------------------------------------------------------------------------------------------- the campaign table

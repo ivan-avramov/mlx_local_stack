@@ -9,6 +9,7 @@ from __future__ import annotations
 import hashlib
 import json
 import os
+import re
 from pathlib import Path
 
 import pytest
@@ -66,8 +67,11 @@ A8_FREE = Path(__file__).resolve().parent / "fixtures" / "m76_signals_without_a8
 
 @pytest.mark.parametrize("partial,name", [(False, "SIGNALS"), (True, "SIGNALS-partial")])
 def test_signals_without_b8_a8_are_byte_identical_to_the_a8_free_golden(tmp_path, partial, name):
-    """S29 (Sol cold read): the A8-free path keeps an independent byte golden — the sheets as committed before the A8 readout
-    (`fixtures/m76_signals_without_a8/`); with no B8-A8 the sheets regenerate byte-identically to them."""
+    """S29 (Sol cold read): the A8-free path keeps an independent byte golden (`fixtures/m76_signals_without_a8/`); with no
+    B8-A8 the sheets regenerate byte-identically to them. Refreshed S31 on the complete panel (A2's p0096 re-judged): against
+    the pre-readout golden only the panel changed (A2 39→40 judged, completeness, the `panel_incomplete` flag cleared, the
+    non-partial sheet now ingesting the members); A1–A7 axes, decode and header were byte-equal. A8-s1 / A8-s2 panel dirs
+    never enter the A8-free sheet."""
     md, js = _signals(tmp_path, partial=partial)
     assert md == (A8_FREE / f"{name}.md").read_text()
     assert js == (A8_FREE / f"{name}.json").read_text()
@@ -117,6 +121,16 @@ def _without_a8_members(value, members):
     if isinstance(comp, dict):
         for k in ("expected", "missing_members"):
             comp[k] = [m for m in comp.get(k) or [] if m not in members]
+        # the panel record itself (judged A8 members): their entries, the family / tested lists, and Holm (m and every holm_p
+        # move with the tested A8 members; m is checked by the caller)
+        for k in ("family", "tested"):
+            if isinstance(value.get(k), list):
+                value[k] = [m for m in value[k] if m not in members]
+        value.pop("m", None)
+        for m in members:
+            (value.get("members") or {}).pop(m, None)
+        for rec in (value.get("members") or {}).values():
+            rec.pop("holm_p", None)
     if isinstance(value, dict) and value.get("flag") == "panel_incomplete":
         items = list(value.get("items") or [])
         kept = [m for m in items if m not in members]
@@ -127,8 +141,9 @@ def _without_a8_members(value, members):
 
 def test_with_b8_a8_the_sheet_differs_only_in_a8_content(tmp_path, regenerated):
     """§7.2 projection on the real records: the A1–A7 sections, panel and coverage are unchanged except for A8 content — the A8
-    section, the B8-A8 header line, the A8 decode lines, A8 flags, and the panel completeness now also expecting B8-A8's
-    `A8-<session>` members (missing: none is judged in the frozen panel)."""
+    section, the B8-A8 header line, the A8 decode lines, A8 flags, the panel completeness now also expecting B8-A8's
+    `A8-<session>` members, and (S31: A8-s1 / A8-s2 judged) their panel member lines / entries, family / tested lists and Holm
+    (m grows by the tested A8 members, so every member's Holm p may move; raw p and every other column unchanged)."""
     md, js = _signals(tmp_path, b8_a8=regenerated.with_name("B8-A8.json"))
     (tmp_path / "base").mkdir()
     base_md, base_js = _signals(tmp_path / "base")     # S29: the A8-free reference is generated, not the committed sheet
@@ -142,6 +157,15 @@ def test_with_b8_a8_the_sheet_differs_only_in_a8_content(tmp_path, regenerated):
                       f"expected members {g_comp['expected']}, missing {g_comp['missing_members']}")
              .replace(f"panel incomplete: missing members {c_comp['missing_members']}",
                       f"panel incomplete: missing members {g_comp['missing_members']}") for x in base]
+    holm = re.compile(r"(, p (?:n/a|[0-9.]+)), Holm p (?:n/a|[0-9.]+)$")
+
+    def drop_holm(x, sec):                              # a panel member line's Holm p (it moves with m)
+        return holm.sub(r"\1", x) if sec and sec.startswith("## Panel") and x.startswith("- A") else x
+
+    section = None
+    for i, x in enumerate(want):
+        section = x if x.startswith("## ") else section
+        want[i] = drop_holm(x, section)
     lines = md.split("\n")
     assert any(line.startswith("- B8-A8.json sha256: `") for line in lines)
     start = lines.index(next(x for x in lines if x.startswith("## A8 tg2")))
@@ -154,11 +178,17 @@ def test_with_b8_a8_the_sheet_differs_only_in_a8_content(tmp_path, regenerated):
             continue
         if section and section.startswith(("## Decode per item", "## Flags")) and x.startswith("- A8"):
             continue                                     # A8 decode lines / A8 flags
-        projected.append(x)
+        if section and section.startswith("## Panel") and any(x.startswith(f"- {m}:") for m in members):
+            continue                                     # the judged A8 panel members' lines
+        projected.append(drop_holm(x, section))
     assert projected == want
+    gp, cp = sig["panel"], committed["panel"]
+    assert gp["family"] == cp["family"] + members
+    a8_tested = [m for m in members if gp["members"][m]["tested"]]
+    assert gp["tested"] == cp["tested"] + a8_tested and gp["m"] == cp["m"] + len(a8_tested) == len(gp["tested"])
     for k in ("A1", "A5", "A7", "A2", "A3", "A4", "M1"):
         assert sig["axes"][k] == committed["axes"][k]
-    assert _without_a8_members(sig["panel"], members) == committed["panel"]
+    assert _without_a8_members(sig["panel"], members) == _without_a8_members(committed["panel"], members)
     assert ([_without_a8_members(f, members) for f in sig["flags"] if f.get("member") != "A8"]
             == [_without_a8_members(f, members) for f in committed["flags"]])
     assert not str(sig["axes"]["A8"].get("status", "")).startswith("incomplete")      # the decider feeds the A8 section
