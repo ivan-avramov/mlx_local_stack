@@ -355,8 +355,14 @@ models:
     kv_prealloc_tokens: 262144   # standing rule: prealloc = cap
     cache_session_shrink: true  # C85: compact idle padding; restore the full floor on active reuse.
     kv_quant_scheme: turboquant
-    kv_bits: 0  # C81: native16 KV is the operator-approved default; quantization disabled.
-    # PROVISIONAL KV mode (C81, 2026-09-13): M42 peak47.14GB; C80 math/code pilot no outcome changes.
+    # CERTIFIED M76 2026-11-29 (C396; X = TQ4 KV + tq4_attention m72_exact, MTP ON, build s4): X - N16 by the pre-registered B7 rule,
+    # acc_strict@budget: A1 Math500 PASS +2.0 pp (loss bound 0.0), A5 long context PASS 0/72 discordant (bound 9.2), A7 tg1 PASS
+    # +1.6 pp (bound 3.9), A8 tg2 PASS +2.5 pp [-3.1, +9.4] (bound 3.1 at alpha* 0.001; no language HOLD or C392 guard); panel complete,
+    # 0 flags (A8-s1 0.495 / A8-s2 0.502, Holm p 1.0); decode X/N16 0.85-0.92; -13 GB at 256K (stage 1). B8-A8 applies the sealed v8
+    # erratum S31-P6. benchmark/results/m76/SIGNALS.md; README M76 row. Supersedes the native16 default (C81) below.
+    kv_bits: 4
+    tq4_attention: m72_exact
+    # HISTORY (superseded by M76): PROVISIONAL KV mode (C81, 2026-09-13): M42 peak47.14GB; C80 math/code pilot no outcome changes.
     # Measured on c5a6f97b / MLX0.32.2; earlier M40 all-axis certification used TQ4.
     # C82 2026-09-14: native16 retained after matched uniform8 pilot/capacity; at261449 prompt tokens,
     # peak47.14/48.21GB and decode12.95/5.67tok/s. Pilot outcomes identical; broader quality remains provisional.
