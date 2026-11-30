@@ -1,15 +1,15 @@
 # Handoff — 2026-11-29 (session 31 → 32: M76 stage 4 Wave 1 RUNNING; X shipped)
 
-THE one handoff. Read this, then `docs/PLAN.md` row **M85**, then `docs/open-questions.md` top entries (newest first: S31-P15,
+THE one handoff. Read this, then `docs/PLAN.md` row **M85**, then `docs/open-questions.md` top entries (newest first: C401, S31-P15,
 S31-P14 … S31-P1, C400, C399). Model names: FULL registry names only. Review rounds: 3 per artifact. Label points `S32-P<n>`.
-Decisions: session 31 ruled C399, C400 (next **C401**).
+Decisions: session 31 ruled C399, C400, C401 (next **C402**).
 
 Operator stance (C385, C390, C394, C398): bias for quality; declarative, intent-oriented solutions; the designer decides everything
 within its authority as recorded lead calls (process, review rounds within the cap, tests, four-eyes Go / Accept, run-time calls);
 the operator sees only major calls (picks / ship, pushes, phase 4 / 5, anything AGENTS reserves). Every push needs its own word.
 A change to what the daily driver serves (this checkout's `main_models.yaml`) waits off `main` until the operator approves (S31-P9).
 Watch for ratholing: size a fix to the data; when rounds keep finding one defect class, question the constraint (S31-P4).
-Confirm in the first reply that C394 / C398 / C400 carry into session 32.
+Confirm in the first reply that C394 / C398 / C400 / C401 carry into session 32.
 
 ## Goal
 
@@ -39,12 +39,12 @@ v1.2). V ships only if V − X AND V − N16 both PASS (part 2, not built — S3
    Look at `p426_wave2.py --stage 4` and the stage-3 launchers (`m76/p426/wave2.tg2/launch_s30.sh`) for the shape.
 4. Never run helper test suites or a gate beside a leg (S30-P16); power 140 W / 28 V; one docker suite at a time.
 
-## Open for the operator (S31-P15)
+## Ruled at the end of session 31 (C401, answers S31-P15)
 
-1. Part 2 (V − N16): decide at the Wave 1 trend call (rec: build only if V − X trends PASS).
-2. Reuse stage-3 N16 legs instead of rerunning (rec: rerun).
-3. The after-cap stage-4 fix (spoofed `--workdir`) — accepted unless the operator objects.
-4. Push timing (rec: once, at the end of stage 4, after a gate).
+1. Part 2 (V − N16): decided at the Wave 1 trend call — build only if V − X trends PASS (bring that call to the operator).
+2. Part 2 reruns N16 (stage-3 N16 legs not reused).
+3. The after-cap stage-4 fix (spoofed `--workdir`) is accepted.
+4. Push `main` once at the end of stage 4 after a quiet-box gate — ask the operator's word for that push.
 
 ## Next, after stage 4
 
