@@ -25,7 +25,8 @@ v1.2). V ships only if V − X AND V − N16 both PASS (part 2, not built — S3
 
 ## FIRST (in order)
 
-1. **Stage 4 Wave 1 is RUNNING** (launched 17:26 sequencer-log time, `$STACK_WORKDIR/m76/p426/st4/launch_wave1.sh`; pid in
+1. **Stage 4 Wave 1 is RUNNING** (launched 2026-11-29 17:26 PST = 2026-11-30 01:26Z — the sequence log is box-local PST; the first leg
+   `math500-m76-st4-x-smoke` ended VALID and harvested 17:40 PST; `$STACK_WORKDIR/m76/p426/st4/launch_wave1.sh`; pid in
    `st4/wave1.pid`; log `st4/wave1/sequence.log`, stdout `st4/wave1.stdout`): 30 legs, block 1 X → V, block 2 V → X, M1 dropped.
    Arms `$STACK_WORKDIR/worktrees/m76-st4-{n16,x,v}` (branches `m76-st4-{base,x,v}`): base `be4e0fffd` (= shipped main `996f55aef`
    + KV keys restored), X `38a59f881`, V `dfe4e19e4`; frozen `st4/frozen.s4.json` (`07521621…`). Relaunch / resume ONLY via the
