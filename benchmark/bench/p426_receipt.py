@@ -483,14 +483,20 @@ def kv_difference_problems(entries) -> list:
     return problems
 
 
-def write_kv_dossier(path, *, pair, ref, test, arms, differences, verdict, corpus="tg1") -> dict:
+def write_kv_dossier(path, *, pair, ref, test, arms, differences, verdict, corpus="tg1", stage=None) -> dict:
     """The KV pair dossier `pairs/<pair>__<ref>-a<n>__<test>-a<m>.json` (exclusive-created, self-hashed): `{pair, lever: kv,
     ref, test, arms: {<arm>: {attempt, receipt_sha256, harvest_sha256}}, differences, verdict, at}`; a PASS is re-checked
-    against its own receipts (`kv_pair_problems`). M76 B4b-1: the pairs of `corpus` (`dossier_pairs`)."""
+    against its own receipts (`kv_pair_problems`). M76 B4b-1: the pairs of `corpus` (`dossier_pairs`). S31-P13 `stage=4`: the
+    pair (x, v), every attempt a stage-4 name, the record carries `stage: 4` (stage 3: no field, unchanged)."""
     from . import chain_ops as co
-    from bench.p426_plan import check_kv_pair
+    from bench.p426_plan import check_kv_pair, check_stage_pair, stage_fields, stage_of_name
 
     check_kv_pair(ref, test)
+    if stage is not None:
+        check_stage_pair(stage, ref, test)
+        wrong = [arms[a]["attempt"] for a in (ref, test) if stage_of_name(arms[a]["attempt"]) != stage]
+        if wrong:
+            raise ValueError(f"the attempts {wrong} are not stage-{stage} attempts (stages never mix)")
     allowed = dossier_pairs(corpus)
     if pair not in allowed:
         raise ValueError(f"pair must be one of {allowed}, not {pair!r}")
@@ -516,4 +522,4 @@ def write_kv_dossier(path, *, pair, ref, test, arms, differences, verdict, corpu
         if found:
             raise ValueError("a PASS dossier cannot carry pair problems: " + "; ".join(found)[:400])
     return ph.write_exclusive(path, dict(pair=pair, lever="kv", ref=ref, test=test, arms=out, differences=list(differences),
-                                         verdict=verdict, at=co.utc_stamp()))
+                                         verdict=verdict, at=co.utc_stamp(), **(stage_fields(stage) if stage is not None else {})))

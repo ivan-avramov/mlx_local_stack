@@ -846,6 +846,21 @@ def _watcher_for(repo, total, out_dir, interval_s=None, startup_s=10.0):
 FROZEN = "p426/frozen.json"  # K2: S's frozen-build record, under $STACK_WORKDIR (a label's: `p426_plan.frozen_path`)
 
 
+def _cross_stage_problems(args, *, workdir):
+    """S31-P13 (constraint 8): every path a KV leg writes or serves from (`--receipt-dir`, `--stack-root`, `--stack-root-off`)
+    lies in the leg's stage (`p426_plan.stage_path_problems`, classified below `workdir` — the verified $STACK_WORKDIR);
+    [] when all do."""
+    from bench import p426_plan
+
+    stage = args.stage if args.stage is not None else p426_plan.DEFAULT_STAGE
+    problems = []
+    for flag in ("receipt_dir", "stack_root", "stack_root_off"):
+        value = getattr(args, flag, None)
+        if value:
+            problems += p426_plan.stage_path_problems(stage, Path(value), "--" + flag.replace("_", "-"), workdir=workdir)
+    return problems
+
+
 def _main_kv(args, build, name):
     """M76 B3 (lever kv): the arm's own worktree serves its committed registry; the record is
     `$STACK_WORKDIR/m76/p426/frozen.<label>.json` (`p426_plan.kv_record_problems`); the delta's base is the recorded N16
@@ -867,17 +882,20 @@ def _main_kv(args, build, name):
         if not configured or Path(configured).resolve() != Path(args.workdir).resolve():
             raise ValueError(f"--workdir {args.workdir} is not $STACK_WORKDIR ({configured})")
         repo = Path(args.stack_root).resolve()
-        frozen_path = p426_plan.kv_frozen_path(Path(args.workdir).resolve(), build)
+        stage = getattr(args, "stage", None)                 # S31-P13: None = stage 3 (unchanged); 4 = the stage-4 record / names
+        frozen_path = p426_plan.kv_frozen_path(Path(args.workdir).resolve(), build,
+                                               **({"stage": stage} if stage is not None else {}))
         if not frozen_path.is_file():
             raise FileNotFoundError(f"frozen record {frozen_path} is missing")
         frozen_bytes = frozen_path.read_bytes()
         pins = dict(json.loads(frozen_bytes), frozen_sha=hashlib.sha256(frozen_bytes).hexdigest())
-        refused = p426_plan.kv_record_problems(pins, build, (args.arm,))
+        refused = p426_plan.kv_record_problems(pins, build, (args.arm,), **({"stage": stage} if stage is not None else {}))
         if refused:
             raise ValueError(f"frozen record {frozen_path.name} is not build {build}'s: {'; '.join(refused)[:600]}")
-        plan = p426_plan.plan_leg(repo, args.axis, args.arm, args.block, smoke=args.smoke, workdir=args.workdir,
+        plan =p426_plan.plan_leg(repo, args.axis, args.arm, args.block, smoke=args.smoke, workdir=args.workdir,
                                   reviewed_head=pins.get("mlx_vlm"), production_ref=pins.get("production_ref"), build=build,
-                                  lever="kv", tier=args.tier, certified_by=args.certified_by)
+                                  lever="kv", tier=args.tier, certified_by=args.certified_by,
+                                  **({"stage": stage} if stage is not None else {}))
         own_path = repo / "main_models.yaml"
         own_text = own_path.read_bytes().decode("utf-8")
         base = subprocess.run(["git", "-C", str(repo), "show", f"{pins[f'stack_head_{p426_plan.KV_REF}']}:main_models.yaml"],
@@ -961,6 +979,8 @@ def main(argv=None):
                     help="M76 B3: kv = an M76 KV arm (n16 / x / v, MTP ON) on build s3; the base is the recorded n16 commit")
     ap.add_argument("--tier", type=int, default=1, choices=(1, 2), help="lever kv, math500 / longctx: the tier")
     ap.add_argument("--certified-by", default=None, help="lever kv, a TQ4 arm's m1 leg: the stage-2 record (M76 B2)")
+    ap.add_argument("--stage", type=int, default=None, choices=(3, 4),
+                    help="lever kv, S31-P13: the M76 stage (default 3); 4 = an x / v leg on build s4 under the stage-4 names")
     args = ap.parse_args(argv)
     from bench import p426_plan
 
@@ -968,19 +988,38 @@ def main(argv=None):
         build = p426_plan.check_build(args.build)
         lever = p426_plan.check_lever(args.lever)
         p426_plan.check_arm(lever, args.arm)
+        if args.stage is not None and lever != "kv":
+            raise ValueError("--stage is a lever kv flag (M76)")    # S31-P13: any explicit value, before the default is normalised
+        if args.stage == 3:
+            args.stage = None                        # S31-P13: `--stage 3` is the default (stage 3, unchanged)
         if lever == "kv":
             p426_plan.check_kv_build(build)
+            if args.stage is not None:
+                p426_plan.check_stage_build(args.stage, build)
+                if args.arm not in p426_plan.STAGE_PAIR[args.stage]:
+                    raise ValueError(f"stage {args.stage} runs the arms {list(p426_plan.STAGE_PAIR[args.stage])}, not {args.arm}")
         elif args.tier != 1 or args.certified_by:
             raise ValueError("--tier / --certified-by are lever kv flags")
+        elif args.stage is not None:
+            raise ValueError("--stage is a lever kv flag (M76)")
     except ValueError as exc:
         print(f"[p426_leg] refused: {exc}", file=sys.stderr)
         return 2
     sel_ = "smoke" if args.smoke else args.block
     if lever == "kv":
         try:
-            name = p426_plan.kv_leg_name(args.axis, args.arm, sel_, args.tier)
+            name = p426_plan.kv_leg_name(args.axis, args.arm, sel_, args.tier,
+                                         **({"stage": args.stage} if args.stage is not None else {}))
         except ValueError as exc:
             print(f"[p426_leg] refused: {exc}", file=sys.stderr)
+            return 2
+        configured = os.environ.get("STACK_WORKDIR")      # S31-P13: --workdir is verified before it classifies any path
+        if not configured or Path(configured).resolve() != Path(args.workdir).resolve():
+            print(f"[p426_leg] refused: --workdir {args.workdir} is not $STACK_WORKDIR", file=sys.stderr)
+            return 2
+        problems = _cross_stage_problems(args, workdir=Path(configured).resolve())  # before the receipted path
+        if problems:
+            print(f"[p426_leg] refused: {problems[0]}", file=sys.stderr)
             return 2
         return _main_kv(args, build, name)
     name = p426_plan.leg_name(args.axis, args.arm, sel_, build)

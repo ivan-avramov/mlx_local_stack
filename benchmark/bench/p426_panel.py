@@ -1262,9 +1262,36 @@ def kv_rubric(member):
     return "code" if member.startswith(("A7-", "A8-")) else KV_MEMBER_RUBRIC[member]
 
 
-def kv_member_build(member, b8_a8=None):
-    """S30-P5: the build a member's compared outputs ran on. Wave 1 / A7: `KV_PANEL_BUILD` (s3). A8: the one `p426_plan.KV_BUILDS`
-    build whose `EXPECTED_BUILDS` (mlx_vlm, mlx_serve) pins equal B8-A8's `v8_base.gitlinks`; none or several → refused."""
+def kv_stage_of(doc, what="record"):
+    """S31-P13: a record's stage for the panel's stage-aware helpers — None (stage 3) or 4; a malformed stage refuses."""
+    from bench.p426_plan import DEFAULT_STAGE, stage_of_record
+
+    try:
+        st = stage_of_record(doc)
+    except ValueError as exc:
+        raise _refusal(f"{what}: {exc}") from None
+    return None if st == DEFAULT_STAGE else st
+
+
+def kv_stage_binding(stage, *, record=None, path=None, what="panel"):
+    """S31-P13 (constraint 8): `record` (absent `stage` = 3) and `path` (resolved) belong to `stage` (None = 3); else refused."""
+    from bench.p426_plan import DEFAULT_STAGE, record_stage_problems, stage_path_problems
+
+    st = stage or DEFAULT_STAGE
+    problems = (record_stage_problems(record, st, what) if record is not None else []) + (
+        stage_path_problems(st, path, what) if path is not None else [])
+    if problems:
+        raise _refusal(problems[0])
+
+
+def kv_member_build(member, b8_a8=None, stage=None):
+    """S30-P5: the build a member's compared outputs ran on. Wave 1 / A7: `KV_PANEL_BUILD` (s3; S31-P13 stage 4: s4). A8: the
+    one `p426_plan.KV_BUILDS` build whose `EXPECTED_BUILDS` (mlx_vlm, mlx_serve) pins equal B8-A8's `v8_base.gitlinks`; none or
+    several → refused."""
+    if stage is not None and not str(member).startswith("A8-"):
+        from bench.p426_plan import STAGE_BUILD
+
+        return STAGE_BUILD[stage]
     if not str(member).startswith("A8-"):
         return KV_PANEL_BUILD
     from bench.p426_plan import EXPECTED_BUILDS, KV_BUILDS
@@ -1304,9 +1331,14 @@ def kv_a8_member_sessions(b8_a8):
     return tuple(s for s in b8_a8.get("sessions") or [] if s in acc)
 
 
-def kv_tunes(ref, test):
-    from bench.p426_plan import KV_NS, check_kv_pair
+def kv_tunes(ref, test, stage=None):
+    """The pair-key tunes `m76-<ref>`, `m76-<test>` (S31-P13 stage 4: `m76-st4-<arm>`)."""
+    from bench.p426_plan import KV_NS, check_kv_pair, check_stage_pair, stage_tune_ns
 
+    if stage is not None:
+        check_stage_pair(stage, ref, test)
+        ns = stage_tune_ns(stage)
+        return f"{ns}-{ref}", f"{ns}-{test}"
     check_kv_pair(ref, test)
     return f"{KV_NS}-{ref}", f"{KV_NS}-{test}"
 
@@ -1339,9 +1371,9 @@ def kv_select(axis, ref, test, correct_ref=None, correct_test=None):
     return items, excluded
 
 
-def kv_make_pairs(items, ref, test, seed=426, model=KV_MODEL_LABEL):
+def kv_make_pairs(items, ref, test, seed=426, model=KV_MODEL_LABEL, stage=None):
     """One blind pair per selected item, A / B slots balanced (exactly half show the treatment as A), seeded."""
-    ref_tune, test_tune = kv_tunes(ref, test)
+    ref_tune, test_tune = kv_tunes(ref, test, stage)
     key_ref, key_test = f"{model}@{ref_tune}", f"{model}@{test_tune}"
     flags = jp._balanced_flags(len(items), jp._sub_rng(seed, key_ref, key_test))
     out = []
@@ -1352,9 +1384,9 @@ def kv_make_pairs(items, ref, test, seed=426, model=KV_MODEL_LABEL):
     return out
 
 
-def kv_item_scores(rows, ref, test):
+def kv_item_scores(rows, ref, test, stage=None):
     """{item: {score, n, missing}}: treatment 1 / tie 0.5 / reference 0 per verdict (choices in the SHOWN order), averaged."""
-    test_tune = kv_tunes(ref, test)[1]
+    test_tune = kv_tunes(ref, test, stage)[1]
     out = {}
     for r in rows:
         s = out.setdefault(r["item_id"], {"sum": 0.0, "n": 0, "missing": 0})
@@ -1637,12 +1669,16 @@ def kv_freeze(out_dir, meta, judges, rubric, single_family=None):
                   identical=len(meta.get("identical") or []),
                   excluded={k: len(v) for k, v in sorted((meta.get("excluded") or {}).items())})
     member = str(meta.get("member"))
-    build = meta.get("build", None if member.startswith("A8-") else KV_PANEL_BUILD)   # S30-P5: A8's build comes from B8-A8
+    stage = kv_stage_of(meta, f"freeze: {member}")             # S31-P13: a stage-4 member's meta carries `stage: 4`
+    want = kv_member_build(member, stage=stage) if not member.startswith("A8-") else None
+    build = meta.get("build", None if member.startswith("A8-") else want)   # S30-P5: A8's build comes from B8-A8
     from bench.p426_plan import KV_BUILDS
 
-    if (build not in KV_BUILDS) if member.startswith("A8-") else (build != KV_PANEL_BUILD):
+    if stage is not None and member.startswith("A8-"):
+        raise _refusal(f"freeze: {member}: stage {stage} has no A8 member (A8 tg2 never runs V)")
+    if (build not in KV_BUILDS) if member.startswith("A8-") else (build != want):
         raise _refusal(f"freeze: {member}: build {build!r} is not the build of its compared outputs (A8: one of "
-                       f"{list(KV_BUILDS)} derived from B8-A8; Wave 1 / A7: {KV_PANEL_BUILD!r})")
+                       f"{list(KV_BUILDS)} derived from B8-A8; Wave 1 / A7: {want!r})")
     doc = dict(meta, version=KV_PANEL_VERSION, lever="kv", build=build, rubric=rubric, rubric_sha256=rubric_sha(rubric),
                judges=judges_rec, single_family=single_family, files=files, counts=counts)
     (out / FROZEN_NAME).write_text(json.dumps(doc, sort_keys=True, indent=1) + "\n", encoding="utf-8")
@@ -1662,16 +1698,20 @@ def _kv_frozen_set(out, rows):
     return sorted(set(paths) | set(extra))
 
 
-def kv_check_frozen(out_dir, b8_a8_path=None):
+def kv_check_frozen(out_dir, b8_a8_path=None, stage=None):
     """A KV member's FROZEN.json: present, every frozen file unchanged, the frozen set exactly the manifest's, the manifest's
     rows consistent with the frozen items (treatment slot, keys, judges x both orders), the KV pair / build / rubric; else
     RefusalError. Returns FROZEN. S30-P5: the build is the member's derived build (`kv_member_build`); an A8 member's from the
-    B8-A8 record it is bound to (`b8_a8_path`, else `B8-A8.json` beside the panel root; its sha = FROZEN `b8_sha256`)."""
+    B8-A8 record it is bound to (`b8_a8_path`, else `B8-A8.json` beside the panel root; its sha = FROZEN `b8_sha256`).
+    S31-P13: the member's stage (FROZEN `stage`, absent = 3) is `stage` (None = 3) and its directory resolves into that
+    stage's namespace; a stage-4 member binds the stage-4 build and tunes."""
     out = Path(out_dir)
     try:
         doc = json.loads((out / FROZEN_NAME).read_text(encoding="utf-8"))
     except (OSError, UnicodeDecodeError, ValueError):
         raise _refusal(f"panel {out.name}: {FROZEN_NAME} is missing or unreadable") from None
+    kv_stage_binding(stage, record=doc if isinstance(doc, dict) else {}, path=out, what=f"panel {out.name}")
+    member_stage = kv_stage_of(doc, f"panel {out.name}")
     files = doc.get("files") if isinstance(doc, dict) else None
     if not isinstance(files, dict) or "manifest.jsonl" not in files:
         raise _refusal(f"panel {out.name}: {FROZEN_NAME} lists no frozen files / manifest")
@@ -1685,7 +1725,8 @@ def kv_check_frozen(out_dir, b8_a8_path=None):
     if sorted(files) != _kv_frozen_set(out, rows):
         raise _refusal(f"panel {out.name}: the frozen file set != README + manifest + the manifest packets / attachments")
     b8_a8 = _kv_frozen_b8_a8(out, doc, b8_a8_path) if out.name.startswith("A8-") else None
-    _kv_check_manifest(doc, rows, out.name, _sha(out / FROZEN_NAME), build=kv_member_build(out.name, b8_a8))
+    _kv_check_manifest(doc, rows, out.name, _sha(out / FROZEN_NAME), build=kv_member_build(out.name, b8_a8, stage=member_stage),
+                       **({"stage": member_stage} if member_stage else {}))
     _kv_check_inputs(doc, rows, out, out.name)
     return doc
 
@@ -1698,19 +1739,19 @@ def _kv_rubric_ok(member, rubric, sha, frozen_sha=None):
     return rubric == kv_rubric(member) or (rubric, sha, frozen_sha) in KV_FROZEN_RUBRICS.get(member, ())
 
 
-def _kv_check_manifest(doc, rows, name, frozen_sha=None, build=None):
+def _kv_check_manifest(doc, rows, name, frozen_sha=None, build=None, stage=None):
     def bad(msg):
         return _refusal(f"panel {name}: {FROZEN_NAME} and manifest.jsonl disagree: {msg}")
 
-    from bench.p426_plan import check_kv_pair
+    from bench.p426_plan import check_kv_pair, check_stage_pair
 
-    build = build if build is not None else kv_member_build(name)    # A8 without its B8-A8: refused (no build derivable)
+    build = build if build is not None else kv_member_build(name, stage=stage)    # A8 without its B8-A8: refused
     if doc.get("lever") != "kv" or doc.get("version") != KV_PANEL_VERSION:
         raise bad("not a KV panel record (lever / version)")
     if doc.get("build") != build:
         raise bad(f"build {doc.get('build')!r} != {build!r}, the build of the member's compared outputs")
     try:
-        ref, test = check_kv_pair(*(doc.get("pair") or ()))
+        ref, test = check_stage_pair(stage, *(doc.get("pair") or ())) if stage else check_kv_pair(*(doc.get("pair") or ()))
     except (TypeError, ValueError):
         raise bad(f"pair {doc.get('pair')!r}") from None
     if doc.get("member") != name or not _kv_rubric_ok(name, doc.get("rubric"), doc.get("rubric_sha256"), frozen_sha):
@@ -1726,7 +1767,7 @@ def _kv_check_manifest(doc, rows, name, frozen_sha=None, build=None):
     sf = doc.get("single_family")
     if not two and not (isinstance(sf, dict) and isinstance(sf.get("label"), str) and sf["label"].strip()):
         raise bad("a single-family judge set without the operator's label (C166 / C206)")
-    ref_tune, test_tune = kv_tunes(ref, test)
+    ref_tune, test_tune = kv_tunes(ref, test, stage)
     meta = {}
     for it in doc.get("items") or []:
         if not (isinstance(it, dict) and isinstance(it.get("item"), str) and it.get("test_slot") in ("A", "B")
@@ -1802,23 +1843,23 @@ def _ingest_frozen(out_dir, frozen):
     return rows, report
 
 
-def kv_ingest(out_dir):
+def kv_ingest(out_dir, stage=None):
     """(FROZEN, admissible verdict rows, report) of one KV member (`a7_ingest`'s rule over `kv_check_frozen`)."""
-    frozen = kv_check_frozen(out_dir)
+    frozen = kv_check_frozen(out_dir, stage=stage)
     rows, report = _ingest_frozen(out_dir, frozen)
     return frozen, rows, report
 
 
-def kv_seal(out_dir, label, client_version):
+def kv_seal(out_dir, label, client_version, stage=None):
     """`a7-seal` for a KV member: the frozen Claude blind-judge's bare verdicts sealed against the member's FROZEN (its packets
     and sha); anything else is a permanent failed marker."""
-    return _seal_frozen(out_dir, kv_check_frozen(out_dir), label, client_version)
+    return _seal_frozen(out_dir, kv_check_frozen(out_dir, stage=stage), label, client_version)
 
 
-def kv_cursor(out_dir, label, runner=subprocess.run):
+def kv_cursor(out_dir, label, runner=subprocess.run, stage=None):
     """`a7-cursor` for a KV member (retries 0; verdicts bound to the member's FROZEN sha)."""
     out = Path(out_dir)
-    judge = frozen_judge(kv_check_frozen(out), label)
+    judge = frozen_judge(kv_check_frozen(out, stage=stage), label)
     if judge.get("client") != "cursor-agent":
         raise _refusal(f"judge {label!r} is not a cursor-agent judge")
     return run_cursor_judge(out.resolve(), judge, runner=runner, frozen_sha=_sha(out / FROZEN_NAME))
@@ -1856,6 +1897,7 @@ def kv_wave1_select(rows_root, b8, member, capture=None):
 
     kind = KV_MEMBER_KIND[member]
     ref, test = b8["pair"]
+    stage = kv_stage_of(b8, "B8.json")                        # S31-P13: the B8's own stage names its legs
     reader = V.Reader(rows_root, confine=True)
     ids = V.load_kv_ids(reader)
     items, excluded, identical = [], {}, []
@@ -1867,7 +1909,7 @@ def kv_wave1_select(rows_root, b8, member, capture=None):
         if not rec.get("accepted"):
             excluded.setdefault(f"rejected pair {label}", []).extend(_rejected_pair_keys(rec))
             continue
-        legs = {arm: V.load_kv_leg(reader, kind, arm, label, ids) for arm in (ref, test)}
+        legs = {arm: V.load_kv_leg(reader, kind, arm, label, ids, stage) for arm in (ref, test)}
         rows = {arm: {r["id"]: r["row"] for r in legs[arm]["rows"]} for arm in (ref, test)}
         keys = {k["key"][1]: k for k in rec["keys"]}
         rows = {arm: {x: r for x, r in rows[arm].items() if x in keys} for arm in (ref, test)}
@@ -1899,6 +1941,8 @@ def kv_a7_context(results_root, b8):
     if not isinstance(a7, dict):
         raise _refusal("B8.json has no axes.A7 (no Wave 2 record)")
     ref, test = b8["pair"]
+    stage = kv_stage_of(b8, "B8.json")                        # S31-P13: stage 4's attempts live under wave2.st4/
+    ns = {"namespace": V.kv_a7_axis(stage)["namespace"]} if stage else {}
     reader = V.Reader(Path(results_root))
     by_session, atts = {}, {}
     for p in a7.get("pairs") or []:
@@ -1907,9 +1951,9 @@ def kv_a7_context(results_root, b8):
                      on_manifest_sha256=(k.get("manifest_sha256") or {}).get(test)) for k in p.get("keys") or []]
         by_session[s] = dict(p, keys=keys)
         if p.get("accepted") and s in (a7.get("sessions") or []):
-            atts[s] = {slot: V._kv_load_attempt(reader, p["attempts"][arm], s, f"A7 {s} {arm}")
+            atts[s] = {slot: V._kv_load_attempt(reader, p["attempts"][arm], s, f"A7 {s} {arm}", **ns)
                        for slot, arm in (("off", ref), ("on", test))}
-    return dict(root=Path(results_root), by_session=by_session, atts=atts, prefix=V.KV_REPO_PREFIX)
+    return dict(root=Path(results_root), by_session=by_session, atts=atts, prefix=V.KV_REPO_PREFIX, **ns)
 
 
 # ------------------------------------------------------------------------------------------------- A8 (M76 B4b-2 §6)
@@ -2143,7 +2187,7 @@ def a8_leak_report(packets):
 
 
 def kv_export(rows_root, b8_path, judges_path, out_dir, prompts=None, *, members=None, images=None, single_family_label=None,
-              a7_inputs=None, sources=None, b8_a8_path=None, a8_inputs=None):
+              a7_inputs=None, sources=None, b8_a8_path=None, a8_inputs=None, stage=None):
     """Per member a fresh `<out_dir>/<member>/` (built as `.<member>.partial`, renamed on success): packets, manifest and
     FROZEN.json bound to B8.json's sha. Every packet input is derived by the tool (erratum v1.3): Wave 1 from the benchmark
     inputs of the items B8 covers (`kv_member_inputs`, `sources` = `KVInputSources()` by default), A7 from the polyglot start
@@ -2158,9 +2202,21 @@ def kv_export(rows_root, b8_path, judges_path, out_dir, prompts=None, *, members
     sources = sources if sources is not None else KVInputSources()
     b8, b8_sha = _kv_b8(b8_path)
     ref, test = b8["pair"]
+    out = Path(out_dir)
+    # S31-P13 (constraint 8): the B8, the panel root and the B8 file are the export's stage; stage 4: the pair (x, v), no A8
+    kv_stage_binding(stage, record=b8, path=out, what="kv-export")
+    kv_stage_binding(stage, path=Path(b8_path), what="--b8")
+    if stage is not None:
+        from bench.p426_plan import check_stage_pair
+
+        try:
+            check_stage_pair(stage, ref, test)
+        except ValueError as exc:
+            raise _refusal(str(exc)) from None
+        if b8_a8_path is not None:
+            raise _refusal(f"stage {stage} has no A8 member (A8 tg2 never runs V)")
     b8_a8, b8_a8_sha = _kv_b8_a8(b8_a8_path) if b8_a8_path is not None else (None, None)
     a8_sessions = kv_a8_member_sessions(b8_a8) if b8_a8 is not None else None
-    out = Path(out_dir)
     if not out.is_dir():
         raise _refusal(f"{out} is not a directory (the panel root)")
     family = kv_members(a8_sessions=a8_sessions)
@@ -2175,7 +2231,7 @@ def kv_export(rows_root, b8_path, judges_path, out_dir, prompts=None, *, members
         if dest.exists() or partial.exists():
             raise _refusal(f"{member} exists (or a partial export): packets are exported once into a fresh directory")
         judges, single = kv_judges(judges_path, "image" if member == "A3" else "text", single_family_label)
-        build = None if member.startswith("A8-") else kv_member_build(member)   # S30-P5: A8 below, from the verified B8-A8
+        build = None if member.startswith("A8-") else kv_member_build(member, stage=stage)   # S30-P5: A8 below, from B8-A8
         if member.startswith("A7-"):
             if not a7_inputs:
                 raise _refusal(f"{member}: the A7 packets need --results-root / --evidence-ref / --repo / --polyglot-root / "
@@ -2242,10 +2298,10 @@ def kv_export(rows_root, b8_path, judges_path, out_dir, prompts=None, *, members
         attachments = {i: a for i, (_rec, a) in inputs.items() if a is not None}
         if member == "A5":
             excluded = dict(excluded, rule=[KV_A5_RULE])
-        the_pairs = kv_make_pairs(items, ref, test)
-        test_tune = kv_tunes(ref, test)[1]
+        the_pairs = kv_make_pairs(items, ref, test, stage=stage)
+        test_tune = kv_tunes(ref, test, stage)[1]
         meta = dict(member=member, pair=[ref, test], b8_sha256=b8_a8_sha if member.startswith("A8-") else b8_sha, build=build,
-                    identical=sorted(identical), excluded=excluded,
+                    **({"stage": stage} if stage is not None else {}), identical=sorted(identical), excluded=excluded,
                     items=[dict(item=p["item_id"], test_slot="A" if f"@{test_tune}::" in p["a_key"] else "B",
                                 len_ref=lengths[p["item_id"]][0], len_test=lengths[p["item_id"]][1]) for p in the_pairs],
                     inputs={i: rec for i, (rec, _a) in sorted(inputs.items())})
@@ -2259,7 +2315,7 @@ def kv_export(rows_root, b8_path, judges_path, out_dir, prompts=None, *, members
             if partial.exists():
                 shutil.rmtree(partial)
             raise
-        done[member] = kv_check_frozen(dest, b8_a8_path if member.startswith("A8-") else None)
+        done[member] = kv_check_frozen(dest, b8_a8_path if member.startswith("A8-") else None, stage=stage)
     return done
 
 
@@ -2268,18 +2324,20 @@ def _kv_a7_packet(ctx, item, a7_inputs, top_ref):
     return _a7_packet(ctx, item, a7_inputs["polyglot_root"], a7_inputs["universe"], top_ref)
 
 
-def kv_panel_members(panel_dir, ref, test, b8_sha256, sessions=None, a8_sessions=None, b8_a8_sha256=None):
+def kv_panel_members(panel_dir, ref, test, b8_sha256, sessions=None, a8_sessions=None, b8_a8_sha256=None, stage=None):
     """{member: {judged, identical, vector, mean, excluded, report, length_adjusted, single_family}} of every member directory:
     each FROZEN re-checked (`kv_check_frozen`) and bound to THIS B8 record and pair; verdicts admitted only through the frozen
     packets with one valid verdict per frozen judge x order; the vector = admitted scores − 0.5 plus 0 per identical item.
-    B4b-2 §6.1: the A8 members (`a8_sessions`) are bound to B8-A8's sha (`b8_a8_sha256`), A1–A7 to B8's."""
+    B4b-2 §6.1: the A8 members (`a8_sessions`) are bound to B8-A8's sha (`b8_a8_sha256`), A1–A7 to B8's. S31-P13: every
+    member (and the root) is `stage`'s (None = 3); stage 4 scores against the stage-4 tunes."""
     panel_dir = Path(panel_dir)
+    kv_stage_binding(stage, path=panel_dir, what="the panel root")
     out = {}
     for member in kv_members(sessions, a8_sessions=a8_sessions):
         d = panel_dir / member
         if not d.is_dir():
             continue
-        frozen, rows, report = kv_ingest(d)
+        frozen, rows, report = kv_ingest(d, stage=stage)
         want = b8_a8_sha256 if member.startswith("A8-") else b8_sha256
         if frozen.get("b8_sha256") != want:
             raise _refusal(f"panel {member}: FROZEN.json is bound to another {'B8-A8' if member.startswith('A8-') else 'B8'} "
@@ -2287,12 +2345,12 @@ def kv_panel_members(panel_dir, ref, test, b8_sha256, sessions=None, a8_sessions
         if list(frozen.get("pair") or ()) != [ref, test]:
             raise _refusal(f"panel {member}: FROZEN.json is the pair {frozen.get('pair')}, not {[ref, test]}")
         admitted, excluded = admit(rows, [j["label"] for j in frozen["judges"]])
-        scores = kv_item_scores([r for it in sorted(admitted) for r in admitted[it]], ref, test)
+        scores = kv_item_scores([r for it in sorted(admitted) for r in admitted[it]], ref, test, stage)
         identical = frozen.get("identical") or []
         vector = [scores[it]["score"] - 0.5 for it in sorted(admitted)] + [0.0] * len(identical)
         la = None
         meta = {it["item"]: it for it in frozen.get("items") or []}
-        data = [dict(item=it, score=kv_item_scores([r], ref, test)[it]["score"],
+        data = [dict(item=it, score=kv_item_scores([r], ref, test, stage)[it]["score"],
                      log_len_ratio=math.log(meta[it]["len_test"] / meta[it]["len_ref"]))
                 for it in sorted(admitted) for r in admitted[it] if meta[it]["len_ref"] > 0 and meta[it]["len_test"] > 0]
         if data:
@@ -2394,13 +2452,18 @@ def main(argv=None):
     ks.add_argument("--out", required=True)
     ks.add_argument("--judge", required=True)
     ks.add_argument("--client-version", required=True)
+    for p in (ke, kx, kc, ks):
+        p.add_argument("--stage", type=int, default=None, choices=(3, 4),
+                       help="S31-P13: the M76 stage (default 3); 4 = the V − X panel (members under m76/panel.st4/)")
     args = ap.parse_args(argv)
     try:
         if args.cmd.startswith("kv-") != (args.lever == "kv"):
             raise V.RefusalError(f"{args.cmd} is a lever {'kv' if args.cmd.startswith('kv-') else 'mtp'} command "
                                  f"(--lever {args.lever})")
+        stage = V.kv_stage(getattr(args, "stage", None))
         if args.cmd == "kv-eligibility":
             b8, _sha256 = _kv_b8(args.b8)
+            kv_stage_binding(stage, record=b8, path=Path(args.b8), what="--b8")
             V.kv_check_roots(args.rows_root)
             print(json.dumps(kv_wave1_eligibility(args.rows_root, b8), sort_keys=True, indent=1))
             return 0
@@ -2420,14 +2483,15 @@ def main(argv=None):
                              members=tuple(m for m in args.members.split(",") if m) if args.members else None,
                              images=_json(args.images, "--images"), single_family_label=args.single_family_label,
                              a7_inputs=a7 if all(a7.values()) else None, b8_a8_path=args.b8_a8,
-                             a8_inputs=a8 if args.b8_a8 and all(a8.values()) else None)
+                             a8_inputs=a8 if args.b8_a8 and all(a8.values()) else None, **({"stage": stage} if stage else {}))
             print(json.dumps({m: f["counts"] for m, f in done.items()}, sort_keys=True))
             return 0
         if args.cmd == "kv-cursor":
-            print(json.dumps(kv_cursor(args.out, args.judge), sort_keys=True))
+            print(json.dumps(kv_cursor(args.out, args.judge, **({"stage": stage} if stage else {})), sort_keys=True))
             return 0
         if args.cmd == "kv-seal":
-            print(json.dumps(kv_seal(args.out, args.judge, args.client_version), sort_keys=True))
+            print(json.dumps(kv_seal(args.out, args.judge, args.client_version, **({"stage": stage} if stage else {})),
+                             sort_keys=True))
             return 0
         if args.cmd == "a7-export":
             top = V.repo_top(args.repo)

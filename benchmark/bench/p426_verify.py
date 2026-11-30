@@ -1534,6 +1534,46 @@ KV_AXES = {
                worktrees=("m76-g2",)),
 }
 KV_A7_WORKTREES = KV_AXES["A7"]["worktrees"]
+# S31-P13: stage 4 (V − X) — its own Wave 1 / A7 namespaces, attempt names and arm worktrees (`p426_plan` stage section)
+KV_ST4_ATTEMPT_RE = re.compile(r"^tg1-m76-st4-(x|v)-(pilot|s1|s2|s3|reload)\.a(\d+)$")
+KV_ST4_A7 = dict(namespace="wave2.st4", corpus="tg1", attempt_re=KV_ST4_ATTEMPT_RE, worktrees=("m76-st4",))
+
+
+def kv_stage(stage):
+    """None (stage 3: every name / namespace above, unchanged) or 4; a refusal otherwise."""
+    from bench.p426_plan import DEFAULT_STAGE, check_stage
+
+    if stage is None:
+        return None
+    try:
+        return None if check_stage(stage) == DEFAULT_STAGE else stage
+    except ValueError as exc:
+        raise RefusalError(str(exc)) from None
+
+
+def kv_w1_ns(stage=None):
+    """`m76/wave1` | (stage 4) `m76/wave1.st4` — below the rows root."""
+    from bench.p426_plan import stage_ns
+
+    return KV_W1 if kv_stage(stage) is None else f"{KV_ROOT}/{stage_ns(stage, 'wave1')}"
+
+
+def kv_a7_axis(stage=None):
+    """The A7 axis record (namespace, attempt names, arm worktrees) of a stage."""
+    return KV_AXES["A7"] if kv_stage(stage) is None else KV_ST4_A7
+
+
+def kv_w1_worktrees(stage=None):
+    return KV_A7_WORKTREES if kv_stage(stage) is None else KV_ST4_A7["worktrees"]
+
+
+def kv_record_stage_refusal(doc, stage, what):
+    """S31-P13 (constraint 8): refuse a record of the other stage (absent `stage` = 3)."""
+    from bench.p426_plan import DEFAULT_STAGE, record_stage_problems
+
+    problems = record_stage_problems(doc if isinstance(doc, dict) else {}, stage or DEFAULT_STAGE, what)
+    if problems:
+        raise RefusalError(problems[0])
 
 
 def _kv_path_re(arm, worktrees=KV_A7_WORKTREES):
@@ -1547,19 +1587,19 @@ def _kv_foreign(tokens, arm, worktrees=KV_A7_WORKTREES):
     return sorted(t for t in tokens if any(_kv_path_re(o, worktrees).search(t) for o in others))
 
 
-def kv_leg_of(kind, arm, label):
+def kv_leg_of(kind, arm, label, stage=None):
     block, tier = KV_BLOCKS[label]
     from bench.p426_plan import kv_leg_name
 
-    return kv_leg_name(kind, arm, block, tier)
+    return kv_leg_name(kind, arm, block, tier, **({"stage": stage} if kv_stage(stage) else {}))
 
 
-def kv_tune_of(arm, label, kind=None):
-    """The leg's tune; A5 (`kind="longctx"`) has its own (`m76-<arm>-lc-b<k>`, erratum v1.2)."""
+def kv_tune_of(arm, label, kind=None, stage=None):
+    """The leg's tune; A5 (`kind="longctx"`) has its own (`m76-<arm>-lc-b<k>`, erratum v1.2); S31-P13 stage 4 `m76-st4-…`."""
     block, tier = KV_BLOCKS[label]
     from bench.p426_plan import kv_tune
 
-    return kv_tune(arm, block, False, tier, axis=kind)
+    return kv_tune(arm, block, False, tier, axis=kind, **({"stage": stage} if kv_stage(stage) else {}))
 
 
 def _kv_member(rows_root, path, where, want_dir=False):
@@ -1665,12 +1705,13 @@ def _kv_longctx(reader, ldir, tune, ids, label, where, entry_dir, result_rels=No
     return rows, manifests
 
 
-def load_kv_leg(reader, kind, arm, label, ids=None):
-    """One KV Wave 1 leg (receipt, SCRUB manifest, its result files) from `m76/wave1/<leg>/` and `<entry>/<stem>…`."""
+def load_kv_leg(reader, kind, arm, label, ids=None, stage=None):
+    """One KV Wave 1 leg (receipt, SCRUB manifest, its result files) from `m76/wave1/<leg>/` and `<entry>/<stem>…` (S31-P13
+    stage 4: `m76/wave1.st4/<leg>/`, the stage-4 names)."""
     root = reader.root
-    leg, tune = kv_leg_of(kind, arm, label), kv_tune_of(arm, label, kind)
+    leg, tune = kv_leg_of(kind, arm, label, stage), kv_tune_of(arm, label, kind, stage)
     where = f"pair {kind} {label} {arm} {leg}"
-    ldir = _kv_member(root, root / KV_W1 / leg, where, want_dir=True)
+    ldir = _kv_member(root, root / kv_w1_ns(stage) / leg, where, want_dir=True)
     receipt = reader.read_json(_kv_member(root, ldir / f"{leg}.receipt.json", where), f"{where} receipt")
     scrub = reader.read_json(_kv_member(root, ldir / "SCRUB_MANIFEST.json", where), f"{where} SCRUB_MANIFEST.json")
     for doc, what in ((receipt, "receipt"), (scrub, "SCRUB_MANIFEST.json")):
@@ -1762,7 +1803,7 @@ def _kv_registry_reasons(kind, frozen, registry_git, texts, a, b):
     return reasons
 
 
-def _kv_tokens(m, kind):
+def _kv_tokens(m, kind, worktrees=KV_A7_WORKTREES):
     """The leg's worker argv tokens (receipt `worker.cmdline`, PID dropped; M1: job.json argv) with its own worktree component
     normalised; None when missing."""
     if kind == "m1":
@@ -1775,19 +1816,19 @@ def _kv_tokens(m, kind):
         toks = rest.split() if cmd and first.isdigit() else None
     if toks is None:
         return None
-    own = _kv_path_re(m["arm"])
+    own = _kv_path_re(m["arm"], worktrees)
     return [own.sub("m76-ARM", t) for t in toks]
 
 
-def _kv_argv_reasons(kind, a, b):
+def _kv_argv_reasons(kind, a, b, worktrees=KV_A7_WORKTREES):
     from bench.p426_plan import kv_argv_problems
 
     what = "job.json argv" if kind == "m1" else "receipt worker.cmdline"
-    ta, tb = _kv_tokens(a, kind), _kv_tokens(b, kind)
+    ta, tb = _kv_tokens(a, kind, worktrees), _kv_tokens(b, kind, worktrees)
     if ta is None or tb is None:
         return [f"rule 2c: {what} missing or unparsable ({a['arm'] if ta is None else b['arm']})"]
     reasons = [f"rule 2c: {m['arm']} {m['leg']} {what} names another arm's worktree: {f}"
-               for m, t in ((a, ta), (b, tb)) for f in [_kv_foreign(t, m["arm"])] if f]
+               for m, t in ((a, ta), (b, tb)) for f in [_kv_foreign(t, m["arm"], worktrees)] if f]
     return reasons + [f"rule 2c: {what}: {p}" for p in kv_argv_problems(ta, tb, a["arm"], b["arm"], where="worker")]
 
 
@@ -1983,8 +2024,8 @@ def kv_provenance_reasons(reader, session, atts, ref, test, worktrees=KV_A7_WORK
 kv_a7_provenance_reasons = kv_provenance_reasons      # A7's name (kept)
 
 
-def _kv_manifest_reasons(ma, mb, a, b, where=""):
-    reasons = [f"rule 2d: manifest{where} provenance: {p}" for p in kv_provenance_problems(ma, mb, a, b)]
+def _kv_manifest_reasons(ma, mb, a, b, where="", worktrees=KV_A7_WORKTREES):
+    reasons = [f"rule 2d: manifest{where} provenance: {p}" for p in kv_provenance_problems(ma, mb, a, b, worktrees)]
     for m, arm in ((ma, a), (mb, b)):
         samp = m.get("sampling") if isinstance(m.get("sampling"), dict) else {}
         if samp.get("thinking_budget") != THINKING_BUDGET:
@@ -1993,9 +2034,9 @@ def _kv_manifest_reasons(ma, mb, a, b, where=""):
     return reasons
 
 
-def _kv_equal_reasons(kind, a, b):
+def _kv_equal_reasons(kind, a, b, worktrees=KV_A7_WORKTREES):
     """Rule 2d under kv: everything but the KV fields equal (the drafter included: both arms MTP ON), every row of both arms
-    engaged."""
+    engaged. S31-P13: `worktrees` = the stage's arm-worktree prefixes."""
     reasons = []
     if kind == "m1":
         sa = {k: v for k, v in (a["result"].get("served") or {}).items() if k not in KV_M1_SERVED_FIELDS}
@@ -2017,9 +2058,9 @@ def _kv_equal_reasons(kind, a, b):
     if kind == "longctx":
         for iid in sorted(set(a["manifests"]) | set(b["manifests"])):
             reasons += _kv_manifest_reasons(a["manifests"].get(iid) or {}, b["manifests"].get(iid) or {}, a["arm"], b["arm"],
-                                            where=f" {iid}")
+                                            where=f" {iid}", worktrees=worktrees)
     else:
-        reasons += _kv_manifest_reasons(a["manifest"], b["manifest"], a["arm"], b["arm"])
+        reasons += _kv_manifest_reasons(a["manifest"], b["manifest"], a["arm"], b["arm"], worktrees=worktrees)
         if kind == "reasoning":
             for m in (a, b):
                 params = (m.get("doc") or {}).get("params")
@@ -2113,37 +2154,70 @@ def kv_check_roots(rows_root):
         raise RefusalError("rows_root is unresolvable") from None
 
 
-def _kv_frozen(reader, pair, build="s3"):
+def _kv_frozen(reader, pair, build="s3", stage=None):
     from bench.p426_plan import kv_record_problems
 
-    rel = f"{KV_W1}/run/frozen.{build}.json"
+    rel = f"{kv_w1_ns(stage)}/run/frozen.{build}.json"
     data = reader.read_bytes(_kv_member(reader.root, reader.root / rel, rel), rel)
     frozen = _parse_json(data, rel)
     if not isinstance(frozen, dict):
         raise RefusalError(f"{rel} is not an object")
-    problems = kv_record_problems(frozen, build, pair)
+    kv_record_stage_refusal(frozen, stage, rel)                 # S31-P13: never the other stage's record
+    problems = kv_record_problems(frozen, build, pair, **({"stage": stage} if kv_stage(stage) else {}))
     if problems:
         raise RefusalError(f"{rel}: not the KV record of the pair {list(pair)}: " + "; ".join(problems)[:600])
     return frozen, hashlib.sha256(data).hexdigest(), rel
 
 
-def verify_wave1_kv(rows_root, repo, pair, kinds=None, build="s3"):
+def kv_st4_shipped_recheck(frozen, texts):
+    """S31-P13 constraint 10: from the arm commits B8 read ({x, v: main_models.yaml text}), X's entry hashes to the frozen
+    record's `shipped.entry_sha256` (the freeze rule's `canonical_entry_sha256`) and V's entry = X's + `tq4_attention: m72_v1`.
+    Returns {entry_sha256, x_entry_sha256, problems}; a problem is a reason, never a pass."""
+    from bench.p426_leg import _same
+    from bench.p426_plan import STAGE4_V_MODE, canonical_entry, canonical_entry_sha256
+
+    shipped = frozen.get("shipped") if isinstance(frozen.get("shipped"), dict) else {}
+    want = shipped.get("entry_sha256")
+    got, problems = None, []
+    if not isinstance(want, str) or not re.fullmatch(r"[0-9a-f]{64}", want):
+        problems.append(f"the frozen record holds no shipped entry sha256 ({want!r})")
+    try:
+        got = canonical_entry_sha256(texts["x"], ENTRY)
+        x, v = canonical_entry(texts["x"], ENTRY), canonical_entry(texts["v"], ENTRY)
+    except (ValueError, KeyError) as exc:
+        return dict(entry_sha256=want, x_entry_sha256=got, problems=problems + [f"arm registry: {exc}"])
+    if got != want:
+        problems.append(f"x: the {ENTRY} entry at stack_head_x hashes {got}, not the shipped entry {want!r}")
+    if not _same(v, dict(x, tq4_attention=STAGE4_V_MODE)):
+        problems.append(f"v: the {ENTRY} entry at stack_head_v is not X's + `tq4_attention: {STAGE4_V_MODE}`")
+    return dict(entry_sha256=want, x_entry_sha256=got, problems=problems)
+
+
+def verify_wave1_kv(rows_root, repo, pair, kinds=None, build="s3", stage=None):
     """B8 Wave 1 under kv: one record per (kind, block label) of the pair; Math500's and A5's (v1.4) tier-2 blocks are
     `not_run` (not refused) when neither arm has the leg; an A5 tier-2 leg without a tier 2 in m76/ids.json refuses.
     C354: `kinds=None` = the build's planned kinds (`p426_plan.kv_w1_kinds`); each dropped kind's blocks are `not_run` and
-    `dropped` = {kind: ruling}; a missing leg of a verified kind refuses."""
-    from bench.p426_plan import check_kv_pair, kv_w1_dropped, kv_w1_kinds, pair_label
+    `dropped` = {kind: ruling}; a missing leg of a verified kind refuses. S31-P13 `stage=4`: the pair (x, v) on build s4, the
+    stage-4 record / legs / worktrees (`m76/wave1.st4/`), M1 dropped by the stage-keyed ruling; the record carries `stage: 4`."""
+    from bench.p426_plan import check_kv_pair, check_stage_build, check_stage_pair, kv_w1_dropped, kv_w1_kinds, pair_label
 
-    ref, test = check_kv_pair(*pair)
+    stage = kv_stage(stage)
+    try:
+        ref, test = check_stage_pair(stage, *pair) if stage else check_kv_pair(*pair)
+        if stage:
+            check_stage_build(stage, build)
+    except ValueError as exc:
+        raise RefusalError(str(exc)) from None
+    worktrees = kv_w1_worktrees(stage)
     dropped = {}
     if kinds is None:
         try:
-            kinds, dropped = kv_w1_kinds(build), kv_w1_dropped(build)
+            kinds, dropped = kv_w1_kinds(build, stage), kv_w1_dropped(build, stage)
         except ValueError as exc:
             raise RefusalError(str(exc)) from None
     kv_check_roots(rows_root)
     reader = Reader(rows_root, confine=True)
-    frozen, frozen_sha, frozen_rel = _kv_frozen(reader, (ref, test), build)
+    frozen, frozen_sha, frozen_rel = _kv_frozen(reader, (ref, test), build, stage)
     ids = load_kv_ids(reader)
     top = repo_top(repo)
     texts, registry_git = {}, {}
@@ -2151,18 +2225,20 @@ def verify_wave1_kv(rows_root, repo, pair, kinds=None, build="s3"):
         commit = resolve_commit(top, frozen.get(f"stack_head_{arm}"), f"frozen stack_head_{arm}")
         data = git_bytes(top, ["show", f"{commit}:main_models.yaml"], f"git show stack_head_{arm}:main_models.yaml")
         texts[arm], registry_git[arm] = data.decode("utf-8", errors="replace"), hashlib.sha256(data).hexdigest()
+    recheck = kv_st4_shipped_recheck(frozen, texts) if stage else None      # S31-P13 constraint 10
     pairs, not_run = [], []
     for kind in kinds:
         if kind not in KV_W1_KINDS:
             raise RefusalError(f"unknown Wave 1 kind {kind!r}")
     for kind in kinds:
         for label in (list(KV_BLOCKS) if kind in KV_TIERED_KINDS else ["b1", "b2"]):
-            if label in KV_TIER2 and not any((reader.root / KV_W1 / kv_leg_of(kind, arm, label)).exists() for arm in (ref, test)):
+            if label in KV_TIER2 and not any((reader.root / kv_w1_ns(stage) / kv_leg_of(kind, arm, label, stage)).exists()
+                                             for arm in (ref, test)):
                 not_run.append(f"{kind}/{label}")
                 continue
             if kind in KV_ITEM_KINDS and label not in ids[kind]:     # C354: an item-less kind (m1) never indexes ids
                 raise RefusalError(f"{kind}/{label}: a tier-2 leg exists but m76/ids.json has no {kind} tier 2")
-            a, b = (load_kv_leg(reader, kind, arm, label, ids) for arm in (ref, test))
+            a, b = (load_kv_leg(reader, kind, arm, label, ids, stage) for arm in (ref, test))
             reasons, scrub_ok, scrub_n = [], 0, 0
             for m in (a, b):
                 reasons += _kv_receipt_reasons(kind, m)
@@ -2170,9 +2246,11 @@ def verify_wave1_kv(rows_root, repo, pair, kinds=None, build="s3"):
                 reasons, scrub_ok, scrub_n = reasons + r, scrub_ok + ok, scrub_n + n
             reasons += _kv_pins_reasons(frozen, frozen_sha, a, b, Path(frozen_rel).name)
             reasons += _kv_registry_reasons(kind, frozen, registry_git, texts, a, b)
-            reasons += _kv_argv_reasons(kind, a, b)
-            reasons += _kv_equal_reasons(kind, a, b)
+            reasons += _kv_argv_reasons(kind, a, b, worktrees)
+            reasons += _kv_equal_reasons(kind, a, b, worktrees)
             reasons += _kv_result_reasons(reader, kind, a, b)
+            if recheck:
+                reasons += [f"rule 2b: shipped re-check: {p}" for p in recheck["problems"]]
             reasons = [_pair_reason(kind, label, a, b, r) for r in reasons]
             if kind == "m1":
                 keys, rejected, verified = [dict(key=[label], identical=False, identity="none (M1)")], [], 0
@@ -2198,12 +2276,14 @@ def verify_wave1_kv(rows_root, repo, pair, kinds=None, build="s3"):
     for kind in KV_W1_KINDS:      # C354: the build's dropped kinds, by ruling (never loaded, never refused)
         if kind in dropped and kind not in kinds:
             not_run += [f"{kind}/{label}" for label in (list(KV_BLOCKS) if kind in KV_TIERED_KINDS else ["b1", "b2"])]
-    return dict(axis="wave1", lever="kv", pair=[ref, test], label=pair_label(ref, test), generator="bench.p426_verify",
+    return dict(axis="wave1", lever="kv", **({"stage": stage} if stage else {}), pair=[ref, test], label=pair_label(ref, test),
+                generator="bench.p426_verify",
                 inputs=dict(sorted(reader.inputs.items())), pairs=pairs, not_run=not_run, dropped=dict(sorted(dropped.items())),
                 frozen=dict(sha256=frozen_sha, path=frozen_rel, **{f"stack_head_{a}": frozen.get(f"stack_head_{a}") for a in (ref, test)},
                             **{f"registry_{a}_sha": frozen.get(f"registry_{a}_sha") for a in (ref, test)}),
                 registry_git_sha256=registry_git, allowed_delta=dict(registry=["kv_bits", "tq4_attention", "arm note"],
-                                                                     argv=["--kv-bits", "--tq4-attention"]))
+                                                                     argv=["--kv-bits", "--tq4-attention"]),
+                **({"shipped_recheck": recheck} if recheck else {}))
 
 
 # ---------------------------------------------------------------------------------------------------------- A7 (kv)
@@ -2217,10 +2297,11 @@ def kv_sessions():
         raise RefusalError(f"A7 plan: {exc}") from None
 
 
-def _kv_check_member(name, where, arms, axis="A7"):
-    rx = KV_AXES[axis]["attempt_re"]
+def _kv_check_member(name, where, arms, axis="A7", spec=None):
+    spec = spec if spec is not None else KV_AXES[axis]
+    rx = spec["attempt_re"]
     if not isinstance(name, str) or "/" in name or name.startswith(".") or not rx.match(name):
-        raise RefusalError(f"{where}: {name!r} is not a {KV_AXES[axis]['corpus']}-m76-<arm>-<session>.a<k> attempt name")
+        raise RefusalError(f"{where}: {name!r} is not a {spec['corpus']}-m76-<arm>-<session>.a<k> attempt name")
     for pattern, what in KV_DENY_PATTERNS:
         if pattern.search(name):
             raise RefusalError(f"{where}: {name} is deny-listed ({what})")
@@ -2297,30 +2378,40 @@ def final_tree_reasons(arm, att, prefix=KV_REPO_PREFIX, namespace=WAVE):
     return reasons
 
 
-def verify_a7_kv(results_root, pair):
+def verify_a7_kv(results_root, pair, stage=None):
     """B8 A7 under kv (`<results_root>` = `benchmark/results/m76`): one record per session of the pair (s1 / s2 paired; pilot /
     reload diagnostic); the attempt names, v8 commits, dossiers, schedules, keys and harvests as `verify_a7`, the arms named by
-    their KV label; the dossier's differences only the worker argv (the KV flags) and closed-list volatile keys."""
-    from bench.p426_plan import check_kv_pair, pair_label
+    their KV label; the dossier's differences only the worker argv (the KV flags) and closed-list volatile keys. S31-P13
+    `stage=4`: the pair (x, v), `wave2.st4/`, the stage-4 attempt names / worktrees; a record of the other stage refuses."""
+    from bench.p426_plan import check_kv_pair, check_stage_pair, pair_label
 
-    ref, test = check_kv_pair(*pair)
+    stage = kv_stage(stage)
+    try:
+        ref, test = check_stage_pair(stage, *pair) if stage else check_kv_pair(*pair)
+    except ValueError as exc:
+        raise RefusalError(str(exc)) from None
+    spec = kv_a7_axis(stage)
+    ns = spec["namespace"]
     reader = Reader(results_root)
-    run = reader.root / WAVE / "run"
-    v8 = reader.read_json(run / "v8_base.json", "wave2/run/v8_base.json")
-    seq = reader.read_json(run / "sequence.json", "wave2/run/sequence.json")
+    run = reader.root / ns / "run"
+    v8 = reader.read_json(run / "v8_base.json", f"{ns}/run/v8_base.json")
+    seq = reader.read_json(run / "sequence.json", f"{ns}/run/sequence.json")
     if not isinstance(v8, dict) or not isinstance(seq, dict):
-        raise RefusalError("wave2/run/v8_base.json or sequence.json is not an object")
+        raise RefusalError(f"{ns}/run/v8_base.json or sequence.json is not an object")
+    kv_record_stage_refusal(v8, stage, f"{ns}/run/v8_base.json")       # S31-P13: never the other stage's v8
+    kv_record_stage_refusal(seq, stage, f"{ns}/run/sequence.json")     # S31-P13: nor its sequence
     v8_reasons = [] if self_hash_ok(v8) else [f"rule 2: v8_base.json self-hash {v8.get('sha256')!r} != {_canon_sha(v8)}"]
     if v8.get("lever") != "kv":
         v8_reasons.append(f"rule 2: v8_base.json lever {v8.get('lever')!r} != 'kv'")
+    if stage and list(v8.get("arms") or []) != [ref, test]:
+        v8_reasons.append(f"rule 2: v8_base.json arms {v8.get('arms')!r} != the stage-{stage} pair {[ref, test]}")
     out_pairs = []
     paired = kv_sessions()           # erratum v1.2: the sessions of B7's A7 plan; a missing planned session refuses
-    ns = KV_AXES["A7"]["namespace"]
     for session in paired + SESSIONS_DIAGNOSTIC:
         sp, superseded = _sequence_pair_and_superseded(seq, session, namespace=ns)
         names, atts = {}, {}
         for arm in (ref, test):
-            m = _kv_check_member(sp.get(arm), f"pair {session} {arm}", (ref, test))
+            m = _kv_check_member(sp.get(arm), f"pair {session} {arm}", (ref, test), spec=spec)
             if m.group(1) != arm or m.group(2) != session:
                 raise RefusalError(f"pair {session} {arm}: attempt {sp.get(arm)} is not a {arm}-{session} attempt")
             names[arm] = sp[arm]
@@ -2336,8 +2427,8 @@ def verify_a7_kv(results_root, pair):
         dossier_rel = sp.get("dossier") or f"pairs/{session}__{ref}-a1__{test}-a1.json"
         if not isinstance(dossier_rel, str) or not dossier_rel.startswith("pairs/") or ".." in dossier_rel.split("/"):
             raise RefusalError(f"pair {session}: sequence dossier path {dossier_rel!r} is not under wave2/pairs/")
-        reasons += _kv_dossier_reasons(reader, session, dossier_rel, ref, test, atts, namespace=ns)
-        reasons += kv_provenance_reasons(reader, session, atts, ref, test, KV_AXES["A7"]["worktrees"])
+        reasons += _kv_dossier_reasons(reader, session, dossier_rel, ref, test, atts, namespace=ns, stage=stage)
+        reasons += kv_provenance_reasons(reader, session, atts, ref, test, spec["worktrees"])
         plans ={arm: schedule_plan_sha(atts[arm]["schedule"]) for arm in (ref, test)}
         if plans[ref] != plans[test]:
             reasons.append(f"rule 3: schedules differ ({ref} plan {plans[ref]}, {test} plan {plans[test]})")
@@ -2355,10 +2446,11 @@ def verify_a7_kv(results_root, pair):
         out_pairs.append(dict(pair=session, arms=[ref, test], attempts=names, **({"superseded": superseded} if superseded else {}), accepted=not reasons, reasons=reasons,
                               keys_accepted=len(keys), keys_rejected=keys_rejected, keys=keys,
                               identical=sum(1 for k in keys if k["identical"]), speed_valid=speed_valid,
-                              labels=[] if speed_valid else ["power-invalid"], dossier=f"{WAVE}/{dossier_rel}",
+                              labels=[] if speed_valid else ["power-invalid"], dossier=f"{ns}/{dossier_rel}",
                               role="diagnostic" if session in SESSIONS_DIAGNOSTIC else "pair",
                               speed_reason={a: atts[a]["leg"].get("speed_reason") for a in (ref, test)}))
-    return dict(axis=AXIS, lever="kv", pair=[ref, test], label=pair_label(ref, test), generator="bench.p426_verify",
+    return dict(axis=AXIS, lever="kv", **({"stage": stage, "namespace": ns} if stage else {}), pair=[ref, test],
+                label=pair_label(ref, test), generator="bench.p426_verify",
                 inputs=dict(sorted(reader.inputs.items())), pairs=out_pairs, sessions=list(paired),
                 v8_base=dict(sha256=v8.get("sha256"), **{f"{a}_commit": v8.get(f"{a}_commit") for a in (ref, test)},
                              gitlinks=v8.get("gitlinks")), allowed_differences=list(KV_ALLOWED_DIFFERENCES))
@@ -2408,7 +2500,7 @@ def _harvest_reasons_kv(reader, arm, att):
     return reasons
 
 
-def _kv_dossier_reasons(reader, session, dossier_rel, ref, test, atts, namespace=WAVE):
+def _kv_dossier_reasons(reader, session, dossier_rel, ref, test, atts, namespace=WAVE, stage=None):
     path = reader.root / namespace / dossier_rel
     data = reader.try_read_bytes(path)
     if data is None:
@@ -2422,6 +2514,8 @@ def _kv_dossier_reasons(reader, session, dossier_rel, ref, test, atts, namespace
     for field, want in (("verdict", "PASS"), ("pair", session), ("lever", "kv"), ("ref", ref), ("test", test)):
         if doc.get(field) != want:
             reasons.append(f"rule 5: dossier {field} {doc.get(field)!r} != {want!r}")
+    if doc.get("stage") != (stage or None):            # S31-P13: the dossier is the verifier's stage (stage 3: no field)
+        reasons.append(f"rule 5: dossier stage {doc.get('stage')!r} != {stage or None!r} (stages never mix)")
     arms = doc.get("arms") if isinstance(doc.get("arms"), dict) else {}
     if sorted(arms) != sorted((ref, test)):
         reasons.append(f"rule 5: dossier arms {sorted(arms)} != {sorted((ref, test))}")
@@ -2445,30 +2539,43 @@ def _kv_dossier_reasons(reader, session, dossier_rel, ref, test, atts, namespace
     return reasons
 
 
-def verify_all_kv(rows_root, repo, pair, kinds=None, build="s3"):
+def verify_all_kv(rows_root, repo, pair, kinds=None, build="s3", stage=None):
     """One B8 record under kv: Wave 1 (+ A5) and, when `m76/wave2/run/` exists, A7. Erratum v1.1a (F4): `kinds=None` = the
     build's planned kinds (the CLI never passes another set); a subset (tests / fixtures) still records the build's `dropped`,
-    and `compute_kv` flags every planned pair it lacks as a blocking `wave1_incomplete` (K2)."""
+    and `compute_kv` flags every planned pair it lacks as a blocking `wave1_incomplete` (K2). S31-P13 `stage=4`: the stage-4
+    namespaces (`m76/wave1.st4/`, `m76/wave2.st4/`) on build s4; the A7 v8 names the Wave 1 record's x / v commits (else a
+    refusal); the record carries `stage: 4`."""
     from bench.p426_plan import kv_w1_dropped
 
-    w1 = verify_wave1_kv(rows_root, repo, pair, kinds=kinds, build=build)
+    stage = kv_stage(stage)
+    w1 = verify_wave1_kv(rows_root, repo, pair, kinds=kinds, build=build, **({"stage": stage} if stage else {}))
     if kinds is not None:
         try:
-            w1["dropped"] = dict(sorted(kv_w1_dropped(build).items()))
+            w1["dropped"] = dict(sorted(kv_w1_dropped(build, stage).items()))
         except ValueError as exc:
             raise RefusalError(str(exc)) from None
     axes = dict(wave1=w1)
     union = dict(w1["inputs"])
-    if (Path(rows_root) / KV_ROOT / KV_AXES["A7"]["namespace"] / "run").is_dir():   # B4b-2 §3.5: never A8 (`B8-A8.json`)
-        a7 = verify_a7_kv(Path(rows_root) / KV_ROOT, pair)
+    a7_ns = kv_a7_axis(stage)["namespace"]
+    if (Path(rows_root) / KV_ROOT / a7_ns / "run").is_dir():   # B4b-2 §3.5: never A8 (`B8-A8.json`)
+        a7 = verify_a7_kv(Path(rows_root) / KV_ROOT, pair, **({"stage": stage} if stage else {}))
+        if stage:                                   # S31-P13 (constraint 6): one pair of commits for the stage
+            bad = [arm for arm in pair if (a7.get("v8_base") or {}).get(f"{arm}_commit") != w1["frozen"].get(f"stack_head_{arm}")]
+            if bad:
+                raise RefusalError(f"stage {stage}: the tg1 v8 names other {bad} commits than the Wave 1 record "
+                                   f"({w1['frozen'].get('path')})")
+            problems = (w1.get("shipped_recheck") or {}).get("problems") or []
+            for p in a7["pairs"]:                   # constraint 10: same commits, so the Wave 1 re-check binds A7 too
+                p["reasons"] = p["reasons"] + [f"rule 2: shipped re-check: {x}" for x in problems]
+                p["accepted"] = not p["reasons"]
         axes["A7"] = a7
         for k, v in a7["inputs"].items():
             key = f"{KV_ROOT}/{k}"
             if union.get(key, v) != v:
                 raise RefusalError(f"input {key} changed while B8 read it")
             union[key] = v
-    return dict(generator="bench.p426_verify", version="m76-b3", lever="kv", pair=list(pair), label=w1["label"], axes=axes,
-                inputs=dict(sorted(union.items())))
+    return dict(generator="bench.p426_verify", version="m76-b3", lever="kv", **({"stage": stage} if stage else {}),
+                pair=list(pair), label=w1["label"], axes=axes, inputs=dict(sorted(union.items())))
 
 
 # ===================================================================================================== M76 B4b-2: A8 (tg2)
@@ -3538,23 +3645,33 @@ def main(argv=None):
     al.add_argument("--lever", default=argparse.SUPPRESS, choices=("mtp", "kv"),
                     help="M76 B3: as the top-level --lever (either place)")
     al.add_argument("--pair", default=None, help="lever kv: <reference>,<treatment> (n16,x | x,v | n16,v)")
+    al.add_argument("--stage", type=int, default=None, choices=(3, 4),
+                    help="lever kv, S31-P13: the M76 stage (default 3); 4 = the pair x,v on build s4 (--out under m76/st4/)")
     args = ap.parse_args(argv)
     try:
         check_out_dirs([args.out])
         if args.axis == "a7" and args.lever == "kv":
             raise RefusalError("lever kv verifies A7 through `all --pair <ref>,<test>` (one record per KV pair)")
         if args.axis == "all" and args.lever == "kv":
+            from bench.p426_plan import DEFAULT_STAGE, STAGE_BUILD, check_kv_pair, check_stage_pair, stage_path_problems
+
+            stage = kv_stage(getattr(args, "stage", None))
             if not args.pair or "," not in args.pair:
                 raise RefusalError("--lever kv needs --pair <reference>,<treatment>")
             if Path(args.results_root).resolve() != (Path(args.rows_root) / KV_ROOT).resolve():
                 raise RefusalError("results_root does not resolve to rows_root/m76 (lever kv)")
             try:
                 pair = tuple(args.pair.split(",", 1))
-                from bench.p426_plan import check_kv_pair
-
-                check_kv_pair(*pair)
+                check_stage_pair(stage, *pair) if stage else check_kv_pair(*pair)
             except ValueError as exc:
                 raise RefusalError(str(exc)) from None
+            wrong = stage_path_problems(stage or DEFAULT_STAGE, args.out, "--out")     # S31-P13: never the other stage's B8
+            if wrong:
+                raise RefusalError(wrong[0])
+            if stage:
+                doc = verify_all_kv(args.rows_root, args.repo, pair, build=STAGE_BUILD[stage], stage=stage)
+                write_atomic({args.out: dumps(doc)})          # stage 4: no B8-A8 (tg2 never runs V)
+                return 0
             doc = verify_all_kv(args.rows_root, args.repo, pair)
             text = dumps(doc)
             write_atomic({args.out: text})          # r1 B6 (§3.5 / L2): B8.json first; a B8-A8 refusal leaves it written
@@ -3564,6 +3681,8 @@ def main(argv=None):
                 a8 = verify_a8_kv(results_root, hashlib.sha256(text.encode("utf-8")).hexdigest())
                 write_atomic({Path(args.out).with_name("B8-A8.json"): dumps(a8)})
             return 0
+        elif getattr(args, "stage", None) is not None:
+            raise RefusalError("--stage is a lever kv flag (M76)")
         elif args.axis == "all" and args.pair:
             raise RefusalError("--pair is a lever kv flag")
         elif args.axis == "all":

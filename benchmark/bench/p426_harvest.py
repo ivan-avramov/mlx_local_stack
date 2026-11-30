@@ -39,20 +39,43 @@ WAVE1 = Path("benchmark") / "results" / "p426" / "wave1"
 M76 = Path("benchmark") / "results" / "m76"          # M76 B3: every KV-lever result lives here, never under p426/
 
 
-def wave1_dir(build="s", lever="mtp"):
+def wave1_dir(build="s", lever="mtp", stage=None):
     """`wave1` for S, `wave1.<label>` for any other build (T3 §4: a label never reads or writes another label's dossiers).
-    M76 (lever kv): `benchmark/results/m76/wave1` (the KV builds, `p426_plan.KV_BUILDS`)."""
-    from bench.p426_plan import check_build, check_kv_build, is_s
+    M76 (lever kv): `benchmark/results/m76/wave1` (the KV builds, `p426_plan.KV_BUILDS`); S31-P13 stage 4:
+    `benchmark/results/m76/wave1.st4` (`p426_plan.stage_results`)."""
+    from bench.p426_plan import check_build, check_kv_build, check_stage_build, is_s, stage_results
 
     if lever == "kv":
         check_kv_build(build)
+        if stage is not None:
+            check_stage_build(stage, build)
+            return stage_results(stage, "wave1")
         return M76 / "wave1"
+    if stage is not None:
+        raise ValueError("stage is a lever kv (M76) parameter")
     return WAVE1 if is_s(build) else WAVE1.with_name(f"wave1.{check_build(build)}")
 
 
-def panel_dir(lever="mtp"):
-    """The committed panel directory: P426's, or (lever kv) `benchmark/results/m76/panel`."""
+def panel_dir(lever="mtp", stage=None):
+    """The committed panel directory: P426's, or (lever kv) `benchmark/results/m76/panel` (S31-P13 stage 4: `panel.st4`)."""
+    if lever == "kv" and stage is not None:
+        from bench.p426_plan import stage_results
+
+        return stage_results(stage, "panel")
     return M76 / "panel" if lever == "kv" else WAVE1.parent / "panel"
+
+
+def stage_binding_problems(stage, name, rel):
+    """S31-P13 (constraint 8): a KV leg / attempt name and its destination belong to one stage (`p426_plan.stage_of_name`,
+    `path_stage`); [] when both are `stage`'s."""
+    from bench.p426_plan import path_stage, stage_of_name
+
+    problems = []
+    if stage_of_name(name) != stage:
+        problems.append(f"{name} is a stage-{stage_of_name(name)} name, the harvest is stage {stage} (stages never mix)")
+    if path_stage(rel, resolve=False) != stage:                  # repo-relative: never resolved, classified below its root
+        problems.append(f"{rel} is not a stage-{stage} destination (stages never mix)")
+    return problems
 
 
 class HarvestError(RuntimeError):
@@ -221,15 +244,23 @@ def harvest(name, plan, *, main_root, receipts, stdout, log_slice, scrub, build=
                     build=build, lever="mtp")
 
 
-def harvest_kv(name, plan, *, main_root, receipts, stdout, log_slice, scrub, build):
-    """M76 B3: `harvest` of a KV-lever leg, its dossier under `benchmark/results/m76/wave1/`."""
+def harvest_kv(name, plan, *, main_root, receipts, stdout, log_slice, scrub, build, stage=None):
+    """M76 B3: `harvest` of a KV-lever leg, its dossier under `benchmark/results/m76/wave1/` (S31-P13 stage 4: `wave1.st4/`;
+    a leg name of the other stage, or a plan of the other stage, refuses)."""
     return _harvest(name, plan, main_root=main_root, receipts=receipts, stdout=stdout, log_slice=log_slice, scrub=scrub,
-                    build=build, lever="kv")
+                    build=build, lever="kv", stage=stage)
 
 
-def _harvest(name, plan, *, main_root, receipts, stdout, log_slice, scrub, build, lever):
+def _harvest(name, plan, *, main_root, receipts, stdout, log_slice, scrub, build, lever, stage=None):
     main_root = Path(main_root)
-    dossier = wave1_dir(build, lever) / name
+    dossier = wave1_dir(build, lever, stage) / name
+    if lever == "kv":                                  # S31-P13: the name, the plan and the dossier are one stage's
+        st = 3 if stage is None else stage
+        bad = stage_binding_problems(st, name, dossier)
+        if (plan.get("stage") or 3) != st:
+            bad.append(f"{name}: the plan is stage {plan.get('stage') or 3}'s, the harvest is stage {st}'s")
+        if bad:
+            raise HarvestError(f"{name}: " + "; ".join(bad))
     problems, staged = [], []
     if (main_root / dossier).exists():
         problems.append(f"{dossier} exists (a leg is harvested once)")
@@ -260,9 +291,23 @@ def _harvest(name, plan, *, main_root, receipts, stdout, log_slice, scrub, build
     return manifest
 
 
-def harvest_run_files(paths, *, main_root, scrub, overwrite=(), build="s", lever="mtp"):
-    """The run-level records (frozen.json, the ON overlay; `overwrite` = append-only logs refreshed each harvest)."""
-    wave1 = wave1_dir(build, lever)
+def harvest_run_files(paths, *, main_root, scrub, overwrite=(), build="s", lever="mtp", stage=None):
+    """The run-level records (frozen.json, the ON overlay; `overwrite` = append-only logs refreshed each harvest). S31-P13 stage
+    4: below `wave1.st4/run/`; a frozen record of the other stage refuses."""
+    wave1 = wave1_dir(build, lever, stage)
+    if lever == "kv":
+        from bench.p426_plan import record_stage_problems
+
+        st, bad = 3 if stage is None else stage, []
+        for p in paths:
+            if Path(p).name.startswith("frozen."):
+                try:
+                    doc = json.loads(Path(p).read_bytes())
+                except (OSError, ValueError):
+                    doc = None
+                bad += record_stage_problems(doc if isinstance(doc, dict) else {}, st, Path(p).name)
+        if bad:
+            raise HarvestError("; ".join(bad))
     run = Path(main_root) / wave1 / "run"
     staged, problems = [], []
     vectors = exempt_vectors(main_root)
@@ -1187,6 +1232,14 @@ def harvest_wave2(leg_root, *, main_root, evidence_stage, scrub, secrets=None, w
     if not m:
         raise HarvestError(f"--leg-root {leg_root.name} is not an attempt root <leg>.a<n>")
     name = leg_root.name
+    if lever == "kv":                     # S31-P13 (constraint 8): the attempt and the namespace are one stage's
+        from bench.p426_plan import kv_review_scratch, stage_of_name
+
+        st = stage_of_name(name)
+        bad = stage_binding_problems(st, name, ns / name)
+        if bad:
+            raise HarvestError(f"{name}: " + "; ".join(bad))
+        review_rel = kv_review_scratch(st if st != 3 else None)
     main_dest, ev_dest = main_root / ns / name, evidence_stage / ns / name
     main_stage, ev_stage = main_dest.with_name(name + ".stage"), ev_dest.with_name(name + ".stage")
     # a committed destination is done (idempotent); anything else of THIS attempt is incomplete and replaced below
@@ -1355,6 +1408,12 @@ def _publish_records(paths, *, main_root, scrub, sub, require_self_hash, may_adv
             doc = json.loads(data)
         except ValueError:
             doc = None
+        if lever == "kv" and isinstance(doc, dict):              # S31-P13 (constraint 8): a record publishes into its stage only
+            from bench.p426_plan import path_stage, record_stage_problems
+
+            ns_stage = path_stage(ns, resolve=False)            # the namespace's stage (`STAGE_NS`), below its root only
+            bound = "stage" in doc or ns_stage == 4             # stage 4: every record (v8, amendment, sequence, host env, pairs)
+            problems += record_stage_problems(doc, ns_stage, p.name) if bound else []
         if require_self_hash and p.name not in exempt:           # an immutable record: a present, valid self-hash
             bad = _immutable_problem(p.name, doc)
             if bad:
@@ -1465,7 +1524,7 @@ def _arm_of(leg):
         return "on"
     if leg.endswith("rehearsal-kill"):
         return "off"
-    m = re.search(r"-(off|on)(?:-|$)", leg) or re.search(r"-m76-(n16|x|v)(?:-|$)", leg)   # M76: `tg1-m76-<arm>-<session>`
+    m = re.search(r"-(off|on)(?:-|$)", leg) or re.search(r"-m76-(?:st4-)?(n16|x|v)(?:-|$)", leg)   # M76: `tg1-m76[-st4]-<arm>-…`
     return m.group(1) if m else None
 
 
@@ -1495,7 +1554,7 @@ def leg_worktrees(leg_root, workdir):
         return {}
 
 
-KV_TG1_REHEARSAL_RE = re.compile(r"tg1-m76-rehearsal-(n16|x|v|mismatch|kill)")
+KV_TG1_REHEARSAL_RE = re.compile(r"tg1-m76-(?:st4-)?rehearsal-(n16|x|v|mismatch|kill)")     # S31-P13: stage 4 `tg1-m76-st4-…`
 
 
 def leg_worktree(leg_root, workdir):

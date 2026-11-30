@@ -198,12 +198,20 @@ def run(legs, *, launch, read_verdict, sleep, clock, paused, log, harvest, harve
 KV_AXES = AXES + ("longctx",)                      # B5: A5 joins the Wave 1 axes under the KV lever
 
 
-def schedule_kv(axes, pair, tier=1, only=None):
+def schedule_kv(axes, pair, tier=1, only=None, stage=None):
     """The KV pair's legs `(axis, arm, sel, tier)` (`pair` = (reference, treatment) of `p426_plan.KV_PAIRS`): tier 1 = per axis
     the smokes (reference, then treatment), then block 1 reference → treatment, block 2 treatment → reference (P426 §3 with
     OFF / ON replaced by the KV arms); tier 2 = Math500's and A5's (v1.4) added blocks in the same order, no smoke (`--axes`
-    names the axis whose look 1 was UNDECIDED). `only` keeps one arm's legs in their positions (stage 4: V legs paired with
-    stage 3's X legs)."""
+    names the axis whose look 1 was UNDECIDED). `only` keeps one arm's legs in their positions. S31-P13 `stage=4`: the pair
+    (x, v) only, both arms (X reruns beside V: no `only`), no M1 axis (the stage-keyed ruling)."""
+    if stage is not None and p426_plan.check_stage(stage) != p426_plan.DEFAULT_STAGE:
+        p426_plan.check_stage_pair(stage, *pair)
+        if only is not None:
+            raise ValueError(f"stage {stage}: X reruns beside V (both arms run; no --only-arm)")
+        dropped = [a for a in axes if a in p426_plan.STAGE_W1_DROPPED[stage]]
+        if dropped:
+            raise ValueError(f"stage {stage} plans no {dropped} leg: "
+                             + "; ".join(p426_plan.STAGE_W1_DROPPED[stage][a] for a in dropped))
     ref, test = p426_plan.check_kv_pair(*pair)
     unknown = [a for a in axes if a not in KV_AXES]
     if unknown:
@@ -219,14 +227,20 @@ def schedule_kv(axes, pair, tier=1, only=None):
     return [leg for leg in legs if only is None or leg[1] == only]
 
 
-def kv_name(leg):
+def kv_name(leg, stage=None):
     axis, arm, sel, tier = leg
-    return p426_plan.kv_leg_name(axis, arm, sel, tier)
+    return p426_plan.kv_leg_name(axis, arm, sel, tier, stage=stage)
 
 
-def leg_argv_kv(stack_root, workdir, receipt_dir, axis, arm, sel, tier, build, certified_by=None):
-    """One KV leg's `bench.p426_leg` argv: from the ARM's worktree, its committed registry (no `--registry-on`), lever kv."""
+def leg_argv_kv(stack_root, workdir, receipt_dir, axis, arm, sel, tier, build, certified_by=None, stage=None):
+    """One KV leg's `bench.p426_leg` argv: from the ARM's worktree, its committed registry (no `--registry-on`), lever kv.
+    S31-P13: a stage-4 leg also carries `--stage 4` (stage 3's argv unchanged)."""
     p426_plan.check_kv_build(build)
+    st4 = stage is not None and p426_plan.check_stage(stage) != p426_plan.DEFAULT_STAGE
+    if st4:
+        p426_plan.check_stage_build(stage, build)
+        if axis in p426_plan.STAGE_W1_DROPPED[stage] or certified_by:
+            raise ValueError(f"stage {stage} plans no M1 leg (no --certified-by): {p426_plan.STAGE_W1_DROPPED[stage]['m1']}")
     if axis == "m1" and arm != p426_plan.KV_REF and not certified_by:
         raise ValueError(f"the {arm} m1 leg needs its stage-2 record (--certified-by {arm}=<path>)")
     if axis == "m1" and arm == p426_plan.KV_REF and certified_by:
@@ -235,36 +249,66 @@ def leg_argv_kv(stack_root, workdir, receipt_dir, axis, arm, sel, tier, build, c
     return [str(Path(stack_root) / ".venv-bench" / "bin" / "python"), "-m", "bench.p426_leg", "--axis", axis, "--arm", arm,
             *select, "--stack-root", str(stack_root), "--workdir", str(workdir), "--receipt-dir", str(receipt_dir),
             "--build", build, "--lever", "kv", *(["--tier", str(tier)] if tier != 1 else []),
-            *(["--certified-by", str(certified_by)] if axis == "m1" and arm != p426_plan.KV_REF else [])]
+            *(["--certified-by", str(certified_by)] if axis == "m1" and arm != p426_plan.KV_REF else []),
+            *(["--stage", str(stage)] if st4 else [])]
 
 
-def label_problems_kv(build, workdir, roots):
+def label_problems_kv(build, workdir, roots, stage=None, base_root=None):
     """The KV record (`$STACK_WORKDIR/m76/p426/frozen.<label>.json`) against its expected build and every live arm worktree, and
-    each TQ4 arm = the recorded N16 base + one registry commit with exactly the KV delta — before anything is harvested."""
-    path = p426_plan.kv_frozen_path(workdir, build)
+    each TQ4 arm = the recorded N16 base + one registry commit with exactly the KV delta — before anything is harvested.
+    S31-P13 `stage=4`: the stage-4 record (`…/m76/p426/st4/frozen.s4.json`, `stage: 4`) and the stage-4 freeze rule
+    (`p426_plan.st4_record_problems`) against the pair's worktrees and the N16 base worktree (`base_root`)."""
+    st = p426_plan.DEFAULT_STAGE if stage is None else p426_plan.check_stage(stage)
+    if st != p426_plan.DEFAULT_STAGE:            # S31-P13: the canonical stage-4 worktrees, checked whatever the record says
+        trees = dict(roots, **({p426_plan.KV_REF: base_root} if base_root is not None else {}))
+        problems = _label_problems_kv(build, workdir, roots, st, base_root)
+        return problems + p426_plan.stage_worktree_problems(st, trees, workdir)
+    return _label_problems_kv(build, workdir, roots, st, base_root)
+
+
+def _label_problems_kv(build, workdir, roots, st, base_root):
+    path = p426_plan.kv_frozen_path(workdir, build, stage=st)
     if not path.is_file():
         return [f"frozen record {path} is missing"]
     try:
         record = json.loads(path.read_text())
     except ValueError as exc:
         return [f"{path.name}: not JSON ({exc})"]
-    problems = p426_plan.kv_record_problems(record, build, tuple(roots))
+    problems = p426_plan.kv_record_problems(record, build, tuple(roots), stage=st)
     if problems:
         return problems
     for arm, root in roots.items():
         problems += p426_plan.kv_arm_problems(record, arm, root)
         problems += p426_plan.kv_arm_commit_problems(record, arm, root, p426_plan.p426_ids.ENTRY)
+    if st != p426_plan.DEFAULT_STAGE:
+        if base_root is None:
+            return problems + [f"stage {st}: the N16 base worktree (--arm-root n16=<path>) is required by the stage-4 freeze rule"]
+        problems += p426_plan.kv_arm_problems(record, p426_plan.KV_REF, base_root)
+        problems += p426_plan.st4_record_problems(record, dict(roots, **{p426_plan.KV_REF: base_root}), p426_plan.p426_ids.ENTRY)
     return problems
 
 
 STAGE4_ARM = "v"                                   # erratum v1.2: stage 4 (V) is not in B3 (S23-P49)
 
 
-def preflight_kv(pair, legs, certified):
+def preflight_kv(pair, legs, certified, stage=None):
     """Every refusal a KV sequence needs before ANY leg runs (erratum v1.2 / Sol P10): a pair naming V (stage 4 is a later item:
     the V-only / X-reuse / sentinel workflow and V's M1 binding are planned before stage 4, S23-P49); a TQ4 arm's M1 leg without
     its stage-2 record (`--certified-by <arm>=<path>`, an existing file); a `--certified-by` naming N16 or an arm outside the
-    pair."""
+    pair. S31-P13 `stage=4`: any pair but (x, v), any M1 leg and any `--certified-by` refuse (M1 dropped by the stage-keyed
+    ruling); V is the stage's treatment."""
+    if stage is not None and p426_plan.check_stage(stage) != p426_plan.DEFAULT_STAGE:
+        problems = []
+        try:
+            p426_plan.check_stage_pair(stage, *pair)
+        except ValueError as exc:
+            problems.append(str(exc))
+        if certified:
+            problems.append(f"--certified-by {sorted(certified)}: stage {stage} plans no M1 leg "
+                            f"({p426_plan.STAGE_W1_DROPPED[stage]['m1']})")
+        if any(leg[0] in p426_plan.STAGE_W1_DROPPED[stage] for leg in legs):
+            problems.append(f"stage {stage} plans no M1 leg ({p426_plan.STAGE_W1_DROPPED[stage]['m1']})")
+        return problems
     problems = []
     if STAGE4_ARM in pair:
         problems.append(f"the pair {list(pair)} names V: stage 4 (V vs X / N16) is not in B3 — its V-only / X-reuse / sentinel "
@@ -297,39 +341,61 @@ def main_kv(args):
     into the main checkout under `benchmark/results/m76/wave1/` (never p426/)."""
     from bench import p426_harvest
 
+    stage = p426_plan.DEFAULT_STAGE if getattr(args, "stage", None) is None else args.stage
+    st4 = stage != p426_plan.DEFAULT_STAGE
     try:
+        p426_plan.check_stage(stage)
         build = p426_plan.check_kv_build(args.build)
+        if st4:
+            p426_plan.check_stage_build(stage, build)
         if args.axes is None:
-            args.axes = ",".join(p426_plan.kv_w1_kinds(build))
+            args.axes = ",".join(p426_plan.kv_w1_kinds(build, stage if st4 else None))
         pair = p426_plan.check_kv_pair(*str(args.pair or "").split(",", 1)) if args.pair and "," in args.pair else None
         if pair is None:
             raise ValueError("--pair <reference>,<treatment> is required under lever kv (n16,x | x,v | n16,v)")
+        if st4:
+            p426_plan.check_stage_pair(stage, *pair)
         roots = {a: Path(p).resolve() for a, p in _pairs_arg(args.arm_root, "--arm-root").items()}
         certified = _pairs_arg(args.certified_by, "--certified-by")
+        base_root = roots.pop(p426_plan.KV_REF, None) if st4 else None     # stage 4: the N16 base worktree (checked, never run)
+        if st4 and base_root is None:
+            raise ValueError(f"stage {stage}: --arm-root {p426_plan.KV_REF}=<base worktree> is required (the stage-4 freeze rule "
+                             "checks N16 is the base)")
         if set(roots) != set(pair):
             raise ValueError(f"--arm-root names {sorted(roots)}, the pair is {list(pair)}")
-        if len(set(roots.values())) != len(roots):
+        if len(set(roots.values()) | ({base_root} if base_root else set())) != len(roots) + (1 if base_root else 0):
             raise ValueError("two arms share one worktree (each arm is its own worktree)")
         if args.stack_root or args.registry_on or args.stack_root_off or args.stack_root_on:
             raise ValueError("--stack-root / --registry-on / --stack-root-off / --stack-root-on are lever mtp flags")
-        legs = schedule_kv(tuple(a for a in args.axes.split(",") if a), pair, tier=args.tier, only=args.only_arm)
-        problems = preflight_kv(pair, legs, certified)
+        skw = {"stage": stage} if st4 else {}                # stage 3: the calls exactly as before
+        legs = schedule_kv(tuple(a for a in args.axes.split(",") if a), pair, tier=args.tier, only=args.only_arm, **skw)
+        problems = preflight_kv(pair, legs, certified, **skw)
         if problems:
             raise ValueError("preflight refused, nothing launched: " + "; ".join(problems))
     except ValueError as exc:
         print(f"[p426_wave1] {exc}", file=sys.stderr)
         return 2
     out, main_root, workdir = Path(args.out).resolve(), Path(args.main_root).resolve(), Path(args.workdir).resolve()
-    if main_root in roots.values():
+    if main_root in roots.values() or main_root == base_root:
         print("[p426_wave1] --main-root must be the main checkout, not an arm worktree", file=sys.stderr)
         return 2
-    claimed = claim_out(out, f"kv:{build}")
+    scratch = p426_plan.kv_scratch(workdir, stage).resolve()
+    if st4 and scratch not in out.parents:
+        print(f"[p426_wave1] stage {stage}: --out must lie under $STACK_WORKDIR/m76/p426/{p426_plan.STAGE_TAG[stage]}/ "
+              "(the stage-4 scratch)", file=sys.stderr)
+        return 2
+    wrong = p426_plan.stage_path_problems(stage, out, "--out", workdir=workdir)
+    if wrong:
+        print(f"[p426_wave1] {wrong[0]}", file=sys.stderr)
+        return 2
+    claimed = claim_out(out, f"kv:{p426_plan.STAGE_TAG[stage]}:{build}" if st4 else f"kv:{build}")
     if claimed:
         print(f"[p426_wave1] {claimed}", file=sys.stderr)
         return 2
     receipts = out / "receipts"
     receipts.mkdir(parents=True, exist_ok=True)
-    frozen_json = p426_plan.kv_frozen_path(workdir, build)
+    frozen_json = p426_plan.kv_frozen_path(workdir, build, stage=stage)
+    sst = stage if st4 else None                         # what the stage-aware helpers are passed (stage 3: None, unchanged)
     host = socket.gethostname()
     scrub = Scrub(workdir=workdir, repo=main_root, home=Path.home(), user=getpass.getuser(), hosts=tuple({host, host.split(".")[0]}))
     server_logs = {arm: r / "logs" / "mlx_vlm.log" for arm, r in roots.items()}
@@ -346,11 +412,12 @@ def main_kv(args):
         frozen = json.loads(frozen_json.read_text())
         return p426_plan.plan_leg(roots[arm], axis, arm, None if sel == "smoke" else sel, smoke=sel == "smoke", workdir=workdir,
                                   reviewed_head=frozen.get("mlx_vlm"), production_ref=frozen.get("production_ref"), build=build,
-                                  lever="kv", tier=tier, certified_by=certified.get(arm) if axis == "m1" else None)
+                                  lever="kv", tier=tier, certified_by=certified.get(arm) if axis == "m1" else None, **st_kw)
 
     def launch(leg):
-        name, (axis, arm, sel, tier) = kv_name(leg), leg
-        argv = leg_argv_kv(roots[arm], args.workdir, receipts, axis, arm, sel, tier, build, certified_by=certified.get(arm))
+        name, (axis, arm, sel, tier) = kv_name(leg, **st_kw), leg
+        argv = leg_argv_kv(roots[arm], args.workdir, receipts, axis, arm, sel, tier, build, certified_by=certified.get(arm),
+                           **st_kw)
         log("argv " + json.dumps(argv))
         server_log = server_logs[arm]
         offsets[name] = server_log.stat().st_size if server_log.exists() else 0
@@ -361,7 +428,7 @@ def main_kv(args):
             return wait_leg(proc, LEG_TIMEOUT_S * invocations)
 
     def harvest(leg):
-        name, arm = kv_name(leg), leg[1]
+        name, arm = kv_name(leg, **st_kw), leg[1]
         data = server_logs[arm].read_bytes() if server_logs[arm].exists() else b""
         start = offsets.get(name, 0)
         if len(data) < start:
@@ -369,25 +436,29 @@ def main_kv(args):
             start = 0
         stdout = out / f"{name}.stdout"
         p426_harvest.harvest_kv(name, plan_of(leg), main_root=main_root, receipts=receipts, log_slice=data[start:], scrub=scrub,
-                                stdout=stdout.read_bytes() if stdout.exists() else b"", build=build)
+                                stdout=stdout.read_bytes() if stdout.exists() else b"", build=build, **st_kw)
         harvest_run_files([out / "sequence.log"], main_root=main_root, scrub=scrub, overwrite=("sequence.log",), build=build,
-                          lever="kv")
+                          lever="kv", **st_kw)
 
-    log(f"sequencer PID {os.getpid()} lever kv build {build} pair {pair[0]},{pair[1]} roots "
-        + " ".join(f"{a}={r}" for a, r in sorted(roots.items())) + f" main_root {main_root}")
-    problems = label_problems_kv(build, workdir, roots)
+    st_kw = {"stage": stage} if st4 else {}
+    log(f"sequencer PID {os.getpid()} lever kv build {build}{f' stage {stage}' if st4 else ''} pair {pair[0]},{pair[1]} roots "
+        + " ".join(f"{a}={r}" for a, r in sorted(roots.items())) + (f" base {base_root}" if st4 else "")
+        + f" main_root {main_root}")
+    problems = label_problems_kv(build, workdir, roots, stage=sst, base_root=base_root) if st4 else \
+        label_problems_kv(build, workdir, roots)
     if problems:
         log("STOP: build " + build + " (lever kv) refused, nothing launched: " + "; ".join(problems)[:1500])
         return 1
     try:
-        harvest_run_files([frozen_json], main_root=main_root, scrub=scrub, build=build, lever="kv")
+        harvest_run_files([frozen_json], main_root=main_root, scrub=scrub, build=build, lever="kv", **st_kw)
     except (OSError, HarvestError) as exc:
         log(f"STOP: run files not harvested: {type(exc).__name__}: {exc}")
         return 4
     log(f"axes {args.axes} tier {args.tier}: {len(legs)} legs")
     return run(legs, launch=launch, read_verdict=lambda n: receipt_verdict(receipts, n), sleep=time.sleep, clock=time.monotonic,
                paused=lambda: (out / "PAUSE").exists(), log=log, idle_s=args.idle_s, harvest=harvest, build=build,
-               harvested=lambda n: (main_root / wave1_dir(build, "kv") / n / "SCRUB_MANIFEST.json").exists(), name_of=kv_name)
+               harvested=lambda n: (main_root / wave1_dir(build, "kv", **st_kw) / n / "SCRUB_MANIFEST.json").exists(),
+               name_of=lambda leg: kv_name(leg, **st_kw))
 
 
 def wait_leg(proc, timeout_s):
@@ -415,7 +486,12 @@ def main(argv=None):
     ap.add_argument("--tier", type=int, default=1, choices=(1, 2), help="lever kv: 2 = the tier-2 legs (math500, longctx)")
     ap.add_argument("--only-arm", default=None, help="lever kv: run one arm's legs only (stage 4: V against stage 3's X)")
     ap.add_argument("--certified-by", action="append", default=[], help="lever kv: <arm>=<stage-2 record> (TQ4 arms' m1 legs)")
+    ap.add_argument("--stage", type=int, default=None, choices=(3, 4),
+                    help="lever kv, S31-P13: the M76 stage (default 3); 4 = the pair x,v on build s4 (+ --arm-root n16=<base>)")
     args = ap.parse_args(argv)
+    if args.stage is not None and args.lever != "kv":
+        print("[p426_wave1] --stage is a lever kv flag (M76)", file=sys.stderr)
+        return 2
     if args.axes is None and args.lever != "kv":       # C354: lever kv defaults to its build's planned kinds (main_kv)
         args.axes = ",".join(AXES)
     configured = os.environ.get("STACK_WORKDIR")

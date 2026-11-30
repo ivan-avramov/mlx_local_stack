@@ -58,19 +58,25 @@ def tune_prefix(build=DEFAULT_BUILD):
     return "p426" if is_s(build) else f"p426{check_build(build)}"
 
 
-def leg_name(axis, arm, sel, build=DEFAULT_BUILD, lever=DEFAULT_LEVER, tier=1):
-    """`lever="kv"` (M76 B3): `kv_leg_name` on a KV build (`m76-<arm>-…`)."""
+def leg_name(axis, arm, sel, build=DEFAULT_BUILD, lever=DEFAULT_LEVER, tier=1, stage=None):
+    """`lever="kv"` (M76 B3): `kv_leg_name` on a KV build (`m76-<arm>-…`; stage 4: `m76-st4-<arm>-…`)."""
     if check_lever(lever) == "kv":
+        st = check_stage(DEFAULT_STAGE if stage is None else stage)
         check_kv_build(build)
-        return kv_leg_name(axis, arm, sel, tier)
+        check_stage_build(st, build)
+        return kv_leg_name(axis, arm, sel, tier, stage=st)
+    if stage is not None:
+        raise ValueError("--stage is a lever kv (M76) parameter")
     return f"{axis}-{tune_prefix(build)}-{arm}-{'smoke' if sel == 'smoke' else f'b{sel}'}"
 
 
-def frozen_path(workdir, build=DEFAULT_BUILD, lever=DEFAULT_LEVER):
+def frozen_path(workdir, build=DEFAULT_BUILD, lever=DEFAULT_LEVER, stage=None):
     """The one frozen-build record of a label: `frozen.json` (S) or `frozen.<label>.json`; no other path is ever read.
-    `lever="kv"` (M76 B3): `$STACK_WORKDIR/m76/p426/frozen.<label>.json`."""
+    `lever="kv"` (M76 B3): `$STACK_WORKDIR/m76/p426/frozen.<label>.json` (stage 4: `…/m76/p426/st4/frozen.s4.json`)."""
     if check_lever(lever) == "kv":
-        return kv_frozen_path(workdir, build)
+        return kv_frozen_path(workdir, build, stage=DEFAULT_STAGE if stage is None else stage)
+    if stage is not None:
+        raise ValueError("--stage is a lever kv (M76) parameter")
     return Path(workdir) / "p426" / ("frozen.json" if is_s(build) else f"frozen.{check_build(build)}.json")
 
 
@@ -286,13 +292,15 @@ def _tune(arm, block, smoke, build=DEFAULT_BUILD):
 
 
 def plan_leg(repo, axis, arm, block, smoke=False, results_root=None, workdir=None, reviewed_head=None, production_ref=None,
-             build=DEFAULT_BUILD, lever=DEFAULT_LEVER, tier=1, certified_by=None):
+             build=DEFAULT_BUILD, lever=DEFAULT_LEVER, tier=1, certified_by=None, stage=None):
     if check_lever(lever) == "kv":  # M76 B3: the KV lever's own planner; `mtp` below is today's, unchanged
         return plan_leg_kv(repo, axis, arm, block, smoke=smoke, results_root=results_root, workdir=workdir,
                            reviewed_head=reviewed_head, production_ref=production_ref, build=build, tier=tier,
-                           certified_by=certified_by)
+                           certified_by=certified_by, stage=DEFAULT_STAGE if stage is None else stage)
     if tier != 1 or certified_by is not None:
         raise ValueError("tier / certified_by are KV-lever (M76) leg parameters")
+    if stage is not None:
+        raise ValueError("stage is a KV-lever (M76) leg parameter")
     repo = Path(repo)
     ids = load_ids(repo)
     entry = ids["entry"]
@@ -497,14 +505,18 @@ KV_W1_KINDS = ("math500", "cjudge", "vision", "reasoning", "m1", "longctx")     
 KV_W1_DROPPED = {"s3": {"m1": "C352: M1 dropped from stage 3a (stage 1's matrix certifies memory)"}}
 
 
-def kv_w1_dropped(build):
-    """{kind: ruling} of the Wave 1 kinds build `build` dropped (ValueError on a non-KV build)."""
+def kv_w1_dropped(build, stage=None):
+    """{kind: ruling} of the Wave 1 kinds build `build` dropped (ValueError on a non-KV build). Stage 4 (S31-P13): the
+    stage-keyed ruling (`STAGE_W1_DROPPED`) on its build."""
+    if stage is not None and check_stage(stage) != DEFAULT_STAGE:
+        check_stage_build(stage, build)
+        return dict(STAGE_W1_DROPPED[stage])
     return dict(KV_W1_DROPPED.get(check_kv_build(build), {}))
 
 
-def kv_w1_kinds(build):
+def kv_w1_kinds(build, stage=None):
     """The Wave 1 kinds build `build` planned, in `KV_W1_KINDS` order (ValueError on a non-KV build)."""
-    dropped = kv_w1_dropped(build)
+    dropped = kv_w1_dropped(build, stage)
     return tuple(k for k in KV_W1_KINDS if k not in dropped)
 
 
@@ -512,37 +524,48 @@ A5_TUNE_TAG = "lc"     # erratum v1.2: A5's own tune / stems (its `reasoning.*` 
 KV_TIERED_AXES = ("math500", "longctx")     # v1.4: A5 has a tier 2 (its second look), as Math500
 
 
-def kv_tune(arm, block, smoke, tier=1, axis=None):
+def kv_tune(arm, block, smoke, tier=1, axis=None, stage=None):
     """`m76-<arm>-smoke` | `m76-<arm>-b<k>` | `m76-<arm>-t2-b<k>` (Math500 tier 2); A5 (`axis="longctx"`):
-    `m76-<arm>-lc-smoke` | `m76-<arm>-lc-b<k>` | `m76-<arm>-lc-t2-b<k>` (A5 tier 2, v1.4)."""
+    `m76-<arm>-lc-smoke` | `m76-<arm>-lc-b<k>` | `m76-<arm>-lc-t2-b<k>` (A5 tier 2, v1.4). Stage 4 (S31-P13): the prefix
+    `m76-st4` (`stage_tune_ns`), e.g. `m76-st4-v-b1`."""
     check_arm("kv", arm)
+    ns = stage_tune_ns(DEFAULT_STAGE if stage is None else stage)
     tag = f"{A5_TUNE_TAG}-" if axis == "longctx" else ""
     if smoke:
         if tier != 1:
             raise ValueError("a smoke has no tier")
-        return f"{KV_NS}-{arm}-{tag}smoke"
+        return f"{ns}-{arm}-{tag}smoke"
     if block not in (1, 2):
         raise ValueError(f"block {block!r} not in (1, 2)")
     if tier not in (1, 2):
         raise ValueError(f"tier {tier!r} not in (1, 2)")
     if tier == 2 and axis not in (None, *KV_TIERED_AXES):
         raise ValueError("only math500 and longctx have a tier 2")
-    return f"{KV_NS}-{arm}-{tag}{'t2-' if tier == 2 else ''}b{block}"
+    return f"{ns}-{arm}-{tag}{'t2-' if tier == 2 else ''}b{block}"
 
 
-def kv_leg_name(axis, arm, sel, tier=1):
-    return f"{axis}-{kv_tune(arm, None if sel == 'smoke' else sel, sel == 'smoke', tier, axis=axis)}"
+def kv_leg_name(axis, arm, sel, tier=1, stage=None):
+    return f"{axis}-{kv_tune(arm, None if sel == 'smoke' else sel, sel == 'smoke', tier, axis=axis, stage=stage)}"
 
 
-def kv_scratch(workdir):
-    return Path(workdir) / KV_NS / "p426"
+def kv_scratch(workdir, stage=None):
+    """`$STACK_WORKDIR/m76/p426` (stage 3) | `$STACK_WORKDIR/m76/p426/st4` (stage 4, S31-P13)."""
+    base = Path(workdir) / KV_NS / "p426"
+    st = check_stage(DEFAULT_STAGE if stage is None else stage)
+    return base if st == DEFAULT_STAGE else base / STAGE_TAG[st]
 
 
-def kv_frozen_path(workdir, build):
-    return kv_scratch(workdir) / f"frozen.{check_kv_build(build)}.json"
+def kv_frozen_path(workdir, build, stage=None):
+    st = check_stage(DEFAULT_STAGE if stage is None else stage)
+    if st != DEFAULT_STAGE:
+        check_stage_build(st, build)
+    return kv_scratch(workdir, st) / f"frozen.{check_kv_build(build)}.json"
 
 
-def kv_m1_out_dir(workdir, tune, build):
+def kv_m1_out_dir(workdir, tune, build, stage=None):
+    st = check_stage(DEFAULT_STAGE if stage is None else stage)
+    if "m1" in STAGE_W1_DROPPED.get(st, {}):
+        raise ValueError(f"stage {st} plans no M1 leg: {STAGE_W1_DROPPED[st]['m1']}")
     return kv_scratch(workdir) / check_kv_build(build) / "m1" / tune
 
 
@@ -673,14 +696,22 @@ def kv_argv_problems(a_tokens, b_tokens, arm_a, arm_b, where="worker"):
     return problems
 
 
-def kv_record_problems(record, build, arms):
+def kv_record_problems(record, build, arms, stage=None):
     """The KV frozen record (`$STACK_WORKDIR/m76/p426/frozen.<label>.json`) against its expected build: `lever` kv, the arm list
-    (always holding the base `n16`), per arm its clean commit, registry sha and venv versions; the arms are distinct commits."""
+    (always holding the base `n16`), per arm its clean commit, registry sha and venv versions; the arms are distinct commits.
+    S31-P13: the record's stage (absent = 3) is `stage` (default 3); a stage-4 record holds all three arms on build s4."""
     problems = []
+    st = DEFAULT_STAGE if stage is None else stage
     try:
+        check_stage(st)
         check_kv_build(build)
+        if st != DEFAULT_STAGE:
+            check_stage_build(st, build)
     except ValueError as exc:
         return [str(exc)]
+    problems += record_stage_problems(record, st, "frozen record")
+    if st != DEFAULT_STAGE and record.get("arms") != list(STAGE_RECORD_ARMS[st]):
+        problems.append(f"record arms {record.get('arms')!r} != the stage-{st} record's {list(STAGE_RECORD_ARMS[st])}")
     expected = EXPECTED_BUILDS[build]
     if record.get("build") != build:
         problems.append(f"record build {record.get('build')!r} != {build!r}")
@@ -791,16 +822,25 @@ def _kv_selection(ids, axis, block, smoke, tier):
 
 
 def plan_leg_kv(repo, axis, arm, block, smoke=False, results_root=None, workdir=None, reviewed_head=None, production_ref=None,
-                build="s3", tier=1, certified_by=None):
-    """B3 / B5: one KV-lever Wave 1 leg from `benchmark/results/m76/ids.json` (the planned membership, seeds, requests)."""
+                build="s3", tier=1, certified_by=None, stage=None):
+    """B3 / B5: one KV-lever Wave 1 leg from `benchmark/results/m76/ids.json` (the planned membership, seeds, requests).
+    S31-P13 `stage=4`: the same items, seeds and argv under the stage-4 names (`m76-st4-…`); its build is s4, its arms the
+    stage-4 pair; no M1 leg (the stage-keyed ruling)."""
     from bench import m76_ids
 
     repo = Path(repo)
+    st = check_stage(DEFAULT_STAGE if stage is None else stage)
     check_kv_build(build)
     check_arm("kv", arm)
+    if st != DEFAULT_STAGE:
+        check_stage_build(st, build)
+        if arm not in STAGE_PAIR[st]:
+            raise ValueError(f"stage {st} runs the arms {list(STAGE_PAIR[st])}, not {arm!r}")
+        if axis in STAGE_W1_DROPPED[st]:
+            raise ValueError(f"stage {st} plans no {axis} leg: {STAGE_W1_DROPPED[st][axis]}")
     ids = load_m76_ids(repo)
     entry = ids["entry"]
-    tune = kv_tune(arm, block, smoke, tier, axis=axis)
+    tune = kv_tune(arm, block, smoke, tier, axis=axis, stage=st)
     if axis == "m1":
         if tier != 1:
             raise ValueError("an m1 leg has no tier")
@@ -828,7 +868,7 @@ def plan_leg_kv(repo, axis, arm, block, smoke=False, results_root=None, workdir=
     out_dir = results / entry
     py = str(repo / ".venv-bench" / "bin" / "python")
     leg = dict(axis=axis, arm=arm, block=block, smoke=smoke, tier=tier, tune=tune, entry=entry, cwd=str(repo),
-               results_dir=out_dir, lever="kv")
+               results_dir=out_dir, lever="kv", **({"stage": st} if st != DEFAULT_STAGE else {}))
     if axis == "longctx":
         lc = ids["axes"]["longctx"]
         problems = m76_ids.budget_problems(lc)
@@ -893,3 +933,410 @@ def plan_leg_kv(repo, axis, arm, block, smoke=False, results_root=None, workdir=
     leg["stem"] = stem
     leg["kind"] = {"math500": "rows", "cjudge": "rows"}.get(axis, axis)
     return leg
+
+
+# ===================================================================================================== S31-P13: M76 stage identity
+# `--stage {3,4}` beside `--build` (the KV lever only). Stage 3 (absent / 3) = everything above, byte-for-byte; stage 4 = the pair
+# (X, V) on build s4 under its own names and namespaces. This section is the ONE stage -> name / namespace mapping every producer
+# and consumer uses (sequencers, leg, freeze, harvest, verify, signals, panel).
+KV_STAGES = (3, 4)
+DEFAULT_STAGE = 3
+STAGE_TAG = {4: "st4"}                                    # the path component / name infix of a stage-4 artifact
+STAGE_BUILD = {4: "s4"}                                   # stage 4 runs on build s4 (unchanged; its pins = main's gitlinks)
+STAGE_PAIR = {4: ("x", "v")}                              # (reference, treatment): V − X
+STAGE_RECORD_ARMS = {4: ("n16", "x", "v")}                # the stage-4 Wave 1 frozen record: the N16 base + both arms
+STAGE_W1_DROPPED = {4: {"m1": "S31-P13 (as C352): M1 dropped from stage 4 (stage 1's matrix certifies memory)"}}
+STAGE_WORKTREE_PREFIX = {4: "m76-st4"}                    # `$STACK_WORKDIR/worktrees/m76-st4-<arm>` (the foreign-worktree guard)
+STAGE4_V_MODE = "m72_v1"                                  # V = X with `tq4_attention: m72_v1`
+SHIPPED_BRANCH = "main"                                   # "shipped" = the commit `refs/heads/main` points to (never redefined)
+KIND_ST4_WAVE1 = "m76_st4_wave1_frozen"                   # the stage-4 Wave 1 frozen record (`p426_freeze st4-wave1`)
+# the namespaces below `benchmark/results/m76/` (wave1 / wave2 / panel; `readout` = the B8 / SIGNALS directory, "" = m76/ itself)
+STAGE_NS = {3: dict(wave1="wave1", wave2="wave2", panel="panel", readout=""),
+            4: dict(wave1="wave1.st4", wave2="wave2.st4", panel="panel.st4", readout="st4")}
+
+
+def check_stage(stage):
+    if isinstance(stage, bool) or stage not in KV_STAGES:
+        raise ValueError(f"stage {stage!r} not in {KV_STAGES}")
+    return stage
+
+
+def stage_of_record(doc):
+    """A record's stage: its `stage` field, absent = 3 (every record before S31-P13 is stage 3); ValueError when malformed (a
+    stage field other than 4)."""
+    if not isinstance(doc, dict) or "stage" not in doc:
+        return DEFAULT_STAGE
+    st = doc["stage"]
+    if isinstance(st, bool) or st not in KV_STAGES or st == DEFAULT_STAGE:
+        raise ValueError(f"record stage {st!r} is not 4 (a stage-3 record carries no `stage` field)")
+    return st
+
+
+def record_stage_problems(doc, stage, what="record"):
+    """[] when `doc` is a record of `stage`; else the refusal (a stage-3 record in a stage-4 consumer, or the reverse)."""
+    try:
+        got = stage_of_record(doc)
+    except ValueError as exc:
+        return [f"{what}: {exc}"]
+    return [] if got == stage else [f"{what} is a stage-{got} record, the consumer is stage {stage} (stages never mix)"]
+
+
+def stage_fields(stage):
+    """The fields a new record of `stage` carries: none for stage 3 (byte-for-byte as before), `{stage: 4}` for stage 4."""
+    return {} if check_stage(stage) == DEFAULT_STAGE else {"stage": stage}
+
+
+def check_stage_build(stage, build):
+    want = STAGE_BUILD.get(check_stage(stage))
+    if want is not None and build != want:
+        raise ValueError(f"stage {stage} runs on build {want}, not {build!r}")
+    return build
+
+
+def check_stage_pair(stage, ref, test):
+    """Stage 4: exactly (x, v); stage 3: `check_kv_pair` (its producers refuse V themselves, S23-P49)."""
+    if check_stage(stage) != DEFAULT_STAGE and (ref, test) != STAGE_PAIR[stage]:
+        raise ValueError(f"stage {stage} runs the pair {','.join(STAGE_PAIR[stage])} only (reference X, treatment V), "
+                         f"not {ref},{test}")
+    return check_kv_pair(ref, test)
+
+
+def stage_tune_ns(stage):
+    """The tune / leg-name prefix: `m76` (stage 3), `m76-st4` (stage 4)."""
+    return KV_NS if check_stage(stage) == DEFAULT_STAGE else f"{KV_NS}-{STAGE_TAG[stage]}"
+
+
+def stage_ns(stage, what):
+    """The directory below `benchmark/results/m76/` of `what` (wave1 / wave2 / panel / readout) for `stage`."""
+    return STAGE_NS[check_stage(stage)][what]
+
+
+def stage_results(stage, what):
+    """The repo-relative path `benchmark/results/m76/<namespace>` of `what` for `stage`."""
+    ns = stage_ns(stage, what)
+    return M76_RESULTS / ns if ns else M76_RESULTS
+
+
+def stage_readout(stage, name):
+    """`benchmark/results/m76/<name>` (stage 3) | `benchmark/results/m76/st4/<name>` (stage 4): B8.json, SIGNALS.{md,json}."""
+    return stage_results(stage, "readout") / name
+
+
+def kv_wave2_scratch(stage=None):
+    """The Wave 2 (tg1) out-base root below `$STACK_WORKDIR`: `m76/p426` (stage 3) | `m76/p426/st4/wave2` (stage 4)."""
+    st = check_stage(DEFAULT_STAGE if stage is None else stage)
+    return f"{KV_NS}/p426" if st == DEFAULT_STAGE else f"{KV_NS}/p426/{STAGE_TAG[st]}/wave2"
+
+
+def kv_rehearsal_scratch(stage=None):
+    """The tg1 rehearsal scratch: `m76/p426/rehearsal` | (stage 4) `m76/p426/rehearsal/st4` — inside the chain's own rehearsal
+    root (`run_tg1_chain.py` writes a KV rehearsal only below `m76/p426/rehearsal/`), its `st4` component the stage's."""
+    st = check_stage(DEFAULT_STAGE if stage is None else stage)
+    return f"{KV_NS}/p426/rehearsal" if st == DEFAULT_STAGE else f"{KV_NS}/p426/rehearsal/{STAGE_TAG[st]}"
+
+
+def kv_review_scratch(stage=None):
+    """The harvest's local review files: `m76/p426/review` | (stage 4) `m76/p426/st4/review`."""
+    st = check_stage(DEFAULT_STAGE if stage is None else stage)
+    return f"{KV_NS}/p426/review" if st == DEFAULT_STAGE else f"{KV_NS}/p426/{STAGE_TAG[st]}/review"
+
+
+def tg1_leg_name(arm, session, stage=None):
+    """`tg1-m76-<arm>-<session>` | (stage 4) `tg1-m76-st4-<arm>-<session>`."""
+    return f"tg1-{stage_tune_ns(DEFAULT_STAGE if stage is None else stage)}-{arm}-{session}"
+
+
+def tg1_rehearsal_name(role, stage=None):
+    """`tg1-m76-rehearsal-<role>` | (stage 4) `tg1-m76-st4-rehearsal-<role>`."""
+    return f"tg1-{stage_tune_ns(DEFAULT_STAGE if stage is None else stage)}-rehearsal-{role}"
+
+
+def stage_of_name(name):
+    """The stage a leg / attempt / tune name belongs to: 4 when it carries the `m76-st4-` infix, else 3."""
+    return 4 if f"{KV_NS}-{STAGE_TAG[4]}-" in str(name) else DEFAULT_STAGE
+
+
+RESULTS_ROOT_PARTS = ("benchmark", "results")              # a checkout's results root (rows: `<entry>/`; M76: `m76/`)
+STAGE_NS_OF = {ns: st for st, d in STAGE_NS.items() for ns in d.values() if ns}   # {namespace below m76/: its stage}
+
+
+def _workdir_root(workdir=None):
+    """The resolved `$STACK_WORKDIR` (`workdir` when given, else the configured one), or None when none is configured."""
+    if workdir is None:
+        from bench import paths
+
+        try:
+            workdir = paths.resolve_stack_workdir(required=False)      # read-only: the value classifies, nothing is written
+        except Exception:  # noqa: BLE001 — an unreadable machine config: no workdir root (the path is then unrooted)
+            workdir = None
+    if workdir in (None, ""):
+        return None
+    try:
+        return Path(workdir).resolve().parts
+    except (OSError, RuntimeError):
+        return Path(workdir).parts
+
+
+def _below_results(rest):
+    """The stage of a path below a checkout's `benchmark/results/`: `m76/<ns>` by the exact mapped namespace (`STAGE_NS`;
+    anything else below `m76/` is stage 3's); `<entry>/<name>` (rows) by the name directly below the entry."""
+    if rest[:1] == (KV_NS,):
+        return STAGE_NS_OF.get(rest[1], DEFAULT_STAGE) if len(rest) > 1 else DEFAULT_STAGE
+    return stage_of_name(rest[1]) if len(rest) > 1 else DEFAULT_STAGE
+
+
+def _below_workdir(rest):
+    """The stage of a path below `$STACK_WORKDIR`: `m76/p426/st4/…` and `m76/p426/rehearsal/st4/…` are stage 4 (the rest of
+    `m76/p426/` stage 3's); `worktrees/m76-st4-<arm>/…` is stage 4 (any other worktree stage 3's); None elsewhere (unrooted)."""
+    tag = STAGE_TAG[4]
+    if rest[:2] == (KV_NS, "p426"):
+        r = rest[2:]
+        return 4 if r[:1] == (tag,) or r[:2] == ("rehearsal", tag) else DEFAULT_STAGE
+    if rest[:1] == ("worktrees",) and len(rest) > 1:
+        return 4 if rest[1].startswith(f"{STAGE_WORKTREE_PREFIX[4]}-") else DEFAULT_STAGE
+    return None
+
+
+def path_stage(path, *, workdir=None, resolve=True):
+    """The stage a path belongs to, classified ONLY relative to its root (resolved unless `resolve=False`, so a link cannot
+    cross; nothing above a root counts): the deepest `benchmark/results/` of a checkout (`_below_results`) or the
+    `$STACK_WORKDIR` (`workdir`, default the configured one; `_below_workdir`), whichever root lies deeper. A path under no
+    root is stage 3's (a stage-4 producer / consumer refuses it)."""
+    p = Path(path)
+    if resolve:
+        try:
+            p = p.resolve()
+        except (OSError, RuntimeError):
+            pass
+    parts = p.parts
+    found = []                                                        # (root end index, stage)
+    n = len(RESULTS_ROOT_PARTS)
+    for i in range(len(parts) - n + 1):
+        if parts[i:i + n] == RESULTS_ROOT_PARTS:
+            found.append((i + n, _below_results(parts[i + n:])))
+    wd = _workdir_root(workdir)
+    if wd and parts[:len(wd)] == wd:
+        st = _below_workdir(parts[len(wd):])
+        if st is not None:
+            found.append((len(wd), st))
+    return max(found)[1] if found else DEFAULT_STAGE
+
+
+def stage_path_problems(stage, path, what="path", *, workdir=None, resolve=True):
+    """[] when `path` resolves into `stage`'s namespace; else the refusal (never an overwrite of the other stage)."""
+    got = path_stage(path, workdir=workdir, resolve=resolve)
+    return [] if got == check_stage(stage) else [f"{what} {Path(path).name} resolves into the stage-{got} namespace, "
+                                                 f"not stage {stage}'s (stages never mix)"]
+
+
+def check_stage_path(stage, path, what="path", *, workdir=None):
+    problems = stage_path_problems(stage, path, what, workdir=workdir)
+    if problems:
+        raise ValueError(problems[0])
+    return path
+
+
+def stage_worktree_name(arm, stage):
+    return f"{STAGE_WORKTREE_PREFIX[check_stage(stage)]}-{arm}"
+
+
+def stage_worktree_problems(stage, roots, workdir=None):
+    """S31-P13: a stage-4 producer's arm worktrees ({arm: root}) are exactly `$STACK_WORKDIR/worktrees/m76-st4-<arm>` (resolved;
+    `workdir` default the configured one); [] under stage 3 or when every one is."""
+    if check_stage(stage) == DEFAULT_STAGE:
+        return []
+    wd = _workdir_root(workdir)
+    if not wd:
+        return [f"stage {stage}: $STACK_WORKDIR is not configured (the stage-{stage} worktrees lie under $STACK_WORKDIR/worktrees/)"]
+    parent = Path(*wd) / "worktrees"
+    problems = []
+    for arm, root in sorted(roots.items()):
+        want = parent / stage_worktree_name(arm, stage)
+        try:
+            got = Path(root).resolve()
+        except (OSError, RuntimeError):
+            got = Path(root)
+        if got != want:
+            problems.append(f"the {arm} worktree {got.name} is not $STACK_WORKDIR/worktrees/{want.name} (the stage-{stage} "
+                            "worktrees; refused before any leg)")
+    return problems
+
+
+# ---------------------------------------------------------------------------------------- the stage-4 freeze (constraint 1)
+def canonical_entry(text, entry):
+    """The registry entry `entry` of `text`, parsed (comments excluded)."""
+    from bench.p426_leg import _models
+
+    e = _models(text)[0].get(entry)
+    if e is None:
+        raise ValueError(f"{entry}: missing from the registry")
+    return e
+
+
+def canonical_entry_sha256(text, entry):
+    """sha256 of the parsed entry as canonical JSON (sorted keys, no whitespace): every key, the KV keys included."""
+    return hashlib.sha256(json.dumps(canonical_entry(text, entry), sort_keys=True, separators=(",", ":"),
+                                     default=str).encode("utf-8")).hexdigest()
+
+
+def _git_bytes(root, *args):
+    run = subprocess.run(["git", "-C", str(root), *args], capture_output=True, timeout=60)
+    return run.stdout if run.returncode == 0 else None
+
+
+def registry_at(root, commit):
+    """`main_models.yaml` at `commit` (`git show` in `root`), None when unreadable."""
+    data = _git_bytes(root, "show", f"{commit}:{REGISTRY}")
+    return None if data is None else data.decode("utf-8", errors="replace")
+
+
+def gitlinks_at(root, commit):
+    """{mlx_vlm, mlx_serve} gitlinks of `commit` (`git ls-tree`), None values when absent."""
+    out = {"mlx_vlm": None, "mlx_serve": None}
+    data = _git_bytes(root, "ls-tree", str(commit), "src/mlx-vlm", "src/mlx-serve")
+    for line in (data or b"").decode("utf-8", errors="replace").splitlines():
+        meta, _, rel = line.partition("\t")
+        key = {"src/mlx-vlm": "mlx_vlm", "src/mlx-serve": "mlx_serve"}.get(rel)
+        if key and len(meta.split()) == 3:
+            out[key] = meta.split()[2]
+    return out
+
+
+def st4_base_problems(base_text, shipped_text, entry):
+    """The N16 base = the shipped `main` registry with ONLY `entry`'s `kv_bits` set to 0 and `tq4_attention` removed: parsed
+    (type-aware) and as text (the delta is only those KV lines; comments untouched)."""
+    from bench.p426_leg import _models, _same
+
+    try:
+        b, b_names, b_top = _models(base_text)
+        s, s_names, s_top = _models(shipped_text)
+    except ValueError as exc:
+        return [f"base registry: {exc}"]
+    problems = []
+    if not _same(b_top, s_top):
+        problems.append("base: top-level registry settings differ from the shipped main's")
+    if b_names != s_names:
+        problems.append("base: lists different models than the shipped main")
+    for name in sorted(set(b) | set(s), key=str):
+        if name != entry and not _same(b.get(name), s.get(name)):
+            problems.append(f"base: {name} differs from the shipped main's")
+    if entry not in b or entry not in s:
+        return problems + [f"base: {entry} missing from the base or the shipped registry"]
+    want = {k: v for k, v in s[entry].items() if k != "tq4_attention"}
+    want["kv_bits"] = 0
+    if not _same(b[entry], want):
+        problems.append(f"base: {entry} is not the shipped entry with only kv_bits 0 and tq4_attention removed")
+    for d in difflib.ndiff(shipped_text.splitlines(), base_text.splitlines()):
+        if d[:2] in ("- ", "+ ") and not _KV_LINE_RE.match(d[2:]):
+            problems.append(f"base: the text delta from the shipped main changes a line that is no KV key: {d[2:].strip()!r}")
+    return problems
+
+
+def st4_record_problems(record, roots, entry):
+    """Constraint 1 against a stage-4 Wave 1 record and the live arm worktrees ({n16, x, v: root}): the recorded shipped `main`
+    commit and the canonical hash of its entry; N16 IS the base commit and the base = the shipped main + one registry commit
+    (only `kv_bits: 0`, `tq4_attention` removed); X = the base + one registry commit whose entry hashes equal the shipped entry
+    (every key); V = the base + one registry commit differing from X only by `tq4_attention: m72_v1`; main's gitlinks are
+    build s4's pins; each worktree is `m76-st4-<arm>`."""
+    from bench.p426_leg import _models, _same
+
+    st = 4
+    problems = record_stage_problems(record, st, "frozen record")
+    shipped = record.get("shipped") if isinstance(record.get("shipped"), dict) else {}
+    main, want_sha = shipped.get("main_commit"), shipped.get("entry_sha256")
+    if not re.fullmatch(r"[0-9a-f]{40}", str(main)) or not re.fullmatch(r"[0-9a-f]{64}", str(want_sha)):
+        return problems + [f"frozen record shipped {shipped!r}: the shipped main commit and its entry sha256 are required"]
+    if set(roots) != set(STAGE_RECORD_ARMS[st]):
+        return problems + [f"stage 4 needs the worktrees of {list(STAGE_RECORD_ARMS[st])}, got {sorted(roots)}"]
+    for arm, root in sorted(roots.items()):
+        if Path(root).name != stage_worktree_name(arm, st):
+            problems.append(f"the {arm} worktree is {Path(root).name}, not {stage_worktree_name(arm, st)} (stage-4 worktrees)")
+    n16 = Path(roots["n16"])
+    base = record.get(f"stack_head_{KV_REF}")
+    if _git(n16, "rev-parse", "HEAD") != base:
+        problems.append(f"n16: HEAD is not the recorded base {str(base)[:12]} (N16 is the base commit itself)")
+    if _git(n16, "rev-parse", f"{base}^") != main or _git(n16, "rev-list", "--count", f"{main}..{base}") != "1":
+        problems.append(f"the base {str(base)[:12]} is not the shipped main {str(main)[:12]} plus exactly one commit")
+    raw = subprocess.run(["git", "-C", str(n16), "diff", "--raw", "--no-renames", "-z", str(main), str(base)],
+                         capture_output=True, text=True, timeout=60).stdout.split("\0")
+    changed = {path: meta for meta, path in zip(raw[0::2], raw[1::2]) if meta.startswith(":")}
+    if set(changed) != {REGISTRY}:
+        problems.append(f"the base commit changes {sorted(changed)}, not exactly [{REGISTRY!r}]")
+    shipped_text, base_text = registry_at(n16, main), registry_at(n16, base)
+    if shipped_text is None or base_text is None:
+        return problems + ["the shipped main's or the base's main_models.yaml cannot be read"]
+    try:
+        if canonical_entry_sha256(shipped_text, entry) != want_sha:
+            problems.append("the recorded shipped entry sha256 is not the shipped main's entry")
+    except ValueError as exc:
+        return problems + [f"shipped registry: {exc}"]
+    problems += st4_base_problems(base_text, shipped_text, entry)
+    links, want_links = gitlinks_at(n16, main), EXPECTED_BUILDS[STAGE_BUILD[st]]
+    for key in ("mlx_vlm", "mlx_serve"):
+        if links.get(key) != want_links[key]:
+            problems.append(f"shipped main gitlink {key} {str(links.get(key))[:12]} != build s4's pin {want_links[key][:12]}")
+    texts = {}
+    for arm in ("x", "v"):
+        problems += kv_arm_commit_problems(record, arm, roots[arm], entry)
+        try:
+            texts[arm] = (Path(roots[arm]) / REGISTRY).read_bytes().decode("utf-8")
+        except (OSError, UnicodeDecodeError) as exc:
+            return problems + [f"{arm}: {REGISTRY} unreadable ({type(exc).__name__})"]
+    try:
+        if canonical_entry_sha256(texts["x"], entry) != want_sha:
+            problems.append(f"x: the {entry} entry differs from the shipped entry (every key; the shipped entry IS X)")
+        x, x_names, x_top = _models(texts["x"])
+        v, v_names, v_top = _models(texts["v"])
+    except ValueError as exc:
+        return problems + [f"arm registry: {exc}"]
+    if not _same(x_top, v_top) or x_names != v_names or any(n != entry and not _same(x.get(n), v.get(n)) for n in x_names):
+        problems.append("v: the registry differs from X's outside the entry")
+    if entry in x and entry in v and not _same(v[entry], dict(x[entry], tq4_attention=STAGE4_V_MODE)):
+        problems.append(f"v: the {entry} entry differs from X's beyond `tq4_attention: {STAGE4_V_MODE}`")
+    problems += [f"x -> v: {p}" for p in kv_registry_delta_problems(texts["x"], texts["v"], entry, "x", "v")]
+    return problems
+
+
+def st4_frozen_record(roots, main_root, entry, shipped_ref="main"):
+    """The stage-4 Wave 1 frozen record from the live arm worktrees ({n16, x, v: root}) and the shipped `main` (resolved in
+    `main_root`): the stage-3 record's fields for three arms + `stage: 4` + `shipped: {ref, main_commit, entry_sha256}`; the
+    build is s4 (its expected pins, in code). "Shipped" is the commit the `main` branch points to: `shipped_ref` (default
+    `main`) must resolve to exactly that commit, else refused (it cannot redefine shipped); the record names `main` and that
+    commit. ValueError when either does not resolve or the shipped commit's entry cannot be read."""
+    st, build = 4, STAGE_BUILD[4]
+    main = _git(main_root, "rev-parse", "--verify", "--quiet", f"refs/heads/{SHIPPED_BRANCH}^{{commit}}")
+    if not re.fullmatch(r"[0-9a-f]{40}", main or ""):
+        raise ValueError(f"the {SHIPPED_BRANCH} branch does not resolve to a commit in the main checkout")
+    given = _git(main_root, "rev-parse", "--verify", "--quiet", f"{shipped_ref}^{{commit}}")
+    if given != main:
+        raise ValueError(f"--shipped-ref {shipped_ref!r} resolves to {str(given)[:12] or 'nothing'}, not the commit "
+                         f"{SHIPPED_BRANCH} points to ({main[:12]}): shipped is {SHIPPED_BRANCH}")
+    shipped_ref = SHIPPED_BRANCH
+    text = registry_at(main_root, main)
+    if text is None:
+        raise ValueError(f"the shipped main {main[:12]} has no readable {REGISTRY}")
+    expected = EXPECTED_BUILDS[build]
+    states = {arm: arm_state(roots[arm]) for arm in STAGE_RECORD_ARMS[st]}
+    record = dict(kind=KIND_ST4_WAVE1, build=build, lever="kv", stage=st, arms=list(STAGE_RECORD_ARMS[st]),
+                  mlx_vlm=expected["mlx_vlm"], mlx_serve=expected["mlx_serve"], production_ref=expected["production_ref"],
+                  shipped=dict(ref=shipped_ref, main_commit=main, entry_sha256=canonical_entry_sha256(text, entry)),
+                  uv_lock_sha256=states[KV_REF]["uv_lock_sha256"], bench_lock_sha256=states[KV_REF]["bench_lock_sha256"],
+                  venvs={arm: s["venvs"] for arm, s in states.items()})
+    for arm, s in states.items():
+        record.update({f"stack_head_{arm}": s["stack_head"], f"stack_clean_{arm}": s["stack_clean"],
+                       f"registry_{arm}_sha": s["registry_sha"]})
+    return record, states
+
+
+def st4_freeze_problems(record, states, roots, entry):
+    """Everything the stage-4 freeze refuses on: the record rules (`kv_record_problems`), every arm's live submodules and locks
+    equal to the record / build s4's pins, and constraint 1 (`st4_record_problems`)."""
+    problems = kv_record_problems(record, STAGE_BUILD[4], STAGE_RECORD_ARMS[4], stage=4)
+    for arm, s in sorted(states.items()):
+        for key in ("mlx_vlm", "mlx_serve"):
+            if s.get(key) != record.get(key):
+                problems.append(f"{arm}: submodule {key} {str(s.get(key))[:12]} != build s4's pin {str(record.get(key))[:12]}")
+        for key in ("uv_lock_sha256", "bench_lock_sha256"):
+            if s.get(key) != record.get(key):
+                problems.append(f"{arm}: {key} differs from the base's (one lock set for every arm)")
+    return problems + st4_record_problems(record, roots, entry)

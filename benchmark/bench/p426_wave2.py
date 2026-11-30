@@ -158,19 +158,25 @@ def kv_a7_sessions(report=None):
         raise fz.Refusal(f"A7's plan (bench.m76_rule.axis_plan): {exc}") from None
 
 
-def kv_legs(ref, test, sessions=None):
+def kv_legs(ref, test, sessions=None, stage=None):
     """M76 B3: the leg table of a KV pair (reference, treatment) — P426's with OFF / ON replaced by the two arms, every name
     `tg1-m76-…`. The paired sessions are A7's plan (`kv_a7_sessions`; erratum v1.2: s1, s2, s3) alternating the first arm
-    (s1 ref → test, s2 test → ref, s3 ref → test), then the reload control (test → ref) and the make-up pair."""
+    (s1 ref → test, s2 test → ref, s3 ref → test), then the reload control (test → ref) and the make-up pair. S31-P13
+    `stage=4`: the pair (x, v) only, the same table under the stage-4 names (`tg1-m76-st4-…`, `p426_plan.tg1_leg_name`)."""
     from . import p426_plan
 
+    if stage is not None:
+        p426_plan.check_stage_pair(stage, ref, test)
     p426_plan.check_kv_pair(ref, test)
     sessions = tuple(sessions) if sessions is not None else kv_a7_sessions()
     if sessions not in (("s1", "s2"), ("s1", "s2", "s3")):
         raise ValueError(f"A7 sessions {sessions} are not s1, s2[, s3]")
 
     def n(arm, s):
-        return f"tg1-m76-{arm}-{s}"
+        return p426_plan.tg1_leg_name(arm, s, stage)
+
+    def rn(role):
+        return p426_plan.tg1_rehearsal_name(role, stage)
     run = [_leg(1, n(ref, "pilot"), ref, ["pilot"], "pilot", "pilot", "first", "v8"),
            _leg(2, n(test, "pilot"), test, ["pilot"], "pilot", "pilot", "second", "v8")]
     for i, s in enumerate(sessions):
@@ -182,13 +188,13 @@ def kv_legs(ref, test, sessions=None):
     run = tuple(run)
     makeup = (_leg(len(run) + 1, n(ref, "makeup"), ref, ["makeup"], "makeup", "makeup", "first"),
               _leg(len(run) + 2, n(test, "makeup"), test, ["makeup"], "makeup", "makeup", "second"))
-    rehearsal = (_leg("R1", f"tg1-m76-rehearsal-{ref}", ref, ["chain", "s1"], "rehearsal", "r1", "first", "manifest",
+    rehearsal = (_leg("R1", rn(ref), ref, ["chain", "s1"], "rehearsal", "r1", "first", "manifest",
                       extra=["--rehearsal"]),
-                 _leg("R1", f"tg1-m76-rehearsal-{test}", test, ["chain", "s1"], "rehearsal", "r1", "second", "manifest",
+                 _leg("R1", rn(test), test, ["chain", "s1"], "rehearsal", "r1", "second", "manifest",
                       extra=["--rehearsal"]),
-                 _leg("R2", "tg1-m76-rehearsal-mismatch", test, ["chain", "s1"], "rehearsal", record="manifest",
+                 _leg("R2", rn("mismatch"), test, ["chain", "s1"], "rehearsal", record="manifest",
                       extra=["--rehearsal", "--inject", "reconcile-mismatch"], expect="INVALID"),
-                 _leg("R3", "tg1-m76-rehearsal-kill", ref, ["chain", "s1"], "rehearsal", record="manifest",
+                 _leg("R3", rn("kill"), ref, ["chain", "s1"], "rehearsal", record="manifest",
                       extra=["--rehearsal", "--inject", "stall-kill"]))
     return dict(run=run, makeup=makeup, rehearsal=rehearsal)
 
@@ -965,10 +971,12 @@ class Sequencer:
         self.out = Path(a.out_base)
         self.lever = getattr(a, "lever", "mtp")                       # M76 B3: the KV lever names the arms by their KV label
         self.corpus = getattr(a, "corpus", "tg1")                     # M76 B4b-1: the tg2 legs (lever kv)
+        self.stage = getattr(a, "stage", None)                        # S31-P13: None = stage 3 (unchanged); 4 = V − X
         if self.lever == "kv":
             self.arms = tuple(a.arms)
             self.worktrees = {arm: Path(p) for arm, p in a.worktrees.items()}
-            self.table = kv_tg2_legs(*self.arms) if self.corpus == "tg2" else kv_legs(*self.arms)
+            self.table = kv_tg2_legs(*self.arms) if self.corpus == "tg2" else (
+                kv_legs(*self.arms, stage=self.stage) if self.stage is not None else kv_legs(*self.arms))
         else:
             self.arms = ("off", "on")
             self.worktrees = {"off": Path(a.worktree_off), "on": Path(a.worktree_on)}
@@ -978,6 +986,15 @@ class Sequencer:
         self.pause = Path(a.pause_file) if a.pause_file else self.out / "PAUSE"
         self.record_dir = Path(a.record_dir) if getattr(a, "record_dir", None) else None
         self.seq = read_sequence(self.out)
+        if self.lever == "kv":                                        # S31-P13: sequence.json is the command's stage (absent = 3)
+            from . import p426_plan
+
+            st = self.stage if self.stage is not None else p426_plan.DEFAULT_STAGE
+            if (self.out / SEQUENCE_FILE).is_file():
+                problems = p426_plan.record_stage_problems(self.seq, st, SEQUENCE_FILE)
+                if problems:
+                    raise fz.Refusal(problems[0])
+            self.seq.update(p426_plan.stage_fields(st))               # stage 4: `stage: 4`; stage 3: no field, unchanged
         if self.corpus == "tg2":
             tg2_sequence_init(self.seq)
         self.emails = ()
@@ -1019,6 +1036,12 @@ class Sequencer:
     def load_records(self):
         """Read and verify the records this command runs under. A refusal (rc 2) at the start; a Stop (rc 1) between legs."""
         a = self.a
+        if self.lever == "kv" and self.stage is not None:  # S31-P13: the canonical stage-4 worktrees, before any leg
+            from . import p426_plan
+
+            wrong = p426_plan.stage_worktree_problems(self.stage, self.worktrees, self.wd)
+            if wrong:
+                raise fz.Refusal("; ".join(wrong))
         if a.cmd == "rehearsal":
             try:
                 self.record = p426_record.load(a.manifest, mode="chain", rehearsal=True)
@@ -1028,6 +1051,7 @@ class Sequencer:
             if self.base.get("frozen_prompt_date") != a.frozen_prompt_date:
                 raise fz.Refusal(f"--frozen-prompt-date {a.frozen_prompt_date!r} is not the manifest's "
                                  f"{self.base.get('frozen_prompt_date')!r} (the date is frozen when the manifest is written)")
+            self.check_record_stage(self.base, "--manifest")
             return
         try:
             base = p426_record.read_sealed(self.record_dir / "v8_base.json")
@@ -1035,6 +1059,11 @@ class Sequencer:
             raise fz.Refusal(f"v8_base.json: {exc}") from None
         if base.get("kind") != fz.KIND_V8:
             raise fz.Refusal(f"v8_base.json: kind {base.get('kind')!r} is not {fz.KIND_V8}")
+        self.check_record_stage(base, "v8_base.json")
+        if self.stage is not None:                  # S31-P13: the tg1 v8 names the Wave 1 record's x / v commits
+            problems = fz.st4_v8_wave1_problems(base, self.wd)
+            if problems:
+                raise fz.Refusal("v8_base.json: " + "; ".join(problems))
         if (base.get("corpus") == "tg2") != (self.corpus == "tg2"):
             raise fz.Refusal(f"v8_base.json is a {base.get('corpus', 'tg1')} record, the command runs --corpus {self.corpus}")
         if self.corpus == "tg2":
@@ -1046,8 +1075,27 @@ class Sequencer:
                 self.amendment = p426_record.load(path, mode="chain")["doc"]
             except p426_record.RecordError as exc:
                 raise fz.Refusal(f"amendment.json: {exc}") from None
+            self.check_record_stage(self.amendment, "amendment.json")
         elif a.cmd == "makeup":
             raise fz.Refusal(f"{path.name} is missing: the pilot gate has not written the timeout amendment")
+
+    def check_record_stage(self, doc, what):
+        """S31-P13 (constraint 8): a KV record is the sequence's stage (absent = 3); a mismatch refuses."""
+        if self.lever != "kv":
+            return
+        from . import p426_plan
+
+        problems = p426_plan.record_stage_problems(doc, self.stage if self.stage is not None else p426_plan.DEFAULT_STAGE, what)
+        if problems:
+            raise fz.Refusal(problems[0])
+
+    def stage_fields(self):
+        """S31-P13: the fields a run record this sequence writes carries — `{stage: 4}` under stage 4 (lever kv), else none."""
+        if self.lever != "kv" or self.stage is None:
+            return {}
+        from . import p426_plan
+
+        return p426_plan.stage_fields(self.stage)
 
     def verify_positives(self, base):
         """M76 B4b-1 (§3): at start and on resume, the sealed positives record beside v8 is the one v8 names (`positives_sha256`)."""
@@ -1110,6 +1158,7 @@ class Sequencer:
         if not (ph.sealed_ok(doc) and doc.get("kind") == "host_env" and isinstance(doc.get("fingerprint"), dict)):
             raise Stop(1, f"STOP: {HOST_ENV_FILE} (the run's host-environment baseline) is unreadable or not a sealed "
                           "baseline")
+        self.check_record_stage(doc, HOST_ENV_FILE)          # S31-P13: the baseline is the sequence's stage
         return doc["fingerprint"]
 
     def host_changes(self):
@@ -1145,7 +1194,8 @@ class Sequencer:
         path = self.out / HOST_ENV_FILE
         if not path.exists() and not path.is_symlink():
             now = self.host_live()
-            ph.write_exclusive(path, dict(kind="host_env", fingerprint=now, created=co.utc_stamp(self.clock())))
+            ph.write_exclusive(path, dict(kind="host_env", fingerprint=now, created=co.utc_stamp(self.clock()),
+                                          **self.stage_fields()))
             self.log(f"host environment baseline recorded ({HOST_ENV_FILE})")
             return
         changed = self.host_changes()
@@ -1456,11 +1506,12 @@ class Sequencer:
         problems, differences, verdict = self._kv_gate(roots)
         harvests = {arm: Path(self.ops.harvest_path(attempts[arm])) / "HARVEST.json" for arm in sel}
         if path.exists():
-            self.verify_dossier(path, spec["pair"], attempts, roots, harvests, differences, verdict, arms=self.arms)
+            self.verify_dossier(path, spec["pair"], attempts, roots, harvests, differences, verdict, arms=self.arms, stage=self.stage)
         else:
             pr.write_kv_dossier(path, pair=spec["pair"], ref=ref, test=test, differences=differences, verdict=verdict,
                                 arms={arm: dict(attempt=attempts[arm], receipt=roots[arm] / "receipt.json", harvest=harvests[arm])
-                                      for arm in (ref, test)}, **({"corpus": "tg2"} if self.corpus == "tg2" else {}))
+                                      for arm in (ref, test)}, **({"corpus": "tg2"} if self.corpus == "tg2" else {}),
+                                **({"stage": self.stage} if self.stage is not None else {}))
         if record is None:
             record = {"pair": spec["pair"], ref: attempts[ref], test: attempts[test], "dossier": f"pairs/{path.name}",
                       "verdict": verdict}
@@ -1508,7 +1559,7 @@ class Sequencer:
             except fz.Refusal as exc:
                 raise Stop(1, f"STOP: the pair dossier {path.name} cannot be re-verified: {exc} (the operator decides)") from None
             harvests = {arm: Path(self.ops.harvest_path(attempts[arm])) / "HARVEST.json" for arm in attempts}
-            self.verify_dossier(path, record["pair"], attempts, roots, harvests, differences, verdict, arms=self.arms)
+            self.verify_dossier(path, record["pair"], attempts, roots, harvests, differences, verdict, arms=self.arms, stage=self.stage)
             return verdict
         attempts = dict(off=record["off"], on=record["on"])
         roots = {arm: self.out / attempts[arm] for arm in attempts}
@@ -1526,9 +1577,10 @@ class Sequencer:
         return verdict
 
     @staticmethod
-    def verify_dossier(path, pair, attempts, roots, harvests, differences, verdict, arms=("off", "on")):
+    def verify_dossier(path, pair, attempts, roots, harvests, differences, verdict, arms=("off", "on"), stage=None):
         """An existing dossier equals what the current records give (self-hash, pair, arms, receipt / harvest hashes, differences,
-        verdict); the first mismatch stops the sequence (rc 1) naming the field."""
+        verdict); the first mismatch stops the sequence (rc 1) naming the field. S31-P13: its `stage` is the sequence's (`stage`
+        None = stage 3: no field)."""
         def stop(field):
             raise Stop(1, f"STOP: the pair dossier {Path(path).name} does not match the leg records: {field} "
                           f"(never trusted; the operator decides)")
@@ -1546,6 +1598,8 @@ class Sequencer:
             stop("sha256 (missing or not the self-hash)")
         if doc.get("pair") != pair:
             stop("pair")
+        if doc.get("stage") != stage:
+            stop("stage")
         recorded = doc.get("arms") if isinstance(doc.get("arms"), dict) else {}
         for arm in arms:
             got = recorded.get(arm) if isinstance(recorded.get(arm), dict) else {}
@@ -1598,6 +1652,13 @@ class Sequencer:
             stop(str(exc))
         if doc.get("kind") != "p426_timeout_amendment":
             stop(f"kind {doc.get('kind')!r}")
+        if self.lever == "kv":                                # S31-P13: the amendment is the sequence's stage
+            from . import p426_plan
+
+            wrong = p426_plan.record_stage_problems(doc, self.stage if self.stage is not None else p426_plan.DEFAULT_STAGE,
+                                                    "the amendment")
+            if wrong:
+                stop(wrong[0])
         if doc.get("v8_base_sha256") != base["sha256"]:
             stop("v8_base_sha256 is not the v8 base's sha256")
         names = (f"{self.pilots[0]}.a{off['attempt']}", f"{self.pilots[1]}.a{on['attempt']}")
@@ -1958,7 +2019,8 @@ class BoxSeqOps(fz.BoxOps):
     """The real `ops`: subprocess launch (nothing inherited: `pass_fds=()`, stdin closed, output to a file), start-time identity
     (`ChainOps.create_time`), `pmset` power, and the harvest / publication of `bench.p426_harvest` (s9)."""
 
-    def __init__(self, workdir, *, main_root, evidence_stage, historical_walls=None, build_inputs=None, lever="mtp", corpus="tg1"):
+    def __init__(self, workdir, *, main_root, evidence_stage, historical_walls=None, build_inputs=None, lever="mtp", corpus="tg1",
+                 stage=None):
         super().__init__(workdir, build_inputs, historical_walls, corpus=corpus)
         self.main_root, self.evidence_stage = Path(main_root), Path(evidence_stage)
         self._procs = {}
@@ -1966,6 +2028,9 @@ class BoxSeqOps(fz.BoxOps):
         self.lever = lever                                   # M76 B3: kv publishes below benchmark/results/m76/
         self.corpus = corpus                                # M76 B4b-1: the tg2 legs publish below benchmark/results/m76/wave2.tg2/
         self.namespace = TG2_NAMESPACE if corpus == "tg2" else "wave2"
+        if stage is not None:                               # S31-P13: stage 4's tg1 legs publish below benchmark/results/m76/wave2.st4/
+            from . import p426_plan
+            self.namespace = p426_plan.stage_ns(stage, "wave2")
 
     def launch(self, argv, *, cwd, pass_fds):
         if "--out-root" in argv:
@@ -2033,6 +2098,8 @@ class BoxSeqOps(fz.BoxOps):
             argv += ["--lever", "kv"]
         if getattr(self, "corpus", "tg1") == "tg2":
             argv += ["--namespace", TG2_NAMESPACE]
+        elif self.lever == "kv" and getattr(self, "namespace", "wave2") != "wave2":     # S31-P13: stage 4's namespace
+            argv += ["--namespace", self.namespace]
         for e in emails:
             argv += ["--operator-email", e]
         run = subprocess.run(argv, cwd=str(Path(__file__).resolve().parents[1]), capture_output=True, text=True, timeout=3600,
@@ -2061,13 +2128,15 @@ class BoxSeqOps(fz.BoxOps):
     def publish_dossier(self, path, *, emails):
         mod, scrub = self._scrub(emails, secrets=self._credentials())
         publish = mod.publish_dossier_kv if self.lever == "kv" else mod.publish_dossier
-        ns = {"namespace": TG2_NAMESPACE} if getattr(self, "corpus", "tg1") == "tg2" else {}
+        ns = {"namespace": TG2_NAMESPACE} if getattr(self, "corpus", "tg1") == "tg2" else (
+            {"namespace": self.namespace} if self.lever == "kv" and getattr(self, "namespace", "wave2") != "wave2" else {})
         return publish(path, main_root=self.main_root, evidence_stage=self.evidence_stage, scrub=scrub, **ns)
 
     def publish_run_files(self, paths, *, emails):
         mod, scrub = self._scrub(emails, secrets=self._credentials())
         publish = mod.publish_run_files_kv if self.lever == "kv" else mod.publish_run_files
-        ns = {"namespace": TG2_NAMESPACE} if getattr(self, "corpus", "tg1") == "tg2" else {}
+        ns = {"namespace": TG2_NAMESPACE} if getattr(self, "corpus", "tg1") == "tg2" else (
+            {"namespace": self.namespace} if self.lever == "kv" and getattr(self, "namespace", "wave2") != "wave2" else {})
         return publish(paths, main_root=self.main_root, scrub=scrub, **ns)
 
     # -- M76 B4b-1: the tg2 positives on the box (E6): one lean serving session on the reference arm's worktree
@@ -2203,6 +2272,8 @@ def parse_args(argv):
         p.add_argument("--lever", default="mtp", choices=("mtp", "kv"), help="M76 B3: kv = a KV pair, both MTP ON")
         p.add_argument("--pair", default=None, help="lever kv: <reference>,<treatment>")
         p.add_argument("--arm-worktree", action="append", default=[], help="lever kv: <arm>=<worktree> (each arm of the pair)")
+        p.add_argument("--stage", type=int, default=None, choices=(3, 4),
+                       help="lever kv, S31-P13: the M76 stage (default 3); 4 = the tg1 pair x,v under the stage-4 names")
         p.add_argument("--out-base", required=True)
         p.add_argument("--pause-file", default=None, help="default <out-base>/PAUSE")
         p.add_argument("--rerun", action="append", default=[], metavar="LEG", help="the operator's labelled rerun: a new attempt of LEG")
@@ -2228,6 +2299,11 @@ def parse_args(argv):
 def _check_lever_args(a):
     """`a.arms` / `a.worktrees` of the lever: mtp `--worktree-off` / `--worktree-on`; kv `--pair` + `--arm-worktree` (M76 B3)."""
     a.lever = getattr(a, "lever", "mtp")
+    stage = getattr(a, "stage", None)
+    if stage is not None and a.lever != "kv":      # S31-P13: any explicit value, before the default is normalised
+        raise fz.Refusal("--stage is a lever kv flag (M76)")
+    if stage == 3:
+        a.stage = stage = None                     # S31-P13: `--stage 3` is the default (stage 3, unchanged)
     if a.lever == "mtp":
         if getattr(a, "pair", None) or getattr(a, "arm_worktree", None):
             raise fz.Refusal("--pair / --arm-worktree are lever kv flags")
@@ -2240,11 +2316,13 @@ def _check_lever_args(a):
         raise fz.Refusal("--worktree-off / --worktree-on are lever mtp flags (lever kv: --arm-worktree <arm>=<path>)")
     try:
         pair = p426_plan.check_kv_pair(*(a.pair or "").split(",", 1)) if a.pair and "," in a.pair else None
+        if pair is not None and stage is not None:
+            p426_plan.check_stage_pair(stage, *pair)            # S31-P13: stage 4 runs exactly (x, v)
     except ValueError as exc:
         raise fz.Refusal(str(exc)) from None
     if pair is None:
         raise fz.Refusal("--lever kv needs --pair <reference>,<treatment>")
-    if "v" in pair:   # erratum v1.2: stage 4 (V) is not in B3 — refused at preflight, before any leg
+    if "v" in pair and stage is None:   # erratum v1.2: stage 3 (B3) never runs V — refused at preflight, before any leg
         raise fz.Refusal(f"the pair {list(pair)} names V: stage 4 (V vs X / N16) is not in B3 — its V-only / X-reuse / sentinel "
                          "workflow is planned before stage 4 (S23-P49); nothing runs")
     trees = {}
@@ -2319,18 +2397,32 @@ def check_args(a, wd):
     if tg2 and (not kv or a.cmd == "makeup"):
         raise fz.Refusal("--corpus tg2 is for `run` / `rehearsal` of lever kv (the tg2 legs have no make-up)")
     if tg2:
-        fz.check_tg2_pair(a.arms)                                # change review L6
+        fz.check_tg2_pair(a.arms)                                # change review L6 (stage 4 included: tg2 never runs V)
+    stage = getattr(a, "stage", None) if kv else None
     base = Path(a.out_base).resolve()
-    reh = fz.TG2_REHEARSAL_DIR if tg2 else KV_REHEARSAL_DIR if kv else REHEARSAL_DIR
-    scratch = KV_WAVE2_DIR.rsplit("/", 1)[0] if kv else "p426"
+    if stage is not None:                                        # S31-P13: stage 4's own scratch (`p426_plan.kv_*_scratch`)
+        from . import p426_plan
+        reh, scratch = p426_plan.kv_rehearsal_scratch(stage), p426_plan.kv_wave2_scratch(stage)
+    else:
+        reh = fz.TG2_REHEARSAL_DIR if tg2 else KV_REHEARSAL_DIR if kv else REHEARSAL_DIR
+        scratch = KV_WAVE2_DIR.rsplit("/", 1)[0] if kv else "p426"
     rehearsal_dir = (Path(wd) / reh).resolve()
     inside = base == rehearsal_dir or rehearsal_dir in base.parents
     if a.cmd == "rehearsal" and not inside:
         raise fz.Refusal(f"--out-base must lie under $STACK_WORKDIR/{reh}/")
     if a.cmd != "rehearsal" and (inside or (Path(wd) / scratch).resolve() not in base.parents):
         raise fz.Refusal(f"--out-base must lie under $STACK_WORKDIR/{scratch}/ and not in {reh}/")
-    table = (kv_tg2_legs(*a.arms) if tg2 else kv_legs(*a.arms)) if kv else dict(run=RUN_LEGS, makeup=MAKEUP_LEGS,
-                                                                                 rehearsal=REHEARSAL_LEGS)
+    if kv:                                                       # S31-P13 (constraint 8): never into the other stage's scratch
+        from . import p426_plan
+        wrong = p426_plan.stage_path_problems(stage or p426_plan.DEFAULT_STAGE, base, "--out-base", workdir=wd)
+        for flag in ("evidence_stage", "record_dir", "manifest"):
+            if getattr(a, flag, None):
+                wrong += p426_plan.stage_path_problems(stage or p426_plan.DEFAULT_STAGE, getattr(a, flag),
+                                                       "--" + flag.replace("_", "-"), workdir=wd)
+        if wrong:
+            raise fz.Refusal(wrong[0])
+    table = (kv_tg2_legs(*a.arms) if tg2 else kv_legs(*a.arms, **({"stage": stage} if stage else {}))) if kv else dict(
+        run=RUN_LEGS, makeup=MAKEUP_LEGS, rehearsal=REHEARSAL_LEGS)
     names = [s["name"] for s in table[a.cmd]]
     for flag in a.rerun:
         if flag not in names:
@@ -2370,7 +2462,8 @@ def build_box_ops(a, wd):
     scratch = Path(a.out_base) / "scratch"
     main_root = Path(a.main_root) if a.main_root else (scratch / "main" if a.cmd == "rehearsal" else Path(__file__).resolve().parents[2])
     ops = BoxSeqOps(wd, main_root=main_root, evidence_stage=a.evidence_stage or scratch / "evidence", historical_walls=a.historical_walls,
-                    lever=getattr(a, "lever", "mtp"), corpus=getattr(a, "corpus", "tg1"))
+                    lever=getattr(a, "lever", "mtp"), corpus=getattr(a, "corpus", "tg1"),
+                    **({"stage": a.stage} if getattr(a, "stage", None) is not None else {}))
     ops.env_files = tuple(frozen_env_files(a, wd))
     return ops
 
