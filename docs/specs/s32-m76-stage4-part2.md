@@ -1,4 +1,6 @@
-# S32-P5 — M76 stage 4 part 2: V vs N16 on A1–A5 / A7 (four-eyes strict)
+# S32-P5 — M76 stage 4 part 2: V vs N16 on A1–A5 / A7, and A8 V − X (four-eyes strict)
+
+v1.2 (designer, C404) — adds A8 (tg2) V − X under part 1's identity (constraint 10, AC7); not yet reviewed (verify round 2 of 3 covers v1.1's adoptions and this).
 
 v1.1 (designer, C403 / S32-P5) — design review round 1 of 3 (GPT-5.6 Sol P1–P7, GLM 5.2 B1–B6, M1–M8, m1–m3, S1–S2; ledger
 `docs/reviews/s32-part2-design/round1-ledger.md`) adopted / adapted, not re-reviewed. Authority: C396 (2) (V ships only if V − X
@@ -13,13 +15,16 @@ the native16 incumbent: V − N16 must PASS on every mechanical axis V − X pas
 treatment V — on the same axes, items, seeds, blocks, tiers, looks, rules and guards as stage 3's (N16, X) and part 1's (X, V),
 under its own names and namespaces, and produces a V − N16 readout beside, never over, stage 3's and part 1's records. Both arms
 run fresh, in order-balanced blocks (block 1 N16 → V, block 2 V → N16), so accuracy, speed and latency are each read from
-matched-state pairs.
+matched-state pairs. Separately (C404), the A8 (tg2) decider V − X runs under part 1's identity, so V meets the agentic bar X
+was certified on; it runs only if A7's V − X reads PASS.
 
 ## Scope
 
 - `benchmark/bench/p426_plan.py`, `p426_wave1.py`, `p426_wave2.py` (tg1 only), `p426_leg.py`, `p426_freeze.py`, `p426_verify.py`,
   `p426_signals.py`, `p426_panel.py`, `p426_harvest.py`, `p426_receipt.py`, and whatever they import for names / namespaces.
 - New tests in `benchmark/bench/tests/s32_part2/`.
+- The tg2 path of those modules (`p426_wave2.py` tg2 run / rehearsal / positives, the B8-A8 verifier, the A8 signals / panel) for
+  constraint 10.
 
 ## Settled constraints (designer)
 
@@ -74,6 +79,18 @@ matched-state pairs.
    visible, never silent.
 9. All existing guards apply unchanged (pair gate, receipts, fingerprints, harvest, PII, env-stripped launchers, M50) except the
    worktree guard's arm-source rule (constraint 3).
+10. **A8 (tg2) V − X (C404), under part 1's identity.** The pair (x, v) on tg2 runs exactly as stage 3's A8 decider ran (N16, X)
+    on the C397 identity: the same carrier, items, languages, seeds, session set (pilot pair, s1 / s2 / reload), the sizing
+    re-check, the B7 A8 rule and α* (C336), the C392 per-language flags, the S29 / S30 accounting (kill-boundary, runaway), the
+    S31-P6 measured grader image — all derived from the same plan and code, never restated. Reference X, treatment V: positives
+    run on X; the v8 is pair-shaped (x, v), bound to the part-1 Wave 1 record's x / v commits and to the X arm's quiet-box suite
+    receipt. Its artifacts belong to part 1's identity under a tg2 namespace distinct from part 1's tg1 one and from stage 3's
+    tg2 one: attempts `tg2-m76-st4-<arm>-<session>.a<n>`, namespace `benchmark/results/m76/wave2.tg2.st4/`, scratch and rehearsal
+    scratch below `$STACK_WORKDIR/m76/p426/st4/` (or the chain's rehearsal root's `st4` component), readout
+    `benchmark/results/m76/st4/B8-A8.json`, panel members in `panel.st4`. Part 1's signals with `--b8-a8` add the A8 section and
+    flags as stage 3's do; without it, part 1's committed readout regenerates byte-identically. tg2 under stage 3 keeps refusing
+    V; tg2 under part 2 refuses (no V − N16 on A8, C404). In part 2's readout A8 shows `part1.verdict` with
+    `c396 = "V − X only (C404)"`; it never blocks or passes A1 / A5 / A7.
 
 ## Assumptions
 
@@ -118,10 +135,14 @@ matched-state pairs.
    role-key noise diagnostic, `part1` / `c396` as constraint 8. With the committed part-1 SIGNALS (A7 pending) as the fixture, A7's
    `c396` is `BLOCKED` naming the pending V − X; a modified or untracked part-1 SIGNALS is a reason; the committed part-2 B8 /
    SIGNALS (once they exist) regenerate byte-identically.
+7. A8 V − X: a part-1 tg2 plan built end to end on fixtures yields attempts, records and paths all distinct from stage 3's tg2 and
+   part 1's tg1 (asserted over the descriptor's enumeration); positives refuse any arm but X; the v8 refuses commits other than the
+   part-1 Wave 1 record's x / v; B8-A8 / signals / panel on a fixture (x, v) tg2 record give an A8 V − X section by the stage-3 A8
+   rule; the committed stage-3 `B8-A8.json` and A8 signals regenerate byte-identically; tg2 with V refuses under stage 3 and part 2.
 
 ## Non-goals
 
-- A8 (tg2) for V (S32-P6, an operator call; if ruled in, a v1.2 of this spec), M1 for V, any change to the arm builder / F45,
+- A8 V − N16 (C404: V − X only), M1 for V, any change to the arm builder / F45,
   the verdict rule or α, the chains' runtime.
 
 ## Open questions
