@@ -1,6 +1,10 @@
 # S32-P5 — M76 stage 4 part 2: V vs N16 on A1–A5 / A7, and A8 V − X (four-eyes strict)
 
-v1.2 (designer, C404) — adds A8 (tg2) V − X under part 1's identity (constraint 10, AC7); not yet reviewed (verify round 2 of 3 covers v1.1's adoptions and this).
+v1.3 (designer) — verify round 2 of 3 (Sol P1–P16, GLM F1–F12 + N1–N5, S1; ledger `docs/reviews/s32-part2-design/round2-ledger.md`)
+adopted / adapted, not re-reviewed: tg2 pair per identity, the A7-PASS trigger, A8 readout states and the overall V eligibility,
+the tg2 sites enumerated, the tg2 v8 binding, positives on the identity's reference arm.
+
+v1.2 (designer, C404) — adds A8 (tg2) V − X under part 1's identity (constraint 10, AC7).
 
 v1.1 (designer, C403 / S32-P5) — design review round 1 of 3 (GPT-5.6 Sol P1–P7, GLM 5.2 B1–B6, M1–M8, m1–m3, S1–S2; ledger
 `docs/reviews/s32-part2-design/round1-ledger.md`) adopted / adapted, not re-reviewed. Authority: C396 (2) (V ships only if V − X
@@ -58,7 +62,8 @@ was certified on; it runs only if A7's V − X reads PASS.
    worktree, registry hash and pin equals the part-1 record's. The record holds the part-1 record's sha256 and the run pair
    (n16, v). Only n16 and v legs run.
 5. **Pair.** Part 2 allows exactly (n16, v) at every producer and consumer; any other pair under part 2 refuses; part 1 keeps
-   allowing only (x, v); stage 3 keeps refusing any pair naming V; tg2 with V keeps refusing.
+   allowing only (x, v); stage 3 keeps refusing any pair naming V. tg2 (corpus) pairs per identity: stage 3 exactly (n16, x)
+   (unchanged); part 1 exactly (x, v) (constraint 10, reversing part 1's original tg2 refusal of V); part 2 refuses tg2 outright.
 6. **Axes and plan.** A1, A2, A3, A4, A5 (Wave 1) and A7 (tg1) with stage 3's items, seeds, blocks, tiers, looks and session set,
    all derived from the same B7 plan and code, never restated. M1 dropped (as part 1), reported `not_run`. The tg1 chain has its
    own rehearsal manifest, v8 (pair-shaped (n16, v), bound to the part-2 Wave 1 record's n16 / v commits and to the reference arm's
@@ -91,6 +96,25 @@ was certified on; it runs only if A7's V − X reads PASS.
     flags as stage 3's do; without it, part 1's committed readout regenerates byte-identically. tg2 under stage 3 keeps refusing
     V; tg2 under part 2 refuses (no V − N16 on A8, C404). In part 2's readout A8 shows `part1.verdict` with
     `c396 = "V − X only (C404)"`; it never blocks or passes A1 / A5 / A7.
+    - **Trigger (C404).** The part-1 tg2 v8 (the first A8 record) refuses unless part 1's committed, unmodified
+      `benchmark/results/m76/st4/SIGNALS.json` shows A7's V − X verdict exactly PASS; the v8 records that file's path and sha256.
+      The positives and rehearsal records may precede it; nothing after the v8 runs without it, resume included.
+    - **Bindings.** The tg2 v8 refuses unless its x / v commits equal the part-1 Wave 1 record's and its suite receipt is a PASS
+      receipt for the X arm commit (as the tg1 v8 binds the reference arm's).
+    - **Positives** run on the identity's reference arm (X under part 1; N16 under stage 3, unchanged). The transfer pins
+      (`TRANSFER_REFERENCE_SHA256`, `CANCEL_PATH_SHA256`, C366) are code-identity pins, unchanged. The grader image is one pin
+      shared by every identity (S31-P6 measured), not identity-keyed.
+    - **Known tg2 sites** (non-exhaustive; every identity-dependent value comes from the descriptor): `p426_freeze.py` `TG2_PAIR`,
+      `check_tg2_pair`, `cmd_v8_tg2`, the tg2 amendment; `p426_wave2.py` `TG2_NAMESPACE`, the `kv_tg2_legs` pair check, the corpus
+      namespace selection, `check_positives_args`; `p426_verify.py` `KV_AXES["A8"]`, `A8_NS`, `verify_a8_kv`'s `ref, test =
+      TG2_PAIR`, `main`'s stage-4 early return and its `pair == TG2_PAIR` gate; `p426_signals.py` `compute_kv`'s stage-4 `b8_a8`
+      refusal and the `--b8-a8` stage refusal in `main`; `p426_panel.py` the two stage-4 A8-member refusals.
+    - **Readout states.** Part 1's A8 section is one of: `not run (A7 V − X not PASS)`, `pending` (no B8-A8), `incomplete` (as
+      stage 3's), or the B7 verdict. In part 2's readout `axes.A8.part1.verdict` carries that state (the committed part-1 SIGNALS
+      has no A8 section → `pending`).
+11. **Overall V eligibility.** Part 2's readout records `v_eligible` = `PASS` only when A1, A5 and A7 each have `c396 = PASS` AND
+    part 1's A8 V − X verdict is exactly PASS; else `BLOCKED: <every reason>`. It never changes an axis's own state. A PASS is
+    still only the designer's input to the operator's V call (no panel or flag is overridden).
 
 ## Assumptions
 
@@ -125,8 +149,8 @@ was certified on; it runs only if A7's V − X reads PASS.
    equals or resolves into a stage-3 or part-1 one, and the reverse.
 3. For every (producer / consumer, input kind) pair the descriptor lists, a cross-identity substitution refuses in both
    directions, except the two typed foreign inputs of constraint 7 (accepted only in their role, refused elsewhere); every pair
-   other than (n16, v) under part 2 refuses at every entry point; part 1 still refuses (n16, v); stage 3 still refuses V; tg2 with
-   V refuses.
+   other than (n16, v) under part 2 refuses at every entry point; part 1 still refuses (n16, v); stage 3 still refuses V; tg2 pairs
+   per identity as constraint 5 (stage 3 (n16, x), part 1 (x, v), part 2 none), each other combination refused.
 4. The part-2 freeze refuses: a part-1 record whose hash does not verify; any arm commit / worktree / registry hash / pin
    differing from it; a part-1 freeze check failing on the live worktrees; and, at v8, a tg1 v8 naming other commits than the
    part-2 Wave 1 record.
@@ -137,8 +161,11 @@ was certified on; it runs only if A7's V − X reads PASS.
    SIGNALS (once they exist) regenerate byte-identically.
 7. A8 V − X: a part-1 tg2 plan built end to end on fixtures yields attempts, records and paths all distinct from stage 3's tg2 and
    part 1's tg1 (asserted over the descriptor's enumeration); positives refuse any arm but X; the v8 refuses commits other than the
-   part-1 Wave 1 record's x / v; B8-A8 / signals / panel on a fixture (x, v) tg2 record give an A8 V − X section by the stage-3 A8
+   part-1 Wave 1 record's x / v, a suite receipt not a PASS for the X commit, and a part-1 SIGNALS whose A7 is pending, absent,
+   UNDECIDED or LOSS (the committed one, A7 pending, refuses), including on resume; B8-A8 / signals / panel on a fixture (x, v) tg2 record give an A8 V − X section by the stage-3 A8
    rule; the committed stage-3 `B8-A8.json` and A8 signals regenerate byte-identically; tg2 with V refuses under stage 3 and part 2.
+8. `v_eligible`: fixtures with A8 PASS / LOSS / UNDECIDED / pending and each A1 / A5 / A7 `c396` state give PASS only for all-PASS,
+   else BLOCKED listing every reason; the committed part-1 SIGNALS gives BLOCKED naming A7 and A8 pending.
 
 ## Non-goals
 
