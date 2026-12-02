@@ -122,9 +122,11 @@ was certified on; it runs only if A7's V − X reads PASS.
 12. **Publication hygiene (S32-P11, S32-P15, C406).** Part 2 and A8 publish many new agent transcripts; three defects seen in
     part 1's are fixed first, for every identity (stage 3 included; committed records are not re-harvested):
     - **Username / hostname in escaped text.** After the harvest, no published file (main or evidence) contains the box username
-      or a configured hostname as a token in any escaping the file uses (raw text, JSON-escaped `\n` / `\t` / `\r` / `\uXXXX`,
-      nested JSON strings). Today `Scrub.text` matches on the raw text with a word-character lookbehind, so a name right after a
-      JSON `\n` escape survives (an agent's `ps` output did); and a valid-UTF-8 file gets no residual-marker check. Both close:
+      or a configured hostname anywhere it is not part of a longer ASCII letter / digit run — in any escaping the file uses (raw
+      text, JSON-escaped `\n` / `\t` / `\r` / `\uXXXX`, nested JSON strings) and after any separator (`-`, `_`, `.`, `/`). Today
+      `Scrub.text` matches on the raw text with a `[\w.-]` lookbehind, so a name right after a JSON `\n` escape survives (an agent's
+      `ps` output did) and so does one after `-` (`pytest-of-<user>` in temp paths, public evidence of 2026-10-30); and a
+      valid-UTF-8 file gets no residual-marker check. Both close:
       the scrub replaces such a token (`<user>` / `localhost`, as now), and a token the scrub could not remove is a refusal kind
       for `main` and a review item for `evidence`, as the existing kinds are.
     - **The probe's sandbox HOME.** Published text names the probe's own HOME (`$STACK_WORKDIR/opencode-probe-v2/run-<id>/home`,
@@ -187,7 +189,7 @@ was certified on; it runs only if A7's V − X reads PASS.
 8. `v_eligible`: fixtures with A8 PASS / LOSS / UNDECIDED / pending and each A1 / A5 / A7 `c396` state give PASS only for all-PASS,
    else BLOCKED listing every reason; the committed part-1 SIGNALS gives BLOCKED naming A7 and A8 pending.
 9. Publication hygiene: a fixture evidence file whose JSON string holds `"…\n<username>  2587 …"` (and the same as a nested
-   JSON string, and `\t` / `\uXXXX` variants) publishes with no username token; a residual one the scrub cannot remove refuses
+   JSON string, `\t` / `\uXXXX` variants, and `…/T/pytest-of-<username>/pytest-1/…`) publishes with no username token; a residual one the scrub cannot remove refuses
    for `main` and is a review item for `evidence`; a transcript naming `$STACK_WORKDIR/opencode-probe-v2/run-<id>/home/Library/…` <!-- allow-pii-pattern -->
    (and the unprefixed form) publishes as `$PROBE_HOME/Library/…` and passes the PII check; `host_env.fingerprint()` on a fixture
    `/usr/local/bin` holding `jamf -> …` records no entry name, a count and sha256, and an added entry is detected by `diff()`
