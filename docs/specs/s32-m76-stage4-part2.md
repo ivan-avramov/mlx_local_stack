@@ -1,5 +1,8 @@
 # S32-P5 — M76 stage 4 part 2: V vs N16 on A1–A5 / A7, and A8 V − X (four-eyes strict)
 
+v1.4 (designer) — adds constraint 12 (publication hygiene: S32-P11 username / hostname boundary, S32-P15 probe HOME,
+C406 host fingerprint) and AC9; not re-reviewed (the change review, round 3 of 3, covers it).
+
 v1.3 (designer) — verify round 2 of 3 (Sol P1–P16, GLM F1–F12 + N1–N5, S1; ledger `docs/reviews/s32-part2-design/round2-ledger.md`)
 adopted / adapted, not re-reviewed: tg2 pair per identity, the A7-PASS trigger, A8 readout states and the overall V eligibility,
 the tg2 sites enumerated, the tg2 v8 binding, positives on the identity's reference arm.
@@ -27,6 +30,7 @@ was certified on; it runs only if A7's V − X reads PASS.
 - `benchmark/bench/p426_plan.py`, `p426_wave1.py`, `p426_wave2.py` (tg1 only), `p426_leg.py`, `p426_freeze.py`, `p426_verify.py`,
   `p426_signals.py`, `p426_panel.py`, `p426_harvest.py`, `p426_receipt.py`, and whatever they import for names / namespaces.
 - New tests in `benchmark/bench/tests/s32_part2/`.
+- `benchmark/bench/host_env.py` and the harvest scrub (`p426_harvest.py` `Scrub`, `_publish`, the evidence scan) for constraint 12.
 - The tg2 path of those modules (`p426_wave2.py` tg2 run / rehearsal / positives, the B8-A8 verifier, the A8 signals / panel) for
   constraint 10.
 
@@ -115,6 +119,22 @@ was certified on; it runs only if A7's V − X reads PASS.
 11. **Overall V eligibility.** Part 2's readout records `v_eligible` = `PASS` only when A1, A5 and A7 each have `c396 = PASS` AND
     part 1's A8 V − X verdict is exactly PASS; else `BLOCKED: <every reason>`. It never changes an axis's own state. A PASS is
     still only the designer's input to the operator's V call (no panel or flag is overridden).
+12. **Publication hygiene (S32-P11, S32-P15, C406).** Part 2 and A8 publish many new agent transcripts; three defects seen in
+    part 1's are fixed first, for every identity (stage 3 included; committed records are not re-harvested):
+    - **Username / hostname in escaped text.** After the harvest, no published file (main or evidence) contains the box username
+      or a configured hostname as a token in any escaping the file uses (raw text, JSON-escaped `\n` / `\t` / `\r` / `\uXXXX`,
+      nested JSON strings). Today `Scrub.text` matches on the raw text with a word-character lookbehind, so a name right after a
+      JSON `\n` escape survives (an agent's `ps` output did); and a valid-UTF-8 file gets no residual-marker check. Both close:
+      the scrub replaces such a token (`<user>` / `localhost`, as now), and a token the scrub could not remove is a refusal kind
+      for `main` and a review item for `evidence`, as the existing kinds are.
+    - **The probe's sandbox HOME.** Published text names the probe's own HOME (`$STACK_WORKDIR/opencode-probe-v2/run-<id>/home`,
+      with or without the `$STACK_WORKDIR/` prefix) as the placeholder `$PROBE_HOME`, so tool output such as `go env` publishes
+      without tripping the `/home/<name>/` PII rule (no change to that rule).
+    - **Host fingerprint (C406).** `bench.host_env` records `/usr/local/bin` (every entry not under Homebrew's prefix) as
+      `{count, sha256}` of its sorted `name -> target` lines, never the names; `/opt/homebrew/bin` stays listed. Change detection
+      is kept: a changed set changes the record and `diff()` names the directory and the counts (never an entry). Every consumer
+      of the fingerprint (Wave 2 / tg2 sequencers, positives, host-env checks) reads the new shape; a recorded baseline of the
+      old shape compared to a new one is reported as a shape change, never as host drift.
 
 ## Assumptions
 
@@ -166,6 +186,12 @@ was certified on; it runs only if A7's V − X reads PASS.
    rule; the committed stage-3 `B8-A8.json` and A8 signals regenerate byte-identically; tg2 with V refuses under stage 3 and part 2.
 8. `v_eligible`: fixtures with A8 PASS / LOSS / UNDECIDED / pending and each A1 / A5 / A7 `c396` state give PASS only for all-PASS,
    else BLOCKED listing every reason; the committed part-1 SIGNALS gives BLOCKED naming A7 and A8 pending.
+9. Publication hygiene: a fixture evidence file whose JSON string holds `"…\n<username>  2587 …"` (and the same as a nested
+   JSON string, and `\t` / `\uXXXX` variants) publishes with no username token; a residual one the scrub cannot remove refuses
+   for `main` and is a review item for `evidence`; a transcript naming `$STACK_WORKDIR/opencode-probe-v2/run-<id>/home/Library/…` <!-- allow-pii-pattern -->
+   (and the unprefixed form) publishes as `$PROBE_HOME/Library/…` and passes the PII check; `host_env.fingerprint()` on a fixture
+   `/usr/local/bin` holding `jamf -> …` records no entry name, a count and sha256, and an added entry is detected by `diff()`
+   without naming it; the existing harvest / host-env suites pass or fail only as on the baseline.
 
 ## Non-goals
 
