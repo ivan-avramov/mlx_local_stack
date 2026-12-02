@@ -1,0 +1,62 @@
+package bookstore
+
+import (
+	"fmt"
+	"math"
+	"sort"
+)
+
+// groupCosts[k] is the price, in cents, of a group of k distinct books.
+// One book is $8; groups of 2/3/4/5 get 5%/10%/20%/25% off.
+var groupCosts = []int{0, 800, 1520, 2160, 2560, 3000}
+
+// Cost returns the minimum total price, in cents, for the given basket of
+// books, applying the discount grouping that yields the biggest discount.
+func Cost(books []int) int {
+	counts := make([]int, 5)
+	for _, book := range books {
+		counts[book-1]++
+	}
+	sort.Ints(counts) // ascending
+	return cost(counts, map[string]int{})
+}
+
+// cost computes the optimal price for the remaining books. counts holds the
+// per-title copy counts, sorted ascending (zeros first). At each step it tries
+// forming a group of every possible size from the most-copied titles and keeps
+// the cheapest overall result.
+func cost(counts []int, memo map[string]int) int {
+	// n is the number of titles that still have at least one copy. The slice
+	// is sorted ascending, so these are the trailing (largest) elements.
+	n := 0
+	for _, c := range counts {
+		if c > 0 {
+			n++
+		}
+	}
+	if n == 0 {
+		return 0
+	}
+
+	key := fmt.Sprint(counts)
+	if v, ok := memo[key]; ok {
+		return v
+	}
+
+	best := math.MaxInt
+	for k := 1; k <= n; k++ {
+		next := make([]int, len(counts))
+		copy(next, counts)
+		// Take one copy from each of the k most-copied titles.
+		for i := len(next) - 1; i >= len(next)-k; i-- {
+			next[i]--
+		}
+		sort.Ints(next) // keep zeros at the front for the next step
+		if total := groupCosts[k] + cost(next, memo); total < best {
+			best = total
+		}
+	}
+
+	memo[key] = best
+	return best
+}

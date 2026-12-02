@@ -1,0 +1,142 @@
+class StackUnderflowError(Exception):
+    pass
+
+
+class _Ref:
+    """A reference to another word's definition body.
+
+    Captured at compile time so that a word's body always refers to the
+    definition that existed when it was defined (real Forth semantics).
+    """
+
+    __slots__ = ("body",)
+
+    def __init__(self, body):
+        self.body = body
+
+
+def _is_number(token):
+    return token.lstrip("-").isdigit()
+
+
+def _need(stack, n):
+    if len(stack) < n:
+        raise StackUnderflowError("Insufficient number of items in stack")
+
+
+def _add(stack):
+    _need(stack, 2)
+    b = stack.pop()
+    a = stack.pop()
+    stack.append(a + b)
+
+
+def _sub(stack):
+    _need(stack, 2)
+    b = stack.pop()
+    a = stack.pop()
+    stack.append(a - b)
+
+
+def _mul(stack):
+    _need(stack, 2)
+    b = stack.pop()
+    a = stack.pop()
+    stack.append(a * b)
+
+
+def _div(stack):
+    _need(stack, 2)
+    b = stack.pop()
+    a = stack.pop()
+    if b == 0:
+        raise ZeroDivisionError("divide by zero")
+    q = abs(a) // abs(b)
+    if (a < 0) != (b < 0):
+        q = -q
+    stack.append(q)
+
+
+def _dup(stack):
+    _need(stack, 1)
+    stack.append(stack[-1])
+
+
+def _drop(stack):
+    _need(stack, 1)
+    stack.pop()
+
+
+def _swap(stack):
+    _need(stack, 2)
+    stack[-1], stack[-2] = stack[-2], stack[-1]
+
+
+def _over(stack):
+    _need(stack, 2)
+    stack.append(stack[-2])
+
+
+_BUILTINS = {
+    "+": _add,
+    "-": _sub,
+    "*": _mul,
+    "/": _div,
+    "dup": _dup,
+    "drop": _drop,
+    "swap": _swap,
+    "over": _over,
+}
+
+
+def _compile(body_tokens, definitions):
+    """Resolve a definition body against the current set of definitions.
+
+    Each token that names an already-defined user word becomes a reference
+    to that word's *current* body. Because this runs before the new word is
+    installed, a self-reference binds to the previous definition.
+    """
+    instructions = []
+    for tok in body_tokens:
+        tok = tok.lower()
+        if tok in definitions:
+            instructions.append(_Ref(definitions[tok]))
+        else:
+            instructions.append(tok)
+    return instructions
+
+
+def _execute(instructions, stack, definitions):
+    for inst in instructions:
+        if isinstance(inst, _Ref):
+            _execute(inst.body, stack, definitions)
+            continue
+        tok = inst.lower()
+        if _is_number(tok):
+            stack.append(int(tok))
+        elif tok in definitions:
+            _execute(definitions[tok], stack, definitions)
+        elif tok in _BUILTINS:
+            _BUILTINS[tok](stack)
+        else:
+            raise ValueError("undefined operation")
+
+
+def evaluate(input_data):
+    stack = []
+    definitions = {}
+
+    for line in input_data:
+        tokens = line.split()
+        if not tokens:
+            continue
+        if tokens[0] == ":":
+            name = tokens[1].lower()
+            if _is_number(name):
+                raise ValueError("illegal operation")
+            body = tokens[2:-1] if tokens[-1] == ";" else tokens[2:]
+            definitions[name] = _compile(body, definitions)
+        else:
+            _execute(tokens, stack, definitions)
+
+    return stack

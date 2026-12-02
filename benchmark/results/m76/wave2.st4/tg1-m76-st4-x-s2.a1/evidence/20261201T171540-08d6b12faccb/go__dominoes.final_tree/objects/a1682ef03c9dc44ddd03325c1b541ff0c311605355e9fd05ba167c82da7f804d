@@ -1,0 +1,68 @@
+package dominoes
+
+// Domino is a single stone, represented by the two numbers on its halves.
+type Domino [2]int
+
+// MakeChain computes an ordering of the given dominoes that forms a closed
+// chain: the halves of adjacent stones match, and the two free ends (the
+// first and last stones) match each other. The second return value reports
+// whether such a chain exists.
+func MakeChain(input []Domino) ([]Domino, bool) {
+	if len(input) == 0 {
+		return []Domino{}, true
+	}
+	if len(input) == 1 {
+		d := input[0]
+		return []Domino{d}, d[0] == d[1]
+	}
+
+	for i, d := range input {
+		remaining := append(append([]Domino{}, input[:i]...), input[i+1:]...)
+		for _, first := range orientations(d) {
+			if chain, ok := solve(remaining, []Domino{first}); ok {
+				return chain, true
+			}
+		}
+	}
+	return nil, false
+}
+
+// orientations returns the ways a domino can be placed, skipping the
+// duplicate orientation of a double.
+func orientations(d Domino) []Domino {
+	if d[0] == d[1] {
+		return []Domino{d}
+	}
+	return []Domino{d, {d[1], d[0]}}
+}
+
+// solve tries to extend the chain with the remaining dominoes. It returns
+// the completed chain and true once every stone has been placed and the
+// chain closes.
+func solve(remaining []Domino, chain []Domino) ([]Domino, bool) {
+	if len(remaining) == 0 {
+		if chain[0][0] == chain[len(chain)-1][1] {
+			return chain, true
+		}
+		return nil, false
+	}
+
+	end := chain[len(chain)-1][1]
+	for i, d := range remaining {
+		next := make([]Domino, 0, len(remaining)-1)
+		next = append(next, remaining[:i]...)
+		next = append(next, remaining[i+1:]...)
+
+		if d[0] == end {
+			if c, ok := solve(next, append(chain, d)); ok {
+				return c, true
+			}
+		}
+		if d[1] == end && d[0] != d[1] {
+			if c, ok := solve(next, append(chain, Domino{d[1], d[0]})); ok {
+				return c, true
+			}
+		}
+	}
+	return nil, false
+}

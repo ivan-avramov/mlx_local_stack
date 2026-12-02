@@ -1,0 +1,87 @@
+WHITE = "W"
+BLACK = "B"
+NONE = ""
+
+
+class Board:
+    """Count territories of each player in a Go game
+
+    Args:
+        board (list[str]): A two-dimensional Go board
+    """
+
+    def __init__(self, board):
+        self._board = board
+        self._rows = len(board)
+        self._cols = len(board[0]) if self._rows else 0
+
+    def territory(self, x, y):
+        """Find the owner and the territories given a coordinate on
+           the board
+
+        Args:
+            x (int): Column on the board
+            y (int): Row on the board
+
+        Returns:
+            (str, set): A tuple, the first element being the owner
+                        of that area.  One of "W", "B", "".  The
+                        second being a set of coordinates, representing
+                        the owner's territories.
+        """
+        if not (0 <= x < self._cols and 0 <= y < self._rows):
+            raise ValueError("Invalid coordinate")
+
+        cell = self._board[y][x]
+        if cell != " ":
+            return NONE, set()
+
+        territory, owners = self._flood(x, y)
+        return (owners.pop() if len(owners) == 1 else NONE), territory
+
+    def territories(self):
+        """Find the owners and the territories of the whole board
+
+        Args:
+            none
+
+        Returns:
+            dict(str, set): A dictionary whose key being the owner
+                        , i.e. "W", "B", "".  The value being a set
+                        of coordinates owned by the owner.
+        """
+        result = {WHITE: set(), BLACK: set(), NONE: set()}
+        seen = set()
+        for y in range(self._rows):
+            for x in range(self._cols):
+                if self._board[y][x] == " " and (x, y) not in seen:
+                    territory, owners = self._flood(x, y)
+                    seen |= territory
+                    owner = owners.pop() if len(owners) == 1 else NONE
+                    result[owner] |= territory
+        return result
+
+    def _flood(self, x, y):
+        """Flood-fill from (x, y) over empty intersections.
+
+        Returns:
+            (set, set): The set of empty coordinates reached and the
+                        set of stone colors bordering them.
+        """
+        territory = set()
+        owners = set()
+        stack = [(x, y)]
+        while stack:
+            cx, cy = stack.pop()
+            if (cx, cy) in territory:
+                continue
+            territory.add((cx, cy))
+            for nx, ny in ((cx + 1, cy), (cx - 1, cy), (cx, cy + 1), (cx, cy - 1)):
+                if not (0 <= nx < self._cols and 0 <= ny < self._rows):
+                    continue
+                cell = self._board[ny][nx]
+                if cell == " ":
+                    stack.append((nx, ny))
+                else:
+                    owners.add(cell)
+        return territory, owners

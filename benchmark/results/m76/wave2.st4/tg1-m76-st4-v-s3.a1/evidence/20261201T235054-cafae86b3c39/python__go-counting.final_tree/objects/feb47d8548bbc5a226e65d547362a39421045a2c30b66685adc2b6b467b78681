@@ -1,0 +1,90 @@
+WHITE = "W"
+BLACK = "B"
+NONE = ""
+
+
+class Board:
+    """Count territories of each player in a Go game
+
+    Args:
+        board (list[str]): A two-dimensional Go board
+    """
+
+    def __init__(self, board):
+        self.board = board
+        self.height = len(board)
+        self.width = len(board[0]) if board else 0
+
+    def territory(self, x, y):
+        """Find the owner and the territories given a coordinate on
+           the board
+
+        Args:
+            x (int): Column on the board
+            y (int): Row on the board
+
+        Returns:
+            (str, set): A tuple, the first element being the owner
+                        of that area.  One of "W", "B", "".  The
+                        second being a set of coordinates, representing
+                        the owner's territories.
+        """
+        if 0 <= x < self.width and 0 <= y < self.height:
+            if self.board[y][x] != " ":
+                return NONE, set()
+            territory = self._connected_empty(x, y)
+            return self._owner(territory), territory
+        raise ValueError("Invalid coordinate")
+
+    def territories(self):
+        """Find the owners and the territories of the whole board
+
+        Args:
+            none
+
+        Returns:
+            dict(str, set): A dictionary whose key being the owner
+                        , i.e. "W", "B", "".  The value being a set
+                        of coordinates owned by the owner.
+        """
+        territories = {WHITE: set(), BLACK: set(), NONE: set()}
+        seen = set()
+        for y, row in enumerate(self.board):
+            for x, cell in enumerate(row):
+                if cell == " " and (x, y) not in seen:
+                    territory = self._connected_empty(x, y)
+                    seen.update(territory)
+                    territories[self._owner(territory)] |= territory
+        return territories
+
+    def _connected_empty(self, x, y):
+        """Return the set of empty intersections connected to (x, y)."""
+        territory = set()
+        stack = [(x, y)]
+        while stack:
+            cx, cy = stack.pop()
+            if (cx, cy) in territory:
+                continue
+            territory.add((cx, cy))
+            for nx, ny in self._neighbors(cx, cy):
+                if self.board[ny][nx] == " " and (nx, ny) not in territory:
+                    stack.append((nx, ny))
+        return territory
+
+    def _owner(self, territory):
+        """Return the player who surrounds the territory, or NONE."""
+        surrounded_by = set()
+        for x, y in territory:
+            for nx, ny in self._neighbors(x, y):
+                if self.board[ny][nx] != " ":
+                    surrounded_by.add(self.board[ny][nx])
+        if surrounded_by == {WHITE}:
+            return WHITE
+        if surrounded_by == {BLACK}:
+            return BLACK
+        return NONE
+
+    def _neighbors(self, x, y):
+        for nx, ny in ((x - 1, y), (x + 1, y), (x, y - 1), (x, y + 1)):
+            if 0 <= nx < self.width and 0 <= ny < self.height:
+                yield nx, ny

@@ -1,0 +1,114 @@
+import re
+
+
+class StackUnderflowError(Exception):
+    pass
+
+
+_NUMBER = re.compile(r"-?\d+\Z")
+
+
+def _pop(stack, count):
+    if len(stack) < count:
+        raise StackUnderflowError("Insufficient number of items in stack")
+    return [stack.pop() for _ in range(count)]
+
+
+def _add(stack):
+    b, a = _pop(stack, 2)
+    stack.append(a + b)
+
+
+def _sub(stack):
+    b, a = _pop(stack, 2)
+    stack.append(a - b)
+
+
+def _mul(stack):
+    b, a = _pop(stack, 2)
+    stack.append(a * b)
+
+
+def _div(stack):
+    b, a = _pop(stack, 2)
+    if b == 0:
+        raise ZeroDivisionError("divide by zero")
+    quotient = abs(a) // abs(b)
+    if (a < 0) != (b < 0):
+        quotient = -quotient
+    stack.append(quotient)
+
+
+def _dup(stack):
+    a = _pop(stack, 1)[0]
+    stack.extend((a, a))
+
+
+def _drop(stack):
+    _pop(stack, 1)
+
+
+def _swap(stack):
+    b, a = _pop(stack, 2)
+    stack.extend((b, a))
+
+
+def _over(stack):
+    b, a = _pop(stack, 2)
+    stack.extend((a, b, a))
+
+
+_BUILTINS = {
+    "+": _add,
+    "-": _sub,
+    "*": _mul,
+    "/": _div,
+    "dup": _dup,
+    "drop": _drop,
+    "swap": _swap,
+    "over": _over,
+}
+
+
+def _execute(token, stack, words):
+    name = token.lower()
+    if _NUMBER.match(token):
+        stack.append(int(token))
+    elif name in words:
+        for body_token in words[name]:
+            _execute(body_token, stack, words)
+    elif name in _BUILTINS:
+        _BUILTINS[name](stack)
+    else:
+        raise ValueError("undefined operation")
+
+
+def evaluate(input_data):
+    stack = []
+    words = {}
+    for line in input_data:
+        tokens = line.split()
+        i = 0
+        while i < len(tokens):
+            token = tokens[i]
+            if token.lower() == ":":
+                name = tokens[i + 1].lower()
+                if _NUMBER.match(tokens[i + 1]):
+                    raise ValueError("illegal operation")
+                body = []
+                i += 2
+                while tokens[i] != ";":
+                    body_token = tokens[i]
+                    body_name = body_token.lower()
+                    # Expand user words at definition time so that a word
+                    # captures the meaning of its parts as defined then.
+                    if body_name in words:
+                        body.extend(words[body_name])
+                    else:
+                        body.append(body_token)
+                    i += 1
+                words[name] = body
+            else:
+                _execute(token, stack, words)
+            i += 1
+    return stack

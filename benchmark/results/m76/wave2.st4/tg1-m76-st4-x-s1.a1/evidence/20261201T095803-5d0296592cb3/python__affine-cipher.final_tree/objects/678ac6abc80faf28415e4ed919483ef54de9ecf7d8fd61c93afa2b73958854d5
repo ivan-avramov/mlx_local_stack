@@ -1,0 +1,46 @@
+import math
+
+M = 26
+A = ord("a")
+
+
+def _check_coprime(a):
+    if math.gcd(a, M) != 1:
+        raise ValueError("a and m must be coprime.")
+
+
+def _modular_inverse(a):
+    for x in range(M):
+        if (a * x) % M == 1:
+            return x
+    raise ValueError("a and m must be coprime.")
+
+
+def encode(plain_text, a, b):
+    _check_coprime(a)
+
+    chars = []
+    for ch in plain_text.lower():
+        if ch.isalpha():
+            i = ord(ch) - A
+            chars.append(chr(A + (a * i + b) % M))
+        elif ch.isdigit():
+            chars.append(ch)
+
+    groups = ["".join(chars[i:i + 5]) for i in range(0, len(chars), 5)]
+    return " ".join(groups)
+
+
+def decode(ciphered_text, a, b):
+    _check_coprime(a)
+
+    a_inv = _modular_inverse(a)
+    chars = []
+    for ch in ciphered_text:
+        if ch.isalpha():
+            y = ord(ch.lower()) - A
+            chars.append(chr(A + (a_inv * (y - b)) % M))
+        elif ch.isdigit():
+            chars.append(ch)
+
+    return "".join(chars)

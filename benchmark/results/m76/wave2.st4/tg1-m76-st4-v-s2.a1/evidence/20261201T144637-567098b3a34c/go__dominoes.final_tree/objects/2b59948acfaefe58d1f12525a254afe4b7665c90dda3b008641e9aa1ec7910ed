@@ -1,0 +1,60 @@
+package dominoes
+
+// Domino represents a single domino stone with two halves.
+type Domino [2]int
+
+// MakeChain returns an ordering of the given dominoes that forms a closed
+// chain: adjacent halves match, and the two free ends (the first stone's
+// left half and the last stone's right half) match each other. The second
+// return value reports whether such a chain exists.
+func MakeChain(input []Domino) ([]Domino, bool) {
+	if len(input) == 0 {
+		return nil, true
+	}
+
+	remaining := make([]Domino, len(input))
+	copy(remaining, input)
+
+	// chain is a shared backing array; solve fills it in place and reports
+	// success through the length n it has filled.
+	chain := make([]Domino, len(input))
+	for i := 0; i < len(remaining); i++ {
+		// Try each remaining domino, in both orientations, as the start.
+		for _, start := range [2]Domino{remaining[i], {remaining[i][1], remaining[i][0]}} {
+			chain[0] = start
+			remaining[i], remaining[0] = remaining[0], remaining[i]
+			if solve(remaining[1:], chain, 1) {
+				return chain, true
+			}
+			remaining[i], remaining[0] = remaining[0], remaining[i]
+		}
+	}
+	return nil, false
+}
+
+// solve extends the first n entries of chain (whose last half is the
+// current open end) with dominoes from remaining until none remain, then
+// checks that the chain closes. It backtracks by swapping the chosen
+// domino into the front of remaining and swapping it back afterwards.
+func solve(remaining []Domino, chain []Domino, n int) bool {
+	if len(remaining) == 0 {
+		return chain[0][0] == chain[n-1][1]
+	}
+	end := chain[n-1][1]
+	for i := 0; i < len(remaining); i++ {
+		d := remaining[i]
+		if d[0] == end || d[1] == end {
+			remaining[0], remaining[i] = remaining[i], remaining[0]
+			next := d
+			if d[1] == end {
+				next = Domino{d[1], d[0]}
+			}
+			chain[n] = next
+			if solve(remaining[1:], chain, n+1) {
+				return true
+			}
+			remaining[0], remaining[i] = remaining[i], remaining[0]
+		}
+	}
+	return false
+}

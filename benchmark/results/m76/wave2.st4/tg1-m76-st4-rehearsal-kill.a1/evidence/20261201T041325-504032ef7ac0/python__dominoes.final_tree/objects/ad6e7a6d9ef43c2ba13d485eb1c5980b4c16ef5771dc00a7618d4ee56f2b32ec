@@ -1,0 +1,40 @@
+def can_chain(dominoes):
+    """Return a chain using every domino exactly once, or None if impossible.
+
+    A valid chain has matching halves between adjacent stones and the
+    unpaired ends (first stone's left half, last stone's right half) match.
+    """
+    if not dominoes:
+        return []
+
+    # In a closed chain every value appears on exactly two stone halves,
+    # so each value must occur an even number of times overall.
+    counts = {}
+    for a, b in dominoes:
+        counts[a] = counts.get(a, 0) + 1
+        counts[b] = counts.get(b, 0) + 1
+    if any(n % 2 for n in counts.values()):
+        return None
+
+    # The chain must start with the first domino in one of two orientations.
+    for first in (dominoes[0], (dominoes[0][1], dominoes[0][0])):
+        chain = _search(first[0], [first], list(dominoes[1:]))
+        if chain is not None:
+            return chain
+    return None
+
+
+def _search(start, chain, remaining):
+    """Build a chain from `start`, placing stones from `remaining` in order."""
+    if not remaining:
+        return chain if chain[-1][1] == start else None
+
+    for i, domino in enumerate(remaining):
+        for stone in (domino, (domino[1], domino[0])):
+            if stone[0] == chain[-1][1]:
+                result = _search(
+                    start, chain + [stone], remaining[:i] + remaining[i + 1:]
+                )
+                if result is not None:
+                    return result
+    return None

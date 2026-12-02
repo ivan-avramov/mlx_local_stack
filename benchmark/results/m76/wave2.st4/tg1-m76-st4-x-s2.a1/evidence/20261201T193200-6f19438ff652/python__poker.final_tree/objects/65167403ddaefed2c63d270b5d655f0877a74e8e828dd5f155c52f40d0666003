@@ -1,0 +1,91 @@
+"""Pick the best hand(s) from a list of poker hands."""
+
+_RANK_VALUES = {
+    "2": 2,
+    "3": 3,
+    "4": 4,
+    "5": 5,
+    "6": 6,
+    "7": 7,
+    "8": 8,
+    "9": 9,
+    "10": 10,
+    "J": 11,
+    "Q": 12,
+    "K": 13,
+    "A": 14,
+}
+
+# Hand categories, ordered from weakest to strongest.
+_HIGH_CARD = 0
+_ONE_PAIR = 1
+_TWO_PAIR = 2
+_THREE_OF_A_KIND = 3
+_STRAIGHT = 4
+_FLUSH = 5
+_FULL_HOUSE = 6
+_FOUR_OF_A_KIND = 7
+_STRAIGHT_FLUSH = 8
+
+
+def best_hands(hands):
+    """Return the winning hand(s) from a list of hands, preserving input order."""
+    scored = [(score_hand(hand), hand) for hand in hands]
+    best_score = max(score for score, _ in scored)
+    return [hand for score, hand in scored if score == best_score]
+
+
+def score_hand(hand):
+    """Return a comparable score tuple for a hand.
+
+    The tuple is (category, *tiebreakers), so tuples compare naturally:
+    higher category wins, then tiebreakers resolve within a category.
+    """
+    cards = hand.split()
+    ranks = sorted((rank_value(card) for card in cards), reverse=True)
+    is_flush = len({card[-1] for card in cards}) == 1
+
+    counts = {}
+    for rank in ranks:
+        counts[rank] = counts.get(rank, 0) + 1
+    # Ranks ordered by (frequency, rank) descending: the defining ranks first.
+    tiebreak = [
+        rank
+        for rank, count in sorted(
+            counts.items(), key=lambda item: (item[1], item[0]), reverse=True
+        )
+    ]
+
+    is_straight = False
+    if len(set(ranks)) == 5:
+        if ranks[0] - ranks[-1] == 4:
+            is_straight = True
+        elif ranks == [14, 5, 4, 3, 2]:
+            # Ace-low straight: score it as a 5-high straight.
+            is_straight = True
+            tiebreak = [5, 4, 3, 2, 1]
+
+    pattern = sorted(counts.values(), reverse=True)
+
+    if is_straight and is_flush:
+        return (_STRAIGHT_FLUSH, *tiebreak)
+    if pattern == [4, 1]:
+        return (_FOUR_OF_A_KIND, *tiebreak)
+    if pattern == [3, 2]:
+        return (_FULL_HOUSE, *tiebreak)
+    if is_flush:
+        return (_FLUSH, *ranks)
+    if is_straight:
+        return (_STRAIGHT, *tiebreak)
+    if pattern == [3, 1, 1]:
+        return (_THREE_OF_A_KIND, *tiebreak)
+    if pattern == [2, 2, 1]:
+        return (_TWO_PAIR, *tiebreak)
+    if pattern == [2, 1, 1, 1]:
+        return (_ONE_PAIR, *tiebreak)
+    return (_HIGH_CARD, *ranks)
+
+
+def rank_value(card):
+    """Return the numeric value of a card's rank (2-14)."""
+    return _RANK_VALUES[card[:-1]]

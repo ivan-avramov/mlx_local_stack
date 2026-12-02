@@ -1,0 +1,61 @@
+package bottlesong
+
+import (
+	"fmt"
+	"unicode"
+	"unicode/utf8"
+)
+
+// numberWords maps bottle counts to their word form.
+var numberWords = map[int]string{
+	0: "no",
+	1: "one",
+	2: "two",
+	3: "three",
+	4: "four",
+	5: "five",
+	6: "six",
+	7: "seven",
+	8: "eight",
+	9: "nine",
+	10: "ten",
+}
+
+// bottlePhrase returns the phrase "<number> green bottle(s)" for a count,
+// using the singular form for one bottle.
+func bottlePhrase(count int) string {
+	plural := "bottles"
+	if count == 1 {
+		plural = "bottle"
+	}
+	return fmt.Sprintf("%s green %s", numberWords[count], plural)
+}
+
+// titleCase uppercases the first rune of s and leaves the rest unchanged.
+func titleCase(s string) string {
+	if s == "" {
+		return s
+	}
+	r, size := utf8.DecodeRuneInString(s)
+	return string(unicode.ToUpper(r)) + s[size:]
+}
+
+// Recite returns the lines of the bottle song for the verses sung,
+// starting from startBottles and taking down takeDown bottles.
+func Recite(startBottles, takeDown int) []string {
+	var lines []string
+	for i := 0; i < takeDown; i++ {
+		count := startBottles - i
+		if i > 0 {
+			lines = append(lines, "")
+		}
+		first := titleCase(bottlePhrase(count)) + " hanging on the wall,"
+		lines = append(lines,
+			first,
+			first,
+			"And if one green bottle should accidentally fall,",
+			"There'll be "+bottlePhrase(count-1)+" hanging on the wall.",
+		)
+	}
+	return lines
+}

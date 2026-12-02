@@ -1,0 +1,152 @@
+package alphametics
+
+import (
+	"errors"
+	"strings"
+)
+
+// Solve solves an alphametics puzzle of the form
+//
+//	"WORD1 + WORD2 + ... == RESULT"
+//
+// and returns a mapping from each letter to its digit, or an error if the
+// puzzle has no valid solution. Each letter maps to a distinct digit and the
+// leading digit of any multi-digit word must not be zero.
+func Solve(puzzle string) (map[string]int, error) {
+	parts := strings.Split(puzzle, "==")
+	if len(parts) != 2 {
+		return nil, errors.New("invalid puzzle: expected exactly one '==' separator")
+	}
+
+	// Addends are the whitespace-separated tokens on the left of '==',
+	// with the '+' operators removed.
+	addendStrs := strings.Fields(parts[0])
+	addends := make([]string, 0, len(addendStrs))
+	for _, s := range addendStrs {
+		if s != "+" {
+			addends = append(addends, s)
+		}
+	}
+	result := strings.TrimSpace(parts[1])
+
+	if len(addends) == 0 {
+		return nil, errors.New("invalid puzzle: no addends")
+	}
+
+	isLetter := func(c byte) bool { return c >= 'A' && c <= 'Z' }
+
+	// Collect the distinct letters and the letters that may not be zero
+	// (the leading letter of any multi-digit word).
+	seen := make(map[byte]bool)
+	var letters []byte
+	leading := make(map[byte]bool)
+
+	add := func(word string) {
+		for i := 0; i < len(word); i++ {
+			c := word[i]
+			if !isLetter(c) {
+				continue
+			}
+			if !seen[c] {
+				seen[c] = true
+				letters = append(letters, c)
+			}
+			if i == 0 && len(word) > 1 {
+				leading[c] = true
+			}
+		}
+	}
+
+	for _, w := range addends {
+		add(w)
+	}
+	add(result)
+
+	if len(letters) > 10 {
+		return nil, errors.New("no solution: more than ten distinct letters")
+	}
+
+	// numCols is the number of digit columns, i.e. the longest word.
+	numCols := 0
+	for _, w := range addends {
+		if len(w) > numCols {
+			numCols = len(w)
+		}
+	}
+	if len(result) > numCols {
+		numCols = len(result)
+	}
+
+	// For each column (indexed from the right, 0 = units) build the list of
+	// (letter, sign) slots. Addends contribute with sign +1, the result with
+	// sign -1. Within a column the equation is:
+	//
+	//	carryIn + sum(addend digits) - result digit = 10 * carryOut
+	type slot struct {
+		letter byte
+		sign   int
+	}
+	slots := make([][]slot, numCols)
+	for col := 0; col < numCols; col++ {
+		for _, w := range addends {
+			idx := len(w) - 1 - col
+			if idx < 0 {
+				continue
+			}
+			slots[col] = append(slots[col], slot{w[idx], 1})
+		}
+		if idx := len(result) - 1 - col; idx >= 0 {
+			slots[col] = append(slots[col], slot{result[idx], -1})
+		}
+	}
+
+	assignment := make(map[byte]int)
+	used := [10]bool{}
+
+	// backtrack walks the columns from the right, assigning digits to the
+	// letters in each column. sum is the running value of
+	// carryIn + sum(addend digits) - result digit for the current column.
+	var backtrack func(col, si int, sum int) bool
+	backtrack = func(col, si int, sum int) bool {
+		if col == numCols {
+			// Past the leftmost column: the final carry must be zero.
+			return sum == 0
+		}
+		if si == len(slots[col]) {
+			if sum%10 != 0 {
+				return false
+			}
+			return backtrack(col+1, 0, sum/10)
+		}
+		s := slots[col][si]
+		if d, ok := assignment[s.letter]; ok {
+			return backtrack(col, si+1, sum+s.sign*d)
+		}
+		for d := 0; d <= 9; d++ {
+			if used[d] {
+				continue
+			}
+			if leading[s.letter] && d == 0 {
+				continue
+			}
+			assignment[s.letter] = d
+			used[d] = true
+			if backtrack(col, si+1, sum+s.sign*d) {
+				return true
+			}
+			used[d] = false
+			delete(assignment, s.letter)
+		}
+		return false
+	}
+
+	if !backtrack(0, 0, 0) {
+		return nil, errors.New("no solution")
+	}
+
+	out := make(map[string]int, len(letters))
+	for _, c := range letters {
+		out[string(c)] = assignment[c]
+	}
+	return out, nil
+}

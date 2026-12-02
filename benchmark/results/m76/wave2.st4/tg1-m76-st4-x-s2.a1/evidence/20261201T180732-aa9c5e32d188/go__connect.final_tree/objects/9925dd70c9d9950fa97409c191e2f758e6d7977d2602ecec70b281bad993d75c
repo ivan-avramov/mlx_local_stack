@@ -1,0 +1,105 @@
+package connect
+
+import "errors"
+
+// ResultOf computes the winner of a game of Hex / Polygon.
+//
+// The board is a parallelogram of hexagonal cells. After the spaces are
+// stripped away, every row has the same length and row r is shifted one
+// position to the right relative to the row above it.
+//
+// It returns "X" if X has connected its two sides (left to right), "O" if O
+// has connected its two sides (top to bottom), or "" if nobody has won yet.
+func ResultOf(lines []string) (string, error) {
+	if len(lines) == 0 {
+		return "", nil
+	}
+
+	rows := len(lines)
+	cols := len(lines[0])
+
+	// grid[r][c] holds the player occupying cell (r, c), or '.' for empty.
+	grid := make([][]byte, rows)
+	for r, line := range lines {
+		if len(line) != cols {
+			return "", errors.New("board rows must all have the same length")
+		}
+		grid[r] = []byte(line)
+	}
+
+	// inBounds reports whether (r, c) is a valid cell.
+	inBounds := func(r, c int) bool {
+		return r >= 0 && r < rows && c >= 0 && c < cols
+	}
+
+	// flood reports whether player p can reach any cell satisfying `goal`,
+	// starting from the given cells. It uses an explicit stack so that large
+	// boards do not exhaust the call stack.
+	flood := func(p byte, starts [][2]int, goal func(r, c int) bool) bool {
+		visited := make([][]bool, rows)
+		for r := range visited {
+			visited[r] = make([]bool, cols)
+		}
+
+		stack := make([][2]int, 0, len(starts))
+		for _, s := range starts {
+			if !visited[s[0]][s[1]] {
+				visited[s[0]][s[1]] = true
+				stack = append(stack, s)
+			}
+		}
+
+		for len(stack) > 0 {
+			cell := stack[len(stack)-1]
+			stack = stack[:len(stack)-1]
+			r, c := cell[0], cell[1]
+
+			if goal(r, c) {
+				return true
+			}
+
+			for _, n := range neighbors(r, c) {
+				nr, nc := n[0], n[1]
+				if inBounds(nr, nc) && !visited[nr][nc] && grid[nr][nc] == p {
+					visited[nr][nc] = true
+					stack = append(stack, [2]int{nr, nc})
+				}
+			}
+		}
+
+		return false
+	}
+
+	// X connects the left edge to the right edge.
+	xStarts := make([][2]int, 0, rows)
+	for r := 0; r < rows; r++ {
+		if grid[r][0] == 'X' {
+			xStarts = append(xStarts, [2]int{r, 0})
+		}
+	}
+	if flood('X', xStarts, func(r, c int) bool { return c == cols-1 }) {
+		return "X", nil
+	}
+
+	// O connects the top edge to the bottom edge.
+	oStarts := make([][2]int, 0, cols)
+	for c := 0; c < cols; c++ {
+		if grid[0][c] == 'O' {
+			oStarts = append(oStarts, [2]int{0, c})
+		}
+	}
+	if flood('O', oStarts, func(r, c int) bool { return r == rows-1 }) {
+		return "O", nil
+	}
+
+	return "", nil
+}
+
+// neighbors returns the six hexagonal neighbours of cell (r, c).
+func neighbors(r, c int) [6][2]int {
+	return [6][2]int{
+		{r, c - 1}, {r, c + 1},     // same row
+		{r - 1, c}, {r - 1, c + 1}, // row above
+		{r + 1, c - 1}, {r + 1, c}, // row below
+	}
+}

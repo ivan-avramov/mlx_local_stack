@@ -1,0 +1,78 @@
+package markdown
+
+import (
+	"fmt"
+	"strings"
+)
+
+// Render translates markdown to HTML.
+//
+// Refactoring notes:
+//
+// The original implementation scanned the input one character at a time while
+// juggling several interacting flags (header level, list depth, "a header was
+// seen", "a list item is open") and pre-mutated the input string. It worked,
+// but the behavior of each flag depended on subtle combinations of the others,
+// which made the code very hard to follow.
+//
+// The rewrite processes the document line by line, which matches how markdown
+// actually works: each line is either a header, a list item, or a paragraph.
+// The only state needed is whether we are currently inside a <ul>.
+func Render(markdown string) string {
+	var html strings.Builder
+	inList := false
+
+	for _, line := range strings.Split(markdown, "\n") {
+		switch {
+		case strings.HasPrefix(line, "#"):
+			html.WriteString(renderHeader(line))
+		case strings.HasPrefix(line, "* "):
+			if !inList {
+				html.WriteString("<ul>")
+				inList = true
+			}
+			html.WriteString("<li>" + renderEmphasis(line[len("* "):]) + "</li>")
+		default:
+			if inList {
+				html.WriteString("</ul>")
+				inList = false
+			}
+			html.WriteString("<p>" + renderEmphasis(line) + "</p>")
+		}
+	}
+
+	if inList {
+		html.WriteString("</ul>")
+	}
+	return html.String()
+}
+
+// renderHeader renders a line that starts with '#'. One to six leading hashes
+// open a header of that level. More than six hashes is not valid markdown, so
+// the line is kept verbatim and rendered as a paragraph.
+func renderHeader(line string) string {
+	level := 0
+	for level < len(line) && line[level] == '#' {
+		level++
+	}
+	if level > 6 {
+		return "<p>" + line + "</p>"
+	}
+	// Skip the single space that separates the hashes from the header text.
+	text := line[level:]
+	if strings.HasPrefix(text, " ") {
+		text = text[1:]
+	}
+	return fmt.Sprintf("<h%d>%s</h%d>", level, text, level)
+}
+
+// renderEmphasis converts the first bold (__text__) and italic (_text_) spans
+// in the text to their HTML equivalents. Bold is converted first so that the
+// double underscores are not mistaken for italic markers.
+func renderEmphasis(text string) string {
+	text = strings.Replace(text, "__", "<strong>", 1)
+	text = strings.Replace(text, "__", "</strong>", 1)
+	text = strings.Replace(text, "_", "<em>", 1)
+	text = strings.Replace(text, "_", "</em>", 1)
+	return text
+}

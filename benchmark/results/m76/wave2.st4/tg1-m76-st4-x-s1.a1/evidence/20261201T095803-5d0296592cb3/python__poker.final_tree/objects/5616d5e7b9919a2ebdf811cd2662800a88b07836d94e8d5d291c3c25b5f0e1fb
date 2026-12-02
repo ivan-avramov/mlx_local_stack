@@ -1,0 +1,47 @@
+from collections import Counter
+
+_RANKS = {rank: value for value, rank in enumerate("23456789TJQKA", start=2)}
+_RANKS["10"] = 10
+
+
+def _score(hand):
+    cards = hand.split()
+    ranks = sorted((_RANKS[card[:-1]] for card in cards), reverse=True)
+    flush = len({card[-1] for card in cards}) == 1
+
+    counts = Counter(ranks)
+    # Group ranks by count, then by rank, both descending.
+    groups = sorted(counts.items(), key=lambda item: (item[1], item[0]), reverse=True)
+    shape = tuple(count for _, count in groups)
+    tiebreakers = tuple(rank for rank, _ in groups)
+
+    straight_high = None
+    if len(set(ranks)) == 5:
+        if ranks[0] - ranks[-1] == 4:
+            straight_high = ranks[0]
+        elif ranks == [14, 5, 4, 3, 2]:  # ace plays low in the wheel
+            straight_high = 5
+
+    if straight_high is not None and flush:
+        return (8, straight_high)
+    if straight_high is not None:
+        return (4, straight_high)
+    if flush:
+        return (5, *ranks)
+    if shape == (3, 2):
+        return (6, *tiebreakers)
+    if shape == (4, 1):
+        return (7, *tiebreakers)
+    if shape == (3, 1, 1):
+        return (3, *tiebreakers)
+    if shape == (2, 2, 1):
+        return (2, *tiebreakers)
+    if shape == (2, 1, 1, 1):
+        return (1, *tiebreakers)
+    return (0, *ranks)
+
+
+def best_hands(hands):
+    scored = [(_score(hand), hand) for hand in hands]
+    best = max(score for score, _ in scored)
+    return [hand for score, hand in scored if score == best]

@@ -1,0 +1,186 @@
+package ledger
+
+import (
+	"fmt"
+	"sort"
+	"strings"
+	"unicode/utf8"
+)
+
+// Refactor log
+//
+// The original implementation passed the tests but was hard to read. It
+// validated the currency by making a recursive call with a dummy entry, sorted
+// entries with a hand-rolled selection sort that encoded the comparison as a
+// bit trick, and formatted every row from goroutines that pushed results onto a
+// channel. This rewrite keeps the exact same observable behavior while
+// decomposing it into small, named helpers:
+//
+//   - validate inputs (currency, locale, dates) up front instead of lazily.
+//   - sort with sort.Slice using an explicit comparator.
+//   - format the header, each row, the date, the description and the amount
+//     with dedicated functions.
+//   - build the output with a strings.Builder instead of goroutines and a
+//     channel, which removes the concurrency for no benefit.
+//
+// The input slice is copied before sorting so callers' data is never mutated.
+
+// Entry is a single ledger line.
+type Entry struct {
+	Date        string // "YYYY-MM-DD"
+	Description string
+	Change      int // in cents
+}
+
+// Column widths and the supported locales/currencies.
+const (
+	dateColumnWidth    = 10
+	descColumnWidth    = 25
+	changeColumnWidth  = 13
+	localeAmerican     = "en-US"
+	localeDutch        = "nl-NL"
+	currencyUSDollar   = "USD"
+	currencyEuro       = "EUR"
+)
+
+// FormatLedger renders entries as a formatted ledger table for the given
+// locale and currency.
+func FormatLedger(currency string, locale string, entries []Entry) (string, error) {
+	if _, err := currencySymbol(currency); err != nil {
+		return "", err
+	}
+	if locale != localeAmerican && locale != localeDutch {
+		return "", fmt.Errorf("unsupported locale %q", locale)
+	}
+	for _, e := range entries {
+		if err := validateDate(e.Date); err != nil {
+			return "", err
+		}
+	}
+
+	// Copy so sorting never mutates the caller's slice.
+	sorted := make([]Entry, len(entries))
+	copy(sorted, entries)
+	sort.Slice(sorted, func(i, j int) bool {
+		if sorted[i].Date != sorted[j].Date {
+			return sorted[i].Date < sorted[j].Date
+		}
+		if sorted[i].Description != sorted[j].Description {
+			return sorted[i].Description < sorted[j].Description
+		}
+		return sorted[i].Change < sorted[j].Change
+	})
+
+	var b strings.Builder
+	b.WriteString(header(locale))
+	for _, e := range sorted {
+		b.WriteString(formatRow(locale, currency, e))
+	}
+	return b.String(), nil
+}
+
+// header renders the table header line for the given locale.
+func header(locale string) string {
+	dateHdr, descHdr, changeHdr := "Date", "Description", "Change"
+	if locale == localeDutch {
+		dateHdr, descHdr, changeHdr = "Datum", "Omschrijving", "Verandering"
+	}
+	return pad(dateHdr, dateColumnWidth) + " | " +
+		pad(descHdr, descColumnWidth) + " | " +
+		changeHdr + "\n"
+}
+
+// formatRow renders a single ledger line.
+func formatRow(locale, currency string, e Entry) string {
+	amount := formatAmount(locale, currency, e.Change)
+	return formatDate(locale, e.Date) + " | " +
+		formatDescription(e.Description) + " | " +
+		rightAlign(amount, changeColumnWidth) + "\n"
+}
+
+// formatDate converts an ISO date (YYYY-MM-DD) into the locale's display form.
+func formatDate(locale, date string) string {
+	year, month, day := date[0:4], date[5:7], date[8:10]
+	if locale == localeDutch {
+		return day + "-" + month + "-" + year
+	}
+	return month + "/" + day + "/" + year
+}
+
+// formatDescription truncates the description to the column width, eliding the
+// middle with an ellipsis when it is too long.
+func formatDescription(desc string) string {
+	if len(desc) > descColumnWidth {
+		return desc[:descColumnWidth-3] + "..."
+	}
+	return pad(desc, descColumnWidth)
+}
+
+// formatAmount renders a change (in cents) using the locale's number and
+// currency conventions.
+func formatAmount(locale, currency string, change int) string {
+	symbol, _ := currencySymbol(currency) // currency is validated by FormatLedger
+	negative := change < 0
+	if negative {
+		change = -change
+	}
+
+	cents := fmt.Sprintf("%03d", change)
+	intPart := cents[:len(cents)-2]
+	decPart := cents[len(cents)-2:]
+
+	if locale == localeDutch {
+		body := symbol + " " + groupThousands(intPart, '.') + "," + decPart
+		if negative {
+			return body + "-"
+		}
+		return body + " "
+	}
+	body := symbol + groupThousands(intPart, ',') + "." + decPart
+	if negative {
+		return "(" + body + ")"
+	}
+	return body + " "
+}
+
+// currencySymbol maps a currency code to its symbol.
+func currencySymbol(currency string) (string, error) {
+	switch currency {
+	case currencyUSDollar:
+		return "$", nil
+	case currencyEuro:
+		return "€", nil
+	default:
+		return "", fmt.Errorf("unsupported currency %q", currency)
+	}
+}
+
+// validateDate reports whether date is a well-formed YYYY-MM-DD string.
+func validateDate(date string) error {
+	if len(date) != 10 || date[4] != '-' || date[7] != '-' {
+		return fmt.Errorf("invalid date %q", date)
+	}
+	return nil
+}
+
+// groupThousands inserts sep between every three digits of an all-digit string.
+func groupThousands(digits string, sep byte) string {
+	var b strings.Builder
+	for i := 0; i < len(digits); i++ {
+		if i > 0 && (len(digits)-i)%3 == 0 {
+			b.WriteByte(sep)
+		}
+		b.WriteByte(digits[i])
+	}
+	return b.String()
+}
+
+// pad right-pads s with spaces to width characters.
+func pad(s string, width int) string {
+	return s + strings.Repeat(" ", width-len(s))
+}
+
+// rightAlign right-aligns s in a field of width runes.
+func rightAlign(s string, width int) string {
+	return strings.Repeat(" ", width-utf8.RuneCountInString(s)) + s
+}

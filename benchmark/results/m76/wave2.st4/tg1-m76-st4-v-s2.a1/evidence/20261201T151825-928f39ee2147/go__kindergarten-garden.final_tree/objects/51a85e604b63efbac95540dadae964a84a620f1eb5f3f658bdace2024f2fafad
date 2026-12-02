@@ -1,0 +1,84 @@
+package kindergarten
+
+import (
+	"errors"
+	"fmt"
+	"sort"
+	"strings"
+)
+
+// Garden holds the plant assignments for a single class.
+type Garden struct {
+	rows      [2][]rune
+	positions map[string]int
+}
+
+var plantNames = map[rune]string{
+	'G': "grass",
+	'C': "clover",
+	'R': "radishes",
+	'V': "violets",
+}
+
+// NewGarden parses the diagram and assigns cups to the children
+// alphabetically by name. The children argument is not modified.
+func NewGarden(diagram string, children []string) (*Garden, error) {
+	if !strings.HasPrefix(diagram, "\n") {
+		return nil, errors.New("diagram must start with a newline")
+	}
+	rows := strings.Split(diagram[1:], "\n")
+	if len(rows) != 2 {
+		return nil, errors.New("diagram must have exactly two rows")
+	}
+	if len(rows[0]) != len(rows[1]) {
+		return nil, errors.New("diagram rows must be the same length")
+	}
+	if len(rows[0])%2 != 0 {
+		return nil, errors.New("diagram must contain an even number of cups")
+	}
+
+	g := &Garden{
+		positions: make(map[string]int, len(children)),
+	}
+	for i, row := range rows {
+		for _, r := range row {
+			if _, ok := plantNames[r]; !ok {
+				return nil, fmt.Errorf("invalid cup code %q", r)
+			}
+			g.rows[i] = append(g.rows[i], r)
+		}
+	}
+
+	sorted := append([]string(nil), children...)
+	for i, name := range sorted {
+		if _, dup := g.positions[name]; dup {
+			return nil, fmt.Errorf("duplicate child name %q", name)
+		}
+		g.positions[name] = i
+	}
+	sort.Strings(sorted)
+	// Rebuild the map in sorted order so each child's slot matches
+	// the sorted assignment.
+	g.positions = make(map[string]int, len(sorted))
+	for i, name := range sorted {
+		g.positions[name] = i
+	}
+	return g, nil
+}
+
+// Plants returns the four plants belonging to the named child, in the
+// order: first row left, first row right, second row left, second row
+// right. ok is false if the child is not in the garden.
+func (g *Garden) Plants(child string) ([]string, bool) {
+	pos, ok := g.positions[child]
+	if !ok {
+		return nil, false
+	}
+	i := 2 * pos
+	return []string{
+		plantNames[g.rows[0][i]],
+		plantNames[g.rows[0][i+1]],
+		plantNames[g.rows[1][i]],
+		plantNames[g.rows[1][i+1]],
+	}, true
+}

@@ -1,0 +1,146 @@
+package alphametics
+
+import (
+	"errors"
+	"sort"
+	"strings"
+)
+
+// Solve solves an alphametics puzzle of the form "A + BB == ILL".
+//
+// It returns a map from each distinct letter to the digit it represents, or an
+// error if the puzzle has no solution. Each letter maps to a distinct digit and
+// the leading digit of any multi-digit word is never zero.
+func Solve(puzzle string) (map[string]int, error) {
+	eq := strings.SplitN(puzzle, "==", 2)
+	if len(eq) != 2 {
+		return nil, errors.New("invalid puzzle: expected '=='")
+	}
+	addends := strings.Split(eq[0], "+")
+	for i := range addends {
+		addends[i] = strings.TrimSpace(addends[i])
+	}
+	result := strings.TrimSpace(eq[1])
+
+	words := append(append([]string{}, addends...), result)
+
+	// Collect every distinct letter that appears.
+	set := map[string]bool{}
+	for _, w := range words {
+		for i := 0; i < len(w); i++ {
+			set[string(w[i])] = true
+		}
+	}
+
+	// The leading letter of any multi-digit word may not be zero.
+	noZero := map[string]bool{}
+	for _, w := range words {
+		if len(w) > 1 {
+			noZero[string(w[0])] = true
+		}
+	}
+
+	// The whole puzzle is a single linear equation:
+	//
+	//	sum(addends) == result  <=>  sum over letters of coef[letter]*digit == 0
+	//
+	// where coef accumulates +/-10^position for each occurrence of a letter.
+	coef := map[string]int64{}
+	for _, w := range addends {
+		for i := 0; i < len(w); i++ {
+			coef[string(w[i])] += pow10(len(w) - 1 - i)
+		}
+	}
+	for i := 0; i < len(result); i++ {
+		coef[string(result[i])] -= pow10(len(result) - 1 - i)
+	}
+
+	// Assign letters with the largest magnitude first so the residual bound
+	// prunes the search as early as possible.
+	letters := make([]string, 0, len(set))
+	for l := range set {
+		letters = append(letters, l)
+	}
+	sort.Slice(letters, func(i, j int) bool {
+		return abs64(coef[letters[i]]) > abs64(coef[letters[j]])
+	})
+
+	assign := make(map[string]int, len(set))
+	used := make([]bool, 10)
+
+	var search func(k int, partial int64) bool
+	search = func(k int, partial int64) bool {
+		if k == len(letters) {
+			return partial == 0
+		}
+		// Prune: the unassigned letters must make up exactly the residual.
+		// This bound ignores digit distinctness, so it is a valid (if loose)
+		// lower/upper bound on what the remaining letters can contribute.
+		lo, hi := 0, 9
+		for d := 0; d < 10; d++ {
+			if !used[d] {
+				lo = d
+				break
+			}
+		}
+		for d := 9; d >= 0; d-- {
+			if !used[d] {
+				hi = d
+				break
+			}
+		}
+		minP, maxP := int64(0), int64(0)
+		for i := k; i < len(letters); i++ {
+			c := coef[letters[i]]
+			if c >= 0 {
+				minP += c * int64(lo)
+				maxP += c * int64(hi)
+			} else {
+				minP += c * int64(hi)
+				maxP += c * int64(lo)
+			}
+		}
+		residual := -partial
+		if residual < minP || residual > maxP {
+			return false
+		}
+
+		l := letters[k]
+		for d := 0; d <= 9; d++ {
+			if used[d] {
+				continue
+			}
+			if noZero[l] && d == 0 {
+				continue
+			}
+			assign[l] = d
+			used[d] = true
+			if search(k+1, partial+coef[l]*int64(d)) {
+				return true
+			}
+			used[d] = false
+			delete(assign, l)
+		}
+		return false
+	}
+
+	if !search(0, 0) {
+		return nil, errors.New("no solution")
+	}
+	return assign, nil
+}
+
+func pow10(n int) int64 {
+	p := int64(1)
+	for i := 0; i < n; i++ {
+		p *= 10
+	}
+	return p
+}
+
+func abs64(x int64) int64 {
+	if x < 0 {
+		return -x
+	}
+	return x
+}

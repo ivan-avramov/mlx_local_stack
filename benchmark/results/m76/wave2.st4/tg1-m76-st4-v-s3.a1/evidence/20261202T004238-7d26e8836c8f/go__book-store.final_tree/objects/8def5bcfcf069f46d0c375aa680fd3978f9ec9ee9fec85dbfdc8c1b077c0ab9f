@@ -1,0 +1,79 @@
+package bookstore
+
+import "sort"
+
+// groupCost[i] is the total price of a group of i distinct books,
+// with the discount for that group size already applied.
+var groupCost = [...]int{0, 800, 1520, 2160, 2560, 3000}
+
+// Cost calculates the price of a basket of books, giving as big a
+// discount as possible. Books are identified by 1-5.
+func Cost(books []int) int {
+	counts := [5]int{}
+	for _, b := range books {
+		if b >= 1 && b <= 5 {
+			counts[b-1]++
+		}
+	}
+	memo := map[[5]int]int{}
+	return minCost(counts, memo)
+}
+
+// arrayKey copies a slice of five counts into a fixed array so it can be
+// used as a map key and mutated without aliasing the source.
+func arrayKey(s []int) [5]int {
+	var a [5]int
+	copy(a[:], s)
+	return a
+}
+
+// minCost returns the cheapest cost for the remaining books, described
+// by how many copies of each of the five titles are left.
+func minCost(counts [5]int, memo map[[5]int]int) int {
+	// The titles are interchangeable apart from how many copies remain,
+	// so sort the counts to canonicalize the state.
+	sorted := counts[:]
+	sort.Slice(sorted, func(i, j int) bool { return sorted[i] > sorted[j] })
+	key := arrayKey(sorted)
+	if v, ok := memo[key]; ok {
+		return v
+	}
+
+	total := 0
+	for _, c := range sorted {
+		total += c
+	}
+	if total == 0 {
+		memo[key] = 0
+		return 0
+	}
+
+	best := total * 800 // upper bound: no discounts at all
+	for mask := 1; mask < 1<<5; mask++ {
+		size := 0
+		valid := true
+		for i := 0; i < 5; i++ {
+			if mask&(1<<i) != 0 {
+				if sorted[i] == 0 {
+					valid = false
+					break
+				}
+				size++
+			}
+		}
+		if !valid {
+			continue
+		}
+		next := arrayKey(sorted)
+		for i := 0; i < 5; i++ {
+			if mask&(1<<i) != 0 {
+				next[i]--
+			}
+		}
+		if cost := groupCost[size] + minCost(next, memo); cost < best {
+			best = cost
+		}
+	}
+	memo[key] = best
+	return best
+}

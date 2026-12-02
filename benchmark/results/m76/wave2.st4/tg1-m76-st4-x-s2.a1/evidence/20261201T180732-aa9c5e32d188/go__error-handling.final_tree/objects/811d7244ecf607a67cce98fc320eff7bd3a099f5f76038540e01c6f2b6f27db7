@@ -1,0 +1,43 @@
+package erratum
+
+// Use opens a resource via opener, calls Frob(input) on it and then closes
+// the resource exactly once, no matter what happens.
+//
+// If the opener fails with a TransientError, Use keeps retrying. Any other
+// error from the opener is returned. If Frob panics with a FrobError, the
+// resource's Defrob is called with the error's defrobTag before the resource
+// is closed, and the FrobError is returned. Any other error that Frob panics
+// with is also returned.
+func Use(opener ResourceOpener, input string) (err error) {
+	var res Resource
+	for {
+		res, err = opener()
+		if err == nil {
+			break
+		}
+		if _, ok := err.(TransientError); !ok {
+			return err
+		}
+	}
+
+	defer func() {
+		if r := recover(); r != nil {
+			switch e := r.(type) {
+			case FrobError:
+				res.Defrob(e.defrobTag)
+				err = e
+			case *FrobError:
+				res.Defrob(e.defrobTag)
+				err = e
+			case error:
+				err = e
+			default:
+				panic(r)
+			}
+		}
+		res.Close()
+	}()
+
+	res.Frob(input)
+	return err
+}

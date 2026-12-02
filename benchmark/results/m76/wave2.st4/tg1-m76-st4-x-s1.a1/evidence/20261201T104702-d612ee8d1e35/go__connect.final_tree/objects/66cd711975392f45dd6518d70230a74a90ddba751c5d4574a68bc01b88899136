@@ -1,0 +1,93 @@
+package connect
+
+import "strings"
+
+// ResultOf determines the winner of a game of Hex / Polygon.
+//
+// lines is the board, one string per row. Spaces are only used to render the
+// parallelogram shape and are ignored. Player "X" connects the left side to
+// the right side, and player "O" connects the top side to the bottom side.
+// The first player to form such a connection wins; if nobody has, the result
+// is "".
+func ResultOf(lines []string) (string, error) {
+	board := make([]string, len(lines))
+	for i, line := range lines {
+		board[i] = strings.ReplaceAll(line, " ", "")
+	}
+
+	rows := len(board)
+	cols := 0
+	for _, line := range board {
+		if len(line) > cols {
+			cols = len(line)
+		}
+	}
+	if rows == 0 || cols == 0 {
+		return "", nil
+	}
+
+	if connects(board, 'X') {
+		return "X", nil
+	}
+	if connects(board, 'O') {
+		return "O", nil
+	}
+	return "", nil
+}
+
+// connects reports whether player has a chain of stones spanning the board:
+// from the first column to the last for "X", from the first row to the last
+// for "O".
+func connects(board []string, player byte) bool {
+	rows := len(board)
+
+	// A cell at (r, c) is rendered at display column r+c, so its six
+	// hexagonal neighbours are:
+	neighbors := [][2]int{
+		{-1, 0}, {-1, 1},
+		{0, -1}, {0, 1},
+		{1, -1}, {1, 0},
+	}
+
+	visited := make([][]bool, rows)
+	for r := range visited {
+		visited[r] = make([]bool, len(board[r]))
+	}
+
+	// Start the search from every stone of the player on the side they must
+	// connect from.
+	var queue [][2]int
+	for r := 0; r < rows; r++ {
+		for c := 0; c < len(board[r]); c++ {
+			onStartEdge := (player == 'X' && c == 0) || (player == 'O' && r == 0)
+			if onStartEdge && board[r][c] == player {
+				visited[r][c] = true
+				queue = append(queue, [2]int{r, c})
+			}
+		}
+	}
+
+	for len(queue) > 0 {
+		r, c := queue[0][0], queue[0][1]
+		queue = queue[1:]
+
+		onWinningEdge := (player == 'X' && c == len(board[r])-1) || (player == 'O' && r == rows-1)
+		if onWinningEdge {
+			return true
+		}
+
+		for _, n := range neighbors {
+			nr, nc := r+n[0], c+n[1]
+			if nr < 0 || nr >= rows || nc < 0 || nc >= len(board[nr]) {
+				continue
+			}
+			if visited[nr][nc] || board[nr][nc] != player {
+				continue
+			}
+			visited[nr][nc] = true
+			queue = append(queue, [2]int{nr, nc})
+		}
+	}
+
+	return false
+}

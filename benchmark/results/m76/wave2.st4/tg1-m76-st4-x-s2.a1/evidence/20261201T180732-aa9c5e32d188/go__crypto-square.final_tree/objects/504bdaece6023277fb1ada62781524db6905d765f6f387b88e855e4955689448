@@ -1,0 +1,43 @@
+package cryptosquare
+
+import (
+	"math"
+	"strings"
+	"unicode"
+)
+
+// Encode encodes the given plaintext using the square code cipher.
+func Encode(pt string) string {
+	// Normalize: lowercase and keep only alphanumeric characters.
+	var normalized strings.Builder
+	for _, r := range pt {
+		if unicode.IsLetter(r) || unicode.IsDigit(r) {
+			normalized.WriteRune(unicode.ToLower(r))
+		}
+	}
+	msg := normalized.String()
+	n := len(msg)
+	if n == 0 {
+		return ""
+	}
+
+	// Choose the smallest c such that c >= r and c*r >= n, with c - r <= 1.
+	c := int(math.Ceil(math.Sqrt(float64(n))))
+	r := (n + c - 1) / c
+
+	var out strings.Builder
+	for col := 0; col < c; col++ {
+		if col > 0 {
+			out.WriteByte(' ')
+		}
+		for row := 0; row < r; row++ {
+			idx := row*c + col
+			if idx < n {
+				out.WriteByte(msg[idx])
+			} else {
+				out.WriteByte(' ')
+			}
+		}
+	}
+	return out.String()
+}

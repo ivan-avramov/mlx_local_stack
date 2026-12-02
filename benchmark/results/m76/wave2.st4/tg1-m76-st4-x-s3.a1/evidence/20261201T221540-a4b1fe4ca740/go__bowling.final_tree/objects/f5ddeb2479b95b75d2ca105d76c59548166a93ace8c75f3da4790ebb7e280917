@@ -1,0 +1,104 @@
+package bowling
+
+import "errors"
+
+var (
+	errNegativeRoll   = errors.New("Negative roll is invalid")
+	errPinCount       = errors.New("Pin count exceeds pins on the lane")
+	errGameOver       = errors.New("Cannot roll after game is over")
+	errGameIncomplete = errors.New("Score cannot be taken until the end of the game")
+)
+
+// Game keeps track of a bowling game.
+type Game struct {
+	rolls        []int
+	frames       int  // number of completed frames (0-10)
+	pinsDown     int  // pins knocked down in the current frame since the last reset
+	rollsInFrame int  // rolls made in the current frame
+	firstStrike  bool // first roll of the tenth frame was a strike
+}
+
+// NewGame returns a new, empty Game.
+func NewGame() *Game {
+	return &Game{}
+}
+
+// Roll records a roll that knocked down `pins` pins. It returns an error if
+// the roll is invalid or if the game is already over.
+func (g *Game) Roll(pins int) error {
+	if pins < 0 {
+		return errNegativeRoll
+	}
+	if pins > 10 {
+		return errPinCount
+	}
+	if g.frames == 10 {
+		return errGameOver
+	}
+
+	if g.frames < 9 {
+		// Frames one through nine.
+		if g.pinsDown+pins > 10 {
+			return errPinCount
+		}
+		g.pinsDown += pins
+		g.rolls = append(g.rolls, pins)
+		g.rollsInFrame++
+		if g.pinsDown == 10 || g.rollsInFrame == 2 {
+			g.frames++
+			g.pinsDown = 0
+			g.rollsInFrame = 0
+		}
+		return nil
+	}
+
+	// Tenth frame.
+	if g.pinsDown+pins > 10 {
+		return errPinCount
+	}
+	g.pinsDown += pins
+	g.rolls = append(g.rolls, pins)
+	g.rollsInFrame++
+
+	if g.rollsInFrame == 1 && pins == 10 {
+		g.firstStrike = true
+	}
+
+	if g.rollsInFrame == 3 {
+		g.frames = 10
+	} else if g.pinsDown == 10 {
+		g.pinsDown = 0 // a spare or strike earns a bonus roll
+	} else if g.rollsInFrame == 2 && !g.firstStrike {
+		g.frames = 10 // both rolls used without a spare
+	}
+	return nil
+}
+
+// Score returns the total score for a completed game. It returns an error if
+// the game is not yet complete.
+func (g *Game) Score() (int, error) {
+	if g.frames < 10 {
+		return 0, errGameIncomplete
+	}
+	total := 0
+	i := 0
+	for frame := 0; frame < 10; frame++ {
+		if frame < 9 {
+			if g.rolls[i] == 10 {
+				total += 10 + g.rolls[i+1] + g.rolls[i+2]
+				i++
+			} else if g.rolls[i]+g.rolls[i+1] == 10 {
+				total += 10 + g.rolls[i+2]
+				i += 2
+			} else {
+				total += g.rolls[i] + g.rolls[i+1]
+				i += 2
+			}
+		} else {
+			for ; i < len(g.rolls); i++ {
+				total += g.rolls[i]
+			}
+		}
+	}
+	return total, nil
+}

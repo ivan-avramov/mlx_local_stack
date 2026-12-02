@@ -1,0 +1,58 @@
+class BowlingGame:
+    def __init__(self):
+        self._rolls = []
+        self._frame = 0
+        self._pins_in_frame = 0
+        self._rolls_in_frame = 0
+        self._pins_standing = 10
+        self._game_over = False
+
+    def roll(self, pins):
+        if self._game_over:
+            raise Exception("Cannot roll after the game has ended")
+        if pins < 0 or pins > 10:
+            raise Exception("A roll cannot score more than 10 points or be negative")
+        if pins > self._pins_standing:
+            raise Exception("Cannot knock down more pins than are standing")
+
+        self._rolls.append(pins)
+        self._pins_standing -= pins
+        self._pins_in_frame += pins
+        self._rolls_in_frame += 1
+
+        if self._pins_standing == 0:
+            self._pins_standing = 10
+
+        if self._frame < 9:
+            if self._pins_in_frame >= 10 or self._rolls_in_frame == 2:
+                self._advance_frame()
+        else:
+            if self._rolls_in_frame == 3 or (
+                self._rolls_in_frame == 2 and self._pins_in_frame < 10
+            ):
+                self._game_over = True
+
+    def _advance_frame(self):
+        self._frame += 1
+        self._pins_in_frame = 0
+        self._rolls_in_frame = 0
+        self._pins_standing = 10
+
+    def score(self):
+        if not self._game_over:
+            raise Exception("Cannot score an incomplete game")
+
+        total = 0
+        rolls = self._rolls
+        i = 0
+        for _ in range(10):
+            if rolls[i] == 10:
+                total += 10 + rolls[i + 1] + rolls[i + 2]
+                i += 1
+            elif rolls[i] + rolls[i + 1] == 10:
+                total += 10 + rolls[i + 2]
+                i += 2
+            else:
+                total += rolls[i] + rolls[i + 1]
+                i += 2
+        return total

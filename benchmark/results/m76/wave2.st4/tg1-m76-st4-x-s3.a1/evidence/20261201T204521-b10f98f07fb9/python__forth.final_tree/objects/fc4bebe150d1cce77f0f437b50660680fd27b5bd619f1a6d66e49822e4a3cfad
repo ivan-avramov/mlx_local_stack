@@ -1,0 +1,121 @@
+import re
+
+
+class StackUnderflowError(Exception):
+    pass
+
+
+_NUMBER_RE = re.compile(r"-?\d+")
+
+
+def _is_number(token):
+    return _NUMBER_RE.fullmatch(token) is not None
+
+
+class ForthEvaluator:
+    def __init__(self):
+        self.stack = []
+        self.words = {
+            "+": self._add,
+            "-": self._sub,
+            "*": self._mul,
+            "/": self._div,
+            "dup": self._dup,
+            "drop": self._drop,
+            "swap": self._swap,
+            "over": self._over,
+        }
+
+    def _check(self, count):
+        if len(self.stack) < count:
+            raise StackUnderflowError("Insufficient number of items in stack")
+
+    def _add(self):
+        self._check(2)
+        b = self.stack.pop()
+        a = self.stack.pop()
+        self.stack.append(a + b)
+
+    def _sub(self):
+        self._check(2)
+        b = self.stack.pop()
+        a = self.stack.pop()
+        self.stack.append(a - b)
+
+    def _mul(self):
+        self._check(2)
+        b = self.stack.pop()
+        a = self.stack.pop()
+        self.stack.append(a * b)
+
+    def _div(self):
+        self._check(2)
+        b = self.stack.pop()
+        a = self.stack.pop()
+        if b == 0:
+            raise ZeroDivisionError("divide by zero")
+        self.stack.append(a // b)
+
+    def _dup(self):
+        self._check(1)
+        self.stack.append(self.stack[-1])
+
+    def _drop(self):
+        self._check(1)
+        self.stack.pop()
+
+    def _swap(self):
+        self._check(2)
+        self.stack[-1], self.stack[-2] = self.stack[-2], self.stack[-1]
+
+    def _over(self):
+        self._check(2)
+        self.stack.append(self.stack[-2])
+
+    def execute(self, token):
+        if _is_number(token):
+            self.stack.append(int(token))
+            return
+        word = token.lower()
+        action = self.words.get(word)
+        if action is None:
+            raise ValueError("undefined operation")
+        if isinstance(action, list):
+            for token in action:
+                self.execute(token)
+        else:
+            action()
+
+    def define(self, tokens):
+        name = tokens[0].lower()
+        if _is_number(name):
+            raise ValueError("illegal operation")
+        body = []
+        for token in tokens[1:]:
+            word = token.lower()
+            definition = self.words.get(word)
+            if isinstance(definition, list):
+                body.extend(definition)
+            else:
+                body.append(token)
+        self.words[name] = body
+
+    def run(self, line):
+        tokens = line.split()
+        i = 0
+        while i < len(tokens):
+            if tokens[i] == ":":
+                i += 1
+                end = tokens.index(";", i)
+                self.define(tokens[i:end])
+                i = end + 1
+            else:
+                self.execute(tokens[i])
+                i += 1
+
+
+def evaluate(input_data):
+    evaluator = ForthEvaluator()
+    for line in input_data:
+        evaluator.run(line)
+    return evaluator.stack

@@ -1,0 +1,46 @@
+package cryptosquare
+
+import (
+	"math"
+	"strings"
+	"unicode"
+)
+
+// Encode normalizes the plaintext (lower-casing it and removing spaces and
+// punctuation), lays it out in a rectangle with c columns and r rows where
+// c = ceil(sqrt(n)) and r = ceil(n/c), then reads the rectangle down the
+// columns, left to right. Each column becomes a chunk of r characters,
+// padded with a trailing space if the message is too short, and the chunks
+// are joined with spaces.
+func Encode(pt string) string {
+	var msg []rune
+	for _, r := range pt {
+		if unicode.IsLetter(r) || unicode.IsDigit(r) {
+			msg = append(msg, unicode.ToLower(r))
+		}
+	}
+
+	n := len(msg)
+	if n == 0 {
+		return ""
+	}
+
+	c := int(math.Ceil(math.Sqrt(float64(n))))
+	r := int(math.Ceil(float64(n) / float64(c)))
+
+	chunks := make([]string, c)
+	for i := 0; i < c; i++ {
+		var sb strings.Builder
+		sb.Grow(r)
+		for j := 0; j < r; j++ {
+			idx := j*c + i
+			if idx < n {
+				sb.WriteRune(msg[idx])
+			} else {
+				sb.WriteRune(' ')
+			}
+		}
+		chunks[i] = sb.String()
+	}
+	return strings.Join(chunks, " ")
+}

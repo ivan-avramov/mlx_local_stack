@@ -1,0 +1,64 @@
+class BowlingGame:
+    def __init__(self):
+        self._frames = []
+        self._current_frame = []
+
+    def roll(self, pins):
+        if not 0 <= pins <= 10:
+            raise Exception(f"pins must be between 0 and 10, got {pins}")
+        if len(self._frames) >= 10:
+            raise Exception("cannot roll after the game is complete")
+
+        frame = self._current_frame
+        is_tenth_frame = len(self._frames) == 9
+
+        if is_tenth_frame:
+            self._validate_tenth_frame_roll(frame, pins)
+        else:
+            if len(frame) == 1 and pins > 10 - frame[0]:
+                raise Exception(
+                    f"two rolls in a frame cannot score more than 10 points"
+                )
+
+        frame.append(pins)
+        if self._frame_is_complete(frame, is_tenth_frame):
+            self._frames.append(frame)
+            self._current_frame = []
+
+    def score(self):
+        if len(self._frames) < 10:
+            raise Exception("cannot score an incomplete game")
+
+        rolls = [roll for frame in self._frames for roll in frame]
+        total = 0
+        i = 0
+        for _ in range(10):
+            if rolls[i] == 10:
+                total += 10 + rolls[i + 1] + rolls[i + 2]
+                i += 1
+            else:
+                total += rolls[i] + rolls[i + 1]
+                if rolls[i] + rolls[i + 1] == 10:
+                    total += rolls[i + 2]
+                i += 2
+        return total
+
+    def _validate_tenth_frame_roll(self, frame, pins):
+        if len(frame) == 2:
+            if frame[0] == 10 and frame[1] != 10:
+                if pins > 10 - frame[1]:
+                    raise Exception(
+                        "second bonus roll after a strike cannot exceed the "
+                        "remaining pins when the first bonus roll is not a strike"
+                    )
+            elif frame[0] != 10 and frame[0] + frame[1] == 10:
+                pass  # spare: bonus roll may be any value 0-10
+
+    def _frame_is_complete(self, frame, is_tenth_frame):
+        if len(frame) == 1:
+            return not is_tenth_frame and frame[0] == 10
+        if len(frame) == 2:
+            if is_tenth_frame:
+                return frame[0] != 10 and sum(frame) < 10
+            return True
+        return True

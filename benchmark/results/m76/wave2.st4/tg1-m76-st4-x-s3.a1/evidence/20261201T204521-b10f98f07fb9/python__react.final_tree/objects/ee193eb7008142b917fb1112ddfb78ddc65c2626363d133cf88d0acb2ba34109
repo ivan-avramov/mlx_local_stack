@@ -1,0 +1,51 @@
+class InputCell:
+    def __init__(self, initial_value):
+        self._value = initial_value
+        self._dependents = []
+
+    @property
+    def value(self):
+        return self._value
+
+    @value.setter
+    def value(self, new_value):
+        self._value = new_value
+        self._propagate()
+
+    def _propagate(self):
+        dirty = set(self._dependents)
+        originals = {}
+        while dirty:
+            cell = dirty.pop()
+            if cell not in originals:
+                originals[cell] = cell._value
+            new_value = cell._compute_function([cell_input.value for cell_input in cell._inputs])
+            if new_value != cell._value:
+                cell._value = new_value
+                dirty.update(cell._dependents)
+        for cell, original in originals.items():
+            if cell._value != original:
+                for callback in cell._callbacks:
+                    callback(cell._value)
+
+
+class ComputeCell:
+    def __init__(self, inputs, compute_function):
+        self._inputs = list(inputs)
+        self._compute_function = compute_function
+        self._callbacks = []
+        self._dependents = []
+        for cell in self._inputs:
+            cell._dependents.append(self)
+        self._value = self._compute_function([cell.value for cell in self._inputs])
+
+    @property
+    def value(self):
+        return self._value
+
+    def add_callback(self, callback):
+        self._callbacks.append(callback)
+
+    def remove_callback(self, callback):
+        if callback in self._callbacks:
+            self._callbacks.remove(callback)

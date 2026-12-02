@@ -1,0 +1,70 @@
+package dominoes
+
+// Domino represents a single stone as its two halves.
+type Domino [2]int
+
+// MakeChain computes an ordering of the given dominoes (flipping individual
+// stones as needed) that forms a closed chain: adjacent halves match and the
+// free ends of the first and last stone match each other.
+//
+// The boolean result reports whether such a chain exists. When it does, the
+// returned slice contains every input domino exactly once.
+func MakeChain(input []Domino) ([]Domino, bool) {
+	n := len(input)
+	if n == 0 {
+		return nil, true
+	}
+
+	used := make([]bool, n)
+	chain := make([]Domino, 0, n)
+
+	// extend tries to grow the chain from the value `end` by appending an
+	// unused domino whose one half matches end. It succeeds once every domino
+	// has been placed and the trail closes back onto the chain's start.
+	var extend func(end int) bool
+	extend = func(end int) bool {
+		if len(chain) == n {
+			return end == chain[0][0]
+		}
+		for i := 0; i < n; i++ {
+			if used[i] {
+				continue
+			}
+			a, b := input[i][0], input[i][1]
+			if a == end {
+				used[i] = true
+				chain = append(chain, Domino{a, b})
+				if extend(b) {
+					return true
+				}
+				chain = chain[:len(chain)-1]
+				used[i] = false
+			}
+			if b == end {
+				used[i] = true
+				chain = append(chain, Domino{b, a})
+				if extend(a) {
+					return true
+				}
+				chain = chain[:len(chain)-1]
+				used[i] = false
+			}
+		}
+		return false
+	}
+
+	// Any closed chain is a cycle, so it can be rotated to begin at any chosen
+	// domino. Fixing input[0] as the first stone (in either orientation)
+	// therefore covers every possible cycle without redundant work.
+	for _, first := range [][2]int{{input[0][0], input[0][1]}, {input[0][1], input[0][0]}} {
+		used[0] = true
+		chain = append(chain, Domino{first[0], first[1]})
+		if extend(first[1]) {
+			return chain, true
+		}
+		chain = chain[:len(chain)-1]
+		used[0] = false
+	}
+
+	return nil, false
+}

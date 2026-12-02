@@ -1,0 +1,38 @@
+# Game status categories
+# Change the values as you see fit
+STATUS_WIN = 'win'
+STATUS_LOSE = 'lose'
+STATUS_ONGOING = 'ongoing'
+
+
+class Hangman:
+    def __init__(self, word):
+        self.word = word
+        self.remaining_guesses = 9
+        self.guessed = set()
+
+    def guess(self, char):
+        if self.get_status() != STATUS_ONGOING:
+            raise ValueError("The game has already ended.")
+
+        if char in self.word and char not in self.guessed:
+            # A new correct guess costs nothing.
+            pass
+        else:
+            # Wrong guesses, and re-guessing a correct letter, cost a guess.
+            self.remaining_guesses -= 1
+
+        self.guessed.add(char)
+
+    def get_masked_word(self):
+        return ''.join(c if c in self.guessed else '_' for c in self.word)
+
+    def get_status(self):
+        # The status is derived from the game state rather than stored:
+        # a win once every letter has been guessed, a loss once the
+        # guesses run out, otherwise the game is ongoing.
+        if all(c in self.guessed for c in self.word):
+            return STATUS_WIN
+        if self.remaining_guesses < 0:
+            return STATUS_LOSE
+        return STATUS_ONGOING

@@ -1,0 +1,41 @@
+import math
+
+ALPHABET = "abcdefghijklmnopqrstuvwxyz"
+M = len(ALPHABET)
+
+
+def _require_coprime(a):
+    if math.gcd(a, M) != 1:
+        raise ValueError("a and m must be coprime.")
+
+
+def _modular_inverse(a):
+    for x in range(M):
+        if (a * x) % M == 1:
+            return x
+    raise ValueError("a and m must be coprime.")
+
+
+def encode(plain_text, a, b):
+    _require_coprime(a)
+    chars = []
+    for ch in plain_text.lower():
+        if ch.isalpha():
+            i = ALPHABET.index(ch)
+            chars.append(ALPHABET[(a * i + b) % M])
+        elif ch.isdigit():
+            chars.append(ch)
+    return " ".join("".join(chars)[i : i + 5] for i in range(0, len(chars), 5))
+
+
+def decode(ciphered_text, a, b):
+    _require_coprime(a)
+    a_inv = _modular_inverse(a)
+    chars = []
+    for ch in ciphered_text:
+        if ch.isalpha():
+            y = ALPHABET.index(ch.lower())
+            chars.append(ALPHABET[(a_inv * (y - b)) % M])
+        elif ch.isdigit():
+            chars.append(ch)
+    return "".join(chars)

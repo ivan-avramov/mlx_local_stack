@@ -1,0 +1,44 @@
+RANKS = {rank: value for value, rank in enumerate("23456789TJQKA", start=2)}
+RANKS["10"] = 10
+
+
+def best_hands(hands):
+    scored = [(_score(hand), hand) for hand in hands]
+    top = max(score for score, _ in scored)
+    return [hand for score, hand in scored if score == top]
+
+
+def _score(hand):
+    cards = hand.split()
+    ranks = sorted((RANKS[card[:-1]] for card in cards), reverse=True)
+    flush = len({card[-1] for card in cards}) == 1
+
+    counts = {}
+    for rank in ranks:
+        counts[rank] = counts.get(rank, 0) + 1
+    groups = sorted(counts, key=lambda rank: (counts[rank], rank), reverse=True)
+
+    straight_high = None
+    if len(groups) == 5:
+        if groups == list(range(groups[0], groups[0] - 5, -1)):
+            straight_high = groups[0]
+        elif set(groups) == {14, 5, 4, 3, 2}:
+            straight_high = 5  # ace-low straight
+
+    if straight_high is not None and flush:
+        return (8, straight_high)
+    if straight_high is not None:
+        return (4, straight_high)
+    if flush:
+        return (5, *groups)
+    if len(groups) == 2 and counts[groups[0]] == 4:
+        return (7, *groups)
+    if len(groups) == 2:
+        return (6, *groups)  # full house
+    if len(groups) == 3 and counts[groups[0]] == 3:
+        return (3, *groups)
+    if len(groups) == 3 and counts[groups[0]] == 2:
+        return (2, *groups)  # two pair
+    if len(groups) == 4 and counts[groups[0]] == 2:
+        return (1, *groups)  # one pair
+    return (0, *groups)  # high card

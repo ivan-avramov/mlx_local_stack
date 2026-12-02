@@ -1,0 +1,59 @@
+class Cell:
+    def __init__(self):
+        self._value = None
+        self._dependents = []
+
+    @property
+    def value(self):
+        return self._value
+
+    @value.setter
+    def value(self, new_value):
+        self._value = new_value
+        self._propagate(set())
+
+    def _propagate(self, processed):
+        for cell in self._dependents:
+            cell._recompute(processed)
+
+    def _recompute(self, processed):
+        pass
+
+
+class InputCell(Cell):
+    def __init__(self, initial_value):
+        super().__init__()
+        self._value = initial_value
+
+
+class ComputeCell(Cell):
+    def __init__(self, inputs, compute_function):
+        super().__init__()
+        self._inputs = inputs
+        self._compute_function = compute_function
+        self._callbacks = []
+        for cell in inputs:
+            cell._dependents.append(self)
+        self._recompute(set())
+
+    def _recompute(self, processed):
+        if id(self) in processed:
+            return
+        processed.add(id(self))
+        for cell in self._inputs:
+            cell._recompute(processed)
+        old_value = self._value
+        self._value = self._compute_function([cell.value for cell in self._inputs])
+        if self._value != old_value:
+            for callback in self._callbacks:
+                callback(self._value)
+        self._propagate(processed)
+
+    def add_callback(self, callback):
+        self._callbacks.append(callback)
+
+    def remove_callback(self, callback):
+        try:
+            self._callbacks.remove(callback)
+        except ValueError:
+            pass

@@ -1,0 +1,35 @@
+"""Calculate the cheapest possible price for a basket of books.
+
+Books cost $8 each (800 cents). Buying a group of *different* titles
+earns a discount: 5% for 2, 10% for 3, 20% for 4 and 25% for 5.
+Books are grouped so the total discount is as big as possible.
+"""
+
+# Price in cents of a group of n different titles.
+GROUP_PRICES = {1: 800, 2: 1520, 3: 2160, 4: 2560, 5: 3000}
+
+
+def total(basket):
+    """Return the minimum total price (in cents) for the given basket."""
+    # How many copies of each of the five titles, most first.
+    counts = sorted((basket.count(title) for title in range(1, 6)), reverse=True)
+
+    price = 0
+    while any(counts):
+        # Take one copy from each title that still has some left,
+        # but never take more than five books in a group.
+        size = min(5, sum(1 for count in counts if count > 0))
+
+        # A group of three is expensive per book (2160) compared with a
+        # group of four (2560). If the fourth title has exactly one copy
+        # fewer than the third, pull it into this group now; otherwise
+        # it would be stranded and we'd end up paying for a 5-group plus
+        # a 3-group (5160) instead of two 4-groups (5120).
+        if size == 5 and counts[3] == counts[2] - 1:
+            size = 4
+
+        price += GROUP_PRICES[size]
+        counts = sorted((count - 1 for count in counts[:size]), reverse=True)
+        counts += [0] * (5 - len(counts))
+
+    return price

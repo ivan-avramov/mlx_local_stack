@@ -1,0 +1,32 @@
+"""Calculate the total cost of a basket of books, applying the best discounts.
+
+One copy of any book costs $8. Buying a group of different books earns a
+discount: 5% for 2, 10% for 3, 20% for 4 and 25% for 5. Books are grouped so
+the total comes out as low as possible.
+"""
+
+from collections import Counter
+
+PRICE = 800
+DISCOUNTS = {1: 0, 2: 5, 3: 10, 4: 20, 5: 25}
+
+
+def total(basket):
+    counts = sorted(Counter(basket).values(), reverse=True)
+    while len(counts) < 5:
+        counts.append(0)
+
+    total = 0
+    while counts[0] > 0:
+        distinct = sum(1 for count in counts if count > 0)
+        # A group of five followed by a group of three (3000 + 2160) is more
+        # expensive than two groups of four (2560 + 2560), so when the least
+        # common title is rarer than the third most common one, leave it out
+        # of this group and form a group of four instead.
+        if distinct == 5 and counts[4] < counts[2]:
+            distinct = 4
+        for i in range(distinct):
+            counts[i] -= 1
+        counts.sort(reverse=True)
+        total += distinct * PRICE * (100 - DISCOUNTS[distinct]) // 100
+    return total

@@ -1,0 +1,80 @@
+class BowlingGame:
+    def __init__(self):
+        self.rolls = []
+        self.frame = 1
+        self.rolls_in_frame = 0
+        self.game_over = False
+
+    def roll(self, pins):
+        if pins < 0 or pins > 10:
+            raise Exception("A roll cannot score negative points or more than 10 points")
+
+        if self.game_over:
+            raise Exception("Cannot roll after the game is already over")
+
+        if self.frame < 10:
+            # A frame's two rolls together cannot exceed 10 pins.
+            if self.rolls_in_frame == 1 and self._first_roll_of_frame() + pins > 10:
+                raise Exception("Two rolls in a frame cannot score more than 10 points")
+        else:
+            # Tenth frame: bonus rolls have their own rules.
+            if self.rolls_in_frame == 1:
+                first = self._first_roll_of_frame()
+                if first != 10 and first + pins > 10:
+                    raise Exception("Two rolls in a frame cannot score more than 10 points")
+            elif self.rolls_in_frame == 2:
+                first = self.rolls[len(self.rolls) - 2]
+                second = self.rolls[len(self.rolls) - 1]
+                # Only after a strike followed by a non-strike is the
+                # third roll limited to the pins remaining.
+                if first == 10 and second != 10 and second + pins > 10:
+                    raise Exception("Bonus roll cannot score more than 10 points")
+
+        self.rolls.append(pins)
+        self.rolls_in_frame += 1
+
+        if self._frame_complete():
+            if self.frame == 10:
+                self.game_over = True
+            else:
+                self.frame += 1
+                self.rolls_in_frame = 0
+
+    def score(self):
+        if not self.game_over:
+            raise Exception("The game is not complete yet")
+
+        total = 0
+        i = 0
+        for _ in range(10):
+            if self.rolls[i] == 10:  # strike
+                total += 10 + self.rolls[i + 1] + self.rolls[i + 2]
+                i += 1
+            elif self.rolls[i] + self.rolls[i + 1] == 10:  # spare
+                total += 10 + self.rolls[i + 2]
+                i += 2
+            else:  # open frame
+                total += self.rolls[i] + self.rolls[i + 1]
+                i += 2
+        return total
+
+    def _first_roll_of_frame(self):
+        return self.rolls[len(self.rolls) - self.rolls_in_frame]
+
+    def _frame_complete(self):
+        if self.frame < 10:
+            # A strike ends the frame after one roll; otherwise two rolls.
+            if self.rolls_in_frame == 1 and self.rolls[-1] == 10:
+                return True
+            return self.rolls_in_frame == 2
+
+        # Tenth frame: two rolls unless a strike or spare earns a bonus.
+        if self.rolls_in_frame == 3:
+            return True
+        if self.rolls_in_frame == 2:
+            first = self.rolls[len(self.rolls) - 2]
+            second = self.rolls[len(self.rolls) - 1]
+            if first == 10 or first + second == 10:
+                return False  # a bonus roll is still owed
+            return True
+        return False

@@ -1,0 +1,190 @@
+package ledger
+
+import (
+	"errors"
+	"fmt"
+	"sort"
+	"strconv"
+	"strings"
+	"time"
+	"unicode/utf8"
+)
+
+// Refactor log:
+//
+//  1. Replaced the hand-rolled selection sort with sort.SliceStable and an
+//     explicit less function (date, then description, then change).
+//  2. Removed the goroutine/channel fan-out; rows are formatted sequentially
+//     into a strings.Builder.
+//  3. Moved locale-dependent formatting (header, date layout, number
+//     separators, negative-number style) into a locale table.
+//  4. Extracted amount, date, and description formatting into small helpers.
+//  5. Validate currency, locale, and dates up front with descriptive errors
+//     instead of the empty-ledger recursion trick.
+//  6. Sort a copy of the entries so the input slice is never modified.
+
+type Entry struct {
+	Date        string // "Y-m-d"
+	Description string
+	Change      int // in cents
+}
+
+const (
+	dateColumnWidth   = 10
+	descriptionWidth  = 25
+	changeColumnWidth = 13
+	descriptionMax    = 22 // truncated to this many chars, plus "..."
+)
+
+var (
+	errInvalidCurrency = errors.New("invalid currency")
+	errInvalidLocale   = errors.New("invalid locale")
+	errInvalidDate     = errors.New("invalid date")
+)
+
+var currencySymbols = map[string]string{
+	"USD": "$",
+	"EUR": "€",
+}
+
+// locale describes how the ledger is rendered for one language/region.
+type locale struct {
+	header         string
+	dateLayout     string // Go time layout for the entry date
+	groupingSep    string // thousands separator
+	decimalSep     string
+	currencyGap    string // space between currency symbol and amount
+	negativeSuffix bool   // trailing '-' instead of surrounding parentheses
+}
+
+var locales = map[string]locale{
+	"en-US": {
+		header:      pad("Date", dateColumnWidth) + " | " + pad("Description", descriptionWidth) + " | " + "Change\n",
+		dateLayout:  "01/02/2006",
+		groupingSep: ",",
+		decimalSep:  ".",
+	},
+	"nl-NL": {
+		header:         pad("Datum", dateColumnWidth) + " | " + pad("Omschrijving", descriptionWidth) + " | " + "Verandering\n",
+		dateLayout:     "02-01-2006",
+		groupingSep:    ".",
+		decimalSep:     ",",
+		currencyGap:    " ",
+		negativeSuffix: true,
+	},
+}
+
+// FormatLedger renders entries as a formatted ledger for the given currency
+// and locale. It does not modify entries.
+func FormatLedger(currency string, locale string, entries []Entry) (string, error) {
+	symbol, ok := currencySymbols[currency]
+	if !ok {
+		return "", errInvalidCurrency
+	}
+	loc, ok := locales[locale]
+	if !ok {
+		return "", errInvalidLocale
+	}
+
+	sorted := make([]Entry, len(entries))
+	copy(sorted, entries)
+	sort.SliceStable(sorted, func(i, j int) bool {
+		if sorted[i].Date != sorted[j].Date {
+			return sorted[i].Date < sorted[j].Date
+		}
+		if sorted[i].Description != sorted[j].Description {
+			return sorted[i].Description < sorted[j].Description
+		}
+		return sorted[i].Change < sorted[j].Change
+	})
+
+	var b strings.Builder
+	b.WriteString(loc.header)
+	for _, entry := range sorted {
+		line, err := formatLine(loc, symbol, entry)
+		if err != nil {
+			return "", err
+		}
+		b.WriteString(line)
+	}
+	return b.String(), nil
+}
+
+func formatLine(loc locale, symbol string, entry Entry) (string, error) {
+	date, err := formatDate(loc, entry.Date)
+	if err != nil {
+		return "", err
+	}
+	return fmt.Sprintf("%s | %s | %s\n",
+			date,
+			formatDescription(entry.Description),
+			rightAlign(loc.formatAmount(symbol, entry.Change), changeColumnWidth)),
+		nil
+}
+
+func formatDate(loc locale, date string) (string, error) {
+	t, err := time.Parse("2006-01-02", date)
+	if err != nil {
+		return "", errInvalidDate
+	}
+	return t.Format(loc.dateLayout), nil
+}
+
+func formatDescription(description string) string {
+	if len(description) > descriptionWidth {
+		return description[:descriptionMax] + "..."
+	}
+	return pad(description, descriptionWidth)
+}
+
+func (l locale) formatAmount(symbol string, cents int) string {
+	negative := cents < 0
+	if negative {
+		cents = -cents
+	}
+	digits := strconv.Itoa(cents)
+	switch len(digits) {
+	case 1:
+		digits = "00" + digits
+	case 2:
+		digits = "0" + digits
+	}
+	amount := symbol + l.currencyGap +
+		groupDigits(digits[:len(digits)-2], l.groupingSep) +
+		l.decimalSep + digits[len(digits)-2:]
+	if negative {
+		if l.negativeSuffix {
+			amount += "-"
+		} else {
+			amount = "(" + amount + ")"
+		}
+	} else {
+		amount += " "
+	}
+	return amount
+}
+
+// groupDigits inserts sep every three digits, counting from the right.
+func groupDigits(digits, sep string) string {
+	var b strings.Builder
+	for i, r := range digits {
+		if i > 0 && (len(digits)-i)%3 == 0 {
+			b.WriteString(sep)
+		}
+		b.WriteRune(r)
+	}
+	return b.String()
+}
+
+// pad right-pads s with spaces to width bytes.
+func pad(s string, width int) string {
+	if len(s) >= width {
+		return s
+	}
+	return s + strings.Repeat(" ", width-len(s))
+}
+
+// rightAlign right-aligns s in a field of width display columns.
+func rightAlign(s string, width int) string {
+	return strings.Repeat(" ", width-utf8.RuneCountInString(s)) + s
+}

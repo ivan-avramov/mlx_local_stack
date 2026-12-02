@@ -1,0 +1,159 @@
+// Package ledger prints a nicely formatted ledger table for a given locale
+// (en-US or nl-NL) and currency (USD or EUR).
+//
+// Refactoring log (see .docs/instructions.md):
+//
+//  1. Replaced the hand-rolled selection sort with a copy of the input slice
+//     plus sort.Slice, sorting by date, then description, then change. The
+//     copy keeps FormatLedger from mutating its input.
+//  2. Replaced the goroutine-per-entry channel fan-out with a sequential
+//     loop over a strings.Builder; the parallelism bought nothing and made
+//     error handling and ordering fiddly.
+//  3. Extracted the header into header(), which builds the fixed-width
+//     columns with fmt.Sprintf instead of manual strings.Repeat arithmetic.
+//  4. Extracted formatEntry(), which composes one line from formatDate,
+//     truncateDescription, and formatAmount, and validates the date with
+//     time.Parse (catching bad separators and out-of-range months/days).
+//  5. Replaced the duplicated Dutch/American amount formatting with a single
+//     formatAmount that picks the thousands separator, decimal separator,
+//     and negative marker per locale.
+//  6. Replaced the empty-entries hack (a recursive call with a dummy entry
+//     just to validate currency/locale) with up-front validation in
+//     FormatLedger itself.
+package ledger
+
+import (
+	"errors"
+	"fmt"
+	"sort"
+	"strconv"
+	"strings"
+	"time"
+)
+
+// Entry is a single ledger entry.
+type Entry struct {
+	Date        string // "Y-m-d"
+	Description string
+	Change      int // in cents
+}
+
+var (
+	errInvalidCurrency = errors.New("invalid currency")
+	errInvalidLocale   = errors.New("invalid locale")
+	errInvalidDate     = errors.New("invalid date")
+)
+
+// FormatLedger renders entries as a formatted ledger table for the given
+// currency and locale. Entries are printed sorted by date, then
+// description, then change. The input slice is not modified.
+func FormatLedger(currency string, locale string, entries []Entry) (string, error) {
+	if currency != "USD" && currency != "EUR" {
+		return "", errInvalidCurrency
+	}
+	if locale != "en-US" && locale != "nl-NL" {
+		return "", errInvalidLocale
+	}
+
+	sorted := make([]Entry, len(entries))
+	copy(sorted, entries)
+	sort.Slice(sorted, func(i, j int) bool {
+		if sorted[i].Date != sorted[j].Date {
+			return sorted[i].Date < sorted[j].Date
+		}
+		if sorted[i].Description != sorted[j].Description {
+			return sorted[i].Description < sorted[j].Description
+		}
+		return sorted[i].Change < sorted[j].Change
+	})
+
+	var sb strings.Builder
+	sb.WriteString(header(locale))
+	for _, e := range sorted {
+		line, err := formatEntry(currency, locale, e)
+		if err != nil {
+			return "", err
+		}
+		sb.WriteString(line)
+	}
+	return sb.String(), nil
+}
+
+// header returns the table header for the given locale.
+func header(locale string) string {
+	if locale == "nl-NL" {
+		return fmt.Sprintf("%-10s | %-25s | %s\n", "Datum", "Omschrijving", "Verandering")
+	}
+	return fmt.Sprintf("%-10s | %-25s | %s\n", "Date", "Description", "Change")
+}
+
+// formatEntry renders a single entry as one table row.
+func formatEntry(currency, locale string, e Entry) (string, error) {
+	date, err := formatDate(locale, e.Date)
+	if err != nil {
+		return "", err
+	}
+	return fmt.Sprintf("%s | %-25s | %13s\n",
+		date, truncateDescription(e.Description), formatAmount(currency, locale, e.Change)), nil
+}
+
+// formatDate validates a "Y-m-d" date and renders it in the locale's format.
+func formatDate(locale, date string) (string, error) {
+	if len(date) != 10 || date[4] != '-' || date[7] != '-' {
+		return "", errInvalidDate
+	}
+	if _, err := time.Parse("2006-01-02", date); err != nil {
+		return "", errInvalidDate
+	}
+	if locale == "nl-NL" {
+		return date[8:10] + "-" + date[5:7] + "-" + date[0:4], nil
+	}
+	return date[5:7] + "/" + date[8:10] + "/" + date[0:4], nil
+}
+
+// truncateDescription shortens descriptions longer than 25 characters by
+// keeping the first 22 and appending an ellipsis.
+func truncateDescription(desc string) string {
+	if len(desc) > 25 {
+		return desc[:22] + "..."
+	}
+	return desc
+}
+
+// formatAmount renders a change in cents, e.g. "$10.00 " / "($10.00)" for
+// en-US and "$ 10,00 " / "$ 10,00-" for nl-NL.
+func formatAmount(currency, locale string, change int) string {
+	symbol := "$"
+	if currency == "EUR" {
+		symbol = "€"
+	}
+
+	abs := change
+	if abs < 0 {
+		abs = -abs
+	}
+
+	if locale == "nl-NL" {
+		marker := " "
+		if change < 0 {
+			marker = "-"
+		}
+		return fmt.Sprintf("%s %s,%02d%s", symbol, group(abs/100, "."), abs%100, marker)
+	}
+
+	if change < 0 {
+		return fmt.Sprintf("(%s%s.%02d)", symbol, group(abs/100, ","), abs%100)
+	}
+	return fmt.Sprintf("%s%s.%02d ", symbol, group(abs/100, ","), abs%100)
+}
+
+// group inserts sep as a thousands separator, e.g. group(12345, ",") == "12,345".
+func group(n int, sep string) string {
+	s := strconv.Itoa(n)
+	i := len(s)
+	for i > 3 {
+		i -= 3
+		s = s[:i] + sep + s[i:]
+	}
+	return s
+}

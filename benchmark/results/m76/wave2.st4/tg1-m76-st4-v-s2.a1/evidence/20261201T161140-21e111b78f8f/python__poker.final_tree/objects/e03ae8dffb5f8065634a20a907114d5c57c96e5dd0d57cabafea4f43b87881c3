@@ -1,0 +1,49 @@
+"""Pick the best hand(s) from a list of poker hands."""
+
+from collections import Counter
+
+# Rank characters in ascending order, values 2..14 (A is high). Tens may
+# be written as either "T" or "10".
+_RANK_VALUE = {rank: index + 2 for index, rank in enumerate("23456789TJQKA")}
+_RANK_VALUE["10"] = 10
+
+
+def _score(hand):
+    """Return a comparable score tuple for a five-card hand.
+
+    The first element is the hand category (higher is better); the rest
+    are ranks used as tie-breakers, most significant first.
+    """
+    cards = hand.split()
+    values = sorted((_RANK_VALUE[card[:-1]] for card in cards), reverse=True)
+    is_flush = len({card[-1] for card in cards}) == 1
+    is_straight = values[0] - values[-1] == 4 and len(set(values)) == 5
+    is_wheel = values == [14, 5, 4, 3, 2]
+    if is_wheel:
+        # A-2-3-4-5 is a straight, but the ace plays low (below 6-high).
+        values = [5, 4, 3, 2, 1]
+    if is_straight or is_wheel:
+        if is_flush:
+            return (8, *values)
+        return (4, *values)
+    if is_flush:
+        return (5, *values)
+
+    groups = sorted(Counter(values).items(), key=lambda item: (item[1], item[0]), reverse=True)
+    ranks = [rank for rank, _ in groups]
+    if groups[0][1] == 4:
+        return (7, *ranks)
+    if groups[0][1] == 3:
+        category = 6 if groups[1][1] == 2 else 3
+        return (category, *ranks)
+    if groups[0][1] == 2:
+        category = 2 if groups[1][1] == 2 else 1
+        return (category, *ranks)
+    return (0, *values)
+
+
+def best_hands(hands):
+    """Return the winning hand(s) from a list of hands."""
+    scored = [(_score(hand), hand) for hand in hands]
+    top = max(score for score, _ in scored)
+    return [hand for score, hand in scored if score == top]

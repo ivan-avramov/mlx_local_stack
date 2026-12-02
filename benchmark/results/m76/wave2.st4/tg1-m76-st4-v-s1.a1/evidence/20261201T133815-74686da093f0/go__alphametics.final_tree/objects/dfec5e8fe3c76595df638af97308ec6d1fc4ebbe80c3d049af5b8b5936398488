@@ -1,0 +1,131 @@
+package alphametics
+
+import (
+	"errors"
+	"sort"
+	"strings"
+)
+
+// Solve solves an alphametics puzzle of the form
+//
+//	"WORD1 + WORD2 + ... + WORDn == RESULT"
+//
+// Each letter must map to a distinct digit (0-9), and the leading digit of a
+// multi-digit word must not be zero. It returns a map from each letter to its
+// digit, or an error if no valid assignment exists.
+func Solve(puzzle string) (map[string]int, error) {
+	eq := strings.Split(puzzle, "==")
+	if len(eq) != 2 {
+		return nil, errors.New("invalid puzzle: expected exactly one '=='")
+	}
+
+	coef := make(map[rune]int64)
+	leading := make(map[rune]bool)
+
+	for _, word := range strings.Split(eq[0], "+") {
+		accumulate(strings.TrimSpace(word), 1, coef, leading)
+	}
+	accumulate(strings.TrimSpace(eq[1]), -1, coef, leading)
+
+	// Order letters by decreasing coefficient magnitude so the most
+	// constraining assignments happen first.
+	letters := make([]rune, 0, len(coef))
+	for l := range coef {
+		letters = append(letters, l)
+	}
+	sort.Slice(letters, func(i, j int) bool {
+		return abs64(coef[letters[i]]) > abs64(coef[letters[j]])
+	})
+
+	assignment := make(map[rune]int, len(letters))
+	if solve(letters, coef, leading, assignment, 0, 0, 0) {
+		out := make(map[string]int, len(assignment))
+		for l, d := range assignment {
+			out[string(l)] = d
+		}
+		return out, nil
+	}
+	return nil, errors.New("no solution found")
+}
+
+// accumulate adds the contribution of a single word to the coefficient table.
+// sign is +1 for addends and -1 for the result.
+func accumulate(word string, sign int, coef map[rune]int64, leading map[rune]bool) {
+	n := len(word)
+	if n == 0 {
+		return
+	}
+	if n > 1 {
+		leading[rune(word[0])] = true
+	}
+	for i := 0; i < n; i++ {
+		place := int64(1)
+		for k := 0; k < n-1-i; k++ {
+			place *= 10
+		}
+		coef[rune(word[i])] += int64(sign) * place
+	}
+}
+
+// solve performs a depth-first search over digit assignments for the letters,
+// enforcing the linear constraint sum(coef * digit) == 0 and the leading-zero
+// rule, with bound pruning on the still-unassigned letters.
+func solve(letters []rune, coef map[rune]int64, leading map[rune]bool,
+	assignment map[rune]int, index int, sum int64, used int) bool {
+
+	if index == len(letters) {
+		return sum == 0
+	}
+
+	// Bound prune: if the remaining letters cannot bring the running sum to
+	// zero, abandon this branch.
+	minRemain, maxRemain := remainBounds(letters, coef, leading, index)
+	if sum+minRemain > 0 || sum+maxRemain < 0 {
+		return false
+	}
+
+	l := letters[index]
+	minDigit := 0
+	if leading[l] {
+		minDigit = 1
+	}
+	for d := minDigit; d <= 9; d++ {
+		if used&(1<<d) != 0 {
+			continue
+		}
+		assignment[l] = d
+		if solve(letters, coef, leading, assignment, index+1, sum+coef[l]*int64(d), used|(1<<d)) {
+			return true
+		}
+		delete(assignment, l)
+	}
+	return false
+}
+
+// remainBounds returns the inclusive [min, max] range of the total contribution
+// of the letters at positions start..end-1, given the leading-zero rule.
+func remainBounds(letters []rune, coef map[rune]int64, leading map[rune]bool, start int) (int64, int64) {
+	var min, max int64
+	for _, l := range letters[start:] {
+		c := coef[l]
+		dMin := 0
+		if leading[l] {
+			dMin = 1
+		}
+		if c >= 0 {
+			min += c * int64(dMin)
+			max += c * 9
+		} else {
+			min += c * 9
+			max += c * int64(dMin)
+		}
+	}
+	return min, max
+}
+
+func abs64(v int64) int64 {
+	if v < 0 {
+		return -v
+	}
+	return v
+}

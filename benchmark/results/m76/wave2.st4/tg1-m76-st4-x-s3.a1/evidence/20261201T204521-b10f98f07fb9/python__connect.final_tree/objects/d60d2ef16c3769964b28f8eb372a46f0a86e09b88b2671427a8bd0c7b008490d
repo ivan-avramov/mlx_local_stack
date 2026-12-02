@@ -1,0 +1,63 @@
+class ConnectGame:
+    def __init__(self, board):
+        # Each row is indented by one space per row and cells are separated
+        # by a single space. Strip the indentation and drop the separators to
+        # get a clean grid of "X", "O" or "." characters.
+        self.board = [
+            line.strip().replace(" ", "")
+            for line in board.split("\n")
+            if line.strip()
+        ]
+
+    def get_winner(self):
+        if not self.board:
+            return ""
+        rows = len(self.board)
+        cols = len(self.board[0])
+        # Player X connects the left side (column 0) to the right side.
+        if self._reaches("X", cols - 1, axis="col"):
+            return "X"
+        # Player O connects the top side (row 0) to the bottom side.
+        if self._reaches("O", rows - 1, axis="row"):
+            return "O"
+        return ""
+
+    def _reaches(self, player, far_index, axis):
+        """Return True if any of `player`'s stones on the near side (index 0)
+        is connected to the far side (index `far_index`) along `axis`."""
+        rows = len(self.board)
+        cols = len(self.board[0])
+        near = lambda r, c: (c if axis == "col" else r) == 0
+        far = lambda r, c: (c if axis == "col" else r) == far_index
+
+        visited = set()
+        stack = []
+        for r in range(rows):
+            for c in range(cols):
+                if self.board[r][c] == player and near(r, c):
+                    visited.add((r, c))
+                    stack.append((r, c))
+
+        while stack:
+            r, c = stack.pop()
+            if far(r, c):
+                return True
+            for nr, nc in self._neighbors(r, c, rows, cols):
+                if (nr, nc) not in visited and self.board[nr][nc] == player:
+                    visited.add((nr, nc))
+                    stack.append((nr, nc))
+        return False
+
+    def _neighbors(self, r, c, rows, cols):
+        # Hex adjacency for this offset layout: same row left/right, plus the
+        # two cells above and the two cells below that share an edge.
+        for nr, nc in (
+            (r, c - 1),
+            (r, c + 1),
+            (r - 1, c),
+            (r - 1, c + 1),
+            (r + 1, c - 1),
+            (r + 1, c),
+        ):
+            if 0 <= nr < rows and 0 <= nc < cols:
+                yield nr, nc

@@ -1,0 +1,82 @@
+package matrix
+
+import (
+	"errors"
+	"strconv"
+	"strings"
+)
+
+// Matrix is a rectangular grid of integers, stored as a slice of rows.
+type Matrix [][]int
+
+// New parses s as a matrix of integers. The input is a sequence of rows,
+// one per line, with each row's values separated by whitespace.
+//
+// New returns an error if any row is empty, if the rows have uneven
+// lengths, or if any value is not an integer.
+func New(s string) (Matrix, error) {
+	lines := strings.Split(s, "\n")
+	m := make(Matrix, 0, len(lines))
+	for _, line := range lines {
+		fields := strings.Fields(line)
+		if len(fields) == 0 {
+			return nil, errors.New("matrix row is empty")
+		}
+		row := make([]int, len(fields))
+		for i, f := range fields {
+			v, err := strconv.ParseInt(f, 10, 64)
+			if err != nil {
+				return nil, err
+			}
+			row[i] = int(v)
+		}
+		m = append(m, row)
+	}
+	for _, row := range m[1:] {
+		if len(row) != len(m[0]) {
+			return nil, errors.New("matrix rows have uneven lengths")
+		}
+	}
+	return m, nil
+}
+
+// Cols returns the columns of the matrix, reading each column
+// top-to-bottom while moving from left-to-right. The result is an
+// independent copy of the matrix's element data.
+func (m Matrix) Cols() [][]int {
+	if len(m) == 0 {
+		return nil
+	}
+	cols := make([][]int, len(m[0]))
+	for c := range cols {
+		cols[c] = make([]int, len(m))
+	}
+	for r, row := range m {
+		for c, v := range row {
+			cols[c][r] = v
+		}
+	}
+	return cols
+}
+
+// Rows returns the rows of the matrix, reading each row left-to-right
+// while moving top-to-bottom. The result is an independent copy of the
+// matrix's element data.
+func (m Matrix) Rows() [][]int {
+	rows := make([][]int, len(m))
+	for i, row := range m {
+		rows[i] = make([]int, len(row))
+		copy(rows[i], row)
+	}
+	return rows
+}
+
+// Set sets the element at row, col to val and reports whether the
+// position is within the matrix.
+func (m Matrix) Set(row, col, val int) bool {
+	if row < 0 || row >= len(m) || col < 0 || col >= len(m[row]) {
+		return false
+	}
+	m[row][col] = val
+	return true
+}

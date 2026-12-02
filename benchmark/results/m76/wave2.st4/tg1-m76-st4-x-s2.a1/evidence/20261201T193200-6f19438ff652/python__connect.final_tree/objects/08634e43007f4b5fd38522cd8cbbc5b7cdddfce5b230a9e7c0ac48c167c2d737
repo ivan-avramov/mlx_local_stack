@@ -1,0 +1,41 @@
+class ConnectGame:
+    def __init__(self, board):
+        self.board = [line.strip().split() for line in board.strip().splitlines()]
+
+    def get_winner(self):
+        if not self.board:
+            return ""
+        if self._reaches("X", horizontal=True):
+            return "X"
+        if self._reaches("O", horizontal=False):
+            return "O"
+        return ""
+
+    def _reaches(self, player, horizontal):
+        height = len(self.board)
+        width = len(self.board[0])
+        if horizontal:
+            frontier = [(row, 0) for row in range(height)]
+            target = lambda pos: pos[1] == width - 1
+        else:
+            frontier = [(0, col) for col in range(width)]
+            target = lambda pos: pos[0] == height - 1
+
+        seen = set()
+        queue = []
+        for pos in frontier:
+            if self.board[pos[0]][pos[1]] == player:
+                seen.add(pos)
+                queue.append(pos)
+
+        while queue:
+            row, col = queue.pop()
+            if target((row, col)):
+                return True
+            for dr, dc in ((-1, 0), (-1, 1), (0, -1), (0, 1), (1, 0), (1, -1)):
+                nrow, ncol = row + dr, col + dc
+                if 0 <= nrow < height and 0 <= ncol < width:
+                    if (nrow, ncol) not in seen and self.board[nrow][ncol] == player:
+                        seen.add((nrow, ncol))
+                        queue.append((nrow, ncol))
+        return False

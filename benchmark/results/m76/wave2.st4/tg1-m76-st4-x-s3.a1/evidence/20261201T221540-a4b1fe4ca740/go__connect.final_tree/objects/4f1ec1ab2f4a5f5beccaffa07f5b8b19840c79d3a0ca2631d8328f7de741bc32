@@ -1,0 +1,86 @@
+package connect
+
+// ResultOf determines the winner of a game of Hex / Polygon.
+//
+// The board is given as a slice of strings, one per row, where each cell is
+// 'X', 'O' or '.' (empty). Player X plays from left to right and wins by
+// connecting the left side of the board to the right side. Player O plays
+// from top to bottom and wins by connecting the top side to the bottom side.
+//
+// The returned string is "X", "O" or "" (no winner yet).
+func ResultOf(lines []string) (string, error) {
+	if connected(lines, 'X') {
+		return "X", nil
+	}
+	if connected(lines, 'O') {
+		return "O", nil
+	}
+	return "", nil
+}
+
+// connected reports whether the given player has a chain of stones linking the
+// two sides of the board that the player is assigned to.
+func connected(lines []string, player rune) bool {
+	height := len(lines)
+	if height == 0 {
+		return false
+	}
+	width := len(lines[0])
+
+	// X connects the left column (c == 0) to the right column (c == width-1);
+	// O connects the top row (r == 0) to the bottom row (r == height-1).
+	horizontal := player == 'X'
+
+	visited := make([][]bool, height)
+	for r := range visited {
+		visited[r] = make([]bool, len(lines[r]))
+	}
+
+	// Seed the search with every stone of this player on its start side.
+	var stack [][2]int
+	if horizontal {
+		for r := 0; r < height; r++ {
+			if lines[r][0] == byte(player) {
+				visited[r][0] = true
+				stack = append(stack, [2]int{r, 0})
+			}
+		}
+	} else {
+		for c := 0; c < width; c++ {
+			if lines[0][c] == byte(player) {
+				visited[0][c] = true
+				stack = append(stack, [2]int{0, c})
+			}
+		}
+	}
+
+	// The six neighbours of a cell in the rhombus layout.
+	neighbours := [][2]int{
+		{0, -1}, {0, 1},  // left, right
+		{-1, 0}, {-1, 1}, // up-left, up-right
+		{1, 0}, {1, -1},  // down-right, down-left
+	}
+
+	for len(stack) > 0 {
+		cell := stack[len(stack)-1]
+		stack = stack[:len(stack)-1]
+		r, c := cell[0], cell[1]
+
+		if (horizontal && c == width-1) || (!horizontal && r == height-1) {
+			return true
+		}
+
+		for _, d := range neighbours {
+			nr, nc := r+d[0], c+d[1]
+			if nr < 0 || nr >= height || nc < 0 || nc >= len(lines[nr]) {
+				continue
+			}
+			if visited[nr][nc] || lines[nr][nc] != byte(player) {
+				continue
+			}
+			visited[nr][nc] = true
+			stack = append(stack, [2]int{nr, nc})
+		}
+	}
+	return false
+}

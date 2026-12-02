@@ -1,0 +1,200 @@
+package forth
+
+import (
+	"errors"
+	"strconv"
+	"strings"
+)
+
+// Forth evaluates a small subset of the Forth language.
+// Each element of input is a line of source code.
+func Forth(input []string) ([]int, error) {
+	var stack []int
+	words := map[string][]string{}
+
+	for _, line := range input {
+		tokens := strings.Fields(line)
+		for i := 0; i < len(tokens); i++ {
+			tok := strings.ToLower(tokens[i])
+			if tok == ":" {
+				name, body, err := parseDefinition(tokens[i+1:], words)
+				if err != nil {
+					return nil, err
+				}
+				words[name] = body
+				i = len(tokens) - 1
+				continue
+			}
+			if err := execToken(tok, &stack, words); err != nil {
+				return nil, err
+			}
+		}
+	}
+	return stack, nil
+}
+
+// parseDefinition parses a definition body of the form
+// name token ... token ; and returns the name and the body.
+// Tokens that refer to already defined words are expanded to
+// the body of the referenced word, so a definition captures
+// the meaning of the words it uses at the time it is defined.
+func parseDefinition(tokens []string, words map[string][]string) (string, []string, error) {
+	if len(tokens) < 2 {
+		return "", nil, errors.New("malformed definition")
+	}
+	name := strings.ToLower(tokens[0])
+	if isNumber(name) {
+		return "", nil, errors.New("illegal operation")
+	}
+	body := []string{}
+	for _, tok := range tokens[1:] {
+		tok = strings.ToLower(tok)
+		if tok == ";" {
+			return name, body, nil
+		}
+		if prev, ok := words[tok]; ok {
+			body = append(body, prev...)
+		} else {
+			body = append(body, tok)
+		}
+	}
+	return "", nil, errors.New("malformed definition")
+}
+
+// execToken executes a single token against the stack.
+func execToken(tok string, stack *[]int, words map[string][]string) error {
+	tok = strings.ToLower(tok)
+	if isNumber(tok) {
+		n, err := strconv.Atoi(tok)
+		if err != nil {
+			return errors.New("undefined operation")
+		}
+		*stack = append(*stack, n)
+		return nil
+	}
+	if body, ok := words[tok]; ok {
+		for _, t := range body {
+			if err := execToken(t, stack, words); err != nil {
+				return err
+			}
+		}
+		return nil
+	}
+	builtin, ok := builtins[tok]
+	if !ok {
+		return errors.New("undefined operation")
+	}
+	return builtin(stack)
+}
+
+var builtins = map[string]func(stack *[]int) error{
+	"+": func(stack *[]int) error {
+		a, b, err := pop2(stack)
+		if err != nil {
+			return err
+		}
+		*stack = append(*stack, a+b)
+		return nil
+	},
+	"-": func(stack *[]int) error {
+		a, b, err := pop2(stack)
+		if err != nil {
+			return err
+		}
+		*stack = append(*stack, a-b)
+		return nil
+	},
+	"*": func(stack *[]int) error {
+		a, b, err := pop2(stack)
+		if err != nil {
+			return err
+		}
+		*stack = append(*stack, a*b)
+		return nil
+	},
+	"/": func(stack *[]int) error {
+		a, b, err := pop2(stack)
+		if err != nil {
+			return err
+		}
+		if b == 0 {
+			return errors.New("divide by zero")
+		}
+		*stack = append(*stack, a/b)
+		return nil
+	},
+	"dup": func(stack *[]int) error {
+		v, err := pop1(stack)
+		if err != nil {
+			return err
+		}
+		*stack = append(*stack, v, v)
+		return nil
+	},
+	"drop": func(stack *[]int) error {
+		_, err := pop1(stack)
+		return err
+	},
+	"swap": func(stack *[]int) error {
+		a, b, err := pop2(stack)
+		if err != nil {
+			return err
+		}
+		*stack = append(*stack, b, a)
+		return nil
+	},
+	"over": func(stack *[]int) error {
+		a, b, err := pop2(stack)
+		if err != nil {
+			return err
+		}
+		*stack = append(*stack, a, b, a)
+		return nil
+	},
+}
+
+// pop1 removes and returns the top of the stack.
+func pop1(stack *[]int) (int, error) {
+	if len(*stack) == 0 {
+		return 0, errors.New("empty stack")
+	}
+	v := (*stack)[len(*stack)-1]
+	*stack = (*stack)[:len(*stack)-1]
+	return v, nil
+}
+
+// pop2 removes and returns the top two values of the stack,
+// with the second-from-top value returned first.
+func pop2(stack *[]int) (int, int, error) {
+	if len(*stack) < 2 {
+		if len(*stack) == 0 {
+			return 0, 0, errors.New("empty stack")
+		}
+		return 0, 0, errors.New("only one value on the stack")
+	}
+	b := (*stack)[len(*stack)-1]
+	a := (*stack)[len(*stack)-2]
+	*stack = (*stack)[:len(*stack)-2]
+	return a, b, nil
+}
+
+// isNumber reports whether tok is a number: an optional minus
+// sign followed by one or more ASCII digits.
+func isNumber(tok string) bool {
+	if tok == "" {
+		return false
+	}
+	start := 0
+	if tok[0] == '-' {
+		if len(tok) == 1 {
+			return false
+		}
+		start = 1
+	}
+	for _, c := range tok[start:] {
+		if c < '0' || c > '9' {
+			return false
+		}
+	}
+	return true
+}

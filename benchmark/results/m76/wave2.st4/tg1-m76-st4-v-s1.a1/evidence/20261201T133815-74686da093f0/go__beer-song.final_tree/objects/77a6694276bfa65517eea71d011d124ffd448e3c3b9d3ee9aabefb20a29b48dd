@@ -1,0 +1,70 @@
+package beer
+
+import (
+	"errors"
+	"fmt"
+	"strings"
+)
+
+// Song returns the entire song, verses 99 down to 0.
+func Song() string {
+	song, _ := Verses(99, 0)
+	return song
+}
+
+// Verses returns the verses from start down to stop, inclusive.
+func Verses(start, stop int) (string, error) {
+	if start < stop || start > 99 || stop < 0 {
+		return "", errors.New("invalid verse range")
+	}
+	var b strings.Builder
+	for n := start; n >= stop; n-- {
+		verse, _ := Verse(n)
+		b.WriteString(verse)
+		b.WriteString("\n")
+	}
+	return b.String(), nil
+}
+
+// Verse returns the verse for the given number of bottles.
+func Verse(n int) (string, error) {
+	if n < 0 || n > 99 {
+		return "", errors.New("invalid verse")
+	}
+	next := n - 1
+	if next < 0 {
+		next = 99 // the song wraps around after verse 0
+	}
+	return fmt.Sprintf("%s\n%s\n",
+		fmt.Sprintf("%s on the wall, %s.", bottles(n, true), bottles(n, false)),
+		fmt.Sprintf("%s, %s on the wall.", action(n), bottles(next, false))), nil
+}
+
+// bottles renders the bottle count for a line, e.g. "8 bottles of beer"
+// or "no more bottles of beer". The leading letter is capitalized when
+// capitalize is true.
+func bottles(n int, capitalize bool) string {
+	switch {
+	case n == 0:
+		if capitalize {
+			return "No more bottles of beer"
+		}
+		return "no more bottles of beer"
+	case n == 1:
+		return "1 bottle of beer"
+	default:
+		return fmt.Sprintf("%d bottles of beer", n)
+	}
+}
+
+// action renders the second line of a verse for the given bottle count.
+func action(n int) string {
+	switch {
+	case n == 1:
+		return "Take it down and pass it around"
+	case n == 0:
+		return "Go to the store and buy some more"
+	default:
+		return "Take one down and pass it around"
+	}
+}

@@ -1,0 +1,103 @@
+package bowling
+
+import "errors"
+
+var (
+	errNegativeRoll = errors.New("negative roll is invalid")
+	errTooManyPins  = errors.New("pin count exceeds pins on the lane")
+	errGameComplete = errors.New("cannot roll after game is over")
+	errIncomplete   = errors.New("score cannot be taken until the end of the game")
+)
+
+// Game keeps track of a bowling game.
+type Game struct {
+	rolls         []int // every roll, in order
+	frame         int   // current frame, 0-based
+	rollsInFrame  int   // rolls taken in the current frame
+	pinsRemaining int   // pins still standing in the current frame
+	bonusStrike   bool  // first bonus roll after a strike in the 10th frame was a strike
+	gameComplete  bool
+}
+
+// NewGame returns a Game ready for the first roll.
+func NewGame() *Game {
+	return &Game{pinsRemaining: 10}
+}
+
+// Roll records a throw that knocked down pins pins.
+func (g *Game) Roll(pins int) error {
+	if g.gameComplete {
+		return errGameComplete
+	}
+	if pins < 0 {
+		return errNegativeRoll
+	}
+	if pins > g.pinsRemaining {
+		return errTooManyPins
+	}
+
+	g.rolls = append(g.rolls, pins)
+	g.pinsRemaining -= pins
+	g.rollsInFrame++
+
+	if g.frame < 9 {
+		// Frames 1-9 end on a strike, a spare, or a second roll.
+		if g.pinsRemaining == 0 || g.rollsInFrame == 2 {
+			g.frame++
+			g.rollsInFrame = 0
+			g.pinsRemaining = 10
+		}
+		return nil
+	}
+
+	// The 10th frame allows up to three rolls.
+	switch g.rollsInFrame {
+	case 1:
+		if pins == 10 {
+			// Strike: two bonus rolls on a fresh lane.
+			g.pinsRemaining = 10
+			g.bonusStrike = true
+		}
+	case 2:
+		if g.bonusStrike {
+			if pins == 10 {
+				g.pinsRemaining = 10
+			} else {
+				g.pinsRemaining = 10 - pins
+			}
+		} else if g.pinsRemaining == 0 {
+			// Spare: one bonus roll on a fresh lane.
+			g.pinsRemaining = 10
+		} else {
+			g.gameComplete = true
+		}
+	case 3:
+		g.gameComplete = true
+	}
+	return nil
+}
+
+// Score returns the total score of a completed game.
+func (g *Game) Score() (int, error) {
+	if !g.gameComplete {
+		return 0, errIncomplete
+	}
+
+	score := 0
+	i := 0
+	for frame := 0; frame < 10; frame++ {
+		if g.rolls[i] == 10 {
+			// Strike: bonus is the next two rolls.
+			score += 10 + g.rolls[i+1] + g.rolls[i+2]
+			i++
+		} else if g.rolls[i]+g.rolls[i+1] == 10 {
+			// Spare: bonus is the next roll.
+			score += 10 + g.rolls[i+2]
+			i += 2
+		} else {
+			score += g.rolls[i] + g.rolls[i+1]
+			i += 2
+		}
+	}
+	return score, nil
+}

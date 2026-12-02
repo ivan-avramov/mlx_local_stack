@@ -1,0 +1,93 @@
+package connect
+
+// ResultOf computes the winner of a game of Hex / Polygon.
+//
+// The board is a parallelogram of hexagonal cells represented as rows of equal
+// length (after the leading indentation is removed). Player "O" wins by
+// connecting the top edge to the bottom edge; player "X" wins by connecting the
+// left edge to the right edge. If neither player has made such a connection the
+// empty string is returned.
+func ResultOf(lines []string) (string, error) {
+	rows := len(lines)
+	if rows == 0 {
+		return "", nil
+	}
+	cols := len(lines[0])
+
+	// cellAt returns the character stored at row r, column c.
+	cellAt := func(r, c int) rune {
+		return rune(lines[r][c])
+	}
+
+	// neighbors returns the six hexagonal neighbours of (r, c). The board is a
+	// parallelogram in which each row is shifted one cell to the right, so the
+	// neighbours of a cell are the cells listed below.
+	neighbors := func(r, c int) [][2]int {
+		return [][2]int{
+			{r - 1, c},
+			{r - 1, c + 1},
+			{r, c - 1},
+			{r, c + 1},
+			{r + 1, c - 1},
+			{r + 1, c},
+		}
+	}
+
+	// connected reports whether the player's stones form a continuous path from
+	// the starting edge to the target edge.
+	connected := func(player rune, start, target [][2]int) bool {
+		visited := make(map[[2]int]bool)
+		queue := make([][2]int, 0, len(start))
+		for _, s := range start {
+			if cellAt(s[0], s[1]) == player {
+				visited[s] = true
+				queue = append(queue, s)
+			}
+		}
+		for len(queue) > 0 {
+			cur := queue[0]
+			queue = queue[1:]
+			for _, t := range target {
+				if cur == t {
+					return true
+				}
+			}
+			for _, n := range neighbors(cur[0], cur[1]) {
+				r, c := n[0], n[1]
+				if r < 0 || r >= rows || c < 0 || c >= cols {
+					continue
+				}
+				if visited[n] || cellAt(r, c) != player {
+					continue
+				}
+				visited[n] = true
+				queue = append(queue, n)
+			}
+		}
+		return false
+	}
+
+	// X connects the left edge (column 0) to the right edge (column cols-1).
+	xStart := make([][2]int, 0, rows)
+	xTarget := make([][2]int, 0, rows)
+	for r := 0; r < rows; r++ {
+		xStart = append(xStart, [2]int{r, 0})
+		xTarget = append(xTarget, [2]int{r, cols - 1})
+	}
+	if connected('X', xStart, xTarget) {
+		return "X", nil
+	}
+
+	// O connects the top edge (row 0) to the bottom edge (row rows-1).
+	oStart := make([][2]int, 0, cols)
+	oTarget := make([][2]int, 0, cols)
+	for c := 0; c < cols; c++ {
+		oStart = append(oStart, [2]int{0, c})
+		oTarget = append(oTarget, [2]int{rows - 1, c})
+	}
+	if connected('O', oStart, oTarget) {
+		return "O", nil
+	}
+
+	return "", nil
+}

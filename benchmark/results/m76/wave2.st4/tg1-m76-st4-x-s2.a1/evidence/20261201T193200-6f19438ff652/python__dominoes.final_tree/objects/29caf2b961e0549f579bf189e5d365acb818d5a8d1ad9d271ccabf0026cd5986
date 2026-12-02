@@ -1,0 +1,36 @@
+def can_chain(dominoes):
+    """Return a closed chain of the given dominoes, or None if impossible.
+
+    A chain is a list of dominoes (a, b) where each domino's right end
+    matches the next domino's left end, and the first domino's left end
+    matches the last domino's right end.
+    """
+    if not dominoes:
+        return []
+
+    first = dominoes[0]
+    rest = dominoes[1:]
+    for a, b in ((first[0], first[1]), (first[1], first[0])):
+        result = _place(rest, a, b, [first])
+        if result is not None:
+            return result
+    return None
+
+
+def _place(dominoes, start, end, chain):
+    """Try to complete a chain that starts at `start` and ends at `end`."""
+    if not dominoes:
+        return chain if end == start else None
+
+    for i, (a, b) in enumerate(dominoes):
+        if a == end:
+            result = _place(dominoes[:i] + dominoes[i + 1:], start, b,
+                            chain + [(a, b)])
+            if result is not None:
+                return result
+        if b == end and a != b:
+            result = _place(dominoes[:i] + dominoes[i + 1:], start, a,
+                            chain + [(b, a)])
+            if result is not None:
+                return result
+    return None

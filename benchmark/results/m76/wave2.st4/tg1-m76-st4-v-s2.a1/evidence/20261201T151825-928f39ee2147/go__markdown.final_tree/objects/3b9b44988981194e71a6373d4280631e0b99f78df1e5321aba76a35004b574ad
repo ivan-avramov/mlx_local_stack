@@ -1,0 +1,88 @@
+package markdown
+
+import (
+	"fmt"
+	"strings"
+)
+
+// Render translates markdown to HTML.
+//
+// The document is handled in two passes:
+//
+//  1. Emphasis is resolved first, on the whole document: the first __ pair
+//     becomes <strong> and the first _ pair becomes <em>.
+//  2. The result is processed line by line. Each line is one of three
+//     things: a header ("# Title"), a list item ("* item"), or a paragraph
+//     line. Consecutive list items are grouped into a single <ul>.
+func Render(markdown string) string {
+	markdown = replaceFirstPair(markdown, "__", "<strong>", "</strong>")
+	markdown = replaceFirstPair(markdown, "_", "<em>", "</em>")
+
+	var html strings.Builder
+	inList := false
+
+	for _, line := range strings.Split(markdown, "\n") {
+		if inList && !isListItem(line) {
+			// Each item was already closed with </li>, so only the list
+			// itself needs closing.
+			html.WriteString("</ul>")
+			inList = false
+		}
+
+		if level := headerLevel(line); level > 0 {
+			html.WriteString(fmt.Sprintf("<h%d>%s</h%d>", level, line[level+1:], level))
+			continue
+		}
+
+		if isListItem(line) {
+			if !inList {
+				html.WriteString("<ul>")
+				inList = true
+			}
+			html.WriteString("<li>" + line[2:] + "</li>")
+			continue
+		}
+
+		html.WriteString("<p>" + line + "</p>")
+	}
+
+	if inList {
+		html.WriteString("</ul>")
+	}
+
+	return html.String()
+}
+
+// headerLevel returns the level (1-6) if line starts a header, that is
+// 1-6 '#' characters followed by a space. It returns 0 otherwise; in
+// particular, seven or more '#' characters are not a header.
+func headerLevel(line string) int {
+	level := 0
+	for level < len(line) && line[level] == '#' {
+		level++
+	}
+	if level == 0 || level >= 7 || level == len(line) || line[level] != ' ' {
+		return 0
+	}
+	return level
+}
+
+// isListItem reports whether line starts a list item, that is "* ".
+func isListItem(line string) bool {
+	return strings.HasPrefix(line, "* ")
+}
+
+// replaceFirstPair replaces the first pair of delim occurrences in s with
+// the open and close tags. If s does not contain a pair, it is returned
+// unchanged.
+func replaceFirstPair(s, delim, open, close string) string {
+	start := strings.Index(s, delim)
+	if start < 0 {
+		return s
+	}
+	end := start + len(delim) + strings.Index(s[start+len(delim):], delim)
+	if end <= start {
+		return s
+	}
+	return s[:start] + open + s[start+len(delim):end] + close + s[end+len(delim):]
+}

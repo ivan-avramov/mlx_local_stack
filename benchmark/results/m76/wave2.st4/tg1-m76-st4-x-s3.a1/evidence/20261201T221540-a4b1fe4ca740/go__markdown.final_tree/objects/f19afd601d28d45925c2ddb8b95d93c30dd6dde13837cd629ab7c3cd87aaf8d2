@@ -1,0 +1,88 @@
+package markdown
+
+import (
+	"fmt"
+	"strings"
+)
+
+// Render translates a markdown document to HTML.
+//
+// It works in two passes. First, emphasis markers are replaced across the whole
+// document: the first "__...__" pair becomes <strong>...</strong> and the first
+// "_..._" pair becomes <em>...</em>. Then the document is processed line by
+// line: a line that begins with 1-6 '#' characters is a heading, a line that
+// begins with "* " is an unordered list item, and anything else is paragraph
+// text.
+func Render(markdown string) string {
+	markdown = replaceEmphasis(markdown)
+
+	var html strings.Builder
+	inList := false
+
+	for _, line := range strings.Split(markdown, "\n") {
+		if level := headingLevel(line); level > 0 {
+			closeList(&html, &inList)
+			html.WriteString(headingHTML(line, level))
+		} else if strings.HasPrefix(line, "* ") {
+			if inList {
+				// Close the previous item before opening the next one.
+				html.WriteString("</li><li>")
+			} else {
+				html.WriteString("<ul><li>")
+				inList = true
+			}
+			html.WriteString(line[2:])
+		} else {
+			closeList(&html, &inList)
+			html.WriteString("<p>" + line + "</p>")
+		}
+	}
+
+	closeList(&html, &inList)
+
+	return html.String()
+}
+
+// replaceEmphasis turns the first "__...__" pair into <strong> and the first
+// "_..._" pair into <em>. Only the first pair of each kind is interpreted, and
+// "__" is handled before "_" so that bold markers are not mistaken for italics.
+// This matches the behaviour of the original parser.
+func replaceEmphasis(markdown string) string {
+	markdown = strings.Replace(markdown, "__", "<strong>", 1)
+	markdown = strings.Replace(markdown, "__", "</strong>", 1)
+	markdown = strings.Replace(markdown, "_", "<em>", 1)
+	markdown = strings.Replace(markdown, "_", "</em>", 1)
+	return markdown
+}
+
+// headingLevel reports the heading level (1-6) when line begins with 1-6 '#'
+// characters, or 0 when it is not a heading. Seven or more leading '#'
+// characters are not a heading and are left as paragraph text.
+func headingLevel(line string) int {
+	level := 0
+	for level < len(line) && line[level] == '#' {
+		level++
+	}
+	if level < 1 || level > 6 {
+		return 0
+	}
+	return level
+}
+
+// headingHTML renders a heading line, skipping the '#' characters and the space
+// that follows them.
+func headingHTML(line string, level int) string {
+	content := line[level:]
+	if len(content) > 0 && content[0] == ' ' {
+		content = content[1:]
+	}
+	return fmt.Sprintf("<h%d>%s</h%d>", level, content, level)
+}
+
+// closeList closes an open list, if any, by emitting the matching </li></ul>.
+func closeList(html *strings.Builder, inList *bool) {
+	if *inList {
+		html.WriteString("</li></ul>")
+		*inList = false
+	}
+}

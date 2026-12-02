@@ -1,0 +1,61 @@
+class BowlingGame:
+    def __init__(self):
+        self._rolls = []
+        self._frames = []
+        self._current_frame = []
+
+    def roll(self, pins):
+        if not 0 <= pins <= 10:
+            raise ValueError(f"pins must be between 0 and 10, got {pins}")
+        if len(self._frames) == 10:
+            raise ValueError("Cannot roll after the game is complete")
+
+        if len(self._frames) < 9:
+            self._roll_in_regular_frame(pins)
+        else:
+            self._roll_in_last_frame(pins)
+
+    def _roll_in_regular_frame(self, pins):
+        if len(self._current_frame) == 1 and self._current_frame[0] + pins > 10:
+            raise ValueError(
+                f"two rolls in a frame cannot score more than 10 points, got "
+                f"{self._current_frame[0]} + {pins}"
+            )
+        self._current_frame.append(pins)
+        self._rolls.append(pins)
+        if pins == 10 or len(self._current_frame) == 2:
+            self._frames.append(self._current_frame)
+            self._current_frame = []
+
+    def _roll_in_last_frame(self, pins):
+        frame = self._current_frame
+        if len(frame) == 2 and frame[0] == 10 and frame[1] != 10:
+            if frame[1] + pins > 10:
+                raise ValueError(
+                    f"two bonus rolls after a strike cannot score more than "
+                    f"10 points unless the first is a strike, got {frame[1]} + {pins}"
+                )
+        frame.append(pins)
+        self._rolls.append(pins)
+        first = frame[0]
+        if len(frame) == 2 and first != 10 and first + frame[1] < 10:
+            self._frames.append(frame)
+            self._current_frame = []
+        elif len(frame) == 3:
+            self._frames.append(frame)
+            self._current_frame = []
+
+    def score(self):
+        if len(self._frames) != 10:
+            raise ValueError("Cannot score an incomplete game")
+        total = 0
+        idx = 0
+        for frame in self._frames:
+            if frame[0] == 10:
+                total += 10 + self._rolls[idx + 1] + self._rolls[idx + 2]
+            elif len(frame) == 2 and frame[0] + frame[1] == 10:
+                total += 10 + self._rolls[idx + 2]
+            else:
+                total += sum(frame)
+            idx += len(frame)
+        return total

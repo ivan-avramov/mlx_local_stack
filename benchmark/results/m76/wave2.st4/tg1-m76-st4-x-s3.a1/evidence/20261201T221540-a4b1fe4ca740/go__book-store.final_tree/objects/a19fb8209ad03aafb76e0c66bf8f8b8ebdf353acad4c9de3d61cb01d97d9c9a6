@@ -1,0 +1,96 @@
+package bookstore
+
+import "sort"
+
+// Cost returns the minimum total price, in cents, for the given basket of
+// books, giving as big a discount as possible. Each book is identified by an
+// integer 1-5 (one of the five books in the series).
+func Cost(books []int) int {
+	counts := [5]int{}
+	for _, b := range books {
+		if b >= 1 && b <= 5 {
+			counts[b-1]++
+		}
+	}
+	return minCost(counts)
+}
+
+// groupCost is the price, in cents, of a group of `size` distinct books.
+// The base price is $8 (800 cents) per book, with a discount applied to the
+// whole group based on how many distinct titles it contains.
+func groupCost(size int) int {
+	switch size {
+	case 1:
+		return 800
+	case 2:
+		return 1520 // 2 x 800 x 0.95
+	case 3:
+		return 2160 // 3 x 800 x 0.90
+	case 4:
+		return 2560 // 4 x 800 x 0.80
+	case 5:
+		return 3000 // 5 x 800 x 0.75
+	}
+	return 0
+}
+
+// memo caches minCost results keyed by the canonical (sorted) count vector.
+// It is safe to share across calls because the cost depends only on the
+// multiset of remaining counts, never on book identities.
+var memo = map[[5]int]int{}
+
+// minCost returns the minimum cost to group the books described by the count
+// vector c. Books are interchangeable, so c is canonicalized (sorted
+// descending) before use and for memoization.
+func minCost(c [5]int) int {
+	sort.Slice(c[:], func(i, j int) bool { return c[i] > c[j] })
+
+	if v, ok := memo[c]; ok {
+		return v
+	}
+
+	total := 0
+	for _, n := range c {
+		total += n
+	}
+	if total == 0 {
+		memo[c] = 0
+		return 0
+	}
+
+	// Upper bound: buy every book at full price (all singletons).
+	best := 800 * total
+
+	// Try forming the next group as any non-empty subset of the five titles
+	// that is still available, then solve the remaining subproblem.
+	for mask := 1; mask < 32; mask++ {
+		size := 0
+		feasible := true
+		for i := 0; i < 5; i++ {
+			if (mask>>i)&1 == 1 {
+				if c[i] == 0 {
+					feasible = false
+					break
+				}
+				size++
+			}
+		}
+		if !feasible {
+			continue
+		}
+
+		rest := c
+		for i := 0; i < 5; i++ {
+			if (mask>>i)&1 == 1 {
+				rest[i]--
+			}
+		}
+
+		if cost := groupCost(size) + minCost(rest); cost < best {
+			best = cost
+		}
+	}
+
+	memo[c] = best
+	return best
+}

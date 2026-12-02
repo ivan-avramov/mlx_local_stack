@@ -1,0 +1,30 @@
+def grep(pattern, flags, files):
+    lines = []
+    for filename in files:
+        with open(filename) as f:
+            found = False
+            for lineno, line in enumerate(f, 1):
+                matched = _matches(pattern, line, flags)
+                if matched == ("-v" in flags):
+                    continue
+                if "-l" in flags:
+                    found = True
+                    break
+                prefix = ""
+                if len(files) > 1:
+                    prefix = filename + ":"
+                if "-n" in flags:
+                    prefix += str(lineno) + ":"
+                lines.append(prefix + line)
+            if "-l" in flags and found:
+                lines.append(filename + "\n")
+    return "".join(lines)
+
+
+def _matches(pattern, line, flags):
+    if "-i" in flags:
+        pattern = pattern.lower()
+        line = line.lower()
+    if "-x" in flags:
+        return pattern == line.rstrip("\n")
+    return pattern in line

@@ -1,0 +1,209 @@
+package forth
+
+import (
+	"errors"
+	"strconv"
+	"strings"
+)
+
+// word is a Forth word: a function that operates on the evaluator's stack.
+type word func(*evaluator) error
+
+// evaluator holds the data stack and the dictionary of defined words.
+type evaluator struct {
+	stack []int
+	dict  map[string]word
+}
+
+// Forth evaluates a sequence of Forth source lines and returns the final
+// data stack, or an error if evaluation fails.
+func Forth(input []string) ([]int, error) {
+	v := newEvaluator()
+	for _, line := range input {
+		tokens := strings.Fields(line)
+		for i := 0; i < len(tokens); i++ {
+			tok := strings.ToLower(tokens[i])
+			if tok == ":" {
+				// A definition: ": name body... ;"
+				if i+2 >= len(tokens) {
+					return nil, errors.New("malformed definition")
+				}
+				name := strings.ToLower(tokens[i+1])
+				if _, err := strconv.Atoi(name); err == nil {
+					return nil, errors.New("cannot redefine a number")
+				}
+				end := -1
+				for j := i + 2; j < len(tokens); j++ {
+					if strings.ToLower(tokens[j]) == ";" {
+						end = j
+						break
+					}
+				}
+				if end == -1 {
+					return nil, errors.New("unterminated definition")
+				}
+				body := make([]string, end-i-2)
+				for j := i + 2; j < end; j++ {
+					body[j-i-2] = strings.ToLower(tokens[j])
+				}
+				if err := v.define(name, body); err != nil {
+					return nil, err
+				}
+				i = end
+				continue
+			}
+			if err := v.exec(tok); err != nil {
+				return nil, err
+			}
+		}
+	}
+	return v.stack, nil
+}
+
+func newEvaluator() *evaluator {
+	v := &evaluator{dict: make(map[string]word)}
+	v.dict["+"] = add
+	v.dict["-"] = sub
+	v.dict["*"] = mul
+	v.dict["/"] = div
+	v.dict["dup"] = dup
+	v.dict["drop"] = drop
+	v.dict["swap"] = swap
+	v.dict["over"] = over
+	return v
+}
+
+// define adds a user word whose body is a list of tokens. Each token is
+// resolved to a word at definition time, so a definition always uses the
+// words as they were defined when it was created.
+func (v *evaluator) define(name string, body []string) error {
+	words := make([]word, len(body))
+	for i, tok := range body {
+		if n, err := strconv.Atoi(tok); err == nil {
+			n := n
+			words[i] = func(v *evaluator) error {
+				v.stack = append(v.stack, n)
+				return nil
+			}
+		} else {
+			w, ok := v.dict[tok]
+			if !ok {
+				return errors.New("undefined operation")
+			}
+			words[i] = w
+		}
+	}
+	v.dict[name] = func(v *evaluator) error {
+		for _, w := range words {
+			if err := w(v); err != nil {
+				return err
+			}
+		}
+		return nil
+	}
+	return nil
+}
+
+func (v *evaluator) exec(tok string) error {
+	if n, err := strconv.Atoi(tok); err == nil {
+		v.stack = append(v.stack, n)
+		return nil
+	}
+	w, ok := v.dict[tok]
+	if !ok {
+		return errors.New("undefined operation")
+	}
+	return w(v)
+}
+
+// pop pops a value off the stack, erroring if the stack is too shallow.
+func (v *evaluator) pop(n int) error {
+	if len(v.stack) < n {
+		return errors.New("stack underflow")
+	}
+	return nil
+}
+
+func (v *evaluator) popTwo() (int, int, error) {
+	if err := v.pop(2); err != nil {
+		return 0, 0, err
+	}
+	b := v.stack[len(v.stack)-2]
+	a := v.stack[len(v.stack)-1]
+	v.stack = v.stack[:len(v.stack)-2]
+	return a, b, nil
+}
+
+func add(v *evaluator) error {
+	a, b, err := v.popTwo()
+	if err != nil {
+		return err
+	}
+	v.stack = append(v.stack, a+b)
+	return nil
+}
+
+func sub(v *evaluator) error {
+	a, b, err := v.popTwo()
+	if err != nil {
+		return err
+	}
+	v.stack = append(v.stack, b-a)
+	return nil
+}
+
+func mul(v *evaluator) error {
+	a, b, err := v.popTwo()
+	if err != nil {
+		return err
+	}
+	v.stack = append(v.stack, a*b)
+	return nil
+}
+
+func div(v *evaluator) error {
+	a, b, err := v.popTwo()
+	if err != nil {
+		return err
+	}
+	if a == 0 {
+		return errors.New("division by zero")
+	}
+	v.stack = append(v.stack, b/a)
+	return nil
+}
+
+func dup(v *evaluator) error {
+	if err := v.pop(1); err != nil {
+		return err
+	}
+	top := v.stack[len(v.stack)-1]
+	v.stack = append(v.stack, top)
+	return nil
+}
+
+func drop(v *evaluator) error {
+	if err := v.pop(1); err != nil {
+		return err
+	}
+	v.stack = v.stack[:len(v.stack)-1]
+	return nil
+}
+
+func swap(v *evaluator) error {
+	if err := v.pop(2); err != nil {
+		return err
+	}
+	n := len(v.stack)
+	v.stack[n-2], v.stack[n-1] = v.stack[n-1], v.stack[n-2]
+	return nil
+}
+
+func over(v *evaluator) error {
+	if err := v.pop(2); err != nil {
+		return err
+	}
+	second := v.stack[len(v.stack)-2]
+	v.stack = append(v.stack, second)
+	return nil
+}

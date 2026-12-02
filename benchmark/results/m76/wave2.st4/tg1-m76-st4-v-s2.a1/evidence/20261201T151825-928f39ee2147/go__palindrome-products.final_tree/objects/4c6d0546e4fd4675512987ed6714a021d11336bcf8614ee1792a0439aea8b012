@@ -1,0 +1,62 @@
+package palindrome
+
+import (
+	"errors"
+	"fmt"
+	"strconv"
+)
+
+// Product is a palindromic product of two factors within a range,
+// along with every factorization of that product within the range.
+type Product struct {
+	Value          int
+	Factorizations [][2]int
+}
+
+// Products finds the smallest and largest palindromic products of two
+// numbers within [fmin, fmax], inclusive.
+func Products(fmin, fmax int) (Product, Product, error) {
+	if fmin > fmax {
+		return Product{}, Product{}, errors.New("fmin > fmax")
+	}
+
+	palindromes := make(map[int][][2]int)
+
+	for f := fmin; f <= fmax; f++ {
+		for g := f; g <= fmax; g++ {
+			product := f * g
+			if isPalindrome(product) {
+				palindromes[product] = append(palindromes[product], [2]int{f, g})
+			}
+		}
+	}
+
+	if len(palindromes) == 0 {
+		return Product{}, Product{}, fmt.Errorf("no palindromes found in range [%d, %d]", fmin, fmax)
+	}
+
+	min, max := 0, 0
+	first := true
+	for value := range palindromes {
+		if first || value < min {
+			min = value
+		}
+		if first || value > max {
+			max = value
+		}
+		first = false
+	}
+
+	return Product{min, palindromes[min]}, Product{max, palindromes[max]}, nil
+}
+
+// isPalindrome reports whether n reads the same forwards and backwards.
+func isPalindrome(n int) bool {
+	s := strconv.Itoa(n)
+	for i, j := 0, len(s)-1; i < j; i, j = i+1, j-1 {
+		if s[i] != s[j] {
+			return false
+		}
+	}
+	return true
+}

@@ -1,0 +1,69 @@
+package foodchain
+
+import "strings"
+
+// animals is the cumulative chain of creatures, in the order they are swallowed.
+var animals = []string{"fly", "spider", "bird", "cat", "dog", "goat", "cow", "horse"}
+
+// comments holds the second line for each animal. The fly has none (it goes
+// straight to the "die" line), and the horse ends the song.
+var comments = []string{
+	"",
+	"It wriggled and jiggled and tickled inside her.",
+	"How absurd to swallow a bird!",
+	"Imagine that, to swallow a cat!",
+	"What a hog, to swallow a dog!",
+	"Just opened her throat and swallowed a goat!",
+	"I don't know how she swallowed a cow!",
+	"She's dead, of course!",
+}
+
+const dieLine = "I don't know why she swallowed the fly. Perhaps she'll die."
+
+// spiderSuffix is appended when the spider is the creature being caught,
+// e.g. "to catch the spider that wriggled and jiggled and tickled inside her."
+const spiderSuffix = " that wriggled and jiggled and tickled inside her"
+
+// Verse returns the lyrics for the given verse (1-based).
+func Verse(v int) string {
+	i := v - 1
+	lines := []string{"I know an old lady who swallowed a " + animals[i] + "."}
+
+	if comments[i] != "" {
+		lines = append(lines, comments[i])
+	}
+
+	// The horse ends the song.
+	if i == len(animals)-1 {
+		return strings.Join(lines, "\n")
+	}
+
+	// Walk the chain backwards: each swallowed creature caught the one
+	// before it, ending with the fly.
+	for j := i; j >= 1; j-- {
+		caught := animals[j-1]
+		suffix := ""
+		if caught == "spider" {
+			suffix = spiderSuffix
+		}
+		lines = append(lines, "She swallowed the "+animals[j]+" to catch the "+caught+suffix+".")
+	}
+
+	lines = append(lines, dieLine)
+	return strings.Join(lines, "\n")
+}
+
+// Verses returns the lyrics for verses start through end (inclusive),
+// separated by a blank line.
+func Verses(start, end int) string {
+	verses := make([]string, 0, end-start+1)
+	for v := start; v <= end; v++ {
+		verses = append(verses, Verse(v))
+	}
+	return strings.Join(verses, "\n\n")
+}
+
+// Song returns the entire song.
+func Song() string {
+	return Verses(1, len(animals))
+}

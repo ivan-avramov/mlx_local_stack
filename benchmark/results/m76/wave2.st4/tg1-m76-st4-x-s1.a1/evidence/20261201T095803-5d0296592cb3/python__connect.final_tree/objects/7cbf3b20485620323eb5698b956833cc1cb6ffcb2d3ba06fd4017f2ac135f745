@@ -1,0 +1,43 @@
+class ConnectGame:
+    def __init__(self, board):
+        self.rows = [line.split() for line in board.splitlines() if line.strip()]
+
+    def get_winner(self):
+        if self._wins("X"):
+            return "X"
+        if self._wins("O"):
+            return "O"
+        return ""
+
+    def _wins(self, player):
+        rows = self.rows
+        n = len(rows)
+        m = len(rows[0]) if n else 0
+        if n == 0 or m == 0:
+            return False
+
+        # X connects left to right; O connects top to bottom.
+        if player == "X":
+            targets = {(r, 0) for r in range(n)}
+            is_goal = lambda r, c: c == m - 1
+        else:
+            targets = {(0, c) for c in range(m)}
+            is_goal = lambda r, c: r == n - 1
+
+        # Each row is indented one cell, so the diagonal neighbors are
+        # down-left and up-right in string coordinates.
+        offsets = ((0, 1), (0, -1), (1, 0), (-1, 0), (1, -1), (-1, 1))
+        seen = set()
+        stack = [pos for pos in targets if rows[pos[0]][pos[1]] == player]
+        seen.update(stack)
+        while stack:
+            r, c = stack.pop()
+            if is_goal(r, c):
+                return True
+            for dr, dc in offsets:
+                nr, nc = r + dr, c + dc
+                if 0 <= nr < n and 0 <= nc < m and (nr, nc) not in seen:
+                    if rows[nr][nc] == player:
+                        seen.add((nr, nc))
+                        stack.append((nr, nc))
+        return False

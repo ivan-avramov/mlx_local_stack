@@ -1,0 +1,209 @@
+package alphametics
+
+import (
+	"errors"
+	"strings"
+)
+
+// Solve finds a mapping from letters to digits that makes the puzzle's
+// equation true. The puzzle is a string of the form
+// "WORD + WORD + ... == WORD". Each letter maps to a distinct digit, and
+// the first letter of a multi-letter word may not map to zero.
+//
+// If the puzzle has no solution, Solve returns an error.
+func Solve(puzzle string) (map[string]int, error) {
+	s := &solver{}
+	if err := s.parse(puzzle); err != nil {
+		return nil, err
+	}
+	if !s.solve() {
+		return nil, errors.New("no solution")
+	}
+	return s.solution(), nil
+}
+
+type solver struct {
+	addends []string
+	result  string
+
+	mapping [26]int // digit for each letter, -1 if unassigned
+	used    [10]bool
+	leading [26]bool
+
+	columns int     // number of columns to process
+	addCols [][]int // addCols[col][i]: letter of addend i at column col, or -1
+	resCols []int   // resCols[col]: letter of the result at column col, or -1
+}
+
+func (s *solver) parse(puzzle string) error {
+	lhs, rhs, ok := strings.Cut(puzzle, "==")
+	if !ok {
+		return errors.New("invalid puzzle: expected '=='")
+	}
+	for _, tok := range strings.Fields(lhs) {
+		if tok == "+" {
+			continue
+		}
+		if err := s.checkWord(tok); err != nil {
+			return err
+		}
+		s.addends = append(s.addends, tok)
+	}
+	rhs = strings.TrimSpace(rhs)
+	if err := s.checkWord(rhs); err != nil {
+		return err
+	}
+	s.result = rhs
+	if len(s.addends) == 0 {
+		return errors.New("invalid puzzle: no addends")
+	}
+
+	s.columns = len(s.result)
+	for _, a := range s.addends {
+		if len(a) > s.columns {
+			s.columns = len(a)
+		}
+	}
+
+	s.addCols = make([][]int, s.columns)
+	for col := 0; col < s.columns; col++ {
+		s.addCols[col] = make([]int, len(s.addends))
+		for i, a := range s.addends {
+			if col < len(a) {
+				s.addCols[col][i] = int(a[len(a)-1-col] - 'A')
+			} else {
+				s.addCols[col][i] = -1
+			}
+		}
+	}
+	s.resCols = make([]int, s.columns)
+	for col := 0; col < s.columns; col++ {
+		if col < len(s.result) {
+			s.resCols[col] = int(s.result[len(s.result)-1-col] - 'A')
+		} else {
+			s.resCols[col] = -1
+		}
+	}
+	return nil
+}
+
+func (s *solver) checkWord(w string) error {
+	if len(w) == 0 {
+		return errors.New("invalid puzzle: empty word")
+	}
+	for i := 0; i < len(w); i++ {
+		if w[i] < 'A' || w[i] > 'Z' {
+			return errors.New("invalid puzzle: words must contain only uppercase letters")
+		}
+	}
+	if len(w) > 1 {
+		s.leading[w[0]-'A'] = true
+	}
+	return nil
+}
+
+func (s *solver) solve() bool {
+	for i := range s.mapping {
+		s.mapping[i] = -1
+	}
+	if s.distinctLetters() > 10 {
+		return false
+	}
+	return s.solveColumn(0, 0)
+}
+
+// solveColumn assigns digits to the letters of column col (counting from
+// the right), given the carry from the previous column.
+func (s *solver) solveColumn(col, carry int) bool {
+	if col == s.columns {
+		return carry == 0
+	}
+
+	sum := carry
+	var unassigned []int
+	var counts [26]int
+	for _, l := range s.addCols[col] {
+		if l < 0 {
+			continue
+		}
+		if s.mapping[l] >= 0 {
+			sum += s.mapping[l]
+		} else {
+			if counts[l] == 0 {
+				unassigned = append(unassigned, l)
+			}
+			counts[l]++
+		}
+	}
+
+	res := s.resCols[col]
+
+	var try func(i int) bool
+	try = func(i int) bool {
+		if i == len(unassigned) {
+			d := sum % 10
+			switch {
+			case res < 0:
+				// The result has no digit in this column, so the
+				// implicit digit is zero.
+				return d == 0 && s.solveColumn(col+1, sum/10)
+			case s.mapping[res] >= 0:
+				return s.mapping[res] == d && s.solveColumn(col+1, sum/10)
+			default:
+				if s.used[d] || (d == 0 && s.leading[res]) {
+					return false
+				}
+				s.mapping[res] = d
+				s.used[d] = true
+				if s.solveColumn(col+1, sum/10) {
+					return true
+				}
+				s.mapping[res] = -1
+				s.used[d] = false
+				return false
+			}
+		}
+		l := unassigned[i]
+		for d := 0; d < 10; d++ {
+			if s.used[d] || (d == 0 && s.leading[l]) {
+				continue
+			}
+			s.mapping[l] = d
+			s.used[d] = true
+			sum += d * counts[l]
+			if try(i + 1) {
+				return true
+			}
+			sum -= d * counts[l]
+			s.mapping[l] = -1
+			s.used[d] = false
+		}
+		return false
+	}
+	return try(0)
+}
+
+func (s *solver) distinctLetters() int {
+	seen := [26]bool{}
+	n := 0
+	for _, w := range append(append([]string{}, s.addends...), s.result) {
+		for i := 0; i < len(w); i++ {
+			l := int(w[i] - 'A')
+			if !seen[l] {
+				seen[l] = true
+				n++
+			}
+		}
+	}
+	return n
+}
+
+func (s *solver) solution() map[string]int {
+	out := make(map[string]int, 10)
+	for i, d := range s.mapping {
+		if d >= 0 {
+			out[string(rune('A'+i))] = d
+		}
+	}
+	return out
+}

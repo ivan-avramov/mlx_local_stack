@@ -1,0 +1,113 @@
+package alphametics
+
+import (
+	"errors"
+	"strings"
+)
+
+// pow10[i] is 10^i, precomputed for positional weights.
+var pow10 = func() []int64 {
+	p := make([]int64, 20)
+	p[0] = 1
+	for i := 1; i < len(p); i++ {
+		p[i] = p[i-1] * 10
+	}
+	return p
+}()
+
+// Solve solves an alphametics puzzle of the form
+// "WORD1 + WORD2 + ... == RESULT" and returns the mapping from letters to
+// digits, or an error if the puzzle has no valid solution.
+func Solve(puzzle string) (map[string]int, error) {
+	sides := strings.Split(puzzle, "==")
+	if len(sides) != 2 {
+		return nil, errors.New("puzzle must have the form \"addends == result\"")
+	}
+	addends := strings.Split(sides[0], "+")
+	result := strings.TrimSpace(sides[1])
+
+	// Each word is a linear combination of the digits of its letters: a
+	// letter standing in the 10^k place contributes 10^k. Summing the
+	// addends and subtracting the result, the equation to satisfy is
+	// sum(letter coefficient * digit) == 0.
+	coeff := make(map[string]int64)
+	leading := make(map[string]bool)
+	for _, side := range []struct {
+		words []string
+		sign  int64
+	}{
+		{addends, 1},
+		{[]string{result}, -1},
+	} {
+		for _, w := range side.words {
+			w = strings.TrimSpace(w)
+			if w == "" {
+				return nil, errors.New("empty word in puzzle")
+			}
+			if len(w) > 19 {
+				return nil, errors.New("word is too long to represent as a number")
+			}
+			if len(w) > 1 {
+				leading[w[0:1]] = true
+			}
+			for i := 0; i < len(w); i++ {
+				coeff[w[i:1+i]] += side.sign * pow10[len(w)-1-i]
+			}
+		}
+	}
+
+	// Assign leading letters first so that the leading-zero constraint
+	// prunes the search tree early.
+	letters := make([]string, 0, len(coeff))
+	for l := range coeff {
+		letters = append(letters, l)
+	}
+	if len(letters) > 10 {
+		return nil, errors.New("more than ten letters cannot all map to distinct digits")
+	}
+	for i := 0; i < len(letters); i++ {
+		for j := i + 1; j < len(letters); j++ {
+			if (leading[letters[j]] && !leading[letters[i]]) ||
+				(leading[letters[j]] == leading[letters[i]] && letters[j] < letters[i]) {
+				letters[i], letters[j] = letters[j], letters[i]
+			}
+		}
+	}
+
+	digits := make([]int, len(letters))
+	used := make([]bool, 10)
+
+	var search func(i int) bool
+	search = func(i int) bool {
+		if i == len(letters) {
+			var sum int64
+			for j, l := range letters {
+				sum += coeff[l] * int64(digits[j])
+			}
+			return sum == 0
+		}
+		l := letters[i]
+		for d := 0; d < 10; d++ {
+			if used[d] || (leading[l] && d == 0) {
+				continue
+			}
+			used[d] = true
+			digits[i] = d
+			if search(i + 1) {
+				return true
+			}
+			used[d] = false
+		}
+		return false
+	}
+
+	if !search(0) {
+		return nil, errors.New("puzzle has no solution")
+	}
+
+	solution := make(map[string]int, len(letters))
+	for i, l := range letters {
+		solution[l] = digits[i]
+	}
+	return solution, nil
+}

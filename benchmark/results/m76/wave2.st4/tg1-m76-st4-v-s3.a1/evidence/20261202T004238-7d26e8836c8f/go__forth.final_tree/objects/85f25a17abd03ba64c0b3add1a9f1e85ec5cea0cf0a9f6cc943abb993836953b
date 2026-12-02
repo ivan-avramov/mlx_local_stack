@@ -1,0 +1,184 @@
+package forth
+
+import (
+	"errors"
+	"fmt"
+	"strconv"
+	"strings"
+)
+
+// builtins lists the built-in words, indexed by the op field of a token.
+var builtins = []string{"+", "-", "*", "/", "dup", "drop", "swap", "over"}
+
+// builtinIndex maps a lower-cased built-in word to its index in builtins.
+var builtinIndex = func() map[string]int {
+	m := make(map[string]int, len(builtins))
+	for i, b := range builtins {
+		m[b] = i
+	}
+	return m
+}()
+
+// token is either a number to push or a built-in operation to run.
+type token struct {
+	isNum bool
+	num   int
+	op    int
+}
+
+type forth struct {
+	stack []int
+	defs  map[string][]token
+}
+
+// Forth evaluates the given lines of Forth code and returns the final stack.
+func Forth(input []string) ([]int, error) {
+	f := &forth{stack: []int{}, defs: make(map[string][]token)}
+	for _, line := range input {
+		if err := f.run(strings.Fields(line)); err != nil {
+			return nil, err
+		}
+	}
+	return f.stack, nil
+}
+
+func (f *forth) run(words []string) error {
+	if len(words) > 0 && words[0] == ":" {
+		return f.define(words[1:])
+	}
+	for _, w := range words {
+		if err := f.exec(w); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// define handles a ": name definition ;" line. The definition is resolved
+// against the current word meanings so that later redefinitions do not
+// affect already-defined words.
+func (f *forth) define(words []string) error {
+	if len(words) < 2 {
+		return errors.New("malformed definition")
+	}
+	name := strings.ToLower(words[0])
+	if isNumber(words[0]) {
+		return fmt.Errorf("illegal operation: cannot redefine number %q", words[0])
+	}
+	var def []token
+	for _, w := range words[1:] {
+		if w == ";" {
+			f.defs[name] = def
+			return nil
+		}
+		toks, err := f.resolve(w)
+		if err != nil {
+			return err
+		}
+		def = append(def, toks...)
+	}
+	return errors.New("missing ; in definition")
+}
+
+// resolve converts a single word into the tokens it stands for.
+func (f *forth) resolve(w string) ([]token, error) {
+	if isNumber(w) {
+		n, err := strconv.Atoi(w)
+		if err != nil {
+			return nil, err
+		}
+		return []token{{isNum: true, num: n}}, nil
+	}
+	lw := strings.ToLower(w)
+	if def, ok := f.defs[lw]; ok {
+		return def, nil
+	}
+	if op, ok := builtinIndex[lw]; ok {
+		return []token{{op: op}}, nil
+	}
+	return nil, fmt.Errorf("undefined operation %q", w)
+}
+
+func (f *forth) exec(w string) error {
+	toks, err := f.resolve(w)
+	if err != nil {
+		return err
+	}
+	for _, t := range toks {
+		if err := f.apply(t); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func (f *forth) apply(t token) error {
+	if t.isNum {
+		f.stack = append(f.stack, t.num)
+		return nil
+	}
+	switch t.op {
+	case 0, 1, 2, 3: // + - * /
+		if len(f.stack) < 2 {
+			return errors.New("not enough values on the stack")
+		}
+		b := f.stack[len(f.stack)-1]
+		a := f.stack[len(f.stack)-2]
+		f.stack = f.stack[:len(f.stack)-2]
+		switch t.op {
+		case 0:
+			f.stack = append(f.stack, a+b)
+		case 1:
+			f.stack = append(f.stack, a-b)
+		case 2:
+			f.stack = append(f.stack, a*b)
+		default:
+			if b == 0 {
+				return errors.New("divide by zero")
+			}
+			f.stack = append(f.stack, a/b)
+		}
+	case 4: // dup
+		if len(f.stack) < 1 {
+			return errors.New("empty stack")
+		}
+		f.stack = append(f.stack, f.stack[len(f.stack)-1])
+	case 5: // drop
+		if len(f.stack) < 1 {
+			return errors.New("empty stack")
+		}
+		f.stack = f.stack[:len(f.stack)-1]
+	case 6: // swap
+		if len(f.stack) < 2 {
+			return errors.New("not enough values on the stack")
+		}
+		f.stack[len(f.stack)-1], f.stack[len(f.stack)-2] = f.stack[len(f.stack)-2], f.stack[len(f.stack)-1]
+	case 7: // over
+		if len(f.stack) < 2 {
+			return errors.New("not enough values on the stack")
+		}
+		f.stack = append(f.stack, f.stack[len(f.stack)-2])
+	}
+	return nil
+}
+
+// isNumber reports whether s is an integer: an optional '-' followed by one
+// or more ASCII digits. A bare "-" is the subtraction operator, not a number.
+func isNumber(s string) bool {
+	if s == "" {
+		return false
+	}
+	start := 0
+	if s[0] == '-' {
+		start = 1
+	}
+	if start >= len(s) {
+		return false
+	}
+	for i := start; i < len(s); i++ {
+		if s[i] < '0' || s[i] > '9' {
+			return false
+		}
+	}
+	return true
+}

@@ -1,0 +1,69 @@
+package dominoes
+
+// Domino represents a single domino stone with two halves.
+type Domino [2]int
+
+// MakeChain computes a way to order the given dominoes so that they form a
+// closed chain: neighboring halves match and the two open ends (the first and
+// last halves) also match. It returns the chain and true when one exists.
+func MakeChain(input []Domino) ([]Domino, bool) {
+	n := len(input)
+	if n == 0 {
+		return []Domino{}, true
+	}
+
+	used := make([]bool, n)
+	chain := make([]Domino, n)
+
+	// Try every domino as the starting stone.
+	for i := 0; i < n; i++ {
+		used[i] = true
+		chain[0] = input[i]
+		if solve(input, used, chain, 1, n) {
+			return chain, true
+		}
+		used[i] = false
+	}
+
+	return nil, false
+}
+
+// solve extends the current chain (whose open end is the right half of the last
+// placed stone) with the remaining dominoes until every stone is placed, then
+// checks whether the chain closes back on itself. The chain lives in a fixed
+// backing array; length is the number of stones placed so far.
+func solve(input []Domino, used []bool, chain []Domino, length, n int) bool {
+	if length == n {
+		return chain[0][0] == chain[length-1][1]
+	}
+
+	openEnd := chain[length-1][1]
+	for i := 0; i < n; i++ {
+		if used[i] {
+			continue
+		}
+		d := input[i]
+
+		// Place d with its left half matching the open end.
+		if d[0] == openEnd {
+			used[i] = true
+			chain[length] = d
+			if solve(input, used, chain, length+1, n) {
+				return true
+			}
+			used[i] = false
+		}
+
+		// Place d reversed so its right half matches the open end.
+		// Skip when the stone is a double already handled above.
+		if d[1] == openEnd && d[0] != openEnd {
+			used[i] = true
+			chain[length] = Domino{d[1], d[0]}
+			if solve(input, used, chain, length+1, n) {
+				return true
+			}
+			used[i] = false
+		}
+	}
+	return false
+}

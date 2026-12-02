@@ -1,0 +1,48 @@
+"""Calculate the cheapest total for a basket of books from a 5-book series.
+
+One copy of any book costs $8 (800 cents). Buying a group of distinct
+titles earns a discount: 5% for 2, 10% for 3, 20% for 4, and 25% for 5.
+The basket is split into groups of distinct titles so the total is minimal.
+"""
+
+# Price of a group of `size` distinct books, in cents.
+GROUP_PRICES = {1: 800, 2: 1520, 3: 2160, 4: 2560, 5: 3000}
+
+
+def total(basket):
+    """Return the minimal total price (in cents) for the given basket.
+
+    `basket` is a list of book numbers (1-5). Books are grouped so that the
+    discount is maximized. Because a group of 4 plus a group of 4 (5120) is
+    cheaper than a group of 5 plus a group of 3 (5160), the grouping is
+    chosen by dynamic programming over the remaining copy counts of the
+    five titles.
+    """
+    from functools import lru_cache
+
+    counts = sorted((basket.count(i) for i in range(1, 6)), reverse=True)
+
+    @lru_cache(maxsize=None)
+    def best(c1, c2, c3, c4, c5):
+        if c1 + c2 + c3 + c4 + c5 == 0:
+            return 0
+        # Try forming a group of `size` distinct titles. Taking one copy
+        # from the titles with the most remaining copies is always optimal,
+        # so only the group size needs to be searched.
+        best_cost = float("inf")
+        for size in range(1, 6):
+            remaining = [c1, c2, c3, c4, c5]
+            if sum(remaining) < size:
+                break
+            for i in range(size):
+                if remaining[i] == 0:
+                    break
+                remaining[i] -= 1
+            else:
+                rest = sorted(remaining, reverse=True)
+                cost = GROUP_PRICES[size] + best(*rest)
+                if cost < best_cost:
+                    best_cost = cost
+        return best_cost
+
+    return best(*counts)

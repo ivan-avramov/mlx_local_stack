@@ -1,0 +1,74 @@
+package matrix
+
+import (
+	"errors"
+	"strconv"
+	"strings"
+)
+
+// Matrix is a rectangular grid of integers.
+type Matrix interface {
+	Rows() [][]int
+	Cols() [][]int
+	Set(row, col, val int) bool
+}
+
+type matrix [][]int
+
+func New(s string) (Matrix, error) {
+	lines := strings.Split(s, "\n")
+	data := make([][]int, len(lines))
+	width := -1
+	for i, line := range lines {
+		fields := strings.Fields(line)
+		if len(fields) == 0 {
+			return nil, errors.New("matrix row is empty")
+		}
+		row := make([]int, len(fields))
+		for j, f := range fields {
+			v, err := strconv.Atoi(f)
+			if err != nil {
+				return nil, err
+			}
+			row[j] = v
+		}
+		if width == -1 {
+			width = len(row)
+		} else if len(row) != width {
+			return nil, errors.New("matrix rows have uneven lengths")
+		}
+		data[i] = row
+	}
+	return matrix(data), nil
+}
+
+// Cols and Rows must return the results without affecting the matrix.
+func (m matrix) Cols() [][]int {
+	cols := make([][]int, len(m[0]))
+	for c := range cols {
+		cols[c] = make([]int, len(m))
+	}
+	for r, row := range m {
+		for c, v := range row {
+			cols[c][r] = v
+		}
+	}
+	return cols
+}
+
+func (m matrix) Rows() [][]int {
+	rows := make([][]int, len(m))
+	for i, row := range m {
+		rows[i] = make([]int, len(row))
+		copy(rows[i], row)
+	}
+	return rows
+}
+
+func (m matrix) Set(row, col, val int) bool {
+	if row < 0 || row >= len(m) || col < 0 || col >= len(m[row]) {
+		return false
+	}
+	m[row][col] = val
+	return true
+}

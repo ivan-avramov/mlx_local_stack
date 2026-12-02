@@ -1,0 +1,66 @@
+class BowlingGame:
+    def __init__(self):
+        self._rolls = []
+
+    def roll(self, pins):
+        if not 0 <= pins <= 10:
+            raise ValueError("pins must be between 0 and 10")
+        if self._is_over():
+            raise ValueError("cannot roll after the game is complete")
+        _, frame_rolls = self._last_frame()
+        if len(frame_rolls) == 1 and frame_rolls[0] != 10 and frame_rolls[0] + pins > 10:
+            raise ValueError("two rolls in a frame cannot score more than 10 points")
+        self._rolls.append(pins)
+
+    def score(self):
+        if not self._is_over():
+            raise ValueError("game is not complete")
+        rolls = self._rolls
+        total = 0
+        i = 0
+        for _ in range(10):
+            if rolls[i] == 10:
+                total += 10 + rolls[i + 1] + rolls[i + 2]
+                i += 1
+            else:
+                total += rolls[i] + rolls[i + 1]
+                if rolls[i] + rolls[i + 1] == 10:
+                    total += rolls[i + 2]
+                i += 2
+        return total
+
+    def _last_frame(self):
+        """Return (frame_number, rolls) for the frame containing the last roll."""
+        rolls = self._rolls
+        i = 0
+        frame = 1
+        frame_rolls = []
+        while i < len(rolls):
+            if rolls[i] == 10:
+                frame_rolls = [rolls[i]]
+                i += 1
+            else:
+                frame_rolls = rolls[i:i + 2]
+                i += 2
+            frame += 1
+        return frame - 1, frame_rolls
+
+    def _is_over(self):
+        rolls = self._rolls
+        i = 0
+        for frame in range(1, 11):
+            if i >= len(rolls):
+                return False
+            if rolls[i] == 10:
+                i += 1
+                if frame == 10:
+                    return i + 2 <= len(rolls)
+            else:
+                if i + 1 >= len(rolls):
+                    return False
+                i += 2
+                if frame == 10:
+                    if rolls[i - 2] + rolls[i - 1] == 10:
+                        return i + 1 <= len(rolls)
+                    return True
+        return True

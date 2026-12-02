@@ -1,0 +1,63 @@
+package bookstore
+
+import (
+	"sort"
+)
+
+// prices[i] is the cost of a group of i distinct books (one of each title).
+// A single book is $8; groups of 2/3/4/5 distinct books get 5%/10%/20%/25% off.
+var prices = [6]int{0, 800, 1520, 2160, 2560, 3000}
+
+// Cost returns the minimum total price for the basket, giving the biggest
+// possible discount. Books are identified by titles 1..5.
+func Cost(books []int) int {
+	var counts [5]int
+	for _, b := range books {
+		counts[b-1]++
+	}
+	sort.Ints(counts[:]) // ascending
+	memo := make(map[[5]int]int)
+	return solve(counts, memo)
+}
+
+// solve returns the minimum cost for the given pile counts (kept sorted in
+// ascending order so equal piles are interchangeable). It tries every possible
+// next group (any non-empty subset of the five titles that still has copies)
+// and takes the cheapest continuation, memoizing by the sorted state.
+func solve(counts [5]int, memo map[[5]int]int) int {
+	if counts[4] == 0 {
+		return 0
+	}
+	if v, ok := memo[counts]; ok {
+		return v
+	}
+
+	total := counts[0] + counts[1] + counts[2] + counts[3] + counts[4]
+	best := 800 * total // always feasible: buy everything at full price
+
+	for mask := 1; mask < 32; mask++ {
+		next := counts
+		k := 0
+		valid := true
+		for i := 0; i < 5; i++ {
+			if mask&(1<<i) != 0 {
+				if next[i] == 0 {
+					valid = false
+					break
+				}
+				next[i]--
+				k++
+			}
+		}
+		if !valid {
+			continue
+		}
+		sort.Ints(next[:])
+		if total := prices[k] + solve(next, memo); total < best {
+			best = total
+		}
+	}
+
+	memo[counts] = best
+	return best
+}

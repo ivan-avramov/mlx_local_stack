@@ -1,0 +1,194 @@
+package ledger
+
+import (
+	"fmt"
+	"sort"
+	"strconv"
+	"strings"
+	"unicode/utf8"
+)
+
+// Refactoring log:
+//
+//  1. Replaced the hand-rolled selection sort (with its m1/m2 boolean-to-sign
+//     maps) with sort.Slice and a plain less-than comparison chain.
+//  2. Replaced the one-goroutine-per-entry fan-out over a channel with a
+//     simple sequential loop; the goroutines added concurrency risk (the
+//     original code even sent an error and then kept going) for no benefit.
+//  3. Extracted currency validation into currencySymbol, called once up front
+//     instead of re-checking it inside every entry.
+//  4. Extracted locale/header handling into headerColumns, also called once.
+//  5. Extracted date formatting/validation into formatDate.
+//  6. Extracted amount formatting into formatAmount, with the shared
+//     thousands-grouping logic in groupThousands; the thousands separator and
+//     negative-number convention are selected per locale instead of being
+//     duplicated in two near-identical code blocks.
+//  7. Extracted description truncation/padding into truncate and the
+//     right-alignment into rightAlign (rune-aware, as in the original).
+//  8. Built the output with a strings.Builder instead of string concatenation.
+//  9. Replaced errors.New("") with descriptive errors.
+//
+// Every step kept the test suite green.
+
+// Entry is a single ledger entry.
+type Entry struct {
+	Date        string // "YYYY-MM-DD"
+	Description string
+	Change      int // in cents
+}
+
+// column widths
+const (
+	dateWidth        = 10
+	descriptionWidth = 25
+	changeWidth      = 13
+)
+
+// headerColumns holds the localized column titles.
+type headerColumns struct {
+	date        string
+	description string
+	change      string
+}
+
+// FormatLedger renders entries as a formatted ledger table for the given
+// locale and currency. It does not modify the entries slice.
+func FormatLedger(currency string, locale string, entries []Entry) (string, error) {
+	symbol, err := currencySymbol(currency)
+	if err != nil {
+		return "", err
+	}
+	columns, err := headerColumnsFor(locale)
+	if err != nil {
+		return "", err
+	}
+
+	sorted := make([]Entry, len(entries))
+	copy(sorted, entries)
+	sort.Slice(sorted, func(i, j int) bool {
+		a, b := sorted[i], sorted[j]
+		if a.Date != b.Date {
+			return a.Date < b.Date
+		}
+		if a.Description != b.Description {
+			return a.Description < b.Description
+		}
+		return a.Change < b.Change
+	})
+
+	var b strings.Builder
+	b.WriteString(columns.date + strings.Repeat(" ", dateWidth-len(columns.date)))
+	b.WriteString(" | ")
+	b.WriteString(columns.description + strings.Repeat(" ", descriptionWidth-len(columns.description)))
+	b.WriteString(" | ")
+	b.WriteString(columns.change)
+	b.WriteByte('\n')
+
+	for _, entry := range sorted {
+		date, err := formatDate(locale, entry.Date)
+		if err != nil {
+			return "", err
+		}
+		amount, err := formatAmount(locale, symbol, entry.Change)
+		if err != nil {
+			return "", err
+		}
+		b.WriteString(rightAlign(date, dateWidth))
+		b.WriteString(" | ")
+		b.WriteString(truncate(entry.Description, descriptionWidth))
+		b.WriteString(" | ")
+		b.WriteString(rightAlign(amount, changeWidth))
+		b.WriteByte('\n')
+	}
+	return b.String(), nil
+}
+
+// currencySymbol returns the display symbol for a supported currency.
+func currencySymbol(currency string) (string, error) {
+	switch currency {
+	case "USD":
+		return "$", nil
+	case "EUR":
+		return "€", nil
+	default:
+		return "", fmt.Errorf("unsupported currency %q", currency)
+	}
+}
+
+// headerColumnsFor returns the localized column titles for a supported locale.
+func headerColumnsFor(locale string) (headerColumns, error) {
+	switch locale {
+	case "en-US":
+		return headerColumns{date: "Date", description: "Description", change: "Change"}, nil
+	case "nl-NL":
+		return headerColumns{date: "Datum", description: "Omschrijving", change: "Verandering"}, nil
+	default:
+		return headerColumns{}, fmt.Errorf("unsupported locale %q", locale)
+	}
+}
+
+// formatDate validates a "YYYY-MM-DD" date and renders it for the locale.
+func formatDate(locale, date string) (string, error) {
+	if len(date) != 10 || date[4] != '-' || date[7] != '-' {
+		return "", fmt.Errorf("invalid date %q", date)
+	}
+	year, month, day := date[0:4], date[5:7], date[8:10]
+	if locale == "nl-NL" {
+		return day + "-" + month + "-" + year, nil
+	}
+	return month + "/" + day + "/" + year, nil
+}
+
+// formatAmount renders a cent amount for the locale:
+// en-US: "$1,234.56 " or "($1,234.56)"; nl-NL: "$ 1.234,56 " or "$ 1.234,56-".
+func formatAmount(locale, symbol string, cents int) (string, error) {
+	negative := cents < 0
+	if negative {
+		cents = -cents
+	}
+	thousands, decimal := ",", "."
+	if locale == "nl-NL" {
+		thousands, decimal = ".", ","
+	}
+	digits := groupThousands(strconv.Itoa(cents/100), thousands)
+	if locale == "nl-NL" {
+		sign := " "
+		if negative {
+			sign = "-"
+		}
+		return fmt.Sprintf("%s %s%s%02d%s", symbol, digits, decimal, cents%100, sign), nil
+	}
+	if negative {
+		return fmt.Sprintf("(%s%s%s%02d)", symbol, digits, decimal, cents%100), nil
+	}
+	return fmt.Sprintf("%s%s%s%02d ", symbol, digits, decimal, cents%100), nil
+}
+
+// groupThousands inserts sep between every three digits of a non-negative
+// integer's decimal representation.
+func groupThousands(digits, sep string) string {
+	var parts []string
+	for len(digits) > 3 {
+		parts = append(parts, digits[len(digits)-3:])
+		digits = digits[:len(digits)-3]
+	}
+	parts = append(parts, digits)
+	for i, j := 0, len(parts)-1; i < j; i, j = i+1, j-1 {
+		parts[i], parts[j] = parts[j], parts[i]
+	}
+	return strings.Join(parts, sep)
+}
+
+// truncate pads s with spaces to width, or shortens it to width-3 plus an
+// ellipsis if it is longer.
+func truncate(s string, width int) string {
+	if len(s) <= width {
+		return s + strings.Repeat(" ", width-len(s))
+	}
+	return s[:width-3] + "..."
+}
+
+// rightAlign pads s with leading spaces to reach width runes.
+func rightAlign(s string, width int) string {
+	return strings.Repeat(" ", width-utf8.RuneCountInString(s)) + s
+}

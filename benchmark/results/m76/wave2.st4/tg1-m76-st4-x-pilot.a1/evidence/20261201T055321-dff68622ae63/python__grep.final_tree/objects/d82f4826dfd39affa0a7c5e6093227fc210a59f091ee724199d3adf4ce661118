@@ -1,0 +1,42 @@
+def grep(pattern, flags, files):
+    flags = set(flags.split())
+    invert = "-v" in flags
+    case_insensitive = "-i" in flags
+    whole_line = "-x" in flags
+    show_file_names = "-l" in flags
+    show_line_numbers = "-n" in flags
+
+    results = []
+    listed_files = set()
+    for filename in files:
+        with open(filename) as f:
+            lines = f.readlines()
+
+        for number, line in enumerate(lines, start=1):
+            line = line.rstrip("\n")
+            matched = _matches(pattern, line, case_insensitive, whole_line)
+            if matched == invert:
+                continue
+
+            if show_file_names:
+                if filename not in listed_files:
+                    listed_files.add(filename)
+                    results.append(filename + "\n")
+            else:
+                prefix = ""
+                if len(files) > 1:
+                    prefix += filename + ":"
+                if show_line_numbers:
+                    prefix += str(number) + ":"
+                results.append(prefix + line + "\n")
+
+    return "".join(results)
+
+
+def _matches(pattern, line, case_insensitive, whole_line):
+    if case_insensitive:
+        pattern = pattern.lower()
+        line = line.lower()
+    if whole_line:
+        return line == pattern
+    return pattern in line

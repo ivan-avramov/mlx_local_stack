@@ -1,0 +1,92 @@
+package beer
+
+import (
+	"fmt"
+	"strings"
+)
+
+const maxBottles = 99
+
+// Song returns the entire song, from 99 bottles down to 0.
+func Song() string {
+	s, _ := Verses(maxBottles, 0)
+	return s
+}
+
+// Verses returns the verses numbered from start down to stop, inclusive.
+// Each verse is separated by a blank line.
+func Verses(start, stop int) (string, error) {
+	if err := checkVerse(start); err != nil {
+		return "", fmt.Errorf("invalid start verse: %w", err)
+	}
+	if err := checkVerse(stop); err != nil {
+		return "", fmt.Errorf("invalid stop verse: %w", err)
+	}
+	if start < stop {
+		return "", fmt.Errorf("start verse %d must be greater than or equal to stop verse %d", start, stop)
+	}
+
+	var b strings.Builder
+	for n := start; n >= stop; n-- {
+		v, _ := Verse(n)
+		b.WriteString(v)
+		b.WriteString("\n")
+	}
+	return b.String(), nil
+}
+
+// Verse returns the single verse for the given bottle count.
+func Verse(n int) (string, error) {
+	if err := checkVerse(n); err != nil {
+		return "", err
+	}
+
+	var b strings.Builder
+	b.WriteString(capitalize(bottlePhrase(n)))
+	b.WriteString(" on the wall, ")
+	b.WriteString(bottlePhrase(n))
+	b.WriteString(".\n")
+
+	switch {
+	case n == 0:
+		b.WriteString("Go to the store and buy some more, ")
+		b.WriteString(bottlePhrase(maxBottles))
+	case n == 1:
+		b.WriteString("Take it down and pass it around, ")
+		b.WriteString(bottlePhrase(n - 1))
+	default:
+		b.WriteString("Take one down and pass it around, ")
+		b.WriteString(bottlePhrase(n - 1))
+	}
+	b.WriteString(" on the wall.\n")
+	return b.String(), nil
+}
+
+// checkVerse reports an error if n is not a valid verse number (0-99).
+func checkVerse(n int) error {
+	if n < 0 || n > maxBottles {
+		return fmt.Errorf("verse %d is out of range (0-%d)", n, maxBottles)
+	}
+	return nil
+}
+
+// bottlePhrase returns the phrase for a bottle count, e.g. "1 bottle of beer"
+// or "no more bottles of beer".
+func bottlePhrase(count int) string {
+	switch {
+	case count > 1:
+		return fmt.Sprintf("%d bottles of beer", count)
+	case count == 1:
+		return "1 bottle of beer"
+	default:
+		return "no more bottles of beer"
+	}
+}
+
+// capitalize upper-cases the first rune of s, leaving the rest untouched.
+func capitalize(s string) string {
+	if s == "" {
+		return s
+	}
+	return strings.ToUpper(s[:1]) + s[1:]
+}

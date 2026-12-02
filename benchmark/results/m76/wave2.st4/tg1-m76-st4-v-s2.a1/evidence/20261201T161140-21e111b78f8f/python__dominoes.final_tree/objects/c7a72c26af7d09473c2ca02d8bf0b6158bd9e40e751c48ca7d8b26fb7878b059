@@ -1,0 +1,29 @@
+def can_chain(dominoes):
+    if not dominoes:
+        return []
+
+    first = dominoes[0]
+    for orientation in ((first[0], first[1]), (first[1], first[0])):
+        result = _chain_rest(dominoes[1:], orientation[0], orientation[1], [orientation])
+        if result is not None:
+            return result
+
+    return None
+
+
+def _chain_rest(remaining, start, end, chain):
+    if not remaining:
+        return chain if start == end else None
+
+    for i, (a, b) in enumerate(remaining):
+        rest = remaining[:i] + remaining[i + 1:]
+        if a == end:
+            result = _chain_rest(rest, start, b, chain + [(a, b)])
+            if result is not None:
+                return result
+        if b == end and b != a:
+            result = _chain_rest(rest, start, a, chain + [(b, a)])
+            if result is not None:
+                return result
+
+    return None

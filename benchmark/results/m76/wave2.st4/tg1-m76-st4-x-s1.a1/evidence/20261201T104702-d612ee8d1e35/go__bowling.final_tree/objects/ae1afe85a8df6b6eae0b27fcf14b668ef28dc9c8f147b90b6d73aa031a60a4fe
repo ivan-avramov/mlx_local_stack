@@ -1,0 +1,81 @@
+package bowling
+
+import "errors"
+
+// Game keeps track of the state of a bowling game.
+type Game struct {
+	rolls           []int // every roll, in the order it was thrown
+	frame           int   // current frame, 0-9
+	rollsInFrame    int   // rolls thrown in the current frame
+	pinsRemaining   int   // pins still standing in the current lane
+	firstRollStrike bool  // final frame only: was the first roll a strike
+	gameOver        bool
+}
+
+// NewGame returns a new, empty bowling game.
+func NewGame() *Game {
+	return &Game{
+		pinsRemaining: 10,
+	}
+}
+
+// Roll records a throw that knocked down pins pins.
+func (g *Game) Roll(pins int) error {
+	if g.gameOver {
+		return errors.New("cannot roll after game is over")
+	}
+	if pins < 0 {
+		return errors.New("negative roll is invalid")
+	}
+	if pins > g.pinsRemaining {
+		return errors.New("pin count exceeds pins on the lane")
+	}
+
+	g.rolls = append(g.rolls, pins)
+	g.pinsRemaining -= pins
+	g.rollsInFrame++
+
+	if g.frame == 9 {
+		// The tenth frame allows bonus rolls after a strike or a spare.
+		laneCompleted := g.pinsRemaining == 0
+		if g.rollsInFrame == 1 {
+			g.firstRollStrike = laneCompleted
+		}
+		frameCompleted := g.firstRollStrike || laneCompleted
+		if g.rollsInFrame == 3 || (g.rollsInFrame == 2 && !frameCompleted) {
+			g.gameOver = true
+		} else if laneCompleted {
+			g.pinsRemaining = 10 // fresh lane for a bonus roll
+		}
+	} else if g.pinsRemaining == 0 || g.rollsInFrame == 2 {
+		// Frames 1-9: advance once the frame is complete.
+		g.frame++
+		g.rollsInFrame = 0
+		g.pinsRemaining = 10
+	}
+	return nil
+}
+
+// Score returns the total score for a completed game.
+func (g *Game) Score() (int, error) {
+	if !g.gameOver {
+		return 0, errors.New("score cannot be taken until the end of the game")
+	}
+
+	score := 0
+	i := 0
+	for frame := 0; frame < 10; frame++ {
+		switch {
+		case g.rolls[i] == 10: // strike
+			score += 10 + g.rolls[i+1] + g.rolls[i+2]
+			i++
+		case g.rolls[i]+g.rolls[i+1] == 10: // spare
+			score += 10 + g.rolls[i+2]
+			i += 2
+		default: // open frame
+			score += g.rolls[i] + g.rolls[i+1]
+			i += 2
+		}
+	}
+	return score, nil
+}
