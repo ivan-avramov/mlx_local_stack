@@ -126,8 +126,22 @@ def real_stage3_world(tmp_path):
     find NO stage-4 records in it."""
     import shutil
 
+    from bench import p426_plan
+
+    # S32: stage-4 records are committed since 2026-11-30; the copy keeps the stage-3 tree only. The excluded namespaces are this
+    # fixture's own list (an independent oracle, not the production mapping under test); mapping drift fails the fixture.
+    other = {"st4", "wave1.st4", "wave2.st4", "panel.st4"}
+    stage3 = {ns for ns in p426_plan.STAGE_NS[p426_plan.DEFAULT_STAGE].values() if ns}
+    mapped = {ns for st, d in p426_plan.STAGE_NS.items() if st != p426_plan.DEFAULT_STAGE for ns in d.values() if ns}
+    assert other.isdisjoint(stage3), f"the fixture would drop stage-3 namespaces {sorted(other & stage3)}"
+    assert mapped <= other, f"non-stage-3 namespaces {sorted(mapped - other)} are not excluded by the fixture; update its list"
+    skip = shutil.ignore_patterns("b7-simulation", "matrix", "stage2")
+
+    def ignore(d, names):
+        return set(skip(d, names)) | (other & set(names) if Path(d) == Path(M76) else set())
+
     rows = Path(tmp_path) / "benchmark" / "results"
-    shutil.copytree(M76, rows / "m76", copy_function=_link_or_copy, ignore=shutil.ignore_patterns("b7-simulation", "matrix", "stage2"))
+    shutil.copytree(M76, rows / "m76", copy_function=_link_or_copy, ignore=ignore)
     return rows
 
 
