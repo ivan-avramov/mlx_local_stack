@@ -363,13 +363,13 @@ def case_variants(text):
 
 
 # --------------------------------------------------------------------------------------------- container (docker)
-def docker_skip_reason():
+def docker_skip_reason(image_id=None):
     from bench import tg2_grade as tg
     docker = shutil.which("docker") or str(Path.home() / ".orbstack/bin/docker")
     if not Path(docker).exists():
         return "docker CLI not available"
     try:
-        pinned = tg.pinned_image_id()
+        pinned = image_id or tg.pinned_image_id()
         out = subprocess.run([docker, "image", "inspect", "--format", "{{.Id}}", pinned], capture_output=True, text=True,
                              timeout=30)
     except Exception as exc:  # noqa: BLE001
@@ -411,7 +411,7 @@ def container_script(lang, command):
 NETWORK_FAILURE = re.compile(r"EAI_AGAIN|ENOTFOUND|ETIMEDOUT|ECONNREFUSED|ECONNRESET|network", re.I)
 
 
-def run_in_container(work, slug, lang, command, timeout=900):
+def run_in_container(work, slug, lang, command, timeout=900, *, image_id=None):
     """Run `command` in the pinned tg2 image over `work` (bind-mounted writable; no network, except javascript, whose stated
     `npm install` needs the registry exactly as the agent's host has it - delivery 3). -> (rc, output)."""
     from bench import tg2_grade as tg
@@ -419,7 +419,7 @@ def run_in_container(work, slug, lang, command, timeout=900):
     network = [] if lang == "javascript" else ["--network", "none"]
     argv = ["docker", "run", "--rm", "--name", name, "--pull=never", *network, "--memory", "4g", "--memory-swap", "4g",
             "--mount", f"type=bind,src={Path(work).resolve()},dst=/work/{slug}", "-w", f"/work/{slug}",
-            tg.pinned_image_id(), "bash", "-c", container_script(lang, command)]
+            image_id or tg.pinned_image_id(), "bash", "-c", container_script(lang, command)]
     try:
         proc = subprocess.run(argv, capture_output=True, text=True, timeout=timeout)
     except subprocess.TimeoutExpired as exc:

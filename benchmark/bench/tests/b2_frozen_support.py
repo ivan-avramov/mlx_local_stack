@@ -487,6 +487,7 @@ def probe_main(argv):
     is a clean `hook_stop` exit. Each item's requests are appended to $B2_PROBE_LOG in the fork's log format and counted
     in $B2_PROBE_METRICS (`metrics_doc`); rows carry `request_usage` + `session_id` as the real row does."""
     import argparse
+    import tempfile
     import time
     import uuid
     FP = _fp()
@@ -673,9 +674,12 @@ def probe_main(argv):
         if barrier:
             done = dict(id=item, attempt_id=f"{item}#{a.attempt}.{a.attempt_rerun_index}", passed=not stalled,
                         nonconv_kind="stalled" if stalled else None, evidence={}, receipts=None, final_tree=None)
-            fd, _ = signal(k, "done")
-            with os.fdopen(fd, "w") as f:
+            done_path = Path(f"{base}.item{k}.done")
+            with tempfile.NamedTemporaryFile(mode="w", encoding="utf-8", dir=done_path.parent,
+                                             prefix=f".{done_path.name}.") as f:
                 f.write(json.dumps(done))
+                f.flush()
+                os.link(f.name, done_path)  # Publish the complete record without replacing an existing one.
             if wait(k, "continue") == "stop":
                 stop = Path(f"{base}.item{k}.stop")
                 payload = json.loads(stop.read_text() or "{}") if stop.exists() else {}
