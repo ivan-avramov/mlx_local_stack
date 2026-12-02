@@ -1,5 +1,8 @@
 # S32-P5 — M76 stage 4 part 2: V vs N16 on A1–A5 / A7, and A8 V − X (four-eyes strict)
 
+v1.5 (designer) — adds constraint 13 (post-harvest scrubs bind; hook exemptions follow every identity's panel namespace) and
+AC10; found exporting part 1's panel; not re-reviewed (the change review covers it).
+
 v1.4 (designer) — adds constraint 12 (publication hygiene: S32-P11 username / hostname boundary, S32-P15 probe HOME,
 C406 host fingerprint) and AC9; not re-reviewed (the change review, round 3 of 3, covers it).
 
@@ -138,6 +141,17 @@ was certified on; it runs only if A7's V − X reads PASS.
       of the fingerprint (Wave 2 / tg2 sequencers, positives, host-env checks) reads the new shape; a recorded baseline of the
       old shape compared to a new one is reported as a shape change, never as host drift.
 
+13. **Evidence consumers and hooks follow the identity descriptor (found exporting part 1's panel, 2026-12-02).**
+    - **Post-harvest scrubs bind.** A consumer that verifies published evidence bytes against a row's raw sha (`p426_panel`'s A7 /
+      A8 events binding; any other such check) accepts, besides the attempt's HARVEST record, a chain through the evidence
+      branch's `SCRUB_MANIFEST.json` at the same `--evidence-ref`: HARVEST `published_sha256` == the manifest entry's
+      `orig_sha256` (keyed by the published path) and the manifest entry's `sha256` == the bytes read; anything else refuses as
+      today. (Part 1's A7-s3 member refuses today because the v-s3 go/ledger events were scrubbed after the harvest, S32-P11 /
+      S32-P14 / S32-P15.)
+    - **Hook exemptions.** The data exemptions of `bench.modelnames` and `bench.piicheck` for frozen panel packets, verdicts and
+      member `FROZEN.json` / `manifest.jsonl` cover every identity's panel namespace (`m76/panel/`, `m76/panel.st4/`,
+      `m76/panel.st4p2/`), exactly the shapes they cover for `m76/panel/` today; nothing else widens.
+
 ## Assumptions
 
 - Stage 3's rules and B7's α per axis transfer to V − N16 unchanged (pre-registered, M76 spec §7 / §8).
@@ -194,6 +208,12 @@ was certified on; it runs only if A7's V − X reads PASS.
    (and the unprefixed form) publishes as `$PROBE_HOME/Library/…` and passes the PII check; `host_env.fingerprint()` on a fixture
    `/usr/local/bin` holding `jamf -> …` records no entry name, a count and sha256, and an added entry is detected by `diff()`
    without naming it; the existing harvest / host-env suites pass or fail only as on the baseline.
+
+10. Constraint 13: on a fixture evidence ref whose events file was scrubbed after the harvest and recorded in
+   `SCRUB_MANIFEST.json`, the A7 packet export binds and succeeds; a manifest entry whose `orig_sha256` differs from HARVEST's
+   `published_sha256`, or whose `sha256` differs from the bytes, refuses; with no entry the refusal is today's. The naming / PII
+   hooks accept a packet / verdict / FROZEN.json under `m76/panel.st4/A1/…` and `m76/panel.st4p2/…` exactly as under
+   `m76/panel/`, and still flag the same content anywhere else.
 
 ## Non-goals
 
