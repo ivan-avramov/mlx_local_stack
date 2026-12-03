@@ -1,5 +1,8 @@
 # S32-P5 — M76 stage 4 part 2: V vs N16 on A1–A5 / A7, and A8 V − X (four-eyes strict)
 
+v1.7 (designer) — constraint 14 rewritten after design review r1 of this amendment (Sol P1–P4, GLM F1–F5, S1; ledger
+`docs/reviews/s32-part2-design/amend14-round1-ledger.md`): rule 6 replaced by same-configuration + same-plan + clean-tree bindings.
+
 v1.6 (designer, S32-P20) — adds constraint 14 (arm refresh: arms run their own worktree's code, so part 2 and part 1's A8
 run on new arm commits carrying this build, bound to part 1's by the rule-6 cross-wave proof) and AC11; amends constraints 2, 4
 and 10's commit-equality bindings accordingly. Its own four-eyes strict review budget.
@@ -156,20 +159,34 @@ was certified on; it runs only if A7's V − X reads PASS.
       member `FROZEN.json` / `manifest.jsonl` cover every identity's panel namespace (`m76/panel/`, `m76/panel.st4/`,
       `m76/panel.st4p2/`), exactly the shapes they cover for `m76/panel/` today; nothing else widens.
 
-14. **Arm refresh (S32-P20).** A leg / chain runs with its arm worktree's own code (`cwd=<arm>/benchmark`, the worktree's
-    `run_tg{1,2}_chain.py`), so part 2 and part 1's A8 run on **refreshed arm commits** that carry this build: N16' = the commit the
-    run starts from (`main` with the build) with only this entry's `kv_bits` set to 0 and `tq4_attention` removed; X' / V' its
-    one-edit siblings, built by the existing stage-4 arm builder; checked out in the canonical worktrees
-    `$STACK_WORKDIR/worktrees/m76-st4-<arm>` (part 1's commits stay reachable on renamed branches). Wherever this specification
-    requires an arm commit to EQUAL part 1's (constraint 2's arm commits; constraint 4's "every arm commit … equals the part-1
-    record's"; constraint 10's tg2 v8 x / v commits), it instead requires, per arm, either the same commit or a **cross-wave proof**
-    against part 1's commit for that arm: stage 3's rule 6 (`p426_verify.cross_wave`) gives `flag` False (no generation-path file
-    differs), `entry_equal`, `globals_equal` and `gitlinks_equal` all True; and the arm's venv inventories (`.venv`,
-    `.venv-bench`) equal part 1's as recorded; and the build pins (s4) are unchanged. The proof (both commits, the rule-6 record's
-    fields, the inventories) is written into the record that relies on it (the part-2 Wave 1 frozen record; the part-1 tg2 v8);
-    any missing or failing field refuses. Every other binding is unchanged (registry hashes, X = the shipped entry, V = X +
-    `m72_v1`, N16 = the base of its own commit). Suite receipts bind the refreshed commits (the X' gate for part 1's tg2 v8; the
-    N16' gate for part 2's tg1 v8). Part 1's committed records are never rewritten.
+14. **Arm refresh (S32-P20; v1.7 after design review r1 of this amendment).** A leg / chain runs with its arm worktree's own code
+    (`cwd=<arm>/benchmark`, the worktree's `run_tg{1,2}_chain.py`), so part 2 and part 1's A8 run on **refreshed arm commits**
+    carrying this build: N16' = the commit the run starts from (`main` with the build) with only this entry's `kv_bits` set to 0
+    and `tq4_attention` removed; X' / V' its one-edit siblings (the existing stage-4 arm builder), in the canonical worktrees
+    `$STACK_WORKDIR/worktrees/m76-st4-<arm>` (part 1's commits stay reachable on renamed branches). Comparability argument: within
+    each comparison both arms are siblings on one base commit, so they run identical harness code (as part 1's did); what links a
+    refreshed family to part 1 is (a) the same served configuration and (b) the same pre-registered measurement — not the same
+    harness bytes, which this build changes by construction. So the binding that replaced commit equality is, per refreshed arm:
+    - **Same served configuration:** the arm's registry entry canonical hash equals part 1's same-role arm (N16 / X / V as recorded);
+      every top-level `main_models.yaml` key other than `models` equal; the `src/mlx-vlm` / `src/mlx-serve` gitlinks and build s4
+      pins equal; `uv.lock` and `benchmark/requirements-bench.lock` sha256 equal; a full environment manifest of each venv the run
+      executes (`.venv`, `.venv-bench`, and the fork venv the worker uses) — every installed distribution name → version → RECORD
+      sha256, the interpreter's realpath and version, and every `.pth` / `sitecustomize` / `usercustomize` file's sha256 — equal to the
+      same manifest taken of part 1's arm (recorded at the part-2 freeze from part 1's live worktree before it is moved, and kept in
+      the record).
+    - **Same pre-registered measurement:** for every Wave 1 axis / block and the tg1 / tg2 sessions, the plan the refreshed code
+      derives (item ids, seeds, request argv apart from identity-named paths, timeouts, budgets) equals the plan part 1's records hold
+      for the same axis / block / session (stage 3's for A8, which part 1 never ran), compared as data; for A8 additionally the tg2
+      carrier, probe code, plugins, draw and grader image shas equal those stage 3's A8 decider recorded (the C397 identity), except
+      identity-named paths.
+    - **Clean worktrees:** `git status --porcelain --ignored` is empty in each refreshed worktree except an explicit allowlist
+      (`.venv/`, `.venv-bench/`, `__pycache__/`, `.pytest_cache/`, the leg rows the harvest moves out), at freeze and at every leg start.
+    - **Two validations, never mixed:** part 1's sealed record is re-verified against part 1's own commit objects (by `git`, not live
+      worktrees); the refreshed family is validated by the existing stage-4 base / arm rules against its own base (N16' = its
+      parent with only the KV delta; X' = the shipped entry; V' = X' + `m72_v1`). The record holds both commit sets and every proof
+      field above; any missing or unequal field refuses, naming it.
+    Suite receipts bind the refreshed commits (the X' gate for part 1's tg2 v8; the N16' gate for part 2's tg1 v8). Part 1's committed
+    records are never rewritten.
 
 ## Assumptions
 
@@ -234,11 +251,13 @@ was certified on; it runs only if A7's V − X reads PASS.
    hooks accept a packet / verdict / FROZEN.json under `m76/panel.st4/A1/…` and `m76/panel.st4p2/…` exactly as under
    `m76/panel/`, and still flag the same content anywhere else.
 
-11. Arm refresh: on a fixture repo with part-1 arm commits and refreshed ones differing only in non-generation-path harness files,
-   the part-2 freeze and the part-1 tg2 v8 accept the refreshed commits and record the proof; each of: a generation-path file
-   differing (e.g. `benchmark/run.py` or a file in its closure), the entry / globals / a gitlink differing, a venv inventory
-   differing, a missing proof field — refuses; the same commits as part 1 still pass without a proof; part 1's committed records
-   regenerate byte-identically.
+11. Arm refresh: on fixture repos, the part-2 freeze and the part-1 tg2 v8 accept a refreshed family whose arms differ from part 1's
+   only in harness code, and record every proof field; each of these refuses, naming the field: a registry-entry / global / gitlink /
+   pin / lock difference; a venv manifest difference (a distribution version, a RECORD sha256 — package bytes changed under the
+   same version —, an extra distribution, a `.pth` file, the interpreter); a plan difference (an item, a seed, a timeout, a budget,
+   a request argv beyond identity-named paths); for A8, a carrier / probe / plugin / draw / grader-image difference; an untracked
+   or ignored file outside the allowlist in a refreshed worktree (e.g. an untracked import hook); a missing proof field; part 1's
+   record failing against its own commits. Part 1's committed records regenerate byte-identically.
 
 ## Non-goals
 
