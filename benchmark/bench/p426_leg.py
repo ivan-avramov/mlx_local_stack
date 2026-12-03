@@ -893,6 +893,12 @@ def _main_kv(args, build, name):
         refused = p426_plan.kv_record_problems(pins, build, (args.arm,), **({"stage": stage} if stage is not None else {}))
         if refused:
             raise ValueError(f"frozen record {frozen_path.name} is not build {build}'s: {'; '.join(refused)[:600]}")
+        if idn is p426_plan.ST4P2:                        # S32-P20 constraint 14 / item 3: the refreshed worktree at the leg's
+            dirty = p426_plan.refresh_execution_problems(  # start — clean, and its env manifests the frozen record's
+                repo, idn, p426_plan.refresh_env_reference(pins, args.arm), f"the {args.arm} worktree")
+            if dirty:
+                raise ValueError("the arm worktree is not clean but for the allowlist or its env differs from the frozen "
+                                 "record's (constraint 14): " + "; ".join(dirty))
         plan =p426_plan.plan_leg(repo, args.axis, args.arm, args.block, smoke=args.smoke, workdir=args.workdir,
                                   reviewed_head=pins.get("mlx_vlm"), production_ref=pins.get("production_ref"), build=build,
                                   lever="kv", tier=args.tier, certified_by=args.certified_by,

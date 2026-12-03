@@ -236,20 +236,20 @@ def test_p3_every_artifact_kind_is_disjoint_across_the_three_identities(kind):
 def test_p4_a_part1_record_copied_elsewhere_is_refused(tmp_path, monkeypatch):
     """[C2: fails — a valid copy of the part-1 record anywhere was accepted] the part-2 freeze takes `--part1-frozen` only as
     `$STACK_WORKDIR/m76/p426/st4/frozen.s4.json`; a byte-identical copy at another path refuses naming the canonical path, and the canonical
-    one still works."""
-    monkeypatch.setenv("STACK_WORKDIR", str(tmp_path / "wd"))
-    w = World(tmp_path / "wd", monkeypatch)
+    one still works. (Superseded by S32-P20: re-founded on the refreshed-family world; same assertions.)"""
+    from bench.tests.s32_arm_refresh import support as RS
+    w = RS.RefreshWorld(tmp_path, monkeypatch)
     copy = tmp_path / "wd" / "elsewhere" / "frozen.s4.json"
-    copy.parent.mkdir()
+    copy.parent.mkdir(exist_ok=True)
     shutil.copy(w.out1, copy)
-    rc, _o, err = w.freeze2(part1=copy)
+    rc, _o, err = w.freeze(part1=copy)
     assert T.real_refusal(rc, err, "part1-frozen", "m76/p426/st4") and not w.out2.exists(), err
     via_link = tmp_path / "wd" / "link.json"
     via_link.symlink_to(w.out1)
-    assert w.freeze2(part1=via_link)[0] == 0 or not w.out2.exists()      # a link resolving to the canonical file is the canonical file
+    assert w.freeze(part1=via_link)[0] == 0 or not w.out2.exists()      # a link resolving to the canonical file is the canonical file
     if w.out2.exists():
         w.out2.unlink()
-    assert w.freeze2()[0] == 0
+    assert w.freeze()[0] == 0
 
 
 @pytest.mark.parametrize("field,value", [("stack_head_n16", "1" * 40), ("stack_head_x", "2" * 40), ("stack_head_v", "3" * 40),

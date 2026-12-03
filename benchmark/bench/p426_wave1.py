@@ -43,6 +43,10 @@ class LegOverrun(RuntimeError):
     pass
 
 
+class LegRefused(RuntimeError):
+    """A leg refused before its launch (S32-P20 constraint 14: the arm worktree is not clean but for the allowlist)."""
+
+
 def schedule(axes=None, lever="mtp", arms=None, tier=1, only=None):
     """`lever="kv"` (M76 B3): `schedule_kv(axes, arms, tier, only)` (default axes: every KV axis, A5 included)."""
     if p426_plan.check_lever(lever) == "kv":
@@ -179,6 +183,9 @@ def run(legs, *, launch, read_verdict, sleep, clock, paused, log, harvest, harve
         except LegOverrun as exc:
             log(f"STOP {name}: {exc}")
             return 3
+        except LegRefused as exc:
+            log(f"STOP {name}: refused before launch, nothing launched: {exc}")
+            return 1
         verdict = read_verdict(name)
         log(f"END {name}: rc {rc} verdict {verdict}")
         try:
@@ -429,6 +436,15 @@ def main_kv(args):
 
     def launch(leg):
         name, (axis, arm, sel, tier) = kv_name(leg, **st_kw), leg
+        if stage is p426_plan.ST4P2:                    # S32-P20 constraint 14 / item 3: every leg launch, the refreshed worktree
+            try:                                        # clean (`--ignored`, no skip-worktree / assume-unchanged file) and its env
+                frozen = json.loads(frozen_json.read_text())          # manifests equal to the part-2 record's
+            except (OSError, ValueError):
+                frozen = None
+            dirty = p426_plan.refresh_execution_problems(roots[arm], stage, p426_plan.refresh_env_reference(frozen, arm),
+                                                         f"the {arm} worktree")
+            if dirty:
+                raise LegRefused("; ".join(dirty))
         argv = leg_argv_kv(roots[arm], args.workdir, receipts, axis, arm, sel, tier, build, certified_by=certified.get(arm),
                            **st_kw)
         log("argv " + json.dumps(argv))

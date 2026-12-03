@@ -58,6 +58,16 @@ class World:
 
 
 @pytest.fixture
+def rworld(tmp_path, monkeypatch):
+    """S32-P20 (constraint 14): the refreshed-family world (`s32_arm_refresh.support.RefreshWorld`): part 1's family frozen, moved
+    away, the refreshed family built at the canonical worktrees; locks, the real benchmark tree and venvs included. The success-path
+    tests below were re-founded on it (the old `World` fakes `arm_state` and carries no locks / tree, so the part-2 freeze — which now
+    re-verifies part 1's record against its own commit objects and proves the refresh — can no longer succeed on it)."""
+    from bench.tests.s32_arm_refresh import support as RS
+    return RS.RefreshWorld(tmp_path, monkeypatch)
+
+
+@pytest.fixture
 def world(tmp_path, monkeypatch):
     monkeypatch.setenv("STACK_WORKDIR", str(tmp_path / "wd"))
     return World(tmp_path / "wd", monkeypatch)
@@ -71,31 +81,33 @@ def test_inv_the_part1_freeze_is_unchanged_and_carries_no_part(world):
     assert ph.sealed_ok(d)
 
 
-def test_new_the_part2_freeze_writes_the_bound_record(world):
-    """[NEW] the freeze verifies part 1's record and the live worktrees and writes `$STACK_WORKDIR/m76/p426/st4p2/frozen.s4.json`
-    (exclusive-created) stamped `{stage: 4, part: 2}`, holding the part-1 record's sha256 and the pair (n16, v), the same arm commits;
-    part 1's record is untouched."""
+def test_new_the_part2_freeze_writes_the_bound_record(rworld):
+    """[NEW] (superseded by S32-P20, same assertions + the refresh fields) the freeze verifies part 1's record against its own commit
+    objects and the refreshed worktrees, and writes `$STACK_WORKDIR/m76/p426/st4p2/frozen.s4.json` (exclusive-created) stamped
+    `{stage: 4, part: 2}`, holding the part-1 record's sha256 and the pair (n16, v), the REFRESHED arm commits as the run commits (part
+    1's under `part1.heads`), the same registry hashes and pins, and the proof (`refresh`); part 1's record is untouched."""
+    world = rworld
     before = world.out1.read_bytes()
-    rc, _o, err = world.freeze2()
-    assert rc == 0, err
-    doc = json.loads(world.out2.read_text())
+    doc = world.accepted()
     assert doc["stage"] == 4 and doc["part"] == 2
     values = [v for v in doc.values()]
     assert world.doc1["sha256"] in json.dumps(doc), "the part-1 record's sha256 is held"
     assert any(v in (["n16", "v"], ("n16", "v"), "n16,v") for v in values) or doc.get("arms") in (["n16", "v"], ["n16", "x", "v"]), doc
     for arm in ARMS:
-        assert doc[f"stack_head_{arm}"] == world.doc1[f"stack_head_{arm}"] == world.w.heads[arm]
+        assert doc[f"stack_head_{arm}"] == world.new[arm] != world.old[arm] == world.doc1[f"stack_head_{arm}"] == doc["part1"]["heads"][arm]
         assert doc[f"registry_{arm}_sha"] == world.doc1[f"registry_{arm}_sha"]
     assert doc["mlx_vlm"] == world.doc1["mlx_vlm"] and doc["mlx_serve"] == world.doc1["mlx_serve"]
+    assert "refresh" in doc
     assert world.out1.read_bytes() == before
     from bench import p426_hooks as ph
     assert ph.sealed_ok(doc)
 
 
-def test_new_the_part2_record_is_exclusive_created(world):
-    assert world.freeze2()[0] == 0
+def test_new_the_part2_record_is_exclusive_created(rworld):
+    world = rworld
+    world.accepted()
     first = world.out2.read_bytes()
-    rc, _o, err = world.freeze2()
+    rc, _o, err = world.freeze()
     assert T.real_refusal(rc, err) and world.out2.read_bytes() == first, err
 
 
@@ -167,19 +179,27 @@ def test_new_part1_flag_without_part2_is_refused_or_ignored_never_binds(world):
     assert T.real_refusal(rc, err) and not out.exists(), err
 
 
-def test_new_the_typed_foreign_input_is_the_part1_wave1_record_only(world):
-    """[NEW] constraint 7: only part 1's Wave 1 frozen record enters the part-2 freeze. A stage-3-shaped record (no `stage`), a record
-    that already carries `part: 2` (e.g. the part-2 record itself), and a record of another kind refuse in that role."""
-    no_stage = world.planted("nostage.json", lambda d: d.pop("stage"))
-    rc, _o, err = world.freeze2(part1=no_stage)
+def test_new_the_typed_foreign_input_is_the_part1_wave1_record_only(rworld):
+    """[NEW] constraint 7: only part 1's Wave 1 record enters the part-2 freeze (superseded by S32-P20: on the refreshed world). A
+    stage-3-shaped record (no `stage`), a record that already carries `part: 2` (the part-2 record itself) and a record of another
+    kind refuse in that role; the genuine record then freezes."""
+    world = rworld
+    original = world.out1.read_bytes()
+
+    def restore():
+        world.out1.write_bytes(original)
+    world.plant_part1(lambda d: d.pop("stage"))
+    rc, _o, err = world.freeze()
     assert T.real_refusal(rc, err) and not world.out2.exists(), err
-    assert world.freeze2()[0] == 0
-    itself = world.out2
-    rc, _o, err = world.freeze2(part1=itself, out=world.wd / "m76/p426/st4p2/again.json")
-    assert T.real_refusal(rc, err) and not (world.wd / "m76/p426/st4p2/again.json").exists(), err
-    other_kind = world.planted("kind.json", lambda d: d.__setitem__("kind", "m76_wave1_frozen"))
-    rc, _o, err = world.freeze2(part1=other_kind, out=world.wd / "m76/p426/st4p2/k.json")
-    assert T.real_refusal(rc, err), err
+    restore()
+    world.plant_part1(lambda d: d.__setitem__("kind", "m76_wave1_frozen"))
+    rc, _o, err = world.freeze()
+    assert T.real_refusal(rc, err) and not world.out2.exists(), err
+    restore()
+    world.accepted()
+    again = world.wd / "m76/p426/st4p2/again.json"
+    rc, _o, err = world.freeze(part1=world.out2, out=again)
+    assert T.real_refusal(rc, err) and not again.exists(), err
 
 
 @pytest.mark.parametrize("sub", ["m76/p426/st4/frozen.s4.json", "m76/p426/frozen.s4.json", "m76/p426/frozen.s3.json", "elsewhere/frozen.s4.json"],
@@ -214,36 +234,37 @@ def frozen2(world):
 
 
 # amended (delivery 3): the candidate takes the consumer identity as `stage=4, part=2` (the spec leaves the signature open)
-def test_new_the_part2_v8_names_the_part2_wave1_records_commits(world):
-    """[NEW] a pair-shaped (n16, v) v8 naming the part-2 Wave 1 record's n16 / v commits: accepted; any other commit, a wrong pair
-    shape, another build, a part-1-shaped or stage-3-shaped v8 (no `part` / no `stage`): refused (acceptance 4)."""
-    world, doc2 = frozen2(world)
+def test_new_the_part2_v8_names_the_part2_wave1_records_commits(rworld):
+    """[NEW] a pair-shaped (n16, v) tg1 v8 naming the part-2 Wave 1 record's (REFRESHED) n16 / v commits and carrying part 1's tg1
+    identity binding (`tg1_part1`, S32-P20 item 9): accepted; any other commit, a wrong pair shape, another build, a part-1-shaped or
+    stage-3-shaped v8 (no `part` / no `stage`), or no `tg1_part1`: refused (acceptance 4; superseded by S32-P20)."""
+    from bench.tests.s32_arm_refresh.test_fix1 import v8_base
+    world = rworld
+    doc2 = world.accepted()
     wd = world.wd
-    assert fz.st4_v8_wave1_problems(v8(doc2), wd, stage=4, part=2) == []
-    assert fz.st4_v8_wave1_problems(v8(doc2, n16_commit="3" * 40), wd, stage=4, part=2)
-    assert fz.st4_v8_wave1_problems(v8(doc2, v_commit="3" * 40), wd, stage=4, part=2)
-    assert fz.st4_v8_wave1_problems(v8(doc2, v_commit=doc2["stack_head_x"]), wd, stage=4, part=2), "V's slot naming X's commit"
-    assert fz.st4_v8_wave1_problems(v8(doc2, arms=["x", "v"]), wd, stage=4, part=2)
-    assert fz.st4_v8_wave1_problems(v8(doc2, arms=["n16", "x"]), wd, stage=4, part=2)
-    assert fz.st4_v8_wave1_problems(v8(doc2, arms=["v", "n16"]), wd, stage=4, part=2)
-    assert fz.st4_v8_wave1_problems(v8(doc2, build="s3"), wd, stage=4, part=2)
-    p1_shaped = v8(doc2)
-    del p1_shaped["part"]
+    ok = v8_base(world, doc2)
+    assert fz.st4_v8_wave1_problems(ok, wd, stage=4, part=2) == []
+    for over in (dict(n16_commit="3" * 40), dict(v_commit="3" * 40), dict(v_commit=doc2["stack_head_x"]), dict(arms=["x", "v"]),
+                 dict(arms=["n16", "x"]), dict(arms=["v", "n16"]), dict(build="s3")):
+        assert fz.st4_v8_wave1_problems(dict(ok, **over), wd, stage=4, part=2), over
+    assert fz.st4_v8_wave1_problems({k: v for k, v in ok.items() if k != "tg1_part1"}, wd, stage=4, part=2)
+    p1_shaped = {k: v for k, v in ok.items() if k != "part"}
     assert fz.st4_v8_wave1_problems(p1_shaped, wd, stage=4, part=2)
-    s3_shaped = dict(p1_shaped)
-    del s3_shaped["stage"]
+    s3_shaped = {k: v for k, v in p1_shaped.items() if k != "stage"}
     assert fz.st4_v8_wave1_problems(s3_shaped, wd, stage=4, part=2)
 
 
-def test_new_the_part2_v8_refuses_a_wave1_record_of_another_identity(world):
+def test_new_the_part2_v8_refuses_a_wave1_record_of_another_identity(rworld):
     """[NEW] the Wave 1 record the part-2 v8 binds is the part-2 one: with only part 1's record at the part-2 path (no `part`) it
-    refuses, and a missing record refuses."""
-    world, doc2 = frozen2(world)
-    path = world.out2
-    path.write_text(world.out1.read_text())                      # part 1's bytes at the part-2 path
-    assert fz.st4_v8_wave1_problems(v8(doc2), world.wd, stage=4, part=2)
-    path.unlink()
-    assert fz.st4_v8_wave1_problems(v8(doc2), world.wd, stage=4, part=2)
+    refuses, and a missing record refuses (superseded by S32-P20: on the refreshed world)."""
+    from bench.tests.s32_arm_refresh.test_fix1 import v8_base
+    world = rworld
+    doc2 = world.accepted()
+    ok = v8_base(world, doc2)
+    world.out2.write_text(world.out1.read_text())                    # part 1's bytes at the part-2 path
+    assert fz.st4_v8_wave1_problems(ok, world.wd, stage=4, part=2)
+    world.out2.unlink()
+    assert fz.st4_v8_wave1_problems(ok, world.wd, stage=4, part=2)
 
 
 def test_inv_the_part1_v8_binding_is_unchanged(world):

@@ -585,6 +585,19 @@ def cmd_positives(a, ops, wd, clock=time.time):
     st, ident = ops.worktree_state(worktree), ops.identity(worktree)
     if st.get("clean") is not True:
         raise fz.Refusal(f"the {arm} worktree is not clean")
+    refresh_env = None
+    idn = identity_of_args(a)
+    clean_probe, env_probe = getattr(ops, "tree_clean_problems", None), getattr(ops, "env_manifest", None)
+    if getattr(a, "lever", "mtp") == "kv" and callable(clean_probe) and callable(env_probe) and \
+            fz.refreshed_identity(idn, "tg2", {arm: st.get("head")}, wd):
+        # S32-P20 items 3 / D4: on a refreshed arm, the `--ignored` clean check (no skip-worktree / assume-unchanged file) before
+        # anything runs, and the env manifests recorded (the tg2 v8 binds them to its proof's). Through the ops seams
+        # (`BoxSeqOps` always has them; a test fake may omit them, as `host_env`)
+        dirty = clean_probe(worktree, idn)
+        if dirty:
+            raise fz.Refusal(f"the {arm} worktree is not clean but for the allowlist (constraint 14), nothing run: "
+                             + "; ".join(dirty))
+        refresh_env = {arm: env_probe(worktree)}
     problems, grades, injects, runs = [], [], [], []
     cancel_sha = worktree_cancel_path_sha256(worktree)                         # C366 (a): recorded in each transfer
     probe = getattr(ops, "host_env", None)
@@ -637,6 +650,7 @@ def cmd_positives(a, ops, wd, clock=time.time):
                proofs={f"{e.get('language')}/{e.get('kind')}": fz.proof_of(e) for e in injects},      # S27 §4.5
                testable=testable,
                problems=problems, host_env=env0, host_env_after=env1, host_env_changes=host_changes, verdict="PASS" if not problems else "FAIL",
+               **({"refresh_env": refresh_env} if refresh_env is not None else {}),       # S32-P20 item 3: bound at the v8
                created=co.utc_stamp(clock()))
     try:
         sealed = ph.write_exclusive(out, doc)
@@ -1153,8 +1167,45 @@ class Sequencer:
                     problems.append(f"the {arm} worktree is not clean")
         else:
             problems = fz.live_problems(self.base, self.ops, self.wd)
+        problems += self.refresh_clean_problems()
         if problems:
             raise Stop(1, "STOP: drift against the frozen record: " + "; ".join(problems))
+
+    def refreshed(self):
+        """S32-P20 (constraint 14): this sequence executes on refreshed arm commits — every part-2 leg, and part 1's tg2 legs on
+        arms that are not part 1's own commits (`fz.refreshed_identity`)."""
+        if self.lever != "kv" or self.stage is None:
+            return False
+        return fz.refreshed_identity(self.ident, self.corpus, {arm: self.base.get(f"{arm}_commit") for arm in self.arms}, self.wd)
+
+    def refresh_env_reference(self, arm):
+        """The env manifests ({venv: manifest}) the `arm` worktree must equal before a launch: part 2 — the part-2 Wave 1
+        record's (`refresh.venv`); part 1's A8 — the record this command runs under (the rehearsal manifest's `refresh_env`, the
+        v8's `refresh.venv`). None when there is none (a refusal)."""
+        from . import p426_plan
+
+        if self.ident is p426_plan.ST4P2:
+            part2, problems = p426_plan.part2_record(self.wd)
+            return None if problems else p426_plan.refresh_env_reference(part2, arm)
+        return p426_plan.refresh_env_reference(self.base, arm)
+
+    def refresh_clean_problems(self):
+        """S32-P20 (constraint 14, items 3 / D1): before every launch on refreshed arms (`refreshed`), each arm worktree is
+        `git status --porcelain --ignored` clean but for the allowlist with no skip-worktree / assume-unchanged file, and its env
+        manifests recomputed now equal the record's (`refresh_env_reference`). Through the ops seams `tree_clean_problems` and
+        `refresh_env_problems` (`BoxSeqOps` always has them; a test fake may omit them, as `host_env`)."""
+        if not self.refreshed():
+            return []
+        problems = []
+        probe = getattr(self.ops, "tree_clean_problems", None)
+        if callable(probe):
+            for arm in self.arms:
+                problems += probe(self.worktrees[arm], self.ident)
+        env = getattr(self.ops, "refresh_env_problems", None)
+        if callable(env):
+            for arm in self.arms:
+                problems += env(self.worktrees[arm], self.refresh_env_reference(arm), f"the {arm} worktree")
+        return problems
 
     def check_power(self):
         p = self.ops.power() or {}
@@ -1391,6 +1442,9 @@ class Sequencer:
         argv = leg_argv(spec, attempt, worktrees=self.worktrees, record_path=self.record_path(spec), out_base=self.out,
                         pair_receipt=first_receipt, occurrences=occurrences, identity=self.identity, lever=self.lever)
         argv += ["--pause-file", str(self.pause)]           # S27 §8.2: the chain holds at item boundaries on the same PAUSE file
+        # S32-P20 item 4 (P13): on refreshed arms the leg records its arm and that worktree's HEAD at the launch (a v8 binds them)
+        launched = dict(arm=spec["arm"], arm_commit=self.ops.worktree_state(self.worktrees[spec["arm"]]).get("head")) \
+            if self.refreshed() else {}
         entry = dict(leg=spec["name"], attempt=attempt, state="RUNNING")
         if before:
             entry["host_env_before"] = list(before)
@@ -1424,7 +1478,7 @@ class Sequencer:
             root.mkdir(parents=True, exist_ok=True)
             doc = dict(leg=spec["name"], attempt=attempt, state=cls["state"], reason=cls["reason"], chain_rc=rc,
                        started=co.utc_stamp(t0), ended=co.utc_stamp(ended), speed_valid=bool(speed["valid"]),
-                       speed_reason=speed["reason"], overrun=overrun, **{"class": cls["class"]})
+                       speed_reason=speed["reason"], overrun=overrun, **{"class": cls["class"]}, **launched)
             if env_launch is not None:
                 doc.update(host_env_before=list(before), host_env_during=list(during))
             if spec["kind"] == "makeup" and cls["state"] not in VALID_STATES:

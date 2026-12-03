@@ -31,7 +31,8 @@ def part1(request, tmp_path_factory):
     out_dir.mkdir(parents=True)
     rc, err, out = _b8_part1(out_dir, request.param)
     sig = T.cli(S.main, ["all", "--lever", "kv", "--results-root", str(T.M76), "--rows-root", str(T.ROWS), "--b8", str(out), "--out-md",
-                         str(out_dir / "SIGNALS.md"), "--out-json", str(out_dir / "SIGNALS.json"), *T.PART1, *request.param])
+                         str(out_dir / "SIGNALS.md"), "--out-json", str(out_dir / "SIGNALS.json"), *T.PART1, *request.param,
+                         "--panel", str(T.M76 / "panel.st4")])  # S32: the committed sheet carries the panel (c1400283f)
     return request.param, rc, err, out_dir, sig
 
 

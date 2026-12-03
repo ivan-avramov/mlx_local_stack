@@ -899,6 +899,22 @@ class BoxOps:
             raise Refusal(f"{Path(path).name}: the probe's --print-identity gave no document")
         return {k: doc.get(k) for k in IDENTITY_KEYS}
 
+    @staticmethod
+    def tree_clean_problems(path, idn=None):
+        """S32-P20 (constraint 14): the refreshed worktree is `git status --porcelain --ignored` clean but for the allowlist, with
+        no skip-worktree / assume-unchanged file."""
+        return p426_plan.tree_clean_problems(path, idn)
+
+    @staticmethod
+    def env_manifest(path):
+        """S32-P20 (constraint 14): the worktree's env manifests ({venv: manifest}, `p426_plan.env_manifest`)."""
+        return p426_plan.env_manifest(path)
+
+    @staticmethod
+    def refresh_env_problems(path, reference, what):
+        """S32-P20 item 3: the worktree's env manifests recomputed now equal the record's `reference`."""
+        return p426_plan.refresh_env_problems(path, reference, what)
+
     def _file(self, path, flag):
         if not path:
             raise Refusal(f"{flag} <json> is required (the box's ops read it)")
@@ -984,11 +1000,55 @@ def st4_v8_wave1_problems(base, wd, stage=None, part=None, corpus="tg1"):
         return problems + [f"the {idn.hyph} Wave 1 record {Path(path).name} is missing or unreadable (the v8 binds its commits)"]
     wave1 = wave1 if isinstance(wave1, dict) else {}
     problems += p426_plan.record_identity_problems(wave1, idn, "the Wave 1 record")
-    for arm in pair:
-        got, want = base.get(f"{arm}_commit"), wave1.get(f"stack_head_{arm}")
-        if not got or got != want:
-            problems.append(f"the v8 {arm}_commit {str(got)[:12]} != the Wave 1 record's stack_head_{arm} {str(want)[:12]} "
-                            "(one pair of commits for the stage)")
+    commits = {arm: base.get(f"{arm}_commit") for arm in pair}
+    unequal = [f"the v8 {arm}_commit {str(commits[arm])[:12]} != the Wave 1 record's stack_head_{arm} "
+               f"{str(wave1.get(f'stack_head_{arm}'))[:12]} (one pair of commits for the stage)"
+               for arm in pair if not commits[arm] or commits[arm] != wave1.get(f"stack_head_{arm}")]
+    if idn is p426_plan.ST4P2 and corpus == "tg1":           # S32-P20 item 9 (D3): part 1's tg1 v8 probe identity, bound
+        problems += p426_plan.tg1_identity_problems(base)
+    if unequal and corpus == "tg2" and idn is p426_plan.ST4 and base.get("refresh") is not None:
+        # S32-P20 (constraint 14): part 1's A8 on refreshed arm commits — bound to part 1's record through the refresh proof
+        bound = p426_plan.refresh_binding_problems(base.get("refresh"), commits, wave1, pair, a8=True)
+        return problems + ([f"{u}, and the refresh proof does not bind it" for u in unequal] + bound if bound else [])
+    return problems + unequal
+
+
+def refreshed_identity(idn, corpus, commits, wd):
+    """S32-P20 (constraint 14): True when the KV run identity executes on refreshed arm commits — every part-2 execution, and part
+    1's tg2 (A8) when its arm commits ({arm: commit}) are not part 1's own (`st4_arms_refreshed`)."""
+    if idn is p426_plan.ST4P2:
+        return True
+    return idn is p426_plan.ST4 and corpus == "tg2" and p426_plan.st4_arms_refreshed(commits, wd)
+
+
+def refreshed_rehearsal_problems(manifest, leg_roots, *, arms, heads, idn, corpus, envs):
+    """Items 3 / 4 (P12 / P13): the rehearsal records a refreshed v8 uses are the refreshed heads' — the rehearsal manifest's
+    `<arm>_commit` is each refreshed head, every rehearsal leg's `leg.json` records the arm its table names and that arm's
+    refreshed head (`arm_commit`, written at its launch), and the env manifests the manifest recorded (`refresh_env`) equal
+    `envs` ({arm: {venv: manifest}}, the proof's)."""
+    from . import p426_wave2
+
+    kw = p426_plan.identity_kw(idn)
+    table = p426_wave2.kv_tg2_legs(*arms, **kw) if corpus == "tg2" else p426_wave2.kv_legs(*arms, **kw)
+    arm_of = {leg["name"]: leg["arm"] for leg in table["rehearsal"]}
+    problems = []
+    for arm in arms:
+        if manifest.get(f"{arm}_commit") != heads.get(arm):
+            problems.append(f"the rehearsal manifest's {arm}_commit {str(manifest.get(f'{arm}_commit'))[:12]} is not the "
+                            f"refreshed {arm} commit {str(heads.get(arm))[:12]} (the rehearsal ran on other commits)")
+    for root in leg_roots:
+        try:
+            leg = read_leg(root)
+        except Refusal:
+            continue                                            # named by the leg's own checks
+        want = arm_of.get(leg.get("leg"))
+        if want is None or leg.get("arm") != want or leg.get("arm_commit") != heads.get(want):
+            problems.append(f"{Path(root).name}: the rehearsal leg records arm {leg.get('arm')!r} at "
+                            f"{str(leg.get('arm_commit'))[:12]!r}, not the {want} arm at its refreshed commit "
+                            f"{str(heads.get(want))[:12]}")
+    recorded = manifest.get("refresh_env") if isinstance(manifest.get("refresh_env"), dict) else {}
+    for arm in arms:
+        problems += p426_plan.env_differences(envs.get(arm), recorded.get(arm), f"the rehearsal manifest's {arm}")
     return problems
 
 
@@ -1001,6 +1061,24 @@ def cmd_rehearsal(a, ops, checks, wd):
         check_tg2_pair(arms, idn)                               # change review L6; S32-P5: the identity's tg2 pair
     off, on = Path(a.off_worktree), Path(a.on_worktree)
     problems = arm_problems(ops, off, on, arms)
+    refresh_env = None
+    clean_probe, env_probe = getattr(ops, "tree_clean_problems", None), getattr(ops, "env_manifest", None)
+    if kv and callable(clean_probe) and callable(env_probe) and refreshed_identity(
+            idn, "tg2" if tg2 else "tg1", {arm: ops.worktree_state(p).get("head") for arm, p in zip(arms, (off, on))}, wd):
+        # S32-P20 items 3 / 4: the refreshed worktrees clean (`--ignored`, no skip-worktree / assume-unchanged file) and their env
+        # manifests recorded in the manifest (part 2: equal to the part-2 Wave 1 record's; part 1's A8: bound at its v8). Through
+        # the ops seams (`BoxOps` always has them; a test fake may omit them)
+        part2, found = p426_plan.part2_record(wd) if idn is p426_plan.ST4P2 else (None, [])
+        problems += found
+        if idn is p426_plan.ST4P2 and part2 is None and not found:
+            problems.append("the part-2 Wave 1 record is missing (its env manifests bind the refreshed worktrees)")
+        refresh_env = {}
+        for arm, p in zip(arms, (off, on)):
+            problems += clean_probe(p, idn)
+            refresh_env[arm] = env_probe(p)
+            if part2 is not None:
+                problems += p426_plan.env_differences(p426_plan.refresh_env_reference(part2, arm), refresh_env[arm],
+                                                      f"{arm} (the part-2 Wave 1 record vs now)")
     out_root = Path(a.out_root).resolve()
     if kv and not idn.default:                   # S31-P13 / S32-P5: the identity's rehearsal scratch (tg2: the tg2 chain's)
         reh = p426_plan.kv_tg2_rehearsal_scratch(idn) if tg2 else p426_plan.kv_rehearsal_scratch(idn)
@@ -1029,7 +1107,8 @@ def cmd_rehearsal(a, ops, checks, wd):
                                         **{f"{arm}_commit": st[arm]["head"] for arm in arms},
                                         **{f"{arm}_worktree": portable(p, wd, f"--arm-worktree {arm}") for arm, p in zip(arms, (off, on))},
                                         out_root=portable(out_root, wd, "--out-root"), rehearsal=True,
-                                        frozen_prompt_date=a.frozen_prompt_date, **{k: ident[k] for k in IDENTITY_KEYS}))
+                                        frozen_prompt_date=a.frozen_prompt_date, **{k: ident[k] for k in IDENTITY_KEYS},
+                                        **({"refresh_env": refresh_env} if refresh_env is not None else {})))
     return write_record(a.out, dict(kind=KIND_REHEARSAL, off_commit=st["off"]["head"], on_commit=st["on"]["head"],
                                     off_worktree=portable(off, wd, "--off-worktree"), on_worktree=portable(on, wd, "--on-worktree"),
                                     out_root=portable(out_root, wd, "--out-root"), rehearsal=True,
@@ -1169,9 +1248,13 @@ def cmd_v8_tg2(a, ops, checks, wd):
     pins = {arm: sha256_file(p / PINS_RELATIVE) if (p / PINS_RELATIVE).is_file() else None for arm, p in zip(arms, (off, on))}
     if not pins[ref] or pins[ref] != pins[test]:
         problems.append("pins.json differs between the arms (or is missing)")
+    refresh = None
     if not idn.default:                          # C404: the part-1 Wave 1 record's x / v commits, the identity's paths
         commits = {f"{arm}_commit": st[arm]["head"] for arm in arms}
-        problems += st4_v8_wave1_problems(dict(idn.fields, arms=list(arms), build=inputs.get("build"), **commits), wd,
+        refresh, found = tg2_refresh(a, ops, wd, idn, arms, st, idents, inputs, dict(zip(arms, (off, on))))
+        problems += found
+        problems += st4_v8_wave1_problems(dict(idn.fields, arms=list(arms), build=inputs.get("build"), **commits,
+                                               **({"refresh": refresh} if refresh is not None else {})), wd,
                                           stage=idn, corpus="tg2")
     problems += p426_plan.identity_path_problems(idn, Path(a.out), "--out", workdir=wd)     # S32-P5 P2: every identity, stage 3 too
     if not idn.default:
@@ -1184,11 +1267,18 @@ def cmd_v8_tg2(a, ops, checks, wd):
                                                                frozen_prompt_date=inputs.get("frozen_prompt_date"), image_id=image_id,
                                                                cancel_path_sha256=worktree_cancel_path_sha256(off))]
     problems += [f"positives: {p}" for p in p426_plan.record_identity_problems(positives, idn, "the positives record")]
+    if refresh is not None:            # S32-P20 items 3 / 4: what ran before this v8 ran on the refreshed heads and env manifests
+        envs = {arm: (((refresh.get("venv") or {}).get(arm) or {}).get("manifest")) for arm in arms}
+        problems += refreshed_rehearsal_problems(manifest, (Path(a.r2), Path(a.r3)), arms=arms,
+                                                 heads={arm: st[arm]["head"] for arm in arms}, idn=idn, corpus="tg2", envs=envs)
+        recorded = positives.get("refresh_env") if isinstance(positives, dict) else None
+        problems += [f"positives: {p}" for p in p426_plan.env_differences(
+            envs.get(ref), recorded.get(ref) if isinstance(recorded, dict) else None, f"the positives record's {ref}")]
     draw = Path(__file__).resolve().parents[1] / "m65" / "tg2_draw.json"
     if not draw.is_file() or sha256_file(draw) != schedules.TG2_DRAW_SHA256:
         problems.append("the committed tg2 draw is not the pinned one (TG2_DRAW_SHA256)")
     if problems:
-        raise Refusal("; ".join(problems))
+        raise Refusal("; ".join(dict.fromkeys(problems)))
     grader_image_id = measured_grader_image_id(inputs)
     elapsed = [e for e in (request_elapsed_max(a.r2), request_elapsed_max(a.r3)) if e is not None]
     settle = max(float(chain_core.P426_SETTLE_BOUND_S), 2 * max(elapsed)) if elapsed else float(chain_core.P426_SETTLE_BOUND_S)
@@ -1216,7 +1306,64 @@ def cmd_v8_tg2(a, ops, checks, wd):
         positives_proofs={f"{p.get('language')}/{p.get('kind')}": proof_of(p) for p in positives.get("injects") or []
                           if isinstance(p, dict)},
         **({"a7_trigger": trigger} if trigger is not None else {}),       # C404: the part-1 SIGNALS it was gated on
+        **({"refresh": refresh} if refresh is not None else {}),         # S32-P20: the refreshed arms' proof (constraint 14)
         **{k: idents[ref][k] for k in IDENTITY_KEYS}))
+
+
+def tg2_refresh(a, ops, wd, idn, arms, st, idents, inputs, roots):
+    """S32-P20 (constraint 14): (proof | None, problems) of part 1's tg2 v8 on REFRESHED arm commits. None when the arms are
+    part 1's own commits (the C404 binding, unchanged) or part 1's record is unreadable (`st4_v8_wave1_problems` refuses).
+    Otherwise: part 1's record against its own commit objects; the refreshed family (N16' = X'^, its parent the shipped main) by
+    the stage-4 rules from commit objects; the refresh proof for x / v (served configuration and venv manifests against
+    `--part1-worktree x=… v=…`, clean worktrees) with the tg2 plan compared as data against stage 3's A8 decider (its committed
+    v8's X commit) and the C397 identity (probe / scaffold / generation identity, draw, universe, pinned and measured grader
+    image) equal to what that v8 recorded."""
+    from . import schedules
+    from . import tg2_grade
+    entry = p426_plan.p426_ids.ENTRY
+    part1, part1_sha, problems = p426_plan.part1_record_and_sha(p426_plan.kv_frozen_path(wd, idn.build, stage=idn))
+    if part1 is None:
+        return None, []
+    heads = {arm: st[arm]["head"] for arm in arms}
+    if all(heads[arm] == part1.get(f"stack_head_{arm}") for arm in arms):
+        return None, []
+    repo = Path(roots[arms[0]])                   # the reference worktree's repository holds both commit sets
+    problems += p426_plan.part1_commit_problems(part1, repo, entry)
+    base = p426_plan._git(repo, "rev-parse", f"{heads['x']}^")
+    derived = p426_plan._git(repo, "rev-parse", f"{base}^") if base else ""
+    # item 5 (P14 / F6): the shipped base is the part-2 freeze's recorded shipped main when that record exists, else X'^^ (recorded
+    # here); either way N16'^ must equal it and be an ancestor of refs/heads/main
+    part2, found = p426_plan.part2_record(wd)
+    problems += found
+    if part2 is not None:
+        shipped = dict(main_commit=(part2.get("shipped") or {}).get("main_commit"), source="the part-2 record")
+    else:
+        shipped = dict(main_commit=derived, source="X'^^")
+    problems += p426_plan.shipped_base_problems(repo, base, shipped["main_commit"], "refreshed family")
+    found, _sha = p426_plan.st4_family_commit_problems(repo, {"n16": base, "x": heads["x"], "v": heads["v"]},
+                                                        shipped["main_commit"] or derived, entry, "refreshed family")
+    problems += found
+    p1_roots = _part1_roots(a, arms)
+    missing = sorted(set(arms) - set(p1_roots))
+    if missing:
+        problems.append(f"--part1-worktree must name {list(arms)} (part 1's live worktrees: their venv manifests are proof "
+                        f"fields), missing {missing}")
+    s3, found = p426_plan.stage3_a8_v8(getattr(ops, "stack_repo", None))
+    problems += [f"stage 3's A8 decider v8: {p}" for p in found]
+    doc = s3["doc"] if isinstance(s3["doc"], dict) else {}
+    live = dict({k: idents[arms[0]].get(k) for k in IDENTITY_KEYS}, tg2_draw_sha256=schedules.TG2_DRAW_SHA256,
+                tg2_universe_sha256=schedules.TG2_UNIVERSE_SHA256, tg2_image_id=tg2_grade.pinned_image_id(),
+                grader_image_id=measured_grader_image_id(inputs))
+    a8 = dict(stage3_v8=dict(path=s3["path"], sha256=s3["sha256"], x_commit=doc.get("x_commit")),
+              fields={k: dict(stage3=doc.get(k), refreshed=live.get(k)) for k in p426_plan.A8_IDENTITY_FIELDS})
+    proof, found = p426_plan.refresh_proof(
+        repo=repo, part1_record=part1, part1_record_sha256=part1_sha, part1_roots=p1_roots, refreshed_roots=dict(roots),
+        entry=entry, idn=idn, sections=("tg2",), scratch=Path(wd) / idn.scratch / "refresh", workdir=wd, a8=a8,
+        shipped=shipped,
+        plan_reference=dict(commit=doc.get("x_commit"), stage=None, part=None, pair=list(p426_plan.ST3.tg2_pair),
+                            key=p426_plan.ST3.key),
+        plan_refreshed=dict(commit=heads["v"], stage=4, part=None, pair=list(arms), key=idn.key))
+    return proof, problems + found
 
 
 def cmd_v8(a, ops, checks, wd):
@@ -1246,14 +1393,23 @@ def cmd_v8(a, ops, checks, wd):
     problems += build_problems(inputs, gitlinks)
     if kv and inputs.get("build") not in p426_plan.KV_BUILDS:
         problems.append(f"build {inputs.get('build')!r} is not a KV build {p426_plan.KV_BUILDS}")
+    idents = {arm: ops.identity(p) for arm, p in zip(arms, (off, on))}
+    tg1_part1 = None
+    if idn is p426_plan.ST4P2:                   # S32-P20 item 9 (D3): the probe identity bound to part 1's tg1 v8
+        p1v8, found = p426_plan.part1_tg1_v8(getattr(ops, "stack_repo", None))
+        problems += [f"part 1's tg1 v8: {p}" for p in found]
+        p1doc = p1v8["doc"] if isinstance(p1v8["doc"], dict) else {}
+        tg1_part1 = dict(path=p1v8["path"], sha256=p1v8["sha256"],
+                         fields={k: dict(part1=p1doc.get(k), refreshed=idents[r0].get(k)) for k in p426_plan.TG1_IDENTITY_FIELDS})
     if stage is not None:                        # S31-P13 (constraint 6): build s4, the Wave 1 record's pair commits
         commits = {f"{arm}_commit": st[arm]["head"] for arm in arms}
-        problems += st4_v8_wave1_problems(dict(idn.fields, arms=list(arms), build=inputs.get("build"), **commits), wd, stage=idn)
+        problems += st4_v8_wave1_problems(dict(idn.fields, arms=list(arms), build=inputs.get("build"), **commits,
+                                               **({"tg1_part1": tg1_part1, **{k: idents[r0].get(k) for k in IDENTITY_KEYS}}
+                                                  if tg1_part1 is not None else {})), wd, stage=idn)
         problems += p426_plan.identity_path_problems(idn, Path(a.out), "--out", workdir=wd)
         problems += p426_plan.stage_worktree_problems(idn, dict(zip(arms, (off, on))), wd)
     elif kv:
         problems += p426_plan.stage_path_problems(p426_plan.DEFAULT_STAGE, Path(a.out), "--out", workdir=wd)
-    idents = {arm: ops.identity(p) for arm, p in zip(arms, (off, on))}
     for key in IDENTITY_KEYS:
         if not re.fullmatch(r"[0-9a-f]{64}", str(idents[r0].get(key))) or idents[r0].get(key) != idents[r_second].get(key):
             problems.append(f"{key} differs between the arms (or is missing)")
@@ -1264,6 +1420,13 @@ def cmd_v8(a, ops, checks, wd):
                                           manifest_path=a.rehearsal_manifest, manifest_sha=manifest["sha256"], wd=wd, arms=arms,
                                           **({"stage": stage} if stage is not None else {}))
     problems += rehearsal
+    if idn is p426_plan.ST4P2:                   # S32-P20 items 3 / 4: the rehearsal ran on the refreshed heads and env manifests
+        part2, found = p426_plan.part2_record(wd)
+        problems += found
+        problems += refreshed_rehearsal_problems(
+            manifest, (Path(a.r1_off), Path(a.r1_on), Path(a.r2), Path(a.r3)), arms=arms,
+            heads={arm: st[arm]["head"] for arm in arms}, idn=idn, corpus="tg1",
+            envs={arm: p426_plan.refresh_env_reference(part2, arm) for arm in arms})
     walls = need_walls(ops.historical_walls(), "w_python_s", "w_go_s", "max_request_elapsed_s")
     r1 = [e for e in (request_elapsed_max(a.r1_off), request_elapsed_max(a.r1_on)) if e is not None]
     if not r1:
@@ -1289,6 +1452,7 @@ def cmd_v8(a, ops, checks, wd):
         settle_bound_s=settle, generic_pred_s=chain_core.GENERIC_PRED_S, volatile_env_keys=list(VOLATILE_ENV_KEYS),
         r1_env_difference=diffs, rehearsal_manifest_sha256=manifest["sha256"],
         client_step_cap=dict(seconds=prc.CLIENT_STEP_CAP_S, source=prc.CLIENT_STEP_CAP_SOURCE, bound_by="opencode_exe_sha256"),   # P593
+        **({"tg1_part1": tg1_part1} if tg1_part1 is not None else {}),   # S32-P20 item 9: part 1's tg1 v8 probe identity
         stack_suite_receipt_sha256=inputs["stack_suite_receipt_sha256"], **{k: idents[r0][k] for k in IDENTITY_KEYS}))
 
 
@@ -1592,12 +1756,27 @@ def _st4_roots(a):
     return roots
 
 
+def _part1_roots(a, arms):
+    """S32-P20 (constraint 14): `--part1-worktree <arm>=<path>` — part 1's live worktrees of `arms` (their venv manifests)."""
+    roots = {}
+    for v in getattr(a, "part1_worktree", None) or []:
+        arm, sep, path = v.partition("=")
+        if not sep or arm not in arms or arm in roots or not path:
+            raise Refusal(f"--part1-worktree {v!r} is not <arm>=<path> for {list(arms)} (once each)")
+        roots[arm] = Path(path).resolve()
+    return roots
+
+
 def cmd_st4p2_wave1(a, ops, checks, wd):
-    """S32-P5 (constraint 4): the part-2 Wave 1 frozen record `$STACK_WORKDIR/m76/p426/st4p2/frozen.s4.json` (exclusive-created,
-    `{stage: 4, part: 2}`), bound to part 1: written only when the part-1 record (`--part1-frozen`) self-hash verifies and it is
-    a part-1 record; part 1's freeze checks (unchanged) pass on the three live part-1 worktrees (n16, x, v: X re-proves V = X +
-    `m72_v1` and X = the shipped entry); and every arm commit, worktree, registry hash and pin the part-1 record holds equals
-    what the live worktrees give now. The record holds the part-1 record's sha256 and the run pair (n16, v)."""
+    """S32-P5 (constraint 4) / S32-P20 (constraint 14): the part-2 Wave 1 frozen record `$STACK_WORKDIR/m76/p426/st4p2/
+    frozen.s4.json` (exclusive-created, `{stage: 4, part: 2}`) of the REFRESHED arm family (`--arm-worktree n16=… x=… v=…`, the
+    canonical worktrees), bound to part 1 (`--part1-frozen`): written only when part 1's record self-hash verifies, it is a part-1
+    record and it holds against part 1's own commit objects (`p426_plan.part1_commit_problems`, never live worktrees); the
+    refreshed family passes the stage-4 freeze rules against its own base and the shipped `main` (`st4_freeze_problems`); and the
+    refresh proof holds for every arm (`p426_plan.refresh_proof`: the same served configuration — entry, globals, gitlinks, pins,
+    locks, the venv manifests against part 1's live worktrees `--part1-worktree n16=… x=… v=…` —, the same Wave 1 / tg1 plan as
+    data, clean worktrees). The record holds the refreshed commits, part 1's record sha256 and commits, the run pair (n16, v)
+    and `refresh` (every proof field)."""
     idn = p426_plan.ST4P2
     entry = p426_plan.p426_ids.ENTRY
     want = p426_plan.kv_frozen_path(wd, idn.build, stage=idn).resolve()
@@ -1613,15 +1792,40 @@ def cmd_st4p2_wave1(a, ops, checks, wd):
         raise Refusal(f"--part1-frozen must be $STACK_WORKDIR/{p426_plan.ST4.scratch}/{part1_want.name} (part 1's one Wave 1 "
                       f"record), not {src.name} elsewhere")
     part1 = read_json(src, "--part1-frozen")
+    if not isinstance(part1, dict):
+        raise Refusal("--part1-frozen: the part-1 record is not an object")
     roots = _st4_roots(a)
+    p1_roots = _part1_roots(a, p426_plan.ST4.record_arms)
+    main_root = Path(a.main_root).resolve()
+    problems = [] if ph.sealed_ok(part1) else ["the part-1 record's self-hash does not verify"]
+    problems += p426_plan.record_identity_problems(part1, p426_plan.ST4, "the part-1 record")
+    if part1.get("kind") != p426_plan.KIND_ST4_WAVE1:
+        problems.append(f"the part-1 record's kind {part1.get('kind')!r} is not {p426_plan.KIND_ST4_WAVE1!r}")
+    problems += p426_plan.part1_commit_problems(part1, main_root, entry)          # two validations, never mixed
     try:
-        live, states = p426_plan.st4_frozen_record(roots, Path(a.main_root), entry, a.shipped_ref)
+        live, states = p426_plan.st4_frozen_record(roots, main_root, entry, a.shipped_ref)
     except ValueError as exc:
         raise Refusal(str(exc)) from None
-    problems = p426_plan.st4p2_freeze_problems(part1, live, states, roots, entry)
+    problems += [f"refreshed family: {p}" for p in p426_plan.st4_freeze_problems(live, states, roots, entry)]
+    shipped_main = (live.get("shipped") or {}).get("main_commit")
+    problems += p426_plan.shipped_base_problems(main_root, live.get("stack_head_n16"), shipped_main, "refreshed family")
+    problems += p426_plan.stage_worktree_problems(idn, roots, wd)
+    missing = sorted(set(p426_plan.ST4.record_arms) - set(p1_roots))
+    if missing:
+        problems.append(f"--part1-worktree must name {list(p426_plan.ST4.record_arms)} (part 1's live worktrees: their venv "
+                        f"manifests are proof fields), missing {missing}")
+    proof, found = p426_plan.refresh_proof(
+        repo=main_root, part1_record=part1, part1_record_sha256=part1.get("sha256"), part1_roots=p1_roots, refreshed_roots=roots,
+        entry=entry, idn=idn, sections=("wave1", "tg1"), scratch=Path(wd) / idn.scratch / "refresh", workdir=wd,
+        shipped=dict(main_commit=shipped_main, source="the part-2 freeze"),
+        plan_reference=dict(commit=part1.get("stack_head_v"), stage=4, part=None, pair=list(p426_plan.ST4.pair),
+                            key=p426_plan.ST4.key),
+        plan_refreshed=dict(commit=live.get("stack_head_v"), stage=4, part=2, pair=list(idn.pair), key=idn.key))
+    problems += found
     if problems:
-        raise Refusal(f"{idn.label} freeze refused, nothing written: " + "; ".join(problems))
-    return write_record(want, p426_plan.st4p2_frozen_record(part1, portable(src.resolve(), wd, "--part1-frozen")))
+        raise Refusal(f"{idn.label} freeze refused, nothing written: " + "; ".join(dict.fromkeys(problems)))
+    return write_record(want, p426_plan.st4p2_frozen_record(part1, portable(src.resolve(), wd, "--part1-frozen"), live=live,
+                                                            refresh=proof))
 
 
 class RefusingParser(argparse.ArgumentParser):
@@ -1649,6 +1853,10 @@ def parse_args(argv):
                     help="S32-P5: 2 = the part-2 record (…/st4p2/frozen.s4.json) bound to --part1-frozen")
     w1.add_argument("--part1-frozen", default=None, help="--part 2: the part-1 Wave 1 record (…/m76/p426/st4/frozen.s4.json)")
     w1.add_argument("--arm-worktree", action="append", default=[], help="<arm>=<worktree> for n16 (the base), x, v")
+    for p in (w1, sub.choices["v8"]):
+        p.add_argument("--part1-worktree", action="append", default=[],
+                       help="S32-P20 (constraint 14): <arm>=<part 1's live worktree> (its venv manifest); the part-2 freeze: n16, "
+                            "x, v; the part-1 tg2 v8 on refreshed arms: x, v")
     w1.add_argument("--main-root", required=True, help="the main checkout holding the shipped ref")
     w1.add_argument("--shipped-ref", default="main",
                     help="the shipped stack ref (default main); must resolve to the commit `main` points to, else refused")
@@ -1682,6 +1890,8 @@ def parse_args(argv):
             a.part = None
         if a.part is None and a.part1_frozen:
             raise Refusal("--part1-frozen is the part-2 freeze's (--part 2)")
+        if a.part is None and a.part1_worktree:
+            raise Refusal("--part1-worktree is the part-2 freeze's (--part 2) and the part-1 tg2 v8's")
     if a.cmd == "amend":
         if (a.stage is not None or a.part is not None or a.pair) and a.lever != "kv":
             raise Refusal("--stage / --part / --pair are lever kv flags (M76)")
@@ -1697,6 +1907,9 @@ def parse_args(argv):
             check_tg2_pair(a.arms, command_identity(a))
             if a.cmd == "v8" and (a.r1_off or a.r1_on):          # change review L5: spec §3 "no R1"
                 raise Refusal("--r1-off / --r1-on: the tg2 v8 base has no R1 (the pilot pair takes R1's role)")
+        if getattr(a, "part1_worktree", None) and not (a.cmd == "v8" and a.corpus == "tg2"
+                                                       and command_identity(a) is p426_plan.ST4):
+            raise Refusal("--part1-worktree is the part-1 tg2 v8's (--corpus tg2 --stage 4) and the part-2 freeze's")
     return a
 
 
