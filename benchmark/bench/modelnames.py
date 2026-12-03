@@ -32,6 +32,7 @@ should stay.
 from __future__ import annotations
 
 import functools
+import json
 import re
 from dataclasses import dataclass
 from pathlib import Path
@@ -48,8 +49,21 @@ _M76_WAVE2 = re.compile(r"^benchmark/results/m76/wave2(\.[a-z0-9][a-z0-9.-]*)?/(
 _M76_TG2_POSITIVES = re.compile(r"^benchmark/results/m76/tg2/positives-\d{8}(-[a-z0-9][a-z0-9.-]*)?/(positives\.json|run/[a-z0-9_+-]+/[^/]+\.jsonl?)$")
 # S26-P16b: a frozen panel packet (the verbatim answers a judge sees) and a judge verdict are data; README_JUDGE.md / FROZEN.json stay checked.
 # S26-P16c: a panel member's generated, sha-bound FROZEN.json (it embeds each item's task prompt verbatim) is data too.
-_PANEL_FROZEN = re.compile(r"^benchmark/results/m76/panel/A\d(?:-s\d)?/(?:FROZEN\.json|manifest\.jsonl)$")   # P613: p426's stays checked
-_PANEL_PACKET = re.compile(r"^benchmark/results/(?:p426/panel|m76/panel/A\d(?:-s\d)?)/[A-Za-z0-9:._-]+/batch\d{2,}/p\d{4,}\.(?:md|verdict\.json|failed\.txt)$")
+# S32-P5 constraint 13: the same shapes under every run identity's panel namespace (`m76/panel/`, `m76/panel.st4/`,
+# `m76/panel.st4p2/`), read on first use from `m76_panel_ns.json` beside this file, the one table the identity descriptor
+# (`p426_plan.PANEL_NS`) also reads (no repo import: the hook runs as `python -I modelnames.py`).
+@functools.lru_cache(maxsize=None)
+def _m76_panel_alt() -> str:
+    table = json.loads(Path(__file__).with_name("m76_panel_ns.json").read_text(encoding="utf-8"))
+    return "|".join(re.escape(p) for p in sorted({f"benchmark/results/m76/{ns}" for ns in table.values()}))
+
+
+@functools.lru_cache(maxsize=None)
+def _panel_res() -> tuple[re.Pattern, re.Pattern]:
+    alt = _m76_panel_alt()
+    frozen = re.compile(rf"^(?:{alt})/A\d(?:-s\d)?/(?:FROZEN\.json|manifest\.jsonl)$")   # P613: p426's stays checked
+    packet = re.compile(rf"^(?:benchmark/results/p426/panel|(?:{alt})/A\d(?:-s\d)?)/[A-Za-z0-9:._-]+/batch\d{{2,}}/p\d{{4,}}\.(?:md|verdict\.json|failed\.txt)$")
+    return frozen, packet
 # P650 / C293: a panel member's or helper's raw report under `docs/reviews/<item>/` is verbatim model output — data. The designer's
 # files beside it (dispositions, notes) stay checked.
 _REVIEW_OUTPUT = re.compile(
@@ -296,7 +310,7 @@ def diff_violations(diff: str, *, root: str | None = None) -> list[Violation]:
             # EvalPlus grader output *_samples_eval_results.json, which embeds the
             # model's solution code ('low' blocked the S2b mbpp commit, 2026-09-07).
             # P437: harvested Wave-1 evidence is a verbatim, sha-manifested copy (registry, receipts, logs) — data too.
-            is_result_rows = _P426_WAVE1.match(path) or _P426_WAVE2.match(path) or _M76_WAVE2.match(path) or _M76_TG2_POSITIVES.match(path) or _PANEL_PACKET.match(path) or _PANEL_FROZEN.match(path) or _REVIEW_OUTPUT.match(path) or path.startswith(_PINNED_OFF_FIXTURE) or _M76_B3_REGISTRY_FIXTURE.match(path) or _M76_B4B2_PILOT_FIXTURE.match(path) or path.startswith("benchmark/results/") and (
+            is_result_rows = _P426_WAVE1.match(path) or _P426_WAVE2.match(path) or _M76_WAVE2.match(path) or _M76_TG2_POSITIVES.match(path) or _panel_res()[1].match(path) or _panel_res()[0].match(path) or _REVIEW_OUTPUT.match(path) or path.startswith(_PINNED_OFF_FIXTURE) or _M76_B3_REGISTRY_FIXTURE.match(path) or _M76_B4B2_PILOT_FIXTURE.match(path) or path.startswith("benchmark/results/") and (
                 path.endswith(".jsonl")
                 or path.endswith("_samples_eval_results.json")
                 or ("/result/" in path and path.endswith("_result.json"))

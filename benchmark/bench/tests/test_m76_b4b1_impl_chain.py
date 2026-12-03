@@ -159,13 +159,51 @@ def test_the_argv_refusals():
     assert T.CORE_SPECS["probe_data"][-1] == "benchmark/opencode_bench_v2_web_tg2.json"
 
 
+def _stage3_records(tmp_path):
+    """A readable, sealed stage-3 (n16, x) tg2 v8 base + timeout amendment + rehearsal manifest (S32-P5 fix round 1: `record_identity`
+    fails closed, so a leg-name check needs a record it can read)."""
+    base = ph.write_exclusive(tmp_path / "v8_base.json", dict(kind=fz.KIND_V8, lever="kv", arms=["n16", "x"], corpus="tg2"))
+    amend = ph.write_exclusive(tmp_path / "amendment.json", dict(kind=fz.KIND_AMENDMENT, v8_base_sha256=base["sha256"], corpus="tg2"))
+    reh = tmp_path / "reh"
+    reh.mkdir()
+    manifest = ph.write_exclusive(reh / "rehearsal_manifest.json", dict(kind=fz.KIND_REHEARSAL, lever="kv", arms=["n16", "x"], corpus="tg2"))
+    return tmp_path / "amendment.json", reh / "rehearsal_manifest.json", (base, amend, manifest)
+
+
 def test_the_out_root_must_be_the_legs_name(tmp_path):
+    """Amended (S32-P5 fix round 1, designer ruling): the leg-name check runs on a READABLE stage-3 record (an unreadable
+    `--frozen-record` no longer behaves as stage 3: see `test_an_unreadable_frozen_record_refuses`)."""
     T = _T()
-    a = T.parse_args(_argv("--leg", "s1", out=tmp_path / "m76" / "p426" / "wave2.tg2" / "tg2-m76-x-s2.a1"))
+    amend, manifest, _ = _stage3_records(tmp_path)
+    a = T.parse_args(_argv("--leg", "s1", out=tmp_path / "m76" / "p426" / "wave2.tg2" / "tg2-m76-x-s2.a1",
+                           extra=("--frozen-record", str(amend))))
     with pytest.raises(T.Refused, match="tg2-m76-x-s1"):
         T.check_out_root(a, a.out_root and Path(a.out_root))
-    a = T.parse_args(_argv("--rehearsal", "r3", arm="n16", out=tmp_path / "tg2-m76-n16-rehearsal-r3.a2"))
+    a = T.parse_args(_argv("--rehearsal", "r3", arm="n16", out=tmp_path / "tg2-m76-n16-rehearsal-r3.a2",
+                           extra=("--frozen-record", str(manifest))))
     T.check_out_root(a, Path(a.out_root))
+
+
+@pytest.mark.parametrize("how", ["missing", "not-json", "unsealed", "wrong-kind", "no-arms"])
+def test_an_unreadable_frozen_record_refuses(tmp_path, how):
+    """[NEW, S32-P5 fix round 1] the leg's name comes from the record's identity, and `record_identity` fails closed: a record that is
+    missing, not JSON, not sealed, of the wrong kind or without arms refuses at the leg-name check (never stage 3 by default)."""
+    T = _T()
+    amend, _manifest, (base, _a, _m) = _stage3_records(tmp_path)
+    path = tmp_path / "bad.json"
+    if how == "not-json":
+        path.write_text("{")
+    elif how == "unsealed":
+        path.write_text(json.dumps({k: v for k, v in json.loads(amend.read_text()).items() if k != "sha256"}))
+    elif how == "wrong-kind":
+        path = tmp_path / "v8_base.json"                       # a v8 base given to a chain-mode (amendment) leg
+    elif how == "no-arms":
+        doc = ph.write_exclusive(tmp_path / "other" / "v8_base.json", dict(kind=fz.KIND_V8, lever="kv", corpus="tg2"))
+        ph.write_exclusive(tmp_path / "other" / "amendment.json", dict(kind=fz.KIND_AMENDMENT, v8_base_sha256=doc["sha256"], corpus="tg2"))
+        path = tmp_path / "other" / "amendment.json"
+    a = T.parse_args(_argv("--leg", "s1", out=tmp_path / "tg2-m76-x-s1.a1", extra=("--frozen-record", str(path))))
+    with pytest.raises(T.Refused, match="frozen-record"):
+        T.check_out_root(a, Path(a.out_root))
 
 
 def test_the_chain_config_and_the_plan():

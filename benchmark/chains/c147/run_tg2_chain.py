@@ -24,6 +24,7 @@ from bench import chain_ops as co  # noqa: E402
 from bench import corpus_tg2  # noqa: E402
 from bench import datefreeze  # noqa: E402
 from bench import p426_freeze as fz  # noqa: E402
+from bench import p426_plan  # noqa: E402
 from bench import run_config as rc  # noqa: E402
 from bench import schedules  # noqa: E402
 from chains.c147 import run_tg1_chain as t1  # noqa: E402
@@ -37,7 +38,9 @@ REHEARSALS = {"r2": dict(inject="reconcile-mismatch", arm="x"), "r3": dict(injec
               "r4": dict(inject=core.INJECT_RUNAWAY, arm="x")}
 INJECT_LANGS = dict(r2="rust", r3="rust")             # the R2 / R3 injections fire on the first Rust item (R4: R3's language)
 DEFAULT_DRAW = REPO / "benchmark/m65/tg2_draw.json"
-REHEARSAL_DIR = ("m76", "p426", "rehearsal.tg2")
+REHEARSAL_DIR = ("m76", "p426", "rehearsal.tg2")      # stage 3's; S32-P5 (C404): the record identity's (`rehearsal_dir`)
+REHEARSAL_ROLE = {"r2": 1, "r3": 0, "r4": 1}           # the pair index each rehearsal runs on (treatment / reference / treatment)
+KV_ARMS = tuple(a for a in p426_plan.KV_ARMS if any(a in (i.tg2_pair or ()) for i in p426_plan.IDENTITIES.values()))
 _HERE = "/".join(("benchmark", "chains", "c147"))          # in parts: this module reads no chain rows (test_p371_chain_rows)
 NAMED_LIFECYCLE = {"runner": f"{_HERE}/run_tg2_chain.py", "chain_ops": "benchmark/bench/chain_ops.py",
                    "launcher": f"{_HERE}/drive_chain.sh", "launch_tg1": f"{_HERE}/launchers/launch_tg1.sh"}
@@ -64,9 +67,50 @@ def lifecycle_files(repo):
     return core.lifecycle_member_files(repo, NAMED_LIFECYCLE["runner"], NAMED_LIFECYCLE)
 
 
+def record_identity(a):
+    """S32-P5 (C404): (identity, pair) of `--frozen-record`'s base record. Fail closed: a record that cannot be read, is not
+    sealed, is of the wrong kind or carries malformed identity fields / arms is refused (never stage 3 by default)."""
+    from bench import p426_record
+    try:
+        base = p426_record.load(a.frozen_record, mode=a.mode, rehearsal=a.rehearsal)["base"]
+    except Exception as exc:  # noqa: BLE001 — every failure to read the record refuses
+        raise Refused(f"REFUSED: --frozen-record cannot be read: {exc}") from None
+    try:
+        idn = p426_plan.identity_of_record(base)
+    except ValueError as exc:
+        raise Refused(f"REFUSED: --frozen-record: {exc}") from None
+    arms = base.get("arms") if isinstance(base, dict) else None
+    if not (isinstance(arms, list) and arms and all(isinstance(x, str) for x in arms)):
+        raise Refused(f"REFUSED: --frozen-record: arms {arms!r} is not a list of arm names")
+    return idn, tuple(arms)
+
+
+def _argv_identity(a):
+    """Argv validation only (`parse_args`): the record's (identity, pair) when it reads, else stage 3's tg2 rules as before
+    S32-P5. Never decides what a leg runs: `main` reaches `record_identity` (fail closed) before any leg starts."""
+    try:
+        return record_identity(a)
+    except Refused:
+        return p426_plan.ST3, p426_plan.ST3.tg2_pair
+
+
 def leg_name(a):
-    """`tg2-m76-<arm>-<leg>` or `tg2-m76-<arm>-rehearsal-<r>` (spec §2)."""
-    return f"tg2-m76-{a.kv_arm}-" + (f"rehearsal-{a.tg2_leg}" if a.rehearsal else a.tg2_leg)
+    """`tg2-m76-<arm>-<leg>` or `tg2-m76-<arm>-rehearsal-<r>` (spec §2); S32-P5 (C404): under the record's identity (part 1:
+    `tg2-m76-st4-<arm>-…`)."""
+    idn, _ = record_identity(a)
+    try:
+        return p426_plan.tg2_leg_name(a.kv_arm, f"rehearsal-{a.tg2_leg}" if a.rehearsal else a.tg2_leg, idn)
+    except ValueError as exc:
+        raise Refused(f"REFUSED: --frozen-record: {exc}") from None
+
+
+def rehearsal_dir(a):
+    """The tg2 rehearsal root of the record's identity: `m76/p426/rehearsal.tg2` (stage 3) | `…/rehearsal.tg2/st4` (part 1)."""
+    idn, _ = record_identity(a)
+    try:
+        return tuple(p426_plan.kv_tg2_rehearsal_scratch(idn).split("/"))
+    except ValueError as exc:
+        raise Refused(f"REFUSED: --frozen-record: {exc}") from None
 
 
 def record_kind(a):
@@ -138,7 +182,7 @@ def parse_args(argv):
     ap.add_argument("--pause-file", default=None, metavar="PATH",
                     help="S27 §8.2: the sequencer's PAUSE file; present at an accepted item boundary, the leg holds there")
     ap.add_argument("--lever", required=True, choices=["kv"])
-    ap.add_argument("--kv-arm", required=True, choices=list(fz.TG2_PAIR))        # change review L6: the tg2 pair's arms
+    ap.add_argument("--kv-arm", required=True, choices=list(KV_ARMS))   # change review L6: the tg2 pairs' arms (S32-P5: x, v)
     ap.add_argument("--tg2-draw", default=str(DEFAULT_DRAW), help="the pinned tg2 draw (default benchmark/m65/tg2_draw.json)")
     a = ap.parse_args(argv)
     t1.parse_models(ap, a)
@@ -153,15 +197,21 @@ def parse_args(argv):
     if not a.campaign_core.strip():
         ap.error("--campaign-core must name a git tag or commit")
     if a.rehearsal:                                              # E2: the core's `chain s1` rehearsal with its injection
-        if a.kv_arm != REHEARSALS[a.rehearsal]["arm"]:
-            ap.error(f"--rehearsal {a.rehearsal} runs on {REHEARSALS[a.rehearsal]['arm']}, not {a.kv_arm}")
+        which = a.rehearsal
         if a.pair_receipt:
             ap.error("a rehearsal leg has no pair receipt")
         a.tg2_leg, a.mode, a.sessions, a.inject = a.rehearsal, "chain", ["s1"], REHEARSALS[a.rehearsal]["inject"]
         a.rehearsal = True
+        idn, pair = _argv_identity(a)                            # S32-P5: R2 / R4 on the treatment, R3 on the reference
+        want = REHEARSALS[which]["arm"] if idn is p426_plan.ST3 or len(pair) != 2 else pair[REHEARSAL_ROLE[which]]
+        if a.kv_arm != want:
+            ap.error(f"--rehearsal {which} runs on {want}, not {a.kv_arm}")
     else:
         a.tg2_leg, a.inject, a.rehearsal = a.leg, None, False
         a.mode, a.sessions = ("pilot", []) if a.leg == "pilot" else ("chain", [a.leg])
+    idn, _ = _argv_identity(a)                                   # change review L6 / S32-P5: an arm of the record identity's
+    if a.kv_arm not in (idn.tg2_pair or ()):                     # tg2 pair (stage 3 / unreadable: n16, x; part 1: x, v)
+        ap.error(f"--kv-arm {a.kv_arm} is not an arm of the {idn.label} tg2 pair {list(idn.tg2_pair or ())}")
     # what the shared core reads of a tg1-shaped namespace (none of it is a tg2 flag)
     a.smoke, a.pred_s, a.generation_sha, a.frozen_date_from = False, [], None, None
     a.universe, a.occurrences, a.arm_idle_s = None, None, 600.0
@@ -182,7 +232,7 @@ def check_frozen_record(a):
     if rec["base"].get("corpus") != "tg2":
         raise Refused("REFUSED: --frozen-record does not name corpus tg2: a tg2 leg runs only under the tg2 records")
     try:
-        fz.check_tg2_pair(rec["base"].get("arms"))
+        fz.check_tg2_pair(rec["base"].get("arms"), fz.identity_of(rec["base"]))     # S32-P5: the record identity's tg2 pair
     except fz.Refusal as exc:
         raise Refused(f"REFUSED: --frozen-record: {exc}") from None
     return rec
@@ -198,9 +248,10 @@ def main(argv=None, ops=None, timers=None, log_out=None, lifecycle_files=None, c
     if out_root.exists():
         raise Refused(f"REFUSED: --out-root {out_root.name} exists (a P426 leg runs on a fresh out-root)")
     if a.rehearsal:
-        reh = Path(wd).joinpath(*REHEARSAL_DIR).resolve()
+        rdir = rehearsal_dir(a)
+        reh = Path(wd).joinpath(*rdir).resolve()
         if reh not in out_root.resolve().parents:
-            raise Refused(f"REFUSED: --rehearsal writes only under $STACK_WORKDIR/{'/'.join(REHEARSAL_DIR)}/")
+            raise Refused(f"REFUSED: --rehearsal writes only under $STACK_WORKDIR/{'/'.join(rdir)}/")
     check_frozen_record(a)
     if a.pair_receipt:
         t1.check_pair_receipt(a.pair_receipt)

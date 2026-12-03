@@ -127,7 +127,7 @@ def _events(att, row, rid, top, ref):
     recs = [f for f in (att["harvest"].get("files") or []) if isinstance(f, dict) and f.get("published") == published
             and f.get("destination") == "evidence"]
     if not isinstance(want, str) or len(recs) != 1 or recs[0].get("sha256") != want or \
-            recs[0].get("published_sha256") != got:
+            not P._evidence_bound(recs[0], published, got, (top, ref)):     # S32-P5 constraint 13: or via SCRUB_MANIFEST.json
         raise _refusal(f"{att['name']} {rid}: events file {published} (sha256 {got}) is not bound by a single HARVEST "
                        f"record (raw sha256 == row evidence_sha256.events {want!r}, published_sha256 == the bytes read)")
     return published, data

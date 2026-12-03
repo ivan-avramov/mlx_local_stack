@@ -39,42 +39,46 @@ WAVE1 = Path("benchmark") / "results" / "p426" / "wave1"
 M76 = Path("benchmark") / "results" / "m76"          # M76 B3: every KV-lever result lives here, never under p426/
 
 
-def wave1_dir(build="s", lever="mtp", stage=None):
+def wave1_dir(build="s", lever="mtp", stage=None, part=None):
     """`wave1` for S, `wave1.<label>` for any other build (T3 §4: a label never reads or writes another label's dossiers).
     M76 (lever kv): `benchmark/results/m76/wave1` (the KV builds, `p426_plan.KV_BUILDS`); S31-P13 stage 4:
-    `benchmark/results/m76/wave1.st4` (`p426_plan.stage_results`)."""
-    from bench.p426_plan import check_build, check_kv_build, check_stage_build, is_s, stage_results
+    `benchmark/results/m76/wave1.st4` (`p426_plan.stage_results`); S32-P5 part 2 `wave1.st4p2`."""
+    from bench.p426_plan import check_build, check_kv_build, check_stage_build, identity, is_s, stage_results
 
     if lever == "kv":
         check_kv_build(build)
-        if stage is not None:
-            check_stage_build(stage, build)
-            return stage_results(stage, "wave1")
+        idn = identity(stage, part)
+        if not idn.default:
+            check_stage_build(idn, build)
+            return stage_results(idn, "wave1")
         return M76 / "wave1"
-    if stage is not None:
+    if stage is not None or part is not None:
         raise ValueError("stage is a lever kv (M76) parameter")
     return WAVE1 if is_s(build) else WAVE1.with_name(f"wave1.{check_build(build)}")
 
 
-def panel_dir(lever="mtp", stage=None):
-    """The committed panel directory: P426's, or (lever kv) `benchmark/results/m76/panel` (S31-P13 stage 4: `panel.st4`)."""
-    if lever == "kv" and stage is not None:
+def panel_dir(lever="mtp", stage=None, part=None):
+    """The committed panel directory: P426's, or (lever kv) `benchmark/results/m76/panel` (S31-P13 stage 4: `panel.st4`; S32-P5
+    part 2: `panel.st4p2`)."""
+    if lever == "kv" and (stage is not None or part is not None):
         from bench.p426_plan import stage_results
 
-        return stage_results(stage, "panel")
+        return stage_results(stage, "panel", part)
     return M76 / "panel" if lever == "kv" else WAVE1.parent / "panel"
 
 
-def stage_binding_problems(stage, name, rel):
-    """S31-P13 (constraint 8): a KV leg / attempt name and its destination belong to one stage (`p426_plan.stage_of_name`,
-    `path_stage`); [] when both are `stage`'s."""
-    from bench.p426_plan import path_stage, stage_of_name
+def stage_binding_problems(stage, name, rel, part=None):
+    """S31-P13 (constraint 8): a KV leg / attempt name and its destination belong to one identity (`p426_plan.identity_of_name`,
+    `path_identity`); [] when both are the identity's (`stage` 3 / 4 or an `Identity`)."""
+    from bench.p426_plan import identity, identity_of_name, identity_path_problems
 
+    idn = identity(stage, part)
     problems = []
-    if stage_of_name(name) != stage:
-        problems.append(f"{name} is a stage-{stage_of_name(name)} name, the harvest is stage {stage} (stages never mix)")
-    if path_stage(rel, resolve=False) != stage:                  # repo-relative: never resolved, classified below its root
-        problems.append(f"{rel} is not a stage-{stage} destination (stages never mix)")
+    got = identity_of_name(name)
+    if got is not idn:
+        problems.append(f"{name} is a {got.hyph} name, the harvest is {idn.label} (stages never mix)")
+    if identity_path_problems(idn, rel, resolve=False):          # repo-relative: never resolved, classified below its root
+        problems.append(f"{rel} is not a {idn.hyph} destination (stages never mix)")
     return problems
 
 
@@ -105,13 +109,123 @@ class Scrub:
     def text(self, s):
         for form, token in self._paths():
             s = s.replace(form, token)
-        s = re.sub(rf"(?<![\w.-]){re.escape(self.user)}(?![\w-])", "<user>", s)
-        for host in sorted(self.hosts, key=len, reverse=True):
-            s = re.sub(rf"(?<![\w.-]){re.escape(host)}(?![\w-])", "localhost", s)
+        s = PROBE_HOME_RE.sub(PROBE_HOME, s)            # S32-P15: the probe's sandbox HOME, never a `/home/<name>/` lookalike
+        for token, repl in self._tokens():
+            s = replace_token(s, token, repl)
         return s
+
+    def _tokens(self):
+        """(token, placeholder): the box username, then each configured hostname, longest first."""
+        out = [(self.user, "<user>")] if self.user else []
+        return out + [(h, "localhost") for h in sorted((h for h in self.hosts if h), key=len, reverse=True)]
+
+    def residual(self, s):
+        """S32-P11: the classes (`username` / `hostname`, never the value) of every token the scrub could not remove from `s` —
+        in the raw text and in every JSON string it holds (nested JSON strings decoded too) — under the token rule of
+        `replace_token`; [] when none."""
+        found = set()
+        texts = [s] + list(_json_strings(s))
+        for token, repl in self._tokens():
+            if any(find_tokens(t, token) for t in texts):
+                found.add("username" if repl == "<user>" else "hostname")
+        return sorted(found)
 
     def raw_markers(self):
         return [m.encode() for m in (self.user, *self.hosts, *(f for f, _ in self._paths()))]
+
+
+# S32-P15: the opencode probe's sandbox HOME (`$STACK_WORKDIR/opencode-probe-v2/run-<id>/home`, with or without the prefix)
+PROBE_HOME = "$PROBE_HOME"
+PROBE_HOME_RE = re.compile(r"(?:\$STACK_WORKDIR/)?(?<![A-Za-z0-9._-])opencode-probe-v2/run-[A-Za-z0-9._-]+/home(?![A-Za-z0-9._-])")
+
+
+def _alnum(c):
+    return c.isascii() and c.isalnum()
+
+
+def _escaped_alnum(s, i):
+    """True when a `\\uXXXX` escape (any number of backslashes) starts at `i` and encodes an ASCII letter / digit."""
+    j = i
+    while j < len(s) and s[j] == "\\":
+        j += 1
+    if j == i or j + 5 > len(s) or s[j] != "u" or not all(c in _HEX for c in s[j + 1:j + 5]):
+        return False
+    return _alnum(chr(int(s[j + 1:j + 5], 16)))
+
+
+def _left_boundary(s, i):
+    """S32-P11: the token at `i` is not continued on its left by an ASCII letter / digit — in the raw text or through an escape
+    ending at `i` (`\\n` `\\t` `\\r` `\\b` `\\f`, `\\uXXXX` of a non-alphanumeric character, any number of backslashes: nested
+    JSON strings); a separator (`-`, `_`, `.`, `/`) is a boundary."""
+    if i == 0 or not _alnum(s[i - 1]):
+        return True
+    if s[i - 1] in "ntrbf" and i >= 2 and s[i - 2] == "\\":
+        return True
+    if i >= 6 and s[i - 5] == "u" and s[i - 6] == "\\" and all(c in _HEX for c in s[i - 4:i]):
+        return not _alnum(chr(int(s[i - 4:i], 16)))
+    return False
+
+
+def _right_boundary(s, j):
+    return j >= len(s) or (not _alnum(s[j]) and not _escaped_alnum(s, j))
+
+
+def find_tokens(s, token):
+    """Start offsets of `token` in `s` where it is not part of a longer ASCII letter / digit run (`_left_boundary`,
+    `_right_boundary`)."""
+    if not token:
+        return []
+    out, at = [], s.find(token)
+    while at != -1:
+        if _left_boundary(s, at) and _right_boundary(s, at + len(token)):
+            out.append(at)
+        at = s.find(token, at + 1)
+    return out
+
+
+def replace_token(s, token, repl):
+    """`s` with every `find_tokens` occurrence of `token` replaced by `repl`."""
+    hits = find_tokens(s, token)
+    if not hits:
+        return s
+    parts, last = [], 0
+    for at in hits:
+        if at < last:
+            continue
+        parts += [s[last:at], repl]
+        last = at + len(token)
+    return "".join(parts) + s[last:]
+
+
+def _json_strings(text, depth=0):
+    """Every string value / key of `text` read as JSON (a document or JSON lines), nested JSON strings decoded too (depth 4)."""
+    if depth > 4 or not text:
+        return
+    docs = []
+    try:
+        docs = [json.loads(text)]
+    except ValueError:
+        for line in text.splitlines() if depth == 0 else ():
+            line = line.strip()
+            if line[:1] in ("{", "["):
+                try:
+                    docs.append(json.loads(line))
+                except ValueError:
+                    continue
+    stack = list(docs)
+    while stack:
+        v = stack.pop()
+        if isinstance(v, dict):
+            for k, x in v.items():
+                stack.append(k)
+                stack.append(x)
+        elif isinstance(v, list):
+            stack.extend(v)
+        elif isinstance(v, str):
+            yield v
+            t = v.strip()
+            if t[:1] in ("{", "[", '"'):
+                yield from _json_strings(t, depth + 1)
 
 
 def _sha(b):
@@ -208,6 +322,7 @@ def _publish(src_bytes, rel, scrub, compressible=False, vectors=frozenset()):
         scrubbed = out.encode("utf-8")
         problems = [f"{rel}: PII after scrub: {v.path}:{v.line}: {v.why}"            # never the match (S24-P17: it is published)
                     for v in _main_pii(out, rel, vectors)]
+        problems += [f"{rel}: PII after scrub: a {c} token the scrub could not remove (S32-P11)" for c in scrub.residual(out)]
     published = scrubbed
     if compressible and len(scrubbed) > COMPRESS_BYTES:
         rel, published = f"{rel}.xz", lzma.compress(scrubbed)
@@ -244,21 +359,27 @@ def harvest(name, plan, *, main_root, receipts, stdout, log_slice, scrub, build=
                     build=build, lever="mtp")
 
 
-def harvest_kv(name, plan, *, main_root, receipts, stdout, log_slice, scrub, build, stage=None):
+def harvest_kv(name, plan, *, main_root, receipts, stdout, log_slice, scrub, build, stage=None, part=None):
     """M76 B3: `harvest` of a KV-lever leg, its dossier under `benchmark/results/m76/wave1/` (S31-P13 stage 4: `wave1.st4/`;
     a leg name of the other stage, or a plan of the other stage, refuses)."""
     return _harvest(name, plan, main_root=main_root, receipts=receipts, stdout=stdout, log_slice=log_slice, scrub=scrub,
-                    build=build, lever="kv", stage=stage)
+                    build=build, lever="kv", stage=stage, part=part)
 
 
-def _harvest(name, plan, *, main_root, receipts, stdout, log_slice, scrub, build, lever, stage=None):
+def _harvest(name, plan, *, main_root, receipts, stdout, log_slice, scrub, build, lever, stage=None, part=None):
     main_root = Path(main_root)
-    dossier = wave1_dir(build, lever, stage) / name
-    if lever == "kv":                                  # S31-P13: the name, the plan and the dossier are one stage's
-        st = 3 if stage is None else stage
+    dossier = wave1_dir(build, lever, stage, part) / name
+    if lever == "kv":                                  # S31-P13: the name, the plan and the dossier are one identity's
+        from bench.p426_plan import identity, identity_of_record
+
+        st = identity(stage, part)
         bad = stage_binding_problems(st, name, dossier)
-        if (plan.get("stage") or 3) != st:
-            bad.append(f"{name}: the plan is stage {plan.get('stage') or 3}'s, the harvest is stage {st}'s")
+        try:
+            got = identity_of_record(plan)
+        except ValueError as exc:
+            got, bad = None, bad + [f"{name}: the plan: {exc}"]
+        if got is not None and got is not st:
+            bad.append(f"{name}: the plan is {got.label}'s, the harvest is {st.label}'s")
         if bad:
             raise HarvestError(f"{name}: " + "; ".join(bad))
     problems, staged = [], []
@@ -291,14 +412,14 @@ def _harvest(name, plan, *, main_root, receipts, stdout, log_slice, scrub, build
     return manifest
 
 
-def harvest_run_files(paths, *, main_root, scrub, overwrite=(), build="s", lever="mtp", stage=None):
+def harvest_run_files(paths, *, main_root, scrub, overwrite=(), build="s", lever="mtp", stage=None, part=None):
     """The run-level records (frozen.json, the ON overlay; `overwrite` = append-only logs refreshed each harvest). S31-P13 stage
-    4: below `wave1.st4/run/`; a frozen record of the other stage refuses."""
-    wave1 = wave1_dir(build, lever, stage)
+    4: below `wave1.st4/run/` (S32-P5 part 2: `wave1.st4p2/run/`); a frozen record of another identity refuses."""
+    wave1 = wave1_dir(build, lever, stage, part)
     if lever == "kv":
-        from bench.p426_plan import record_stage_problems
+        from bench.p426_plan import identity, record_identity_problems as record_stage_problems
 
-        st, bad = 3 if stage is None else stage, []
+        st, bad = identity(stage, part), []
         for p in paths:
             if Path(p).name.startswith("frozen."):
                 try:
@@ -622,6 +743,7 @@ class Gate:
         self.domains = _operator_domains(self.operator)
         self.foreign = {}                       # address -> sorted sources
         self.lossy = set()                      # sources decoded with surrogateescape (not valid UTF-8)
+        self.residual = {}                      # S32-P11: evidence source -> token classes the scrub could not remove (review)
 
     def _scan(self, text, kinds, addrs):
         for f in self.sec.scan(text):
@@ -649,6 +771,12 @@ class Gate:
             self._scan(out, kinds, addrs)
         if errors != "strict" and any(m and m in scrubbed for m in self.scrub.raw_markers()):      # what the scrub could not remove
             kinds.add("pii_marker")
+        elif errors == "strict":                    # S32-P11: valid UTF-8 too — a username / hostname token left in any escaping
+            left = self.scrub.residual(out)
+            if left and dest == "main":
+                kinds.add("pii_marker")
+            elif left:
+                self.residual.setdefault(source, set()).update(left)
         for a, personal in addrs.items():
             if _is_operator(a, self.operator, self.domains):
                 kinds.add(OPERATOR_KIND)
@@ -663,6 +791,10 @@ class Gate:
 
     def review_emails(self):
         return [dict(address=a, sources=sorted(s)) for a, s in sorted(self.foreign.items())]
+
+    def review_residual(self):
+        """S32-P11: [{source, classes}] of the evidence files holding a token the scrub could not remove (never the value)."""
+        return [dict(source=src, classes=sorted(c)) for src, c in sorted(self.residual.items())]
 
 
 def _problem_text(problems, limit=3000):
@@ -1233,13 +1365,13 @@ def harvest_wave2(leg_root, *, main_root, evidence_stage, scrub, secrets=None, w
         raise HarvestError(f"--leg-root {leg_root.name} is not an attempt root <leg>.a<n>")
     name = leg_root.name
     if lever == "kv":                     # S31-P13 (constraint 8): the attempt and the namespace are one stage's
-        from bench.p426_plan import kv_review_scratch, stage_of_name
+        from bench.p426_plan import identity_of_name, kv_review_scratch
 
-        st = stage_of_name(name)
+        st = identity_of_name(name)                    # S32-P5: the attempt name's identity (part 1 / part 2 / stage 3)
         bad = stage_binding_problems(st, name, ns / name)
         if bad:
             raise HarvestError(f"{name}: " + "; ".join(bad))
-        review_rel = kv_review_scratch(st if st != 3 else None)
+        review_rel = kv_review_scratch(st)
     main_dest, ev_dest = main_root / ns / name, evidence_stage / ns / name
     main_stage, ev_stage = main_dest.with_name(name + ".stage"), ev_dest.with_name(name + ".stage")
     # a committed destination is done (idempotent); anything else of THIS attempt is incomplete and replaced below
@@ -1341,9 +1473,13 @@ def harvest_wave2(leg_root, *, main_root, evidence_stage, scrub, secrets=None, w
         if len(paths) != len(set(paths)):
             raise HarvestError("two files map to one published path")
         review_emails = gate.review_emails()
+        review_residual = gate.review_residual()           # S32-P11: listed only when present (HARVEST.json unchanged otherwise)
         doc = dict(leg=leg["leg"], attempt=leg["attempt"], state=state, files=[e.record() for e in entries],
                    review=dict(emails_count=len(review_emails), emails_file=f"{PORTABLE_ROOT}/{review_rel}/{name}.emails.json",
-                               absent_secret_sources=sorted(absent_sources)),
+                               absent_secret_sources=sorted(absent_sources),
+                               **(dict(residual_pii_count=len(review_residual),
+                                       residual_pii_file=f"{PORTABLE_ROOT}/{review_rel}/{name}.residual.json")
+                                  if review_residual else {})),
                    unrecognised=unrecognised.records(scrub), unrecognised_references=unrecognised.ref_records(scrub),
                    created=time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()))
         doc["sha256"] = _canon_sha(doc)
@@ -1369,6 +1505,8 @@ def harvest_wave2(leg_root, *, main_root, evidence_stage, scrub, secrets=None, w
     review = workdir / review_rel / f"{name}.emails.json"
     review.parent.mkdir(parents=True, exist_ok=True)
     review.write_text(json.dumps(review_emails, indent=1, sort_keys=True) + "\n")
+    if review_residual:                                  # S32-P11: the evidence files with a residual token, for the operator
+        (workdir / review_rel / f"{name}.residual.json").write_text(json.dumps(review_residual, indent=1, sort_keys=True) + "\n")
     for dest in (ev_dest, main_dest):
         _remove_tree(dest, dest.parent)
     if ev_stage.exists():
@@ -1408,12 +1546,12 @@ def _publish_records(paths, *, main_root, scrub, sub, require_self_hash, may_adv
             doc = json.loads(data)
         except ValueError:
             doc = None
-        if lever == "kv" and isinstance(doc, dict):              # S31-P13 (constraint 8): a record publishes into its stage only
-            from bench.p426_plan import path_stage, record_stage_problems
+        if lever == "kv" and isinstance(doc, dict):              # S31-P13 (constraint 8): a record publishes into its identity only
+            from bench.p426_plan import path_identity, record_identity_problems
 
-            ns_stage = path_stage(ns, resolve=False)            # the namespace's stage (`STAGE_NS`), below its root only
-            bound = "stage" in doc or ns_stage == 4             # stage 4: every record (v8, amendment, sequence, host env, pairs)
-            problems += record_stage_problems(doc, ns_stage, p.name) if bound else []
+            ns_id = path_identity(ns, resolve=False)            # the namespace's identity (`NS_IDENTITY`), below its root only
+            bound = "stage" in doc or "part" in doc or not ns_id.default   # stage 4: every record (v8, amendment, sequence, …)
+            problems += record_identity_problems(doc, ns_id, p.name) if bound else []
         if require_self_hash and p.name not in exempt:           # an immutable record: a present, valid self-hash
             bad = _immutable_problem(p.name, doc)
             if bad:
@@ -1524,8 +1662,17 @@ def _arm_of(leg):
         return "on"
     if leg.endswith("rehearsal-kill"):
         return "off"
-    m = re.search(r"-(off|on)(?:-|$)", leg) or re.search(r"-m76-(?:st4-)?(n16|x|v)(?:-|$)", leg)   # M76: `tg1-m76[-st4]-<arm>-…`
+    m = re.search(r"-(off|on)(?:-|$)", leg) or KV_ARM_OF_RE.search(leg)      # M76: `tg1-m76[-<tag>]-<arm>-…` (tg2 the same)
     return m.group(1) if m else None
+
+
+def _tags_alternation():
+    from bench.p426_plan import IDENTITIES
+
+    return "|".join(sorted((re.escape(i.tag) for i in IDENTITIES.values() if i.tag), key=len, reverse=True))
+
+
+KV_ARM_OF_RE = re.compile(rf"-m76-(?:(?:{_tags_alternation()})-)?(n16|x|v)(?:-|$)")      # S32-P5: every identity's tag
 
 
 def leg_worktrees(leg_root, workdir):
@@ -1554,7 +1701,7 @@ def leg_worktrees(leg_root, workdir):
         return {}
 
 
-KV_TG1_REHEARSAL_RE = re.compile(r"tg1-m76-(?:st4-)?rehearsal-(n16|x|v|mismatch|kill)")     # S31-P13: stage 4 `tg1-m76-st4-…`
+KV_TG1_REHEARSAL_RE = re.compile(rf"tg1-m76-(?:(?:{_tags_alternation()})-)?rehearsal-(n16|x|v|mismatch|kill)")   # every tag
 
 
 def leg_worktree(leg_root, workdir):

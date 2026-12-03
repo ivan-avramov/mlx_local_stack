@@ -62,12 +62,20 @@ TG2_ITEM_COUNT = {"s1": 20, "s2": 20, "reload": 5}             # items per langu
 TG2_PAIR = ("n16", "x")                          # change review L6: the one tg2 pair (reference N16, treatment X) of B4b-1
 
 
-def check_tg2_pair(arms):
-    """The tg2 pair contract, enforced at every tg2 entry point: exactly (n16, x) in role order; else Refusal."""
-    if tuple(arms or ()) != TG2_PAIR:
-        raise Refusal(f"the tg2 legs of B4b-1 run the pair {','.join(TG2_PAIR)} only (N16 reference, X treatment), not "
-                      f"{','.join(map(str, arms or ())) or 'none'}")
-    return TG2_PAIR
+def check_tg2_pair(arms, stage=None, part=None):
+    """The tg2 pair contract, enforced at every tg2 entry point: exactly the identity's tg2 pair in role order (stage 3: (n16, x),
+    unchanged; S32-P5 / C404: stage 4 part 1 (x, v); part 2 none — `p426_plan.check_tg2_identity_pair`); else Refusal."""
+    stage = _with_part(stage, part)                    # S32-P5: `stage=4, part=2` = part 2
+    idn = p426_plan.identity(stage)
+    if idn is p426_plan.ST3:
+        if tuple(arms or ()) != TG2_PAIR:
+            raise Refusal(f"the tg2 legs of B4b-1 run the pair {','.join(TG2_PAIR)} only (N16 reference, X treatment), not "
+                          f"{','.join(map(str, arms or ())) or 'none'}")
+        return TG2_PAIR
+    try:
+        return p426_plan.check_tg2_identity_pair(idn, tuple(arms or ()))
+    except ValueError as exc:
+        raise Refusal(str(exc)) from None
 KIND_POSITIVES = "tg2_positives"
 POSITIVE_KINDS = ("stall", "loop", "alloc")
 POSITIVE_VARIANTS = ("stub", "reference")
@@ -302,18 +310,33 @@ def engagement_role(arm):
     return "on" if a == "on" or a in KV_ARMS else a
 
 
-def kv_pilot_leg(arm, stage=None):
-    """`tg1-m76-<arm>-pilot` (S31-P13 stage 4: `tg1-m76-st4-<arm>-pilot`)."""
+def kv_pilot_leg(arm, stage=None, part=None):
+    """`tg1-m76-<arm>-pilot` (S31-P13 stage 4: `tg1-m76-st4-<arm>-pilot`; S32-P5 part 2: `tg1-m76-st4p2-<arm>-pilot`)."""
+    stage = _with_part(stage, part)                    # S32-P5: `stage=4, part=2` = part 2
     return p426_plan.tg1_leg_name(arm, "pilot", stage)
 
 
-def stage_of(record):
-    """S31-P13: a KV record's stage for the stage-aware helpers — None (stage 3, unchanged) or 4; a malformed stage refuses."""
+def identity_of(record):
+    """S32-P5: a KV record's run identity (`p426_plan.identity_of_record`); a malformed stage / part refuses."""
     try:
-        st = p426_plan.stage_of_record(record)
+        return p426_plan.identity_of_record(record)
     except ValueError as exc:
         raise Refusal(str(exc)) from None
-    return None if st == p426_plan.DEFAULT_STAGE else st
+
+
+def stage_of(record):
+    """S31-P13: a KV record's identity for the stage-aware helpers — None (stage 3, unchanged) or its stage-4 `Identity`
+    (part 1 / part 2); a malformed stage refuses."""
+    idn = identity_of(record)
+    return None if idn.default else idn
+
+
+def command_identity(a):
+    """S32-P5: the run identity of a parsed command (`--stage` / `--part`, normalised by `parse_args`)."""
+    try:
+        return p426_plan.identity(getattr(a, "stage", None), getattr(a, "part", None))
+    except ValueError as exc:
+        raise Refusal(str(exc)) from None
 
 
 def lever_of(record):
@@ -524,9 +547,10 @@ REHEARSAL_LEGS = (("R1 off", "tg1-p426-rehearsal-off", None), ("R1 on", "tg1-p42
                   ("R2", "tg1-p426-rehearsal-mismatch", "reconcile-mismatch"), ("R3", "tg1-p426-rehearsal-kill", "stall-kill"))
 
 
-def kv_rehearsal_legs(ref, test, stage=None):
+def kv_rehearsal_legs(ref, test, stage=None, part=None):
     """M76 B3: the rehearsal legs of a KV pair (R1 reference / treatment, R2 the mismatch, R3 the kill); S31-P13 stage 4: the
     stage-4 names (`p426_plan.tg1_rehearsal_name`)."""
+    stage = _with_part(stage, part)                    # S32-P5: `stage=4, part=2` = part 2
     def n(role):
         return p426_plan.tg1_rehearsal_name(role, stage)
     return ((f"R1 {ref}", n(ref), None), (f"R1 {test}", n(test), None),
@@ -590,16 +614,20 @@ def r2_slot_problems(invalid, want="go") -> list:
     return [] if lang == want else [f"R2: the invalidated slot is a {lang!r} slot, it must be a {name} slot (the first {name} item)"]
 
 
-def tg2_rehearsal_legs(ref, test):
+def tg2_rehearsal_legs(ref, test, stage=None, part=None):
     """M76 B4b-1: the tg2 rehearsal legs of a KV pair — R2 (the reconciliation mismatch) on the treatment, R3 (the probe kill) on
-    the reference; no R1 (the pilot pair takes R1's positive-pair role)."""
-    return (("R2", f"tg2-m76-{test}-rehearsal-r2", "reconcile-mismatch"), ("R3", f"tg2-m76-{ref}-rehearsal-r3", "stall-kill"))
+    the reference; no R1 (the pilot pair takes R1's positive-pair role). S32-P5 (C404): the identity's names
+    (`p426_plan.tg2_rehearsal_name`; part 1 `tg2-m76-st4-…`)."""
+    stage = _with_part(stage, part)                    # S32-P5: `stage=4, part=2` = part 2
+    return (("R2", p426_plan.tg2_rehearsal_name(test, "r2", stage), "reconcile-mismatch"),
+            ("R3", p426_plan.tg2_rehearsal_name(ref, "r3", stage), "stall-kill"))
 
 
-def tg2_rehearsal_problems(r2, r3, *, manifest_path, manifest_sha, wd, arms):
+def tg2_rehearsal_problems(r2, r3, *, manifest_path, manifest_sha, wd, arms, stage=None, part=None):
     """R2 INVALID for the injected mismatch on a Rust slot, R3 VALID with its kill scored (no DNF, a kill case recorded); both bound
     to this rehearsal manifest with their leg names and injections."""
-    problems = binding_problems((r2, r3), manifest_path, manifest_sha, wd, legs=tg2_rehearsal_legs(*arms))
+    stage = _with_part(stage, part)                    # S32-P5: `stage=4, part=2` = part 2
+    problems = binding_problems((r2, r3), manifest_path, manifest_sha, wd, legs=tg2_rehearsal_legs(*arms, stage=stage))
     try:
         leg = read_leg(r2)
         invalid = read_chain(r2).get("p426_invalid") or []
@@ -627,11 +655,12 @@ def tg2_rehearsal_problems(r2, r3, *, manifest_path, manifest_sha, wd, arms):
     return problems
 
 
-def rehearsal_problems(r1_off, r1_on, r2, r3, ops, *, manifest_path, manifest_sha, wd, arms=("off", "on"), stage=None):
+def rehearsal_problems(r1_off, r1_on, r2, r3, ops, *, manifest_path, manifest_sha, wd, arms=("off", "on"), stage=None, part=None):
     """(problems, r1 differences): R1 VALID both arms and its pair gate passed; R2 INVALID for the injected reason; R3 VALID with
     a real kill classified; every leg bound to this manifest (`binding_problems`). R2 / R3 are excluded from the pair gate (spec 1).
     M76 (lever kv): `arms` = the KV pair (reference, treatment), its rehearsal leg names and the KV pair gate. S31-P13: `stage`
     4 = the stage-4 rehearsal leg names."""
+    stage = _with_part(stage, part)                    # S32-P5: `stage=4, part=2` = part 2
     lever = "kv" if tuple(arms) != ("off", "on") else "mtp"
     if lever == "kv":
         legs = kv_rehearsal_legs(*arms, stage=stage) if stage is not None else kv_rehearsal_legs(*arms)
@@ -929,28 +958,33 @@ def _kv_fields(a):
     """M76 (lever kv): (arms, record fields) — the pair in role order and the `lever` / `arms` fields of the record; S31-P13:
     a stage-4 record also carries `stage: 4` (stage 3: unchanged)."""
     arms = tuple(getattr(a, "arms", None) or ("off", "on"))
-    stage = getattr(a, "stage", None)
-    extra = {"stage": stage} if stage is not None else {}
+    extra = command_identity(a).fields                      # S32-P5: `{stage: 4}` | `{stage: 4, part: 2}` | none
     return arms, (dict(lever="kv", arms=list(arms), **extra) if arms != ("off", "on") else {})
 
 
-def st4_v8_wave1_problems(base, wd):
+def st4_v8_wave1_problems(base, wd, stage=None, part=None, corpus="tg1"):
     """S31-P13 (constraint 6): a stage-4 tg1 v8 record is pair-shaped (x, v), on build s4, and names exactly the x / v commits of
-    the stage-4 Wave 1 frozen record (`$STACK_WORKDIR/m76/p426/st4/frozen.s4.json`); [] when it does."""
-    st = 4
-    problems = p426_plan.record_stage_problems(base, st, "the v8 record")
-    if tuple(base.get("arms") or ()) != p426_plan.STAGE_PAIR[st]:
-        problems.append(f"the v8 record's arms {base.get('arms')!r} are not the stage-4 pair {list(p426_plan.STAGE_PAIR[st])}")
-    if base.get("build") != p426_plan.STAGE_BUILD[st]:
-        problems.append(f"the v8 record's build {base.get('build')!r} is not stage 4's {p426_plan.STAGE_BUILD[st]}")
-    path = p426_plan.kv_frozen_path(wd, p426_plan.STAGE_BUILD[st], stage=st)
+    the stage-4 Wave 1 frozen record (`$STACK_WORKDIR/m76/p426/st4/frozen.s4.json`); [] when it does. S32-P5: `stage` = the
+    consumer's identity (default part 1): part 2's tg1 v8 is (n16, v), bound to the part-2 record (`…/st4p2/frozen.s4.json`);
+    `corpus="tg2"` (C404): part 1's tg2 v8 is (x, v), bound to the part-1 record's x / v commits."""
+    stage = _with_part(stage, part)                    # S32-P5: `stage=4, part=2` = part 2
+    idn = p426_plan.identity(4 if stage is None else stage)
+    pair = idn.tg2_pair if corpus == "tg2" else idn.pair
+    problems = p426_plan.record_identity_problems(base, idn, "the v8 record")
+    if not idn.v8_binds_wave1 or pair is None:
+        return problems + [f"{idn.label} has no {corpus} v8 bound to a Wave 1 record"]
+    if tuple(base.get("arms") or ()) != pair:
+        problems.append(f"the v8 record's arms {base.get('arms')!r} are not the {idn.hyph} pair {list(pair)}")
+    if base.get("build") != idn.build:
+        problems.append(f"the v8 record's build {base.get('build')!r} is not {idn.label}'s {idn.build}")
+    path = p426_plan.kv_frozen_path(wd, idn.build, stage=idn)
     try:
         wave1 = json.loads(Path(path).read_bytes())
     except (OSError, ValueError):
-        return problems + [f"the stage-4 Wave 1 record {Path(path).name} is missing or unreadable (the v8 binds its commits)"]
+        return problems + [f"the {idn.hyph} Wave 1 record {Path(path).name} is missing or unreadable (the v8 binds its commits)"]
     wave1 = wave1 if isinstance(wave1, dict) else {}
-    problems += p426_plan.record_stage_problems(wave1, st, "the Wave 1 record")
-    for arm in p426_plan.STAGE_PAIR[st]:
+    problems += p426_plan.record_identity_problems(wave1, idn, "the Wave 1 record")
+    for arm in pair:
         got, want = base.get(f"{arm}_commit"), wave1.get(f"stack_head_{arm}")
         if not got or got != want:
             problems.append(f"the v8 {arm}_commit {str(got)[:12]} != the Wave 1 record's stack_head_{arm} {str(want)[:12]} "
@@ -962,23 +996,23 @@ def cmd_rehearsal(a, ops, checks, wd):
     need(ops, "worktree_state", "identity")
     arms, kv = _kv_fields(a)
     tg2 = getattr(a, "corpus", "tg1") == "tg2"
+    idn = command_identity(a) if kv else p426_plan.ST3
     if tg2:
-        check_tg2_pair(arms)                                    # change review L6
+        check_tg2_pair(arms, idn)                               # change review L6; S32-P5: the identity's tg2 pair
     off, on = Path(a.off_worktree), Path(a.on_worktree)
     problems = arm_problems(ops, off, on, arms)
     out_root = Path(a.out_root).resolve()
-    stage = getattr(a, "stage", None)
-    if kv and stage is not None:                 # S31-P13: the stage-4 rehearsal scratch
-        reh = p426_plan.kv_rehearsal_scratch(stage)
+    if kv and not idn.default:                   # S31-P13 / S32-P5: the identity's rehearsal scratch (tg2: the tg2 chain's)
+        reh = p426_plan.kv_tg2_rehearsal_scratch(idn) if tg2 else p426_plan.kv_rehearsal_scratch(idn)
     else:
         reh = TG2_REHEARSAL_DIR if tg2 else KV_REHEARSAL_DIR if kv else REHEARSAL_DIR
     if (wd / reh).resolve() not in out_root.parents:
         problems.append(f"--out-root must lie under $STACK_WORKDIR/{reh}/")
-    if kv:                                       # S31-P13 (constraint 8): never into the other stage's scratch
-        problems += p426_plan.stage_path_problems(stage or p426_plan.DEFAULT_STAGE, out_root, "--out-root", workdir=wd)
-        problems += p426_plan.stage_path_problems(stage or p426_plan.DEFAULT_STAGE, Path(a.out), "--out", workdir=wd)
-    if kv and stage is not None:                 # S31-P13: the canonical stage-4 worktrees, before any rehearsal leg
-        problems += p426_plan.stage_worktree_problems(stage, dict(zip(arms, (off, on))), wd)
+    if kv:                                       # S31-P13 (constraint 8): never into another identity's scratch
+        problems += p426_plan.identity_path_problems(idn, out_root, "--out-root", workdir=wd)
+        problems += p426_plan.identity_path_problems(idn, Path(a.out), "--out", workdir=wd)
+    if kv and not idn.default:                   # S31-P13: the canonical stage-4 worktrees, before any rehearsal leg
+        problems += p426_plan.stage_worktree_problems(idn, dict(zip(arms, (off, on))), wd)
     if not datefreeze.valid(a.frozen_prompt_date):
         problems.append("--frozen-prompt-date must be 'Www Mmm DD YYYY' (zero-padded day)")
     ident, ident_on = ops.identity(off), ops.identity(on)
@@ -1099,7 +1133,8 @@ def cmd_v8_tg2(a, ops, checks, wd):
     arms, kv = _kv_fields(a)
     if not kv:
         raise Refusal("--corpus tg2 is a lever kv pair (--lever kv --pair <ref>,<test>)")
-    check_tg2_pair(arms)
+    idn = command_identity(a)
+    check_tg2_pair(arms, idn)
     if getattr(a, "r1_off", None) or getattr(a, "r1_on", None):     # change review L5: spec §3 "no R1"
         raise Refusal("--r1-off / --r1-on: the tg2 v8 base has no R1 (the pilot pair takes R1's role)")
     missing = [f for f, v in (("--r2", a.r2), ("--r3", a.r3), ("--positives", getattr(a, "positives", None))) if not v]
@@ -1113,6 +1148,13 @@ def cmd_v8_tg2(a, ops, checks, wd):
         raise Refusal(f"--rehearsal-manifest {exc}") from None
     if lever_of(manifest) != "kv" or tuple(manifest.get("arms") or ()) != arms or manifest.get("corpus") != "tg2":
         raise Refusal("--rehearsal-manifest was not written for this KV pair's tg2 legs (--corpus tg2)")
+    if identity_of(manifest) is not idn:         # S32-P5 (constraint 7): the manifest is the command's identity
+        raise Refusal(f"--rehearsal-manifest is a {identity_of(manifest).hyph} record, the command is {idn.label}")
+    trigger = None
+    if not idn.default:                          # C404: nothing of the part-1 A8 runs past v8 unless A7 V − X is PASS
+        trigger, refused = p426_plan.a8_trigger(getattr(ops, "stack_repo", None))
+        if refused:
+            raise Refusal("; ".join(refused))
     problems = arm_problems(ops, off, on, arms)
     st = {arm: ops.worktree_state(p) for arm, p in zip(arms, (off, on))}
     gitlinks = {key: st[ref].get("gitlinks", {}).get(path) or "" for key, path in GITLINKS}
@@ -1127,13 +1169,21 @@ def cmd_v8_tg2(a, ops, checks, wd):
     pins = {arm: sha256_file(p / PINS_RELATIVE) if (p / PINS_RELATIVE).is_file() else None for arm, p in zip(arms, (off, on))}
     if not pins[ref] or pins[ref] != pins[test]:
         problems.append("pins.json differs between the arms (or is missing)")
+    if not idn.default:                          # C404: the part-1 Wave 1 record's x / v commits, the identity's paths
+        commits = {f"{arm}_commit": st[arm]["head"] for arm in arms}
+        problems += st4_v8_wave1_problems(dict(idn.fields, arms=list(arms), build=inputs.get("build"), **commits), wd,
+                                          stage=idn, corpus="tg2")
+    problems += p426_plan.identity_path_problems(idn, Path(a.out), "--out", workdir=wd)     # S32-P5 P2: every identity, stage 3 too
+    if not idn.default:
+        problems += p426_plan.stage_worktree_problems(idn, dict(zip(arms, (off, on))), wd)
     problems += tg2_rehearsal_problems(Path(a.r2), Path(a.r3), manifest_path=a.rehearsal_manifest, manifest_sha=manifest["sha256"],
-                                       wd=wd, arms=arms)
+                                       wd=wd, arms=arms, stage=idn)
     image_id = tg2_grade.pinned_image_id()
     positives = read_json(a.positives, "--positives")
     problems += [f"positives: {p}" for p in positives_problems(positives, arm=ref, commit=st[ref].get("head"), identity=idents[ref],
                                                                frozen_prompt_date=inputs.get("frozen_prompt_date"), image_id=image_id,
                                                                cancel_path_sha256=worktree_cancel_path_sha256(off))]
+    problems += [f"positives: {p}" for p in p426_plan.record_identity_problems(positives, idn, "the positives record")]
     draw = Path(__file__).resolve().parents[1] / "m65" / "tg2_draw.json"
     if not draw.is_file() or sha256_file(draw) != schedules.TG2_DRAW_SHA256:
         problems.append("the committed tg2 draw is not the pinned one (TG2_DRAW_SHA256)")
@@ -1165,6 +1215,7 @@ def cmd_v8_tg2(a, ops, checks, wd):
         # S27 §4.5: which proof each positive used (the interrupt's in-flight PASS; stall / loop detection in flight or not)
         positives_proofs={f"{p.get('language')}/{p.get('kind')}": proof_of(p) for p in positives.get("injects") or []
                           if isinstance(p, dict)},
+        **({"a7_trigger": trigger} if trigger is not None else {}),       # C404: the part-1 SIGNALS it was gated on
         **{k: idents[ref][k] for k in IDENTITY_KEYS}))
 
 
@@ -1184,9 +1235,10 @@ def cmd_v8(a, ops, checks, wd):
         raise Refusal(f"--rehearsal-manifest {exc}") from None
     if lever_of(manifest) != ("kv" if kv else "mtp") or (kv and tuple(manifest.get("arms") or ()) != arms):
         raise Refusal("--rehearsal-manifest was written for another lever or KV pair")
-    stage = getattr(a, "stage", None) if kv else None
-    if kv and stage_of(manifest) != stage:      # S31-P13 (constraint 8): the manifest is the command's stage
-        raise Refusal(f"--rehearsal-manifest is a stage-{stage_of(manifest) or 3} record, the command is stage {stage or 3}")
+    idn = command_identity(a) if kv else p426_plan.ST3
+    stage = None if idn.default else idn
+    if kv and identity_of(manifest) is not idn:  # S31-P13 (constraint 8): the manifest is the command's identity
+        raise Refusal(f"--rehearsal-manifest is a {identity_of(manifest).hyph} record, the command is {idn.label}")
     problems = arm_problems(ops, off, on, arms)
     st = {arm: ops.worktree_state(p) for arm, p in zip(arms, (off, on))}
     gitlinks = {key: st[r0].get("gitlinks", {}).get(path) or "" for key, path in GITLINKS}
@@ -1194,11 +1246,11 @@ def cmd_v8(a, ops, checks, wd):
     problems += build_problems(inputs, gitlinks)
     if kv and inputs.get("build") not in p426_plan.KV_BUILDS:
         problems.append(f"build {inputs.get('build')!r} is not a KV build {p426_plan.KV_BUILDS}")
-    if stage is not None:                        # S31-P13 (constraint 6): build s4, the Wave 1 record's x / v commits
+    if stage is not None:                        # S31-P13 (constraint 6): build s4, the Wave 1 record's pair commits
         commits = {f"{arm}_commit": st[arm]["head"] for arm in arms}
-        problems += st4_v8_wave1_problems(dict(stage=stage, arms=list(arms), build=inputs.get("build"), **commits), wd)
-        problems += p426_plan.stage_path_problems(stage, Path(a.out), "--out", workdir=wd)
-        problems += p426_plan.stage_worktree_problems(stage, dict(zip(arms, (off, on))), wd)
+        problems += st4_v8_wave1_problems(dict(idn.fields, arms=list(arms), build=inputs.get("build"), **commits), wd, stage=idn)
+        problems += p426_plan.identity_path_problems(idn, Path(a.out), "--out", workdir=wd)
+        problems += p426_plan.stage_worktree_problems(idn, dict(zip(arms, (off, on))), wd)
     elif kv:
         problems += p426_plan.stage_path_problems(p426_plan.DEFAULT_STAGE, Path(a.out), "--out", workdir=wd)
     idents = {arm: ops.identity(p) for arm, p in zip(arms, (off, on))}
@@ -1264,8 +1316,10 @@ def planned_slots_of(sched) -> int:
         raise ValueError("the frozen schedule.json has no blocks / legs / invocations") from None
 
 
-def tg2_pilot_leg(arm):
-    return f"tg2-m76-{arm}-pilot"
+def tg2_pilot_leg(arm, stage=None, part=None):
+    """`tg2-m76-<arm>-pilot` (S32-P5 / C404 part 1: `tg2-m76-st4-<arm>-pilot`)."""
+    stage = _with_part(stage, part)                    # S32-P5: `stage=4, part=2` = part 2
+    return p426_plan.tg2_leg_name(arm, "pilot", stage)
 
 
 def pilot_gate_problems(off_root, on_root, arms=("off", "on"), *, leg_name=None, n=PILOT_N) -> list:
@@ -1371,12 +1425,16 @@ def tg2_deadline_s(leg, walls) -> float:
     return DEADLINE_FACTOR * sum(n * float(walls[lang]) for lang in TG2_LANGS) + DEADLINE_SLACK_S + TG2_MAX_ITEM_S
 
 
-def write_amendment_tg2(base, pilot_a, pilot_b, out):
+def write_amendment_tg2(base, pilot_a, pilot_b, out, wd=None):
     """M76 B4b-1 (§3): after the strict pilot gate (both arms VALID, not VALID_WITH_DNF; 4 reconciled rows each; 0 DNF;
     speed-valid; engaged; pair-gated; the pilot dossier a PASS): `w_<lang>_s = max(max pilot wall of <lang> over both arms, 382)`,
     the tg2 leg deadlines, the settle bound as tg1's; every wall / deadline verified present, numeric and positive."""
-    arms = check_tg2_pair(arms_of(base))                         # change review L6
-    problems = (pilot_gate_problems(pilot_a, pilot_b, arms, leg_name=tg2_pilot_leg, n=TG2_PILOT_N)
+    idn = identity_of(base)                                      # S32-P5 (C404): the v8 base's identity
+    arms = check_tg2_pair(arms_of(base), idn)                    # change review L6
+    wrong = p426_plan.identity_path_problems(idn, Path(out), "--out", workdir=wd)    # S32-P5 P2: every identity, stage 3 too
+    if wrong:
+        raise Refusal(wrong[0])
+    problems = (pilot_gate_problems(pilot_a, pilot_b, arms, leg_name=lambda arm: tg2_pilot_leg(arm, idn), n=TG2_PILOT_N)
                 + pilot_dossier_problems(pilot_a, pilot_b, arms))
     walls, elapsed = {}, []
     if not problems:
@@ -1401,10 +1459,10 @@ def write_amendment_tg2(base, pilot_a, pilot_b, out):
     return write_record(out, dict(kind=KIND_AMENDMENT, v8_base_sha256=base["sha256"], corpus="tg2",
                                   **{f"w_{lang}_s": w[lang] for lang in TG2_LANGS}, leg_deadline_s=deadlines,
                                   settle_bound_s=max(float(base["settle_bound_s"]), 2 * max(elapsed)),
-                                  pilot_dossier_sha256=sha256_file(pilot_dossier_path(pilot_a, pilot_b, arms))))
+                                  pilot_dossier_sha256=sha256_file(pilot_dossier_path(pilot_a, pilot_b, arms)), **idn.fields))
 
 
-def write_amendment(v8_path, pilot_off, pilot_on, out, ops, corpus="tg1"):
+def write_amendment(v8_path, pilot_off, pilot_on, out, ops, corpus="tg1", wd=None):
     """Spec 10.2, after the COMPLETE pilot gate (run here: both pilots VALID, 5 / 5 reconciled, zero DNF, ON engagement, both
     speed-valid, the pilot pair dossier a PASS): `w_python` = the largest per-item wall over both pilots and the historical value,
     `w_go` = the historical Go value; the leg deadlines of both session legs and the reload; links the v8 base's sha256 and the
@@ -1418,14 +1476,18 @@ def write_amendment(v8_path, pilot_off, pilot_on, out, ops, corpus="tg1"):
     if (base.get("corpus") == "tg2") != (corpus == "tg2"):
         raise Refusal(f"--v8 {Path(v8_path).name}: the record's corpus is {base.get('corpus', 'tg1')!r}, not {corpus!r}")
     if corpus == "tg2":
-        return write_amendment_tg2(base, pilot_off, pilot_on, out)
+        return write_amendment_tg2(base, pilot_off, pilot_on, out, wd=wd)
     need(ops, "historical_walls")
     arms = arms_of(base)                                         # M76 (lever kv): the v8 base's KV pair
     stage = stage_of(base) if lever_of(base) == "kv" else None    # S31-P13: a stage-4 v8 base gates the stage-4 pilots
-    if lever_of(base) == "kv":                                   # S31-P13 (constraint 8): the amendment lands in its stage
-        wrong = p426_plan.stage_path_problems(stage or p426_plan.DEFAULT_STAGE, Path(out), "--out")
+    if lever_of(base) == "kv":                                   # S31-P13 (constraint 8): the amendment lands in its identity
+        wrong = p426_plan.identity_path_problems(stage or p426_plan.ST3, Path(out), "--out", workdir=wd)
         if wrong:
             raise Refusal(wrong[0])
+        try:                                                     # S32-P5 P1: the v8 base's pair is its identity's
+            p426_plan.check_stage_pair(stage or p426_plan.ST3, *arms)
+        except (TypeError, ValueError) as exc:
+            raise Refusal(f"--v8 {Path(v8_path).name}: {exc}") from None
     if stage is not None:
         problems = pilot_gate_problems(pilot_off, pilot_on, arms, leg_name=lambda arm: kv_pilot_leg(arm, stage))
     else:
@@ -1464,7 +1526,19 @@ def _read_leg_or(problems, root, what):
 
 
 def cmd_amend(a, ops, checks, wd):
-    return write_amendment(a.v8, Path(a.pilot_off), Path(a.pilot_on), a.out, ops, corpus=getattr(a, "corpus", "tg1"))
+    if any(getattr(a, k, None) is not None for k in ("lever", "pair", "stage", "part")):   # S32-P5: optional, never a default
+        try:
+            base = p426_record.read_sealed(a.v8)
+        except p426_record.RecordError as exc:
+            raise Refusal(f"--v8 {exc}") from None
+        if a.lever is not None and lever_of(base) != a.lever:
+            raise Refusal(f"--lever {a.lever}: the v8 base is lever {lever_of(base)}")
+        if a.pair is not None and ",".join(arms_of(base)) != a.pair:
+            raise Refusal(f"--pair {a.pair}: the v8 base is the pair {','.join(arms_of(base))}")
+        if (a.stage is not None or a.part is not None) and identity_of(base) is not command_identity(a):
+            raise Refusal(f"--stage / --part: the v8 base is a {identity_of(base).hyph} record, the command is "
+                          f"{command_identity(a).label}")
+    return write_amendment(a.v8, Path(a.pilot_off), Path(a.pilot_on), a.out, ops, corpus=getattr(a, "corpus", "tg1"), wd=wd)
 
 
 def cmd_st4_wave1(a, ops, checks, wd):
@@ -1472,7 +1546,13 @@ def cmd_st4_wave1(a, ops, checks, wd):
     worktrees (`--arm-worktree n16=… x=… v=…`) and the shipped `main` (`--shipped-ref`, resolved in `--main-root`). Refused —
     nothing written — unless X's entry hashes equal the shipped entry (every key), V differs from X only by
     `tq4_attention: m72_v1`, N16 is the base commit (= the shipped main with only `kv_bits: 0`, `tq4_attention` removed), the
-    shipped main's gitlinks are build s4's pins, and every arm is clean on those pins (`p426_plan.st4_freeze_problems`)."""
+    shipped main's gitlinks are build s4's pins, and every arm is clean on those pins (`p426_plan.st4_freeze_problems`).
+    S32-P5 `--part 2 --part1-frozen F`: the part-2 record `…/m76/p426/st4p2/frozen.s4.json` (`cmd_st4p2_wave1`)."""
+    idn = command_identity(a)
+    if idn is p426_plan.ST4P2:
+        return cmd_st4p2_wave1(a, ops, checks, wd)
+    if getattr(a, "part1_frozen", None):
+        raise Refusal("--part1-frozen is the part-2 freeze's (--part 2)")
     entry = p426_plan.p426_ids.ENTRY
     want = p426_plan.kv_frozen_path(wd, p426_plan.STAGE_BUILD[4], stage=4).resolve()
     if Path(a.out).resolve() != want:
@@ -1497,6 +1577,53 @@ def cmd_st4_wave1(a, ops, checks, wd):
     return write_record(want, record)
 
 
+def _st4_roots(a):
+    roots = {}
+    arms = p426_plan.ST4.record_arms
+    for v in a.arm_worktree:
+        arm, sep, path = v.partition("=")
+        if not sep or arm not in arms or arm in roots or not path:
+            raise Refusal(f"--arm-worktree {v!r} is not <arm>=<path> for {list(arms)} (once each)")
+        roots[arm] = Path(path).resolve()
+    if set(roots) != set(arms) or len(set(roots.values())) != len(roots):
+        raise Refusal(f"--arm-worktree must name {list(arms)}, each its own worktree")
+    if Path(a.main_root).resolve() in roots.values():
+        raise Refusal("--main-root must be the main checkout, not an arm worktree")
+    return roots
+
+
+def cmd_st4p2_wave1(a, ops, checks, wd):
+    """S32-P5 (constraint 4): the part-2 Wave 1 frozen record `$STACK_WORKDIR/m76/p426/st4p2/frozen.s4.json` (exclusive-created,
+    `{stage: 4, part: 2}`), bound to part 1: written only when the part-1 record (`--part1-frozen`) self-hash verifies and it is
+    a part-1 record; part 1's freeze checks (unchanged) pass on the three live part-1 worktrees (n16, x, v: X re-proves V = X +
+    `m72_v1` and X = the shipped entry); and every arm commit, worktree, registry hash and pin the part-1 record holds equals
+    what the live worktrees give now. The record holds the part-1 record's sha256 and the run pair (n16, v)."""
+    idn = p426_plan.ST4P2
+    entry = p426_plan.p426_ids.ENTRY
+    want = p426_plan.kv_frozen_path(wd, idn.build, stage=idn).resolve()
+    if Path(a.out).resolve() != want:
+        raise Refusal(f"--out must be $STACK_WORKDIR/{idn.scratch}/{want.name} (the one {idn.label} Wave 1 record)")
+    if not getattr(a, "part1_frozen", None):
+        raise Refusal("--part 2 needs --part1-frozen <the part-1 Wave 1 record frozen.s4.json> (the part-2 freeze binds part 1)")
+    src = Path(a.part1_frozen)
+    if p426_plan.path_identity(src, workdir=wd) is idn:
+        raise Refusal("--part1-frozen resolves into the part-2 namespace (it is part 1's record)")
+    part1_want = p426_plan.kv_frozen_path(wd, p426_plan.ST4.build, stage=p426_plan.ST4).resolve()
+    if src.resolve() != part1_want:                    # S32-P5 P4: part 1's one canonical record, never a copy elsewhere
+        raise Refusal(f"--part1-frozen must be $STACK_WORKDIR/{p426_plan.ST4.scratch}/{part1_want.name} (part 1's one Wave 1 "
+                      f"record), not {src.name} elsewhere")
+    part1 = read_json(src, "--part1-frozen")
+    roots = _st4_roots(a)
+    try:
+        live, states = p426_plan.st4_frozen_record(roots, Path(a.main_root), entry, a.shipped_ref)
+    except ValueError as exc:
+        raise Refusal(str(exc)) from None
+    problems = p426_plan.st4p2_freeze_problems(part1, live, states, roots, entry)
+    if problems:
+        raise Refusal(f"{idn.label} freeze refused, nothing written: " + "; ".join(problems))
+    return write_record(want, p426_plan.st4p2_frozen_record(part1, portable(src.resolve(), wd, "--part1-frozen")))
+
+
 class RefusingParser(argparse.ArgumentParser):
     def error(self, message):
         raise Refusal(message)
@@ -1515,7 +1642,12 @@ def parse_args(argv):
         p.add_argument("--arm-worktree", action="append", default=[], help="lever kv: <arm>=<worktree> (each arm of the pair)")
         p.add_argument("--stage", type=int, default=None, choices=(3, 4),
                        help="lever kv, S31-P13: the M76 stage (default 3); 4 = the tg1 pair x,v on build s4")
+        p.add_argument("--part", type=int, default=None, choices=(1, 2),
+                       help="lever kv, S32-P5: with --stage 4, the part (default 1 = x,v; 2 = the pair n16,v)")
     w1 = sub.add_parser("st4-wave1", help="S31-P13: the stage-4 Wave 1 frozen record (three worktrees + the shipped main)")
+    w1.add_argument("--part", type=int, default=None, choices=(1, 2),
+                    help="S32-P5: 2 = the part-2 record (…/st4p2/frozen.s4.json) bound to --part1-frozen")
+    w1.add_argument("--part1-frozen", default=None, help="--part 2: the part-1 Wave 1 record (…/m76/p426/st4/frozen.s4.json)")
     w1.add_argument("--arm-worktree", action="append", default=[], help="<arm>=<worktree> for n16 (the base), x, v")
     w1.add_argument("--main-root", required=True, help="the main checkout holding the shipped ref")
     w1.add_argument("--shipped-ref", default="main",
@@ -1533,6 +1665,10 @@ def parse_args(argv):
     am = sub.add_parser("amend")
     for flag in ("--v8", "--pilot-off", "--pilot-on", "--out"):
         am.add_argument(flag, required=True)
+    am.add_argument("--lever", default=None, choices=("mtp", "kv"), help="optional: must be the v8 base's lever")
+    am.add_argument("--pair", default=None, help="optional (lever kv): must be the v8 base's pair")
+    am.add_argument("--stage", type=int, default=None, choices=(3, 4), help="optional (lever kv): must be the v8 base's stage")
+    am.add_argument("--part", type=int, default=None, choices=(1, 2), help="optional (--stage 4): must be the v8 base's part")
     for p in (sub.choices["rehearsal"], v8, am):
         p.add_argument("--corpus", default="tg1", choices=("tg1", "tg2"),
                        help="M76 B4b-1: tg2 = the tg2 legs of lever kv (rehearsal R2 / R3, the positives, the tg2 walls)")
@@ -1540,18 +1676,40 @@ def parse_args(argv):
     for p in (v8, am):
         p.add_argument("--historical-walls", default=None, metavar="JSON", help='the box ops\' input: {"python": s, "go": s}')
     a = ap.parse_args(argv)
+    if a.cmd == "st4-wave1":
+        a.stage = 4
+        if a.part == 1:
+            a.part = None
+        if a.part is None and a.part1_frozen:
+            raise Refusal("--part1-frozen is the part-2 freeze's (--part 2)")
+    if a.cmd == "amend":
+        if (a.stage is not None or a.part is not None or a.pair) and a.lever != "kv":
+            raise Refusal("--stage / --part / --pair are lever kv flags (M76)")
+        normalise_identity(a)
     if a.cmd in ("rehearsal", "v8"):
-        if a.stage is not None and a.lever != "kv":   # S31-P13: any explicit value, before the default is normalised
-            raise Refusal("--stage is a lever kv flag (M76)")
-        if a.stage == 3:
-            a.stage = None                       # S31-P13: `--stage 3` is the default (stage 3, unchanged)
+        if (a.stage is not None or a.part is not None) and a.lever != "kv":   # S31-P13: any explicit value, before normalising
+            raise Refusal("--stage / --part are lever kv flags (M76)")
+        normalise_identity(a)
         resolve_arms(a)
         if a.corpus == "tg2" and a.lever != "kv":
             raise Refusal("--corpus tg2 is for --lever kv (the tg2 legs of M76)")
         if a.corpus == "tg2":
-            check_tg2_pair(a.arms)
+            check_tg2_pair(a.arms, command_identity(a))
             if a.cmd == "v8" and (a.r1_off or a.r1_on):          # change review L5: spec §3 "no R1"
                 raise Refusal("--r1-off / --r1-on: the tg2 v8 base has no R1 (the pilot pair takes R1's role)")
+    return a
+
+
+def normalise_identity(a):
+    """`--stage 3` = no flag; `--part` only with `--stage 4`; `--part 1` = no `--part` (S31-P13 / S32-P5)."""
+    try:
+        p426_plan.identity(a.stage, a.part)
+    except ValueError as exc:
+        raise Refusal(str(exc)) from None
+    if a.stage == 3:
+        a.stage = None                           # S31-P13: `--stage 3` is the default (stage 3, unchanged)
+    if a.part == 1:
+        a.part = None                            # S32-P5: `--part 1` is part 1 (no `part` field)
     return a
 
 
@@ -1573,11 +1731,10 @@ def resolve_arms(a):
         raise Refusal(str(exc)) from None
     if pair is None:
         raise Refusal("--lever kv needs --pair <reference>,<treatment>")
-    if getattr(a, "stage", None) is not None:   # S31-P13: stage 4 freezes exactly (x, v)
-        try:
-            p426_plan.check_stage_pair(a.stage, *pair)
-        except ValueError as exc:
-            raise Refusal(str(exc)) from None
+    try:                                        # S31-P13 / S32-P5 P1: stage 3 (n16, x), part 1 (x, v), part 2 (n16, v)
+        p426_plan.check_stage_pair(command_identity(a), *pair)
+    except ValueError as exc:
+        raise Refusal(str(exc)) from None
     trees = {}
     for v in a.arm_worktree:
         arm, sep, path = v.partition("=")
@@ -1605,6 +1762,15 @@ def main(argv=None, *, ops=None, checks=None):
         return 2
     print(f"{rec['kind']} {rec['sha256']}")
     return 0
+
+
+def _with_part(stage, part):
+    """S32-P5: (`stage`, `part`) as the one identity argument the stage-aware helpers take (`part` absent: `stage` unchanged)."""
+    if part is None:
+        return stage
+    from bench.p426_plan import identity
+
+    return identity(stage, part)
 
 
 if __name__ == "__main__":

@@ -158,11 +158,12 @@ def kv_a7_sessions(report=None):
         raise fz.Refusal(f"A7's plan (bench.m76_rule.axis_plan): {exc}") from None
 
 
-def kv_legs(ref, test, sessions=None, stage=None):
+def kv_legs(ref, test, sessions=None, stage=None, part=None):
     """M76 B3: the leg table of a KV pair (reference, treatment) — P426's with OFF / ON replaced by the two arms, every name
     `tg1-m76-…`. The paired sessions are A7's plan (`kv_a7_sessions`; erratum v1.2: s1, s2, s3) alternating the first arm
     (s1 ref → test, s2 test → ref, s3 ref → test), then the reload control (test → ref) and the make-up pair. S31-P13
     `stage=4`: the pair (x, v) only, the same table under the stage-4 names (`tg1-m76-st4-…`, `p426_plan.tg1_leg_name`)."""
+    stage = _with_part(stage, part)                    # S32-P5: `stage=4, part=2` = part 2
     from . import p426_plan
 
     if stage is not None:
@@ -629,6 +630,7 @@ def cmd_positives(a, ops, wd, clock=time.time):
     if host_changes:
         print("host environment changed during the positives: " + "; ".join(host_changes), flush=True)
     doc = dict(kind=fz.KIND_POSITIVES, corpus="tg2", arm=arm, **{f"{arm}_commit": st.get("head")},
+               **getattr(a, "identity_fields", {}),                     # S32-P5 (C404): part 1's positives carry `stage: 4`
                scaffold="opencode-v2-web-tg2", **{k: ident.get(k) for k in fz.IDENTITY_KEYS},
                draw_sha256=schedules.TG2_DRAW_SHA256, universe_sha256=schedules.TG2_UNIVERSE_SHA256,
                image_id=tg2_grade.pinned_image_id(), frozen_prompt_date=a.frozen_prompt_date, grades=grades, injects=injects,
@@ -644,19 +646,25 @@ def cmd_positives(a, ops, wd, clock=time.time):
     return 0 if not problems else 1
 
 
-def kv_tg2_legs(ref, test):
+def kv_tg2_legs(ref, test, stage=None, part=None):
     """M76 B4b-1 (§3, order per pair): the tg2 legs of a KV pair (reference, treatment), every name `tg2-m76-<arm>-<leg>`: the
     pilot pair (v8 base; ref -> test), s1 (ref -> test), s2 (test -> ref), the reload (test -> ref), and the rehearsals R2 on the
     treatment (INVALID expected) and R3 on the reference. Each leg is one `run_tg2_chain.py` invocation (`--leg` / `--rehearsal`).
-    No make-up legs (C343 (3))."""
+    No make-up legs (C343 (3)). S32-P5 (C404): `stage` = the identity — stage 3 (n16, x), part 1 (x, v) under
+    `tg2-m76-st4-<arm>-<leg>`; part 2 none (`p426_plan.check_tg2_identity_pair`)."""
+    stage = _with_part(stage, part)                    # S32-P5: `stage=4, part=2` = part 2
     from . import p426_plan
 
     p426_plan.check_kv_pair(ref, test)
-    if (ref, test) != fz.TG2_PAIR:                               # change review L6: the one tg2 pair
-        raise ValueError(f"the tg2 legs run the pair {','.join(fz.TG2_PAIR)} only, not {ref},{test}")
+    idn = p426_plan.identity(stage)
+    if idn is p426_plan.ST3:
+        if (ref, test) != fz.TG2_PAIR:                           # change review L6: the one tg2 pair
+            raise ValueError(f"the tg2 legs run the pair {','.join(fz.TG2_PAIR)} only, not {ref},{test}")
+    else:
+        p426_plan.check_tg2_identity_pair(idn, (ref, test))
 
     def leg(n, arm, kind, role, record, head, mode, **kw):
-        spec = _leg(n, f"tg2-m76-{arm}-{kind}" if kind != "rehearsal" else kw.pop("name"), arm, head,
+        spec = _leg(n, p426_plan.tg2_leg_name(arm, kind, idn) if kind != "rehearsal" else kw.pop("name"), arm, head,
                     kind, kw.pop("pair", kind), role, record, expect=kw.pop("expect", "VALID"))
         return dict(spec, corpus="tg2", mode=mode, entry=list(TG2_CHAIN_ENTRY))
     run = [leg(1, ref, "pilot", "first", "v8", ["--leg", "pilot"], "pilot"),
@@ -665,9 +673,9 @@ def kv_tg2_legs(ref, test):
         run += [leg(len(run) + 1, first, s, "first", "amendment", ["--leg", s], "chain"),
                 leg(len(run) + 2, second, s, "second", "amendment", ["--leg", s], "chain")]
     rehearsal = (leg("R2", test, "rehearsal", None, "manifest", ["--rehearsal", "r2"], "chain", pair=None, expect="INVALID",
-                     name=f"tg2-m76-{test}-rehearsal-r2"),
+                     name=p426_plan.tg2_rehearsal_name(test, "r2", idn)),
                  leg("R3", ref, "rehearsal", None, "manifest", ["--rehearsal", "r3"], "chain", pair=None,
-                     name=f"tg2-m76-{ref}-rehearsal-r3"))
+                     name=p426_plan.tg2_rehearsal_name(ref, "r3", idn)))
     return dict(run=tuple(run), makeup=(), rehearsal=rehearsal)
 
 
@@ -971,12 +979,16 @@ class Sequencer:
         self.out = Path(a.out_base)
         self.lever = getattr(a, "lever", "mtp")                       # M76 B3: the KV lever names the arms by their KV label
         self.corpus = getattr(a, "corpus", "tg1")                     # M76 B4b-1: the tg2 legs (lever kv)
-        self.stage = getattr(a, "stage", None)                        # S31-P13: None = stage 3 (unchanged); 4 = V − X
+        from . import p426_plan
+
+        # S31-P13 / S32-P5: the run identity; `stage` None = stage 3 (unchanged), else the stage-4 `Identity` (part 1 / 2)
+        self.ident = p426_plan.identity(getattr(a, "stage", None), getattr(a, "part", None)) if self.lever == "kv" else p426_plan.ST3
+        self.stage = None if self.ident.default else self.ident
         if self.lever == "kv":
             self.arms = tuple(a.arms)
             self.worktrees = {arm: Path(p) for arm, p in a.worktrees.items()}
-            self.table = kv_tg2_legs(*self.arms) if self.corpus == "tg2" else (
-                kv_legs(*self.arms, stage=self.stage) if self.stage is not None else kv_legs(*self.arms))
+            self.table = (kv_tg2_legs(*self.arms, **p426_plan.identity_kw(self.ident)) if self.corpus == "tg2" else
+                          kv_legs(*self.arms, **p426_plan.identity_kw(self.ident)))
         else:
             self.arms = ("off", "on")
             self.worktrees = {"off": Path(a.worktree_off), "on": Path(a.worktree_on)}
@@ -986,15 +998,12 @@ class Sequencer:
         self.pause = Path(a.pause_file) if a.pause_file else self.out / "PAUSE"
         self.record_dir = Path(a.record_dir) if getattr(a, "record_dir", None) else None
         self.seq = read_sequence(self.out)
-        if self.lever == "kv":                                        # S31-P13: sequence.json is the command's stage (absent = 3)
-            from . import p426_plan
-
-            st = self.stage if self.stage is not None else p426_plan.DEFAULT_STAGE
+        if self.lever == "kv":                                        # S31-P13: sequence.json is the command's identity
             if (self.out / SEQUENCE_FILE).is_file():
-                problems = p426_plan.record_stage_problems(self.seq, st, SEQUENCE_FILE)
+                problems = p426_plan.record_identity_problems(self.seq, self.ident, SEQUENCE_FILE)
                 if problems:
                     raise fz.Refusal(problems[0])
-            self.seq.update(p426_plan.stage_fields(st))               # stage 4: `stage: 4`; stage 3: no field, unchanged
+            self.seq.update(self.ident.fields)                        # `stage: 4` [+ `part: 2`]; stage 3: no field, unchanged
         if self.corpus == "tg2":
             tg2_sequence_init(self.seq)
         self.emails = ()
@@ -1039,7 +1048,7 @@ class Sequencer:
         if self.lever == "kv" and self.stage is not None:  # S31-P13: the canonical stage-4 worktrees, before any leg
             from . import p426_plan
 
-            wrong = p426_plan.stage_worktree_problems(self.stage, self.worktrees, self.wd)
+            wrong = p426_plan.stage_worktree_problems(self.ident, self.worktrees, self.wd)
             if wrong:
                 raise fz.Refusal("; ".join(wrong))
         if a.cmd == "rehearsal":
@@ -1060,12 +1069,14 @@ class Sequencer:
         if base.get("kind") != fz.KIND_V8:
             raise fz.Refusal(f"v8_base.json: kind {base.get('kind')!r} is not {fz.KIND_V8}")
         self.check_record_stage(base, "v8_base.json")
-        if self.stage is not None:                  # S31-P13: the tg1 v8 names the Wave 1 record's x / v commits
-            problems = fz.st4_v8_wave1_problems(base, self.wd)
-            if problems:
-                raise fz.Refusal("v8_base.json: " + "; ".join(problems))
         if (base.get("corpus") == "tg2") != (self.corpus == "tg2"):
             raise fz.Refusal(f"v8_base.json is a {base.get('corpus', 'tg1')} record, the command runs --corpus {self.corpus}")
+        if self.stage is not None:                  # S31-P13: the v8 names the identity's Wave 1 record's pair commits
+            problems = fz.st4_v8_wave1_problems(base, self.wd, stage=self.ident, corpus=self.corpus)
+            if problems:
+                raise fz.Refusal("v8_base.json: " + "; ".join(problems))
+        if self.corpus == "tg2" and self.stage is not None:
+            self.check_a8_trigger(base)             # C404: at start and on every resume
         if self.corpus == "tg2":
             self.verify_positives(base)
         self.base, self.amendment = base, None
@@ -1080,22 +1091,36 @@ class Sequencer:
             raise fz.Refusal(f"{path.name} is missing: the pilot gate has not written the timeout amendment")
 
     def check_record_stage(self, doc, what):
-        """S31-P13 (constraint 8): a KV record is the sequence's stage (absent = 3); a mismatch refuses."""
+        """S31-P13 (constraint 8): a KV record is the sequence's identity (absent `stage` = 3); a mismatch refuses."""
         if self.lever != "kv":
             return
         from . import p426_plan
 
-        problems = p426_plan.record_stage_problems(doc, self.stage if self.stage is not None else p426_plan.DEFAULT_STAGE, what)
+        problems = p426_plan.record_identity_problems(doc, self.ident, what)
         if problems:
             raise fz.Refusal(problems[0])
 
     def stage_fields(self):
-        """S31-P13: the fields a run record this sequence writes carries — `{stage: 4}` under stage 4 (lever kv), else none."""
+        """S31-P13: the fields a run record this sequence writes carries — `{stage: 4}` (part 1), `{stage: 4, part: 2}` (part 2),
+        else none."""
         if self.lever != "kv" or self.stage is None:
             return {}
+        return self.ident.fields
+
+    def check_a8_trigger(self, base):
+        """C404: the part-1 tg2 v8 records the committed part-1 SIGNALS.json it was gated on (`a7_trigger`); nothing after the v8
+        runs — at start and on every resume — unless that file is still committed, unmodified, the same bytes, and A7 V − X PASS."""
         from . import p426_plan
 
-        return p426_plan.stage_fields(self.stage)
+        rec = base.get("a7_trigger") if isinstance(base.get("a7_trigger"), dict) else None
+        if rec is None:
+            raise fz.Refusal("v8_base.json records no a7_trigger (C404: the part-1 A8 runs only after A7 V − X reads PASS)")
+        got, problems = p426_plan.a8_trigger(getattr(self.ops, "stack_repo", None))
+        if rec.get("path") != got["path"] or rec.get("sha256") != got["sha256"]:
+            problems.append(f"{got['path']} is not the file the v8 was gated on (sha256 {str(got['sha256'])[:16]} != "
+                            f"{str(rec.get('sha256'))[:16]})")
+        if problems:
+            raise fz.Refusal("A8 trigger: " + "; ".join(problems))
 
     def verify_positives(self, base):
         """M76 B4b-1 (§3): at start and on resume, the sealed positives record beside v8 is the one v8 names (`positives_sha256`)."""
@@ -1577,10 +1602,11 @@ class Sequencer:
         return verdict
 
     @staticmethod
-    def verify_dossier(path, pair, attempts, roots, harvests, differences, verdict, arms=("off", "on"), stage=None):
+    def verify_dossier(path, pair, attempts, roots, harvests, differences, verdict, arms=("off", "on"), stage=None, part=None):
         """An existing dossier equals what the current records give (self-hash, pair, arms, receipt / harvest hashes, differences,
         verdict); the first mismatch stops the sequence (rc 1) naming the field. S31-P13: its `stage` is the sequence's (`stage`
         None = stage 3: no field)."""
+        stage = _with_part(stage, part)                    # S32-P5: `stage=4, part=2` = part 2
         def stop(field):
             raise Stop(1, f"STOP: the pair dossier {Path(path).name} does not match the leg records: {field} "
                           f"(never trusted; the operator decides)")
@@ -1598,8 +1624,12 @@ class Sequencer:
             stop("sha256 (missing or not the self-hash)")
         if doc.get("pair") != pair:
             stop("pair")
-        if doc.get("stage") != stage:
-            stop("stage")
+        from . import p426_plan
+
+        want = p426_plan.identity(stage).fields if stage is not None else {}
+        for field in ("stage", "part"):              # S31-P13 / S32-P5: the dossier is the sequence's identity
+            if doc.get(field) != want.get(field):
+                stop(field)
         recorded = doc.get("arms") if isinstance(doc.get("arms"), dict) else {}
         for arm in arms:
             got = recorded.get(arm) if isinstance(recorded.get(arm), dict) else {}
@@ -1621,7 +1651,7 @@ class Sequencer:
             self.verify_amendment(path, off, on, roots)
             return
         try:                                                  # the pilot gate runs inside `write_amendment`
-            fz.write_amendment(self.record_dir / "v8_base.json", roots[0], roots[1], path, self.ops,
+            fz.write_amendment(self.record_dir / "v8_base.json", roots[0], roots[1], path, self.ops, wd=self.wd,
                                **({"corpus": "tg2"} if self.corpus == "tg2" else {}))
         except fz.Refusal as exc:
             raise Stop(1, f"STOP: pilot gate FAILED, the operator decides (no timeout amendment written): {exc}"[:1700]) from None
@@ -1655,8 +1685,7 @@ class Sequencer:
         if self.lever == "kv":                                # S31-P13: the amendment is the sequence's stage
             from . import p426_plan
 
-            wrong = p426_plan.record_stage_problems(doc, self.stage if self.stage is not None else p426_plan.DEFAULT_STAGE,
-                                                    "the amendment")
+            wrong = p426_plan.record_identity_problems(doc, self.ident, "the amendment")
             if wrong:
                 stop(wrong[0])
         if doc.get("v8_base_sha256") != base["sha256"]:
@@ -1691,6 +1720,12 @@ class Sequencer:
             self.ensure_recheck("s1" if spec["kind"] == "s1" else "s2")      # re-check 1 after s1, re-check 2 after the reload
 
     # -- M76 B4b-1: the two nuisance re-check gates (E4)
+    def tg2_name(self, arm, session):
+        """`tg2-m76-<arm>-<session>` (stage 3) | `tg2-m76-st4-<arm>-<session>` (part 1, C404)."""
+        from . import p426_plan
+
+        return p426_plan.tg2_leg_name(arm, session, self.ident)
+
     def recheck_path(self, gate):
         return self.out / "run" / f"recheck-{gate}.json"
 
@@ -1699,7 +1734,7 @@ class Sequencer:
         rows, attempts = {arm: {} for arm in self.arms}, {}
         for session in RECHECK_GATES[gate]:
             for arm in self.arms:
-                name = f"tg2-m76-{arm}-{session}"
+                name = self.tg2_name(arm, session)
                 entry = self.selected(name)
                 if entry is None:
                     raise Stop(1, f"STOP: re-check {gate}: no VALID harvested attempt of {name}")
@@ -1774,7 +1809,7 @@ class Sequencer:
         attempts = {}
         for session in RECHECK_GATES[gate]:
             for arm in self.arms:
-                name = f"tg2-m76-{arm}-{session}"
+                name = self.tg2_name(arm, session)
                 entry = self.selected(name)
                 if entry is None:
                     raise Stop(1, f"STOP: re-check {gate}: no VALID harvested attempt of {name}")
@@ -2020,7 +2055,8 @@ class BoxSeqOps(fz.BoxOps):
     (`ChainOps.create_time`), `pmset` power, and the harvest / publication of `bench.p426_harvest` (s9)."""
 
     def __init__(self, workdir, *, main_root, evidence_stage, historical_walls=None, build_inputs=None, lever="mtp", corpus="tg1",
-                 stage=None):
+                 stage=None, part=None):
+        stage = _with_part(stage, part)                    # S32-P5: `stage=4, part=2` = part 2
         super().__init__(workdir, build_inputs, historical_walls, corpus=corpus)
         self.main_root, self.evidence_stage = Path(main_root), Path(evidence_stage)
         self._procs = {}
@@ -2029,8 +2065,8 @@ class BoxSeqOps(fz.BoxOps):
         self.corpus = corpus                                # M76 B4b-1: the tg2 legs publish below benchmark/results/m76/wave2.tg2/
         self.namespace = TG2_NAMESPACE if corpus == "tg2" else "wave2"
         if stage is not None:                               # S31-P13: stage 4's tg1 legs publish below benchmark/results/m76/wave2.st4/
-            from . import p426_plan
-            self.namespace = p426_plan.stage_ns(stage, "wave2")
+            from . import p426_plan                         # (S32-P5: part 2 `wave2.st4p2/`; C404: part 1's tg2 `wave2.tg2.st4/`)
+            self.namespace = p426_plan.stage_ns(stage, "tg2" if corpus == "tg2" else "wave2")
 
     def launch(self, argv, *, cwd, pass_fds):
         if "--out-root" in argv:
@@ -2097,7 +2133,7 @@ class BoxSeqOps(fz.BoxOps):
         if self.lever == "kv":
             argv += ["--lever", "kv"]
         if getattr(self, "corpus", "tg1") == "tg2":
-            argv += ["--namespace", TG2_NAMESPACE]
+            argv += ["--namespace", getattr(self, "namespace", TG2_NAMESPACE)]            # C404: part 1's `wave2.tg2.st4`
         elif self.lever == "kv" and getattr(self, "namespace", "wave2") != "wave2":     # S31-P13: stage 4's namespace
             argv += ["--namespace", self.namespace]
         for e in emails:
@@ -2128,14 +2164,14 @@ class BoxSeqOps(fz.BoxOps):
     def publish_dossier(self, path, *, emails):
         mod, scrub = self._scrub(emails, secrets=self._credentials())
         publish = mod.publish_dossier_kv if self.lever == "kv" else mod.publish_dossier
-        ns = {"namespace": TG2_NAMESPACE} if getattr(self, "corpus", "tg1") == "tg2" else (
+        ns = {"namespace": getattr(self, "namespace", TG2_NAMESPACE)} if getattr(self, "corpus", "tg1") == "tg2" else (
             {"namespace": self.namespace} if self.lever == "kv" and getattr(self, "namespace", "wave2") != "wave2" else {})
         return publish(path, main_root=self.main_root, evidence_stage=self.evidence_stage, scrub=scrub, **ns)
 
     def publish_run_files(self, paths, *, emails):
         mod, scrub = self._scrub(emails, secrets=self._credentials())
         publish = mod.publish_run_files_kv if self.lever == "kv" else mod.publish_run_files
-        ns = {"namespace": TG2_NAMESPACE} if getattr(self, "corpus", "tg1") == "tg2" else (
+        ns = {"namespace": getattr(self, "namespace", TG2_NAMESPACE)} if getattr(self, "corpus", "tg1") == "tg2" else (
             {"namespace": self.namespace} if self.lever == "kv" and getattr(self, "namespace", "wave2") != "wave2" else {})
         return publish(paths, main_root=self.main_root, scrub=scrub, **ns)
 
@@ -2256,6 +2292,9 @@ def parse_args(argv):
     pos.add_argument("--out", required=True, help="<run>/positives.json (exclusive-created)")
     pos.add_argument("--frozen-prompt-date", required=True, metavar="'Www Mmm DD YYYY'")
     pos.add_argument("--main-root", default=None)
+    pos.add_argument("--stage", type=int, default=None, choices=(3, 4),
+                     help="S32-P5 (C404): 4 = part 1's A8 V − X positives (on X); default 3 (on N16)")
+    pos.add_argument("--part", type=int, default=None, choices=(1, 2), help="with --stage 4: the part (tg2 runs under part 1 only)")
     for name in ("run", "makeup", "rehearsal"):
         p = sub.add_parser(name)
         p.add_argument("--corpus", default="tg1", choices=("tg1", "tg2"),
@@ -2274,6 +2313,8 @@ def parse_args(argv):
         p.add_argument("--arm-worktree", action="append", default=[], help="lever kv: <arm>=<worktree> (each arm of the pair)")
         p.add_argument("--stage", type=int, default=None, choices=(3, 4),
                        help="lever kv, S31-P13: the M76 stage (default 3); 4 = the tg1 pair x,v under the stage-4 names")
+        p.add_argument("--part", type=int, default=None, choices=(1, 2),
+                       help="lever kv, S32-P5: with --stage 4, the part (default 1 = x,v; 2 = the tg1 pair n16,v)")
         p.add_argument("--out-base", required=True)
         p.add_argument("--pause-file", default=None, help="default <out-base>/PAUSE")
         p.add_argument("--rerun", action="append", default=[], metavar="LEG", help="the operator's labelled rerun: a new attempt of LEG")
@@ -2300,10 +2341,10 @@ def _check_lever_args(a):
     """`a.arms` / `a.worktrees` of the lever: mtp `--worktree-off` / `--worktree-on`; kv `--pair` + `--arm-worktree` (M76 B3)."""
     a.lever = getattr(a, "lever", "mtp")
     stage = getattr(a, "stage", None)
-    if stage is not None and a.lever != "kv":      # S31-P13: any explicit value, before the default is normalised
-        raise fz.Refusal("--stage is a lever kv flag (M76)")
-    if stage == 3:
-        a.stage = stage = None                     # S31-P13: `--stage 3` is the default (stage 3, unchanged)
+    if (stage is not None or getattr(a, "part", None) is not None) and a.lever != "kv":   # S31-P13: before normalising
+        raise fz.Refusal("--stage / --part are lever kv flags (M76)")
+    normalise_identity(a)
+    stage = getattr(a, "stage", None)
     if a.lever == "mtp":
         if getattr(a, "pair", None) or getattr(a, "arm_worktree", None):
             raise fz.Refusal("--pair / --arm-worktree are lever kv flags")
@@ -2317,7 +2358,7 @@ def _check_lever_args(a):
     try:
         pair = p426_plan.check_kv_pair(*(a.pair or "").split(",", 1)) if a.pair and "," in a.pair else None
         if pair is not None and stage is not None:
-            p426_plan.check_stage_pair(stage, *pair)            # S31-P13: stage 4 runs exactly (x, v)
+            p426_plan.check_stage_pair(identity_of_args(a), *pair)   # S31-P13 / S32-P5: (x, v) | (n16, v)
     except ValueError as exc:
         raise fz.Refusal(str(exc)) from None
     if pair is None:
@@ -2325,6 +2366,10 @@ def _check_lever_args(a):
     if "v" in pair and stage is None:   # erratum v1.2: stage 3 (B3) never runs V — refused at preflight, before any leg
         raise fz.Refusal(f"the pair {list(pair)} names V: stage 4 (V vs X / N16) is not in B3 — its V-only / X-reuse / sentinel "
                          "workflow is planned before stage 4 (S23-P49); nothing runs")
+    try:                                                 # S32-P5 P1: every identity's exact pair (stage 3: n16, x)
+        p426_plan.check_stage_pair(identity_of_args(a), *pair)
+    except ValueError as exc:
+        raise fz.Refusal(str(exc)) from None
     trees = {}
     for v in a.arm_worktree:
         arm, sep, path = v.partition("=")
@@ -2336,19 +2381,57 @@ def _check_lever_args(a):
     a.arms, a.worktrees = pair, trees
 
 
-def check_positives_args(a):
-    """`positives`: lever kv, tg2, exactly one `--arm-worktree <arm>=<path>` of a KV arm."""
+def normalise_identity(a):
+    """`--stage 3` = no flag; `--part` only with `--stage 4`; `--part 1` = no `--part` (S31-P13 / S32-P5)."""
+    from . import p426_plan
+
+    try:
+        p426_plan.identity(getattr(a, "stage", None), getattr(a, "part", None))
+    except ValueError as exc:
+        raise fz.Refusal(str(exc)) from None
+    if getattr(a, "stage", None) == 3:
+        a.stage = None                             # S31-P13: `--stage 3` is the default (stage 3, unchanged)
+    if getattr(a, "part", None) == 1:
+        a.part = None                              # S32-P5: `--part 1` is part 1
+    return a
+
+
+def identity_of_args(a):
+    """The run identity of a normalised command (stage 3 for lever mtp)."""
+    from . import p426_plan
+
+    return p426_plan.identity(getattr(a, "stage", None), getattr(a, "part", None)) if getattr(a, "lever", "mtp") == "kv" \
+        else p426_plan.ST3
+
+
+def check_positives_args(a, wd=None):
+    """`positives`: lever kv, tg2, exactly one `--arm-worktree <arm>=<path>` of the identity's tg2 reference arm (stage 3 N16;
+    S32-P5 / C404 part 1 X; part 2 refused: no tg2). S32-P5 P2: `--out` resolves into the identity's namespace (classified
+    below `wd`, default the configured `$STACK_WORKDIR`), before anything is written."""
+    from . import p426_plan
+
+    normalise_identity(a)
+    idn = identity_of_args(a)
+    try:
+        ref = p426_plan.check_tg2_identity_pair(idn, p426_plan.identity(idn).tg2_pair or ())[0] if not idn.default \
+            else fz.TG2_PAIR[0]
+    except ValueError as exc:
+        raise fz.Refusal(str(exc)) from None
+    a.identity_fields = idn.fields
     trees = {}
     for v in a.arm_worktree:
         arm, sep, path = v.partition("=")
         if not sep or arm not in fz.KV_ARMS or arm in trees or not path:
             raise fz.Refusal(f"--arm-worktree {v!r} is not <arm>=<path> for a KV arm (once)")
         trees[arm] = Path(path)
-    if len(trees) != 1 or set(trees) != {fz.TG2_PAIR[0]}:        # change review L6: the tg2 pair's reference, N16
-        raise fz.Refusal(f"positives run on the tg2 pair's reference arm {fz.TG2_PAIR[0]} only: give exactly one "
-                         f"--arm-worktree {fz.TG2_PAIR[0]}=<path>")
+    if len(trees) != 1 or set(trees) != {ref}:                   # change review L6: the tg2 pair's reference (N16; part 1 X)
+        raise fz.Refusal(f"positives run on the tg2 pair's reference arm {ref} only: give exactly one "
+                         f"--arm-worktree {ref}=<path>")
     if not datefreeze.valid(a.frozen_prompt_date):
         raise fz.Refusal("--frozen-prompt-date must be 'Www Mmm DD YYYY'")
+    wrong = p426_plan.identity_path_problems(idn, Path(a.out), "--out", workdir=wd)     # S32-P5 P2: never another identity's
+    if wrong:
+        raise fz.Refusal(wrong[0])
     a.worktrees = trees
 
 
@@ -2396,13 +2479,17 @@ def check_args(a, wd):
     tg2 = getattr(a, "corpus", "tg1") == "tg2"
     if tg2 and (not kv or a.cmd == "makeup"):
         raise fz.Refusal("--corpus tg2 is for `run` / `rehearsal` of lever kv (the tg2 legs have no make-up)")
+    idn = identity_of_args(a) if kv else None
     if tg2:
-        fz.check_tg2_pair(a.arms)                                # change review L6 (stage 4 included: tg2 never runs V)
-    stage = getattr(a, "stage", None) if kv else None
+        fz.check_tg2_pair(a.arms, idn)                           # change review L6; S32-P5: the identity's tg2 pair (C404)
+    stage = (None if idn.default else idn) if kv else None
     base = Path(a.out_base).resolve()
-    if stage is not None:                                        # S31-P13: stage 4's own scratch (`p426_plan.kv_*_scratch`)
+    if stage is not None:                                        # S31-P13: the identity's own scratch (`p426_plan.kv_*_scratch`)
         from . import p426_plan
-        reh, scratch = p426_plan.kv_rehearsal_scratch(stage), p426_plan.kv_wave2_scratch(stage)
+        if tg2:                                                  # C404: part 1's tg2 rehearsal / out-base roots
+            reh, scratch = p426_plan.kv_tg2_rehearsal_scratch(stage), p426_plan.kv_tg2_scratch(stage)
+        else:
+            reh, scratch = p426_plan.kv_rehearsal_scratch(stage), p426_plan.kv_wave2_scratch(stage)
     else:
         reh = fz.TG2_REHEARSAL_DIR if tg2 else KV_REHEARSAL_DIR if kv else REHEARSAL_DIR
         scratch = KV_WAVE2_DIR.rsplit("/", 1)[0] if kv else "p426"
@@ -2414,14 +2501,14 @@ def check_args(a, wd):
         raise fz.Refusal(f"--out-base must lie under $STACK_WORKDIR/{scratch}/ and not in {reh}/")
     if kv:                                                       # S31-P13 (constraint 8): never into the other stage's scratch
         from . import p426_plan
-        wrong = p426_plan.stage_path_problems(stage or p426_plan.DEFAULT_STAGE, base, "--out-base", workdir=wd)
+        wrong = p426_plan.identity_path_problems(idn, base, "--out-base", workdir=wd)
         for flag in ("evidence_stage", "record_dir", "manifest"):
             if getattr(a, flag, None):
-                wrong += p426_plan.stage_path_problems(stage or p426_plan.DEFAULT_STAGE, getattr(a, flag),
-                                                       "--" + flag.replace("_", "-"), workdir=wd)
+                wrong += p426_plan.identity_path_problems(idn, getattr(a, flag), "--" + flag.replace("_", "-"), workdir=wd)
         if wrong:
             raise fz.Refusal(wrong[0])
-    table = (kv_tg2_legs(*a.arms) if tg2 else kv_legs(*a.arms, **({"stage": stage} if stage else {}))) if kv else dict(
+    table = (kv_tg2_legs(*a.arms, **({"stage": stage} if stage else {})) if tg2 else
+             kv_legs(*a.arms, **({"stage": stage} if stage else {}))) if kv else dict(
         run=RUN_LEGS, makeup=MAKEUP_LEGS, rehearsal=REHEARSAL_LEGS)
     names = [s["name"] for s in table[a.cmd]]
     for flag in a.rerun:
@@ -2463,7 +2550,7 @@ def build_box_ops(a, wd):
     main_root = Path(a.main_root) if a.main_root else (scratch / "main" if a.cmd == "rehearsal" else Path(__file__).resolve().parents[2])
     ops = BoxSeqOps(wd, main_root=main_root, evidence_stage=a.evidence_stage or scratch / "evidence", historical_walls=a.historical_walls,
                     lever=getattr(a, "lever", "mtp"), corpus=getattr(a, "corpus", "tg1"),
-                    **({"stage": a.stage} if getattr(a, "stage", None) is not None else {}))
+                    **({"stage": identity_of_args(a)} if getattr(a, "stage", None) is not None else {}))
     ops.env_files = tuple(frozen_env_files(a, wd))
     return ops
 
@@ -2477,10 +2564,11 @@ def main(argv=None, *, ops=None, clock=None, sleep=None):
         if not wd:
             raise fz.Refusal("$STACK_WORKDIR is not set")
         if a.cmd == "positives":                             # M76 B4b-1: the tg2 positives record (its own command)
-            check_positives_args(a)
+            check_positives_args(a, wd)
             if ops is None:
                 ops = BoxSeqOps(wd, main_root=Path(a.main_root) if a.main_root else Path(__file__).resolve().parents[2],
-                                evidence_stage=Path(wd) / "m65" / "positives" / "evidence", lever="kv", corpus="tg2")
+                                evidence_stage=Path(wd) / "m65" / "positives" / "evidence", lever="kv", corpus="tg2",
+                                **({"stage": identity_of_args(a)} if getattr(a, "stage", None) is not None else {}))
             try:
                 held = pl.acquire("sequencer", wd)
             except pl.LockRefused as exc:
@@ -2519,6 +2607,15 @@ def main(argv=None, *, ops=None, clock=None, sleep=None):
     finally:
         if held is not None:
             held.release()
+
+
+def _with_part(stage, part):
+    """S32-P5: (`stage`, `part`) as the one identity argument the stage-aware helpers take (`part` absent: `stage` unchanged)."""
+    if part is None:
+        return stage
+    from bench.p426_plan import identity
+
+    return identity(stage, part)
 
 
 if __name__ == "__main__":

@@ -852,12 +852,12 @@ def _cross_stage_problems(args, *, workdir):
     [] when all do."""
     from bench import p426_plan
 
-    stage = args.stage if args.stage is not None else p426_plan.DEFAULT_STAGE
+    idn = p426_plan.identity(args.stage, getattr(args, "part", None))
     problems = []
     for flag in ("receipt_dir", "stack_root", "stack_root_off"):
         value = getattr(args, flag, None)
         if value:
-            problems += p426_plan.stage_path_problems(stage, Path(value), "--" + flag.replace("_", "-"), workdir=workdir)
+            problems += p426_plan.identity_path_problems(idn, Path(value), "--" + flag.replace("_", "-"), workdir=workdir)
     return problems
 
 
@@ -882,7 +882,8 @@ def _main_kv(args, build, name):
         if not configured or Path(configured).resolve() != Path(args.workdir).resolve():
             raise ValueError(f"--workdir {args.workdir} is not $STACK_WORKDIR ({configured})")
         repo = Path(args.stack_root).resolve()
-        stage = getattr(args, "stage", None)                 # S31-P13: None = stage 3 (unchanged); 4 = the stage-4 record / names
+        idn = p426_plan.identity(getattr(args, "stage", None), getattr(args, "part", None))
+        stage = None if idn.default else idn                 # S31-P13: None = stage 3 (unchanged); else the stage-4 identity
         frozen_path = p426_plan.kv_frozen_path(Path(args.workdir).resolve(), build,
                                                **({"stage": stage} if stage is not None else {}))
         if not frozen_path.is_file():
@@ -981,6 +982,8 @@ def main(argv=None):
     ap.add_argument("--certified-by", default=None, help="lever kv, a TQ4 arm's m1 leg: the stage-2 record (M76 B2)")
     ap.add_argument("--stage", type=int, default=None, choices=(3, 4),
                     help="lever kv, S31-P13: the M76 stage (default 3); 4 = an x / v leg on build s4 under the stage-4 names")
+    ap.add_argument("--part", type=int, default=None, choices=(1, 2),
+                    help="lever kv, S32-P5: with --stage 4, the part (default 1; 2 = an n16 / v leg under `m76-st4p2-…`)")
     args = ap.parse_args(argv)
     from bench import p426_plan
 
@@ -988,28 +991,28 @@ def main(argv=None):
         build = p426_plan.check_build(args.build)
         lever = p426_plan.check_lever(args.lever)
         p426_plan.check_arm(lever, args.arm)
-        if args.stage is not None and lever != "kv":
-            raise ValueError("--stage is a lever kv flag (M76)")    # S31-P13: any explicit value, before the default is normalised
+        if (args.stage is not None or args.part is not None) and lever != "kv":
+            raise ValueError("--stage / --part are lever kv flags (M76)")   # S31-P13: any explicit value, before normalising
+        idn = p426_plan.identity(args.stage, args.part)                   # S32-P5: `--part` only with `--stage 4`
         if args.stage == 3:
             args.stage = None                        # S31-P13: `--stage 3` is the default (stage 3, unchanged)
+        if args.part == 1:
+            args.part = None                         # S32-P5: `--part 1` is part 1
         if lever == "kv":
             p426_plan.check_kv_build(build)
-            if args.stage is not None:
-                p426_plan.check_stage_build(args.stage, build)
-                if args.arm not in p426_plan.STAGE_PAIR[args.stage]:
-                    raise ValueError(f"stage {args.stage} runs the arms {list(p426_plan.STAGE_PAIR[args.stage])}, not {args.arm}")
+            if not idn.default:
+                p426_plan.check_stage_build(idn, build)
+            if args.arm not in idn.pair:                 # S32-P5 P1: every identity's pair (stage 3: n16, x)
+                raise ValueError(f"{idn.label} runs the arms {list(idn.pair)}, not {args.arm}")
         elif args.tier != 1 or args.certified_by:
             raise ValueError("--tier / --certified-by are lever kv flags")
-        elif args.stage is not None:
-            raise ValueError("--stage is a lever kv flag (M76)")
     except ValueError as exc:
         print(f"[p426_leg] refused: {exc}", file=sys.stderr)
         return 2
     sel_ = "smoke" if args.smoke else args.block
     if lever == "kv":
         try:
-            name = p426_plan.kv_leg_name(args.axis, args.arm, sel_, args.tier,
-                                         **({"stage": args.stage} if args.stage is not None else {}))
+            name = p426_plan.kv_leg_name(args.axis, args.arm, sel_, args.tier, **p426_plan.identity_kw(idn))
         except ValueError as exc:
             print(f"[p426_leg] refused: {exc}", file=sys.stderr)
             return 2

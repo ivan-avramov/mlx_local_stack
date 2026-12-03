@@ -189,10 +189,18 @@ def test_new_wave2_stage4_refuses_every_other_pair(wd, a_, b_):
 
 
 def test_new_wave2_stage4_corpus_tg2_with_v_refuses(wd):
-    """[NEW] A8 (tg2) keeps its unconditional refusal of V under stage 4 (the flag, paths and record directory are accepted; the
-    refusal is the tg2 pair rule's)."""
-    msg = refuses(wd, w2_argv(wd, "x,v", stage=4, corpus="tg2", base="m76/p426/st4/wave2/tg2ob"))
-    assert "pair" in msg.lower() and "tg2" in msg.lower()
+    """SUPERSEDED (S32-P5 constraint 10 / C404 reverses S31-P13's "tg2 with V refuses under stage 4"). The new rule: under stage 4 part 1,
+    tg2 runs exactly (x, v) (accepted at the sequencer's preflight); every other tg2 pair refuses as a pair refusal; stage 3 still refuses
+    V on tg2 (its tg2 pair is (n16, x) only); part 2 refuses tg2 outright (no V − N16 on A8)."""
+    base = "m76/p426/st4/wave2/tg2ob"
+    a = check(wd, w2_argv(wd, "x,v", stage=4, corpus="tg2", base=base))
+    assert a.stage == 4 and a.arms == ("x", "v") and a.corpus == "tg2"
+    for pair in ("n16,x", "n16,v", "v,x", "x,n16", "v,n16"):
+        assert "pair" in refuses(wd, w2_argv(wd, pair, stage=4, corpus="tg2", base=base)).lower(), pair
+    assert "pair" in refuses(wd, w2_argv(wd, "x,v", corpus="tg2", base="m76/p426/ob")).lower()          # stage 3 still refuses V
+    check(wd, w2_argv(wd, "n16,x", corpus="tg2", base="m76/p426/ob"))
+    msg = refuses(wd, [*w2_argv(wd, "n16,v", stage=4, corpus="tg2", base="m76/p426/st4p2/wave2/tg2ob"), "--part", "2"])
+    assert "tg2" in msg.lower()                                                                         # part 2: no tg2 at all
 
 
 def test_inv_wave2_tg2_with_v_refuses_at_stage3(wd):
@@ -215,11 +223,20 @@ def test_new_wave2_stage4_is_a_kv_lever_flag(wd):
 
 
 def test_new_wave2_main_refuses_v_under_stage4_tg2(wd, capsys):
-    """[NEW] through `main`: rc 2, REFUSED, nothing created."""
+    """SUPERSEDED (S32-P5 constraint 10 / C404). Through `main`: stage 3 refuses V on tg2 (rc 2, REFUSED, nothing created) and part 2
+    refuses tg2 outright (rc 2, REFUSED, nothing created); part 1's (x, v) tg2 is no longer refused at the pair gate (it proceeds to the
+    sequencer's later gates, e.g. the missing v8 — not an argparse or pair refusal)."""
+    out3 = wd / "m76/p426/ob"
+    rc = W2.main(w2_argv(wd, "x,v", corpus="tg2", base="m76/p426/ob"), ops=SimpleNamespace(wd=wd))
+    err = capsys.readouterr().err
+    assert rc == 2 and err.startswith("REFUSED") and "pair" in err.lower() and "unrecognized" not in err and not out3.exists()
+    out2 = wd / "m76/p426/st4p2/wave2/tg2ob"
+    rc = W2.main([*w2_argv(wd, "n16,v", stage=4, corpus="tg2", base="m76/p426/st4p2/wave2/tg2ob"), "--part", "2"], ops=SimpleNamespace(wd=wd))
+    err = capsys.readouterr().err
+    assert rc == 2 and err.startswith("REFUSED") and "tg2" in err.lower() and "unrecognized" not in err and not out2.exists()
     rc = W2.main(w2_argv(wd, "x,v", stage=4, corpus="tg2", base="m76/p426/st4/wave2/tg2ob"), ops=SimpleNamespace(wd=wd))
     err = capsys.readouterr().err
-    assert rc == 2 and err.startswith("REFUSED") and "pair" in err.lower() and "unrecognized" not in err
-    assert not (wd / "m76/p426/st4/wave2/tg2ob").exists()
+    assert "unrecognized" not in err and "pair" not in err.lower()
 
 
 # ------------------------------------------------------------------------------------------------ freeze CLI

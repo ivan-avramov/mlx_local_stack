@@ -31,9 +31,12 @@ Like `bench.modelnames`, this raises the floor rather than implementing the rule
 from __future__ import annotations
 
 import fnmatch
+import functools
+import json
 import re
 import unicodedata
 from dataclasses import dataclass
+from pathlib import Path
 
 # A line whose PURPOSE is to document or test these patterns must be able to contain them.
 ALLOW_MARKER = "allow-pii-pattern"
@@ -118,14 +121,25 @@ _MODEL_OUTPUT_HOME_EXEMPT_RES = tuple(re.compile(r) for r in (
     r"^benchmark/results/[^/]+/[^/]+\.jsonl$",
     rf"^benchmark/results/(?:p426|m76)/wave2[^/]*/[^/]+/{_W2_SESSION}/{_W2_STEM}$",
     rf"^leg:{_W2_SESSION}/{_W2_STEM}$",
-    # S26-P16c: a frozen panel packet (the verbatim answers a judge sees), the writer's anchored layout only
-    r"^benchmark/results/(?:p426/panel|m76/panel/A[0-9](?:-s[0-9])?)/[A-Za-z0-9:._-]+/batch[0-9]{2,}/p[0-9]{4,}\.md$",
 ))
+
+
+# S26-P16c: a frozen panel packet (the verbatim answers a judge sees), the writer's anchored layout only. S32-P5 constraint 13: the
+# same shape under every run identity's panel namespace (`m76/panel/`, `m76/panel.st4/`, `m76/panel.st4p2/`), read on first use
+# from `m76_panel_ns.json` beside this file, the one table the identity descriptor (`p426_plan.PANEL_NS`) also reads (no repo
+# import: the hook runs as `python -I piicheck.py`).
+@functools.lru_cache(maxsize=None)
+def _panel_packet_re() -> re.Pattern:
+    table = json.loads(Path(__file__).with_name("m76_panel_ns.json").read_text(encoding="utf-8"))
+    alt = "|".join(re.escape(p) for p in sorted({f"benchmark/results/m76/{ns}" for ns in table.values()}))
+    return re.compile(
+        rf"^(?:benchmark/results/p426/panel|(?:{alt})/A[0-9](?:-s[0-9])?)/[A-Za-z0-9:._-]+/batch[0-9]{{2,}}/p[0-9]{{4,}}\.md$")
 
 
 def _is_guest_os_home_exempt(path: str) -> bool:
     return (any(fnmatch.fnmatchcase(path, g) for g in _GUEST_OS_HOME_EXEMPT_GLOBS)
-            or any(rx.search(path) for rx in _MODEL_OUTPUT_HOME_EXEMPT_RES))
+            or any(rx.search(path) for rx in _MODEL_OUTPUT_HOME_EXEMPT_RES)
+            or bool(_panel_packet_re().search(path)))
 
 
 def _hostname_continues(ch: str) -> bool:
