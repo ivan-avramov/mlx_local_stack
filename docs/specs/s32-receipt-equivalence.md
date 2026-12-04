@@ -1,5 +1,8 @@
 # S32-P24 — a suite receipt binds the code that runs, not a commit sha (four-eyes light)
 
+v1.1 (designer): the allowed classes add `README.md` and result data (minus the legs' input files) — the real receipt commit C
+(`37da99ce4`, the arms' base + one test-only fix + the data / docs committed since) differs from the arms in those.
+
 v1.0 (designer, under C394 / C403 / C409). Authority: P609 (the v8's stack suite receipt), S32-P20 / constraint 14 (refreshed arms).
 
 ## Goal
@@ -17,7 +20,9 @@ proven from git and recorded, so the receipt certifies exactly the code that run
 1. A v8 accepts the receipt when either (a) the receipt is for the reference arm's commit (today's rule, unchanged), or (b) the
    receipt is a PASS for commit C (same repo, current gate policy, sha256 as stated) and `git diff --name-only C <reference head>`
    lists only: `main_models.yaml` with the diff confined to THIS entry's arm delta (its `kv_bits` / `tq4_attention` lines and the
-   `# PROVISIONAL M76 arm <arm>` note, nothing else in the file), files under `benchmark/bench/tests/`, and files under `docs/` —
+   `# PROVISIONAL M76 arm <arm>` note, nothing else in the file), files under `benchmark/bench/tests/`, files under `docs/`,
+   `README.md`, and result data under `benchmark/results/` EXCEPT the files legs read as inputs (`benchmark/results/m76/ids.json`,
+   `benchmark/results/p426/wave2/historical_walls.json`; a differing input file refuses, named) —
    and C is an ancestor of `refs/heads/main` or `main` itself. Anything else refuses, naming every other differing path.
 2. The v8 records, under (b), the receipt commit C, the reference head, and the full list of differing paths by class.
 3. Every consumer that re-checks a v8's receipt (the sequencer's v8 load, B8 / B8-A8) applies the same rule to the recorded fields.
