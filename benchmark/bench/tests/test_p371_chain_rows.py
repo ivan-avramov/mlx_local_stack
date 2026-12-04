@@ -457,6 +457,7 @@ def test_the_consumer_enumeration_is_in_the_module_docstring_and_complete():
     for path in listed:
         assert (REPO / path).is_file(), path
     inject = {"benchmark/chains/c147/run_inject.py", "benchmark/m62/inject_verify.py"}       # inject runs, not chains
+    inject |= {"benchmark/bench/p426_plan.py"}   # S32-P24: hashes the chain ENTRY files for the constraint-14 plan proof; reads no rows
     allowed = {"benchmark/bench/chain_rows.py", "benchmark/bench/proc_guard.py"} | set(ALLOW) | inject
     pattern = re.compile(r"pg\.load_rows\(|\.dnf\.jsonl|chains/c147|/ \"c147\"")
     found = set()
