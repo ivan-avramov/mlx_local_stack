@@ -658,6 +658,16 @@ def _sequence_leg_reasons(seq, arm, name):
     return reasons
 
 
+def v8_suite_receipt_reasons(v8, repo, arm):
+    """S32-P24 (3): the v8's recorded stack suite receipt rule re-applied (`p426_freeze.recorded_suite_receipt_problems`); a v8
+    without a rule-(b) binding (rule (a)) gives none, so a record without one verifies as before."""
+    from bench.p426_freeze import SUITE_RECEIPT_BINDING, recorded_suite_receipt_problems
+
+    if not isinstance(v8, dict) or SUITE_RECEIPT_BINDING not in v8:
+        return []
+    return [f"rule 2: v8_base.json stack suite receipt: {p}" for p in recorded_suite_receipt_problems(v8, repo=repo, arm=arm)]
+
+
 def verify_a7(results_root):
     """B8 for axis A7: one record per session (s1 / s2 paired; pilot / reload diagnostic)."""
     reader = Reader(results_root)
@@ -667,6 +677,7 @@ def verify_a7(results_root):
     if not isinstance(v8, dict) or not isinstance(seq, dict):
         raise RefusalError("wave2/run/v8_base.json or sequence.json is not an object")
     v8_reasons = [] if self_hash_ok(v8) else [f"rule 2: v8_base.json self-hash {v8.get('sha256')!r} != {_canon_sha(v8)}"]
+    v8_reasons += v8_suite_receipt_reasons(v8, None, None)        # S32-P24: an MTP pair has no rule (b)
     out_pairs = []
     for session in SESSIONS:
         sp, superseded = _sequence_pair_and_superseded(seq, session)
@@ -2431,11 +2442,12 @@ def final_tree_reasons(arm, att, prefix=KV_REPO_PREFIX, namespace=WAVE):
     return reasons
 
 
-def verify_a7_kv(results_root, pair, stage=None, part=None):
+def verify_a7_kv(results_root, pair, stage=None, part=None, repo=None):
     """B8 A7 under kv (`<results_root>` = `benchmark/results/m76`): one record per session of the pair (s1 / s2 paired; pilot /
     reload diagnostic); the attempt names, v8 commits, dossiers, schedules, keys and harvests as `verify_a7`, the arms named by
     their KV label; the dossier's differences only the worker argv (the KV flags) and closed-list volatile keys. S31-P13
-    `stage=4`: the pair (x, v), `wave2.st4/`, the stage-4 attempt names / worktrees; a record of the other stage refuses."""
+    `stage=4`: the pair (x, v), `wave2.st4/`, the stage-4 attempt names / worktrees; a record of the other stage refuses. S32-P24:
+    `repo` = the stack repository a recorded rule-(b) suite receipt binding is re-derived in (none: such a binding refuses)."""
     stage = _with_part(stage, part)                    # S32-P5: `stage=4, part=2` = part 2
     from bench.p426_plan import check_stage_pair, pair_label
 
@@ -2459,6 +2471,7 @@ def verify_a7_kv(results_root, pair, stage=None, part=None):
         v8_reasons.append(f"rule 2: v8_base.json lever {v8.get('lever')!r} != 'kv'")
     if stage and list(v8.get("arms") or []) != [ref, test]:
         v8_reasons.append(f"rule 2: v8_base.json arms {v8.get('arms')!r} != the {stage.hyph} pair {[ref, test]}")
+    v8_reasons += v8_suite_receipt_reasons(v8, repo, ref)
     out_pairs = []
     paired = kv_sessions()           # erratum v1.2: the sessions of B7's A7 plan; a missing planned session refuses
     for session in paired + SESSIONS_DIAGNOSTIC:
@@ -2617,7 +2630,7 @@ def verify_all_kv(rows_root, repo, pair, kinds=None, build="s3", stage=None, par
     union = dict(w1["inputs"])
     a7_ns = kv_a7_axis(stage)["namespace"]
     if (Path(rows_root) / KV_ROOT / a7_ns / "run").is_dir():   # B4b-2 §3.5: never A8 (`B8-A8.json`)
-        a7 = verify_a7_kv(Path(rows_root) / KV_ROOT, pair, **({"stage": stage} if stage else {}))
+        a7 = verify_a7_kv(Path(rows_root) / KV_ROOT, pair, **({"stage": stage} if stage else {}), repo=repo)
         if stage:                                   # S31-P13 (constraint 6): one pair of commits for the stage
             bad = [arm for arm in pair if (a7.get("v8_base") or {}).get(f"{arm}_commit") != w1["frozen"].get(f"stack_head_{arm}")]
             if bad:
@@ -3615,16 +3628,17 @@ def a8_utc_seconds(t):
     return s if s is not None and math.isfinite(s) and s >= 0 else None       # r2 D2: the numeric `t` rule
 
 
-def verify_a8_kv(results_root, base_b8_sha256=None, draw_path=None, stage=None, part=None):
+def verify_a8_kv(results_root, base_b8_sha256=None, draw_path=None, stage=None, part=None, repo=None):
     """B8-A8 of an identity (`stage`: stage 3 (N16, X) on `wave2.tg2`, unchanged; S32-P5 / C404 part 1 (X, V) on
-    `wave2.tg2.st4`, its B8-A8 beside `m76/st4/B8.json`; part 2 refuses) — `_verify_a8_kv` under `a8_identity`."""
+    `wave2.tg2.st4`, its B8-A8 beside `m76/st4/B8.json`; part 2 refuses) — `_verify_a8_kv` under `a8_identity`. S32-P24: `repo`
+    as `verify_a7_kv`'s."""
     stage = _with_part(stage, part)                    # S32-P5: `stage=4, part=2` = part 2
     idn = kv_stage(stage)
     with a8_identity(idn):
-        return _verify_a8_kv(results_root, base_b8_sha256, draw_path, idn)
+        return _verify_a8_kv(results_root, base_b8_sha256, draw_path, idn, repo=repo)
 
 
-def _verify_a8_kv(results_root, base_b8_sha256, draw_path, idn):
+def _verify_a8_kv(results_root, base_b8_sha256, draw_path, idn, repo=None):
     """B8-A8 (`<results_root>` = `benchmark/results/m76`): one record per A8 session (B7's confirmatory sessions, then pilot /
     reload, diagnostic) of the tg2 pair (N16, X); `status` complete only when every confirmatory session is accepted (r1 B9);
     `recheck` labels, `latency`, `base_b8_sha256` (the B8.json it accompanies: r1 B1 — the sha of `<results_root>/B8.json`,
@@ -3656,6 +3670,7 @@ def _verify_a8_kv(results_root, base_b8_sha256, draw_path, idn):
     v8_reasons = [] if self_hash_ok(v8) else [f"rule 2: v8_base.json self-hash {v8.get('sha256')!r} != {_canon_sha(v8)}"]
     if v8.get("arms") != [ref, test]:
         v8_reasons.append(f"rule 3.6: v8_base.json arms {v8.get('arms')!r} != {[ref, test]}")
+    v8_reasons += v8_suite_receipt_reasons(v8, repo, ref)          # S32-P24 (3)
     draw_file = Path(draw_path) if draw_path is not None else TG2_DRAW_PATH
     try:
         draw_bytes = draw_file.read_bytes()
@@ -3784,7 +3799,8 @@ def main(argv=None):
                 write_atomic({args.out: text})                # B8.json first (it never includes A8)
                 results_root = Path(args.rows_root) / KV_ROOT
                 if stage.tg2_pair == tuple(pair) and a8_applies(results_root, stage):    # C404: part 1's B8-A8 beside it
-                    a8 = verify_a8_kv(results_root, hashlib.sha256(text.encode("utf-8")).hexdigest(), stage=stage)
+                    a8 = verify_a8_kv(results_root, hashlib.sha256(text.encode("utf-8")).hexdigest(), stage=stage,
+                                      repo=args.repo)
                     write_atomic({Path(args.out).with_name("B8-A8.json"): dumps(a8)})
                 return 0
             doc = verify_all_kv(args.rows_root, args.repo, pair)
@@ -3793,7 +3809,7 @@ def main(argv=None):
             from bench import p426_freeze as fz
             results_root = Path(args.rows_root) / KV_ROOT
             if tuple(pair) == tuple(fz.TG2_PAIR) and a8_applies(results_root):     # B4b-2 §3.5: B8-A8.json beside B8.json
-                a8 = verify_a8_kv(results_root, hashlib.sha256(text.encode("utf-8")).hexdigest())
+                a8 = verify_a8_kv(results_root, hashlib.sha256(text.encode("utf-8")).hexdigest(), repo=args.repo)
                 write_atomic({Path(args.out).with_name("B8-A8.json"): dumps(a8)})
             return 0
         elif getattr(args, "stage", None) is not None or getattr(args, "part", None) is not None:

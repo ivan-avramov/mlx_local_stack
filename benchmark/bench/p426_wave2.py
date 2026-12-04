@@ -1089,6 +1089,10 @@ class Sequencer:
             problems = fz.st4_v8_wave1_problems(base, self.wd, stage=self.ident, corpus=self.corpus)
             if problems:
                 raise fz.Refusal("v8_base.json: " + "; ".join(problems))
+        ref = self.arms[0] if self.lever == "kv" else None          # S32-P24 (3): a recorded rule-(b) receipt, re-derived
+        problems = fz.recorded_suite_receipt_problems(base, repo=self.worktrees.get(ref) if ref else None, arm=ref)
+        if problems:
+            raise fz.Refusal("v8_base.json: stack suite receipt: " + "; ".join(problems))
         if self.corpus == "tg2" and self.stage is not None:
             self.check_a8_trigger(base)             # C404: at start and on every resume
         if self.corpus == "tg2":

@@ -803,15 +803,127 @@ def gate_policy_digest(sha):
     return lg.digest_for("stack", sha, lg._stack_repo(), lg._baselines())
 
 
-def suite_receipt_problems(*, receipt, receipt_sha256, off_head, wd, digest_for=None) -> list:
-    """P609: the stated stack suite receipt is a PASS gate receipt (`bench.local_gate`) for exactly the OFF arm's commit under the
-    current gate policy, and its bytes hash to the stated `stack_suite_receipt_sha256`; [] when it is, else every problem."""
+SUITE_RECEIPT_BINDING = "stack_suite_receipt_binding"     # S32-P24 (2): the v8 field of rule (b); absent = rule (a)
+SUITE_RECEIPT_RULE_B = "code_identical"
+RECEIPT_PATH_CLASSES = ("registry", "tests", "docs", "readme", "results")   # the differing paths rule (b) admits, by class
+_RECEIPT_CLASS_PREFIXES = (("tests", "benchmark/bench/tests/"), ("docs", "docs/"), ("results", "benchmark/results/"))
+# spec v1.1 (1b): the result files legs read as inputs; one differing refuses, named
+RECEIPT_LEG_INPUTS = ("benchmark/results/m76/ids.json", "benchmark/results/p426/wave2/historical_walls.json",
+                      "benchmark/results/p426/ids.json")
+RECEIPT_LEG_INPUT_DIRS = ("benchmark/results/m76/b7-simulation/",)   # S32-P24: the plan extraction's other inputs (PLAN_TREE_RESULTS)
+
+
+def _is_leg_input(path):
+    return path in RECEIPT_LEG_INPUTS or any(path.startswith(d) for d in RECEIPT_LEG_INPUT_DIRS)
+
+
+def _receipt_path_class(path):
+    if path == p426_plan.REGISTRY:
+        return "registry"
+    if path == "README.md":
+        return "readme"
+    if _is_leg_input(path):
+        return None
+    return next((cls for cls, prefix in _RECEIPT_CLASS_PREFIXES if path.startswith(prefix)), None)
+
+
+def receipt_registry_delta_problems(c_text, head_text, entry, arm) -> list:
+    """S32-P24 (1b): `main_models.yaml` from the receipt commit to the reference head differs only in `entry`'s arm delta — its
+    `kv_bits` / `tq4_attention` lines and the arm's `# PROVISIONAL M76 arm <ARM>` note (N16: none), every changed line inside
+    `entry`; every other entry, every global and every other key of `entry` equal (strict, type-aware)."""
+    import difflib
+    from .p426_leg import _models, _same
+
+    reg = p426_plan.REGISTRY
+    try:
+        a, a_names, a_top = _models(c_text)
+        b, b_names, b_top = _models(head_text)
+    except ValueError as exc:
+        return [f"{reg}: {exc}"]
+    problems = []
+    if not _same(a_top, b_top):
+        problems.append(f"{reg}: a top-level setting differs (only {entry}'s arm delta may)")
+    if a_names != b_names:
+        problems.append(f"{reg}: the model list differs (only {entry}'s arm delta may)")
+    problems += [f"{reg}: the {name} entry differs (only {entry}'s arm delta may)" for name in sorted(set(a) | set(b), key=str)
+                 if name != entry and not _same(a.get(name), b.get(name))]
+    ea, eb = a.get(entry), b.get(entry)
+    if not isinstance(ea, dict) or not isinstance(eb, dict):
+        return problems + [f"{reg}: {entry} is missing at the receipt commit or the reference head"]
+    problems += [f"{reg}: {entry} {key} differs (only {list(p426_plan.KV_KEYS)} and the arm note may)"
+                 for key in sorted(set(ea) | set(eb), key=str) if key not in p426_plan.KV_KEYS and not _same(ea.get(key), eb.get(key))]
+    note = p426_plan.KV_ARM_NOTE.get(arm)
+    sides = ((c_text.split("\n"), p426_plan._entry_block(c_text, entry), "the receipt commit"),
+             (head_text.split("\n"), p426_plan._entry_block(head_text, entry), "the reference head"))
+    matcher = difflib.SequenceMatcher(None, sides[0][0], sides[1][0], autojunk=False)
+    for tag, i1, i2, j1, j2 in matcher.get_opcodes():
+        if tag == "equal":
+            continue
+        for (lines, block, where), lo, hi in ((sides[0], i1, i2), (sides[1], j1, j2)):
+            for i in range(lo, hi):
+                line = lines[i]
+                inside = block is not None and block[0] <= i + 1 <= block[1]
+                if inside and (p426_plan._KV_LINE_RE.match(line) or
+                               (note is not None and p426_plan._NOTE_RE.match(line) and line.strip() == note)):
+                    continue
+                problems.append(f"{reg}: line {i + 1} of {where} {line.strip()!r} is not {entry}'s {arm} arm delta")
+    return problems
+
+
+def receipt_commit_problems(repo, commit, head, entry, arm):
+    """S32-P24 (1b), from git in `repo` only: (differing paths by class | None, problems). `commit` (the receipt's) is
+    `refs/heads/main` or its ancestor and `git diff --name-only <commit> <head>` lists only `main_models.yaml` with the diff
+    confined to `entry`'s `arm` delta, files under `benchmark/bench/tests/`, files under `docs/`, `README.md` and files under
+    `benchmark/results/` except `RECEIPT_LEG_INPUTS`; every other path (a differing leg input included) is named."""
+    if arm not in p426_plan.KV_ARMS:
+        return None, [f"rule (b) needs a KV reference arm (its registry delta), not {arm!r}"]
+    problems = [f"{what} {str(c)[:12]!r} is not a commit object in the repository"
+                for what, c in (("the receipt commit", commit), ("the reference head", head)) if not p426_plan._is_commit(repo, c)]
+    if problems:
+        return None, problems
+    main = p426_plan._git(repo, "rev-parse", "--verify", "--quiet", "refs/heads/main")
+    try:
+        if not main:
+            problems.append("refs/heads/main does not resolve")
+        elif subprocess.run(["git", "-C", str(repo), "merge-base", "--is-ancestor", commit, main], capture_output=True,
+                            timeout=60).returncode != 0:
+            problems.append(f"the receipt commit {commit[:12]} is neither refs/heads/main {main[:12]} nor an ancestor of it")
+        run = subprocess.run(["git", "-C", str(repo), "diff", "--name-only", "--no-renames", "-z", commit, head],
+                             capture_output=True, timeout=60)
+    except (OSError, subprocess.SubprocessError) as exc:
+        return None, problems + [f"git could not run ({type(exc).__name__})"]
+    if run.returncode != 0:
+        return None, problems + [f"git diff {commit[:12]} {head[:12]} failed (exit {run.returncode})"]
+    paths = sorted({p for p in run.stdout.decode("utf-8", errors="replace").split("\0") if p})
+    classes = {cls: [p for p in paths if _receipt_path_class(p) == cls] for cls in RECEIPT_PATH_CLASSES}
+    inputs = [p for p in paths if _is_leg_input(p)]
+    other = [p for p in paths if _receipt_path_class(p) is None and not _is_leg_input(p)]
+    if inputs:
+        problems.append(f"the receipt commit {commit[:12]} differs from the reference head {head[:12]} in a file the legs read "
+                        f"as input: {inputs}")
+    if other:
+        problems.append(f"the receipt commit {commit[:12]} differs from the reference head {head[:12]} outside the arm delta, "
+                        f"benchmark/bench/tests/, docs/, README.md and benchmark/results/: {other}")
+    if classes["registry"]:
+        texts = (p426_plan.registry_at(repo, commit), p426_plan.registry_at(repo, head))
+        if None in texts:
+            problems.append(f"{p426_plan.REGISTRY} cannot be read at both commits")
+        else:
+            problems += receipt_registry_delta_problems(*texts, entry, arm)
+    return classes, problems
+
+
+def suite_receipt_binding(*, receipt, receipt_sha256, off_head, wd, repo=None, arm=None, entry=None, digest_for=None):
+    """P609 / S32-P24: (binding | None, problems) of the stated stack suite receipt — a PASS gate receipt (`bench.local_gate`) of
+    the stack under the current gate policy for its own commit, whose bytes hash to the stated `stack_suite_receipt_sha256`, and
+    (a) for exactly the reference (OFF) arm's commit (binding None), or (b) — only with the reference arm's `repo` and KV `arm` —
+    for a commit whose harness code is the reference head's (`receipt_commit_problems`; binding = what the v8 records)."""
     if not isinstance(receipt, str) or not receipt:
-        return ["no stack_suite_receipt path in the build inputs"]
+        return None, ["no stack_suite_receipt path in the build inputs"]
     try:
         raw = expand(receipt, wd).read_bytes()
     except (OSError, ValueError):                       # ValueError: e.g. an embedded NUL (review r1 P4)
-        return [f"{Path(receipt).name} cannot be read"]
+        return None, [f"{Path(receipt).name} cannot be read"]
     problems = []
     if hashlib.sha256(raw).hexdigest() != receipt_sha256:
         problems.append(f"{Path(receipt).name}: its sha256 is not the stated stack_suite_receipt_sha256")
@@ -820,20 +932,86 @@ def suite_receipt_problems(*, receipt, receipt_sha256, off_head, wd, digest_for=
     except ValueError:
         doc = None
     if not isinstance(doc, dict):
-        return problems + [f"{Path(receipt).name} is not a gate receipt"]
+        return None, problems + [f"{Path(receipt).name} is not a gate receipt"]
     if doc.get("repo") != "stack":
         problems.append(f"the receipt is for {doc.get('repo')!r}, not the stack")
-    if doc.get("sha") != off_head:
-        problems.append(f"the receipt is for {str(doc.get('sha'))[:12]}, not the OFF arm's commit {str(off_head)[:12]}")
+    sha, binding = doc.get("sha"), None
+    if sha != off_head:
+        mismatch = f"the receipt is for {str(sha)[:12]}, not the OFF arm's commit {str(off_head)[:12]}"
+        if repo is None or arm is None:
+            problems.append(mismatch)
+        else:
+            classes, found = receipt_commit_problems(repo, sha, off_head, entry or p426_plan.p426_ids.ENTRY, arm)
+            if found:
+                problems += [mismatch + " (rule (b) refuses)"] + [f"rule (b): {p}" for p in found]
+            else:
+                binding = dict(rule=SUITE_RECEIPT_RULE_B, receipt_commit=sha, reference_arm=arm, reference_head=off_head,
+                               paths=classes)
     if doc.get("verdict") != "PASS":
         problems.append(f"the receipt's verdict is {doc.get('verdict')!r}, not PASS")
     if not problems:
         try:
-            current = (digest_for or gate_policy_digest)(off_head)
+            current = (digest_for or gate_policy_digest)(sha)
         except Exception as exc:                        # any failure computing the digest refuses (as the pre-push hook)
-            return [f"the gate policy digest cannot be computed ({type(exc).__name__})"]
+            return None, [f"the gate policy digest cannot be computed ({type(exc).__name__})"]
         if doc.get("policy_digest") != current:
             problems.append("the receipt was made under another gate policy (policy_digest is not the current one)")
+    return (None if problems else binding), problems
+
+
+def suite_receipt_problems(*, receipt, receipt_sha256, off_head, wd, digest_for=None, repo=None, arm=None, entry=None) -> list:
+    """P609: `suite_receipt_binding`'s problems; [] when the receipt is accepted (rule (a), or (b) with `repo` / `arm`)."""
+    return suite_receipt_binding(receipt=receipt, receipt_sha256=receipt_sha256, off_head=off_head, wd=wd, repo=repo, arm=arm,
+                                 entry=entry, digest_for=digest_for)[1]
+
+
+def v8_suite_receipt_binding(receipt, receipt_sha256, head, wd, repo, arm):
+    """S32-P24 (2): what a KV v8 records after its checks passed — None under rule (a) (the receipt names the reference head) or
+    when the receipt cannot be read or hashed as stated (the checks own those refusals); else the rule-(b) binding re-derived from
+    git (`receipt_commit_problems`), refusing when it does not hold."""
+    try:
+        raw = expand(receipt, wd).read_bytes() if isinstance(receipt, str) and receipt else None
+        doc = json.loads(raw) if raw is not None and hashlib.sha256(raw).hexdigest() == receipt_sha256 else None
+    except (OSError, ValueError):
+        doc = None
+    if not isinstance(doc, dict) or doc.get("sha") == head:
+        return None
+    classes, problems = receipt_commit_problems(repo, doc.get("sha"), head, p426_plan.p426_ids.ENTRY, arm)
+    if problems:
+        raise Refusal("stack suite receipt: rule (b): " + "; ".join(problems))
+    return dict(rule=SUITE_RECEIPT_RULE_B, receipt_commit=doc["sha"], reference_arm=arm, reference_head=head, paths=classes)
+
+
+def recorded_suite_receipt_problems(v8, *, repo, arm, entry=None) -> list:
+    """S32-P24 (3): a consumer's check of a v8's recorded suite receipt rule — [] when the v8 records no binding (rule (a),
+    unchanged); else the binding names this v8's reference arm and its `<arm>_commit`, and `receipt_commit_problems` re-derived
+    from git in `repo` (the reference arm's repository) gives no problem and exactly the recorded paths. No repository refuses."""
+    if not isinstance(v8, dict) or SUITE_RECEIPT_BINDING not in v8:
+        return []
+    rec = v8[SUITE_RECEIPT_BINDING]
+    want_keys = {"rule", "receipt_commit", "reference_arm", "reference_head", "paths"}
+    if not isinstance(rec, dict) or set(rec) != want_keys:
+        return [f"{SUITE_RECEIPT_BINDING} is not an object of exactly {sorted(want_keys)}"]
+    problems = []
+    if rec.get("rule") != SUITE_RECEIPT_RULE_B:
+        problems.append(f"{SUITE_RECEIPT_BINDING}.rule {rec.get('rule')!r} is not {SUITE_RECEIPT_RULE_B!r}")
+    head = v8.get(f"{arm}_commit") if arm is not None else None
+    if arm is None or rec.get("reference_arm") != arm:
+        problems.append(f"{SUITE_RECEIPT_BINDING}.reference_arm {rec.get('reference_arm')!r} is not this v8's KV reference arm "
+                        f"{arm!r}")
+    if not head or rec.get("reference_head") != head:
+        problems.append(f"{SUITE_RECEIPT_BINDING}.reference_head {str(rec.get('reference_head'))[:12]!r} is not the v8's "
+                        f"{arm}_commit {str(head)[:12]!r}")
+    if rec.get("receipt_commit") == rec.get("reference_head"):
+        problems.append(f"{SUITE_RECEIPT_BINDING} names the reference head itself (that is rule (a), recorded as no binding)")
+    if problems:
+        return problems
+    if repo is None:
+        return [f"{SUITE_RECEIPT_BINDING}: no repository to re-derive the rule-(b) binding from git"]
+    classes, found = receipt_commit_problems(repo, rec["receipt_commit"], head, entry or p426_plan.p426_ids.ENTRY, arm)
+    problems += [f"rule (b): {p}" for p in found]
+    if classes is not None and rec.get("paths") != classes:
+        problems.append(f"{SUITE_RECEIPT_BINDING}.paths {rec.get('paths')!r} are not the paths git gives {classes!r}")
     return problems
 
 
@@ -842,7 +1020,8 @@ def default_checks(kind, *, off_worktree, on_worktree, build="s2", production_re
     """The real preconditions (spec 16.8: every one goes through `checks`): the restore diff between the two arms, both
     worktrees' entry points, and for v8 the venvs against the lock, K3 (`--help`), the production tree at the gitlink and (P609)
     a PASS stack suite receipt for the OFF commit. M76 (lever kv): `arms` = the KV pair; the KV delta between the arm commits in
-    place of the restore diff; the suite receipt is the reference arm's."""
+    place of the restore diff; the suite receipt is the reference arm's (S32-P24: rule (a), or (b) from the reference worktree's
+    repository)."""
     if tuple(arms) != ("off", "on"):
         problems = [f"kv delta: {p}" for p in p426_plan.kv_pair_commit_problems(off_worktree, on_worktree, arms,
                                                                                p426_plan.p426_ids.ENTRY)]
@@ -858,9 +1037,10 @@ def default_checks(kind, *, off_worktree, on_worktree, build="s2", production_re
         problems += [f"{arm}: {p}" for p in venv_problems(wt, build)]
         problems += [f"{arm}: {p}" for p in help_problems(wt, *extra)]
         problems += [f"{arm}: {p}" for p in production_tree_problems(wt, production_ref, (gitlinks or {}).get("mlx_vlm"))]
-    if kind == "v8":
+    if kind == "v8":                                            # S32-P24: a KV pair's receipt may also take rule (b)
+        rule_b = dict(repo=off_worktree, arm=arms[0]) if tuple(arms) != ("off", "on") else {}
         problems += [f"stack suite receipt: {p}" for p in suite_receipt_problems(
-            receipt=suite_receipt, receipt_sha256=suite_receipt_sha256, off_head=off_head, wd=wd)]
+            receipt=suite_receipt, receipt_sha256=suite_receipt_sha256, off_head=off_head, wd=wd, **rule_b)]
     return problems
 
 
@@ -1285,6 +1465,8 @@ def cmd_v8_tg2(a, ops, checks, wd):
     run_checks(checks, "v8", off_worktree=off, on_worktree=on, build=inputs["build"], production_ref=inputs["production_ref"],
                gitlinks=dict(gitlinks), off_head=st[ref]["head"], suite_receipt=inputs.get("stack_suite_receipt"),
                suite_receipt_sha256=inputs["stack_suite_receipt_sha256"], wd=wd, arms=arms, corpus="tg2")
+    binding = v8_suite_receipt_binding(inputs.get("stack_suite_receipt"), inputs["stack_suite_receipt_sha256"], st[ref]["head"],
+                                       wd, off, ref)                    # S32-P24 (2): rule (b) only
 
     def receipts(root):
         root = Path(root)
@@ -1307,6 +1489,7 @@ def cmd_v8_tg2(a, ops, checks, wd):
                           if isinstance(p, dict)},
         **({"a7_trigger": trigger} if trigger is not None else {}),       # C404: the part-1 SIGNALS it was gated on
         **({"refresh": refresh} if refresh is not None else {}),         # S32-P20: the refreshed arms' proof (constraint 14)
+        **({SUITE_RECEIPT_BINDING: binding} if binding is not None else {}),      # S32-P24 (2): absent = rule (a)
         **{k: idents[ref][k] for k in IDENTITY_KEYS}))
 
 
@@ -1438,6 +1621,8 @@ def cmd_v8(a, ops, checks, wd):
     run_checks(checks, "v8", off_worktree=off, on_worktree=on, build=inputs["build"], production_ref=inputs["production_ref"],
                gitlinks=dict(gitlinks), off_head=st[r0]["head"], suite_receipt=inputs.get("stack_suite_receipt"),
                suite_receipt_sha256=inputs["stack_suite_receipt_sha256"], wd=wd, **({"arms": arms} if kv else {}))
+    binding = (v8_suite_receipt_binding(inputs.get("stack_suite_receipt"), inputs["stack_suite_receipt_sha256"], st[r0]["head"],
+                                        wd, off, r0) if kv else None)       # S32-P24 (2): rule (b) only, KV pairs only
     if kv:  # M76: the arms by their KV label (commits, worktrees), lever kv
         named = {**{f"{arm}_commit": st[arm]["head"] for arm in arms},
                  **{f"{arm}_worktree": portable(p, wd, f"--arm-worktree {arm}") for arm, p in zip(arms, (off, on))}}
@@ -1453,7 +1638,9 @@ def cmd_v8(a, ops, checks, wd):
         r1_env_difference=diffs, rehearsal_manifest_sha256=manifest["sha256"],
         client_step_cap=dict(seconds=prc.CLIENT_STEP_CAP_S, source=prc.CLIENT_STEP_CAP_SOURCE, bound_by="opencode_exe_sha256"),   # P593
         **({"tg1_part1": tg1_part1} if tg1_part1 is not None else {}),   # S32-P20 item 9: part 1's tg1 v8 probe identity
-        stack_suite_receipt_sha256=inputs["stack_suite_receipt_sha256"], **{k: idents[r0][k] for k in IDENTITY_KEYS}))
+        stack_suite_receipt_sha256=inputs["stack_suite_receipt_sha256"],
+        **({SUITE_RECEIPT_BINDING: binding} if binding is not None else {}),      # S32-P24 (2): absent = rule (a)
+        **{k: idents[r0][k] for k in IDENTITY_KEYS}))
 
 
 def planned_slots(root, chain=None) -> int:
