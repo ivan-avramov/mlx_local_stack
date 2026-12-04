@@ -58,16 +58,8 @@ FROZEN_RUNNERS = {
 # records carry it. P632 (C289) restores it after P631 moved it to the live gitlink.
 BASE_GITLINKS = {"src/mlx-vlm": "1c7c8fa166582ac1a1c23ae9063527b2b5215b11",
                  "src/mlx-serve": "1ddf6f842f159a62d240f3ac6965fc33cbdb0b0d"}
-# LIVE_GITLINKS: the stack index today; only the live-identity test reads it. C285 bump: src/mlx-vlm 1c7c8fa1 → d94e38a9
-# (fork main: P542 + P475a, dev/ and tests only; production mlx_vlm/ byte-identical). C301 bump: d94e38a9 → e3e38397 (P658 (a):
-# qualify --engagement-only + bench.p475_kv in LAUNCHER_MODULES; dev/ and tests only). C321 bump (M72 1.3): src/mlx-vlm e3e38397 →
-# 5f83c84f (dev/ prototypes + the opt-in TQ4 attention mode; byte-identical with the mode absent), src/mlx-serve 1ddf6f84 → 0f2259f
-# (the tq4_attention registry key). C326 bump (M77): src/mlx-vlm 5f83c84f → f9bf743f (tq4_attention with MTP OFF; MTP-ON and
-# mode-absent paths unchanged), src/mlx-serve 0f2259f → 3b02e4c (the MTP-OFF tq4_attention configuration accepted). C328 bump
-# (M76 B2): src/mlx-vlm f9bf743f → 34a21208 (dev tools + tests only; production mlx_vlm/ unchanged).
-# Upstream follow-on sync: the published and paired fork tips.
-LIVE_GITLINKS = {"src/mlx-vlm": "2e374e05f86e1347b78a346b06a63db842e504c8",
-                 "src/mlx-serve": "0555b2fe9637f6b01b2bd5acc834add79841aab7"}
+# S′ base named by the P520 amendment above.
+BASE_STACK_COMMIT = "61d31bcd240cd8b08c1aea96287d37e3b483ff38"
 
 
 def sha256_file(path):
@@ -487,6 +479,7 @@ def probe_main(argv):
     is a clean `hook_stop` exit. Each item's requests are appended to $B2_PROBE_LOG in the fork's log format and counted
     in $B2_PROBE_METRICS (`metrics_doc`); rows carry `request_usage` + `session_id` as the real row does."""
     import argparse
+    import tempfile
     import time
     import uuid
     FP = _fp()
@@ -673,9 +666,12 @@ def probe_main(argv):
         if barrier:
             done = dict(id=item, attempt_id=f"{item}#{a.attempt}.{a.attempt_rerun_index}", passed=not stalled,
                         nonconv_kind="stalled" if stalled else None, evidence={}, receipts=None, final_tree=None)
-            fd, _ = signal(k, "done")
-            with os.fdopen(fd, "w") as f:
+            done_path = Path(f"{base}.item{k}.done")
+            with tempfile.NamedTemporaryFile(mode="w", encoding="utf-8", dir=done_path.parent,
+                                             prefix=f".{done_path.name}.") as f:
                 f.write(json.dumps(done))
+                f.flush()
+                os.link(f.name, done_path)  # Publish the complete record without replacing an existing one.
             if wait(k, "continue") == "stop":
                 stop = Path(f"{base}.item{k}.stop")
                 payload = json.loads(stop.read_text() or "{}") if stop.exists() else {}

@@ -314,7 +314,7 @@ def test_x13_a_process_that_is_really_still_alive_stays_a_survivor_and_uncertain
 
 # ------------------------------------------------------------------------------------------------ X10 / X8: the chain's scan, real processes
 def _scan(**kw):
-    ops = co.ChainOps.__new__(co.ChainOps)
+    ops = co.ChainOps(repo=TESTS.parents[2], workdir=Path.cwd(), overlay="", log=None)
     return ops.owned_scan(deadline_s=20.0, **kw)
 
 
