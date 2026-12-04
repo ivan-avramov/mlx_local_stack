@@ -1,8 +1,8 @@
-# Handoff — 2026-12-04 (session 32: stage 4 part 1 complete; part 2 Wave 1 done; A8 V − X + part 2 tg1 in preparation)
+# Handoff — 2026-12-04 (session 32 → 33: stage 4 part 1 complete; part 2 Wave 1 done; C gate running; C410 to build)
 
 THE one handoff. Read this, then `docs/PLAN.md` row **M85**, then `docs/open-questions.md` top entries (newest first: S32-P25 …
-S32-P1, C409 … C402, C401). Model names: FULL registry names only. Review rounds: 3 per artifact. Label points `S32-P<n>` (next
-S32-P26; a new session starts `S33-P1`). Decisions: session 32 ruled C402–C409 (next **C410**).
+S32-P1, C410 … C402, C401). Model names: FULL registry names only. Review rounds: 3 per artifact. Label points `S33-P<n>`.
+Decisions: session 32 ruled C402–C410 (next **C411**). Confirm in the first reply that C394 / C398 / C400 / C401 / C403 carry.
 
 Operator stance (C385, C390, C394, C398, C403): bias for **practical** quality (memory `practical-quality-no-diminishing-returns`:
 after the review cap accept unless the real run breaks; the rest are residuals); the designer decides everything within its
@@ -26,20 +26,33 @@ PASS (C396 (2), C404); the C409 harness-deviation analysis must show reproductio
   `st4p2/frozen.s4.json` (`8c5a15f8…`). **Never `uv sync` in those worktrees until stage 4 ends** (box-notes).
 - **Suite receipts (S32-P24):** both arm gates failed for test-level reasons; a v8 now accepts a PASS receipt for C on `main` when
   C differs from the arm only in its arm delta / tests / docs / README / result data (`38913af76`). **C = `37da99ce4`** (the arms'
-  base + one test-only fix) — **its full gate is still to run** (it needs a quiet box).
+  base + one test-only fix), gate running.
+- **A8 positives on X′ FAIL ×2** on one item (rust loop between-calls stop) → C410 (FIRST 3); everything else in the record passes.
 
 ## FIRST (in order)
 
-1. The queue (`$STACK_WORKDIR/m76/p426/st4/a8/queue.log`) runs: part 2's tg1 rehearsal `rehearsal/st4p2/20261204a` → A8 positives
-   on X′ (`st4/a8/launch_positives.sh`, record `st4/a8/run/positives.json`) → A8 tg2 rehearsal (`rehearsal.tg2/st4/rehearsal_a8.sh
-   20261204a 'Fri Dec 04 2026'`). Check each verdict as stage 3's.
-2. Quiet-box gate of C `37da99ce4` (`m76/p426/s30-gate/run_gate.sh <sha>`); nothing beside it.
-3. v8s with the C receipt (rule (b)): part 2's tg1 v8 (pair n16,v, `--stage 4 --part 2`, reference N16′; launchers to write from
-   `st4/tg1_v8.sh`) and A8's tg2 v8 (pair x,v, `--stage 4 --part 1`, `--part1-worktree x=… v=…` = the canonical paths, reference X′,
-   `--positives st4/a8/run/positives.json`; the part-2 record exists, so A8 takes its shipped commit from it, R3-P18).
-4. Sessions: part 2 tg1 (pilot, s1 / s2 / s3, reload) and A8 (pilot, sizing re-check, s1 / s2 / reload); B8 / SIGNALS after each;
-   extend `make_deviation.py` with tg1 (V′ vs part 1's V) and A8 (X′ vs stage 3's X) and regenerate.
-5. The V readout → the operator's V call. Then the end-of-stage-4 push (its own word; C401 (4)).
+1. **The C gate is RUNNING** (started 2026-12-04 ≈ 15:00 PST, ≈ 2.5 h): full gate of C `37da99ce4` (`m76/p426/s30-gate/run_gate.sh`,
+   log `s30-gate/gate-37da99ce4.log`, receipt under `$STACK_WORKDIR/gate/stack-37da99ce4…json`). Nothing may run beside it. PASS →
+   step 2; FAIL → read the failing ids (`…pytest.log`), fix test-first (as S32-P12 / S32-P24), re-gate.
+2. **Part 2's tg1 (independent of A8):** v8 for pair n16,v (`--stage 4 --part 2`; reference N16′; rehearsal `rehearsal/st4p2/20261204a`,
+   manifest `0874d5f9…`: R1 n16 / v VALID, R2 mismatch INVALID as injected, R3 kill VALID; build inputs with the C receipt — rule (b)
+   accepts it, S32-P24); write the launchers from `st4/tg1_v8.sh` / `st4/launch_tg1.sh` (out-base a CHILD of `st4p2/wave2`, S32-P8);
+   then the sessions (pilot, s1 / s2 / s3, reload). Then B8 / SIGNALS `--stage 4 --part 2`, and extend `st4p2/make_deviation.py` with
+   tg1 (V′ vs part 1's V; same items / seeds) and regenerate.
+3. **C410 (operator-approved): build the between-calls loop positive.** `PASS_NO_INFLIGHT` already exists for stall / loop with
+   nothing in flight (S27 §4.3, `p426_freeze.py` ~L225–245); the rust loop got `not_observed:trailing` / `retryable (exit 4)` from
+   `inject_verify` instead (`p426_wave2.py` positives ~L496 / ~L2327, `benchmark/m62/inject_verify.py`). Evidence: row `stop_reason`
+   `looping`, `loop_metrics.max_identical_run` 3, proof in-flight `none`, probe rc 0
+   (`$STACK_WORKDIR/m65/inject/positives-20261204T142817/rust/loop.attempt2.jsonl`). Find where the verdict should become
+   PASS_NO_INFLIGHT (or PASS_BY_TRANSFER with C410's criteria), failing test first on that real row, one cold read (Sol); then
+   re-run positives on X′ (`st4/a8/launch_positives.sh 'Fri Dec 04 2026'` after moving the FAIL record aside like
+   `positives-20261204-fail/`). The two FAIL records stay as evidence. Never run its tests beside a leg or the gate.
+4. **A8 V − X:** tg2 v8 (pair x,v, `--stage 4 --part 1`, `--part1-worktree x=… v=…` = the canonical paths, `--positives
+   st4/a8/run/positives.json`, rehearsal `rehearsal.tg2/st4/20261204a` (manifest `0971551c…`: R2 on V INVALID as injected, R3 on X
+   VALID), the C receipt; the part-2 record supplies the shipped commit); pilot, sizing re-check, s1 / s2 / reload (stage 3's
+   `wave2.tg2/launch_s30.sh` shape). B8-A8 / SIGNALS `--stage 4 --b8-a8`; extend the deviation analysis with A8 (X′ vs stage 3's X).
+5. **The V readout → the operator's V call** (part 1 + part 2 + A8 + panel + deviation + speed), then the end-of-stage-4 push after a
+   gate (its own word).
 
 ## Rules learned (session 32)
 
