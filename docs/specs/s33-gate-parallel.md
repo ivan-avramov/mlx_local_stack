@@ -1,4 +1,4 @@
-# S33-P6 — a parallel stack gate (spec v1.0, 2026-12-04)
+# S33-P6 — a parallel stack gate (spec v1.1, 2026-12-04)
 
 Status: DRAFT, not approved for build. Build window: the first idle slot after the end-of-stage-4 push. Never mid-stage: the gate
 source is in the policy digest (`local_gate.policy_digest`), so any change makes every existing receipt non-current for later v8s.
@@ -32,7 +32,8 @@ The other half of the suite is unmeasured; step 0 measures it.
    machine-global path, port or lock run in one worker or are fixed to use their own.
 4. No test writes into the repo or `$STACK_WORKDIR` outside its own tmp (module-scope hard-link worlds included: S33-P1).
 5. The busy checks, the `RUNNING` lock and the box-quiet rule are unchanged: the gate still never runs beside a leg.
-6. The parallelism (worker count, distribution mode) is recorded in the receipt and in the policy digest.
+6. The worker count is resolved per machine (step 1) and recorded in the receipt with its source; the policy digest covers the
+   rule (it is gate source), never the resolved number, so one sha gates to one digest on any box.
 
 ## Steps
 
@@ -40,7 +41,10 @@ The other half of the suite is unmeasured; step 0 measures it.
    (29 % of the measured half): if one fixture dominates (clone / venv build), fix it first. That fix alone may cut ≥ 20 min with
    no parallelism.
 1. Add `pytest-xdist` to `benchmark/requirements-bench.lock`; the gate's pytest step gains `-n <N> --dist loadfile` (a module stays on
-   one worker: module-scope fixtures keep working). `N` from the measured curve (start at 6, the performance-core count).
+   one worker: module-scope fixtures keep working). `N = max(1, min(perf_cores, mem_gib // 4))` (S33-P7, operator):
+   `perf_cores` = `sysctl -n hw.perflevel0.physicalcpu` (Apple silicon), else the physical core count, else 1; `mem_gib` =
+   physical RAM. Unreadable values never fail the gate (the bound falls back to 1). This box: 6. A `--workers` override exists for
+   the acceptance timing only and is recorded; a receipt made with it is not a PASS for push.
 2. Mark the tests that must stay serial (docker, global ports / paths, the load-sensitive ones of M68 / P503 / S32-P19), and run them
    in a serial pass after the parallel pass, both into the one JUnit.
 3. Collect-only parity: the parallel run collects exactly the serial run's node ids (the receipt records both counts; a mismatch
@@ -50,12 +54,14 @@ The other half of the suite is unmeasured; step 0 measures it.
 
 1. On one sha: the serial gate and the parallel gate produce the same set of passed / failed / skipped node ids. Run the
    parallel gate 3× and the serial gate once; the passed / failed / skipped sets are identical across all four runs.
-2. Parallel wall time ≤ 45 min (from the receipt's `started` / `ended`) on a quiet box.
+2. Parallel wall time ≤ 45 min (from the receipt's `started` / `ended`) on a quiet box, at the resolved N; N = 4 / 6 / 8 timed
+   once each via the override: the resolved N is within 10 % of the fastest, else the rule is revisited.
 3. Known positives: a test injected to fail fails the parallel gate (and names itself); a test that writes a shared global path,
    run on two workers, is caught by step 2's marking or by a new guard test.
 4. Every flake surfaced by acceptance 1 is root-caused and fixed before the build is accepted (no rerun-to-pass).
-5. The receipt records the worker count and distribution; `policy_digest` changes with them; `check` refuses a receipt under the
-   old digest exactly as today.
+5. The receipt records N, its source values and the distribution mode; `policy_digest` is identical for one sha across N;
+   `check` refuses a receipt under the old digest exactly as today. Unit tests: resolution with each source missing, and the
+   memory bound binding.
 
 ## Non-goals
 
