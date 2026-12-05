@@ -76,7 +76,8 @@ def entry(doc, lang, kind):
 
 # ------------------------------------------------------------------ (a) PASS_BY_TRANSFER
 @pytest.mark.parametrize("kind, verdict, stop", [("stall", "not_observed:trailing", "stalled"),
-                                                 ("loop", "not_observed:cancellation", "looping")])
+                                                 ("loop", "not_observed:cancellation", "looping"),
+                                                 ("loop", "not_observed:trailing", "looping")])      # C410 (S33-P2)
 def test_a_stop_with_nothing_in_flight_passes_by_transfer(tmp_path, monkeypatch, world, reference, kind, verdict, stop):
     rc, doc = run(tmp_path, monkeypatch, world, verdicts={("java", kind): verdict}, mutates={("java", kind): stopped(stop)},
                   shapes={("java", kind): "keep"})

@@ -380,8 +380,8 @@ def transfer_evidence(run, kind, attempt, verify_verdict, wd, lang, *, row_sha25
     want = fz.TRANSFER_KINDS.get(kind)
     if want is None:
         return None, f"{kind} is never transferred"
-    if verify_verdict != want[0]:
-        return None, f"the inject_verify verdict {verify_verdict!r} is not the in-flight link ({want[0]})"
+    if verify_verdict not in fz.TRANSFER_LABELS[kind]:                      # C410: a loop's between-calls label too
+        return None, f"the inject_verify verdict {verify_verdict!r} is not the in-flight link ({' / '.join(fz.TRANSFER_LABELS[kind])})"
     if type(probe_rc) is not int or probe_rc != 0:
         return None, f"the probe did not exit rc 0 (rc {probe_rc!r})"
     if cancel_path_sha256 != fz.CANCEL_PATH_SHA256:
@@ -407,6 +407,50 @@ def transfer_evidence(run, kind, attempt, verify_verdict, wd, lang, *, row_sha25
                 row_sha256=row_sha256, trailing=(row.get("reconciliation") or {}).get("trailing"),
                 reference_sha256=TRANSFER_REFERENCE["sha256"], reference_commit=TRANSFER_REFERENCE["commit"],
                 reference_row_sha256=ref["row_sha256"], cancel_path_sha256=cancel_path_sha256), None
+
+
+def c411_evidence(entry, run, attempt, injects):
+    """C411 (S33-P2): `(transfer_evidence, None)` when `entry` is a loop whose inject_verify verdict is `not_observed:trailing`,
+    the probe exited rc 0, its verified row meets `fz.c411_row_problems`, and this record's same-language stall and its one
+    interrupt pass (`fz.c411_partners`); else `(None, why)`. Applied after every inject ran (the partners run around it)."""
+    if entry.get("kind") != "loop" or entry.get("verify_verdict") != fz.C411_VERIFY_VERDICT:
+        return None, "not a loop read not_observed:trailing"
+    rc = entry.get("probe_rc")
+    if type(rc) is not int or rc != 0:
+        return None, f"the probe did not exit rc 0 (rc {rc!r})"
+    row, why = verified_row(run, "loop", attempt, entry.get("row_sha256"))
+    if row is None:
+        return None, why
+    problems = fz.c411_row_problems(row)
+    if problems:
+        return None, "C411: " + "; ".join(problems)
+    partners, why = fz.c411_partners(injects, entry.get("language"))
+    if partners is None:
+        return None, why
+    stall, interrupt = partners
+    return dict(rule=fz.C411_RULE, verify_verdict=fz.C411_VERIFY_VERDICT, stop_reason="looping", in_flight_at_kill=1,
+                worker_in_flight_before=1, worker_in_flight_after=0, killed_verified=True, descendants_killed=True,
+                cleanup_clean=True, worker_delta=dict(fz.C411_WORKER_DELTA), cancel_counters_rose=False, trailing="none",
+                cancel_wait_s=row["termination"]["cancel_wait_s"], cancel_wait_bound_s=fz.c411_cancel_wait_bound(row), probe_rc=0,
+                row_sha256=entry["row_sha256"], stall_row_sha256=stall["row_sha256"],
+                interrupt_row_sha256=interrupt["row_sha256"]), None
+
+
+def apply_c411(injects, runs, problems):
+    """C411 post-pass of `cmd_positives`: every loop entry C411 transfers becomes PASS_BY_TRANSFER with its evidence, its
+    diagnostic and its own problem line removed; returns the problems (the others unchanged, in order)."""
+    for entry, run, attempt in runs:
+        if entry.get("verdict") != fz.C411_VERIFY_VERDICT or entry.get("kind") != "loop":
+            continue
+        evidence, why = c411_evidence(entry, run, attempt, injects)
+        if evidence is None:
+            continue
+        line = f"{entry.get('language')} loop: {entry['verdict']}"
+        entry.update(verdict="PASS_BY_TRANSFER", transfer_evidence=evidence)
+        entry.pop("not_declined", None)
+        if line in problems:
+            problems.remove(line)
+    return problems
 
 
 def waiver_evidence(run, kind, attempt, verify_verdict, wd, *, row_sha256=None, probe_rc=None, manifest_sha256=None):
@@ -630,6 +674,7 @@ def cmd_positives(a, ops, wd, clock=time.time):
                     injects.append(entry)
                     if not fz.inject_accepted(entry):
                         problems.append(f"{lang} {kind}: {entry['verdict']}")
+            problems = apply_c411(injects, runs, problems)                       # C411: after its partners ran
             problems += fz.waiver_problems(injects)                               # C366 (b)
     except Exception as exc:  # noqa: BLE001  (S26 §2: recorded, the run continues to its sealed record)
         problems.append(he.portable(f"exception: {type(exc).__name__}: {str(exc)[:300]}"))

@@ -107,6 +107,9 @@ def declined_ok(entry) -> bool:
 
 # C366 (S27-P6): two positives verdicts ruled after the 2026-11-19 tg2 positives
 TRANSFER_KINDS = {"stall": ("not_observed:trailing", "stalled"), "loop": ("not_observed:cancellation", "looping")}
+# C410: a loop stopped between calls (nothing in flight) reads `not_observed:trailing`; C366 (a) accepts it too, every other
+# criterion unchanged (Sol P5: kept beside C411, which is the one-in-flight case)
+TRANSFER_LABELS = {"stall": ("not_observed:trailing",), "loop": ("not_observed:cancellation", "not_observed:trailing")}
 TRANSFER_REFERENCE_SHA256 = "1861db0175e0a97204874bc4bf13677746153a9475978302d9bca0c9f1c20be0"   # 11-17 positives (c7c6993a)
 WAIVED_VERIFY_VERDICT = "FAIL:unrelated_kill"
 # The stop / cancel / reconcile path the transfer relies on (C366 r1 P1: whole files, transitively — every helper, constant and
@@ -193,13 +196,152 @@ def worktree_cancel_path_sha256(worktree):
         return None
 
 
+C411_RULE = "C411"                    # S33-P2: a loop stop with ONE request in flight that completed un-cancelled, unpublished
+C411_VERIFY_VERDICT = "not_observed:trailing"
+C411_WORKER_DELTA = dict(requests_started=0, requests_completed=1, requests_failed=0)
+C411_CANCEL_COUNTERS = ("requests_cancelled", "requests_aborted")     # inject_verify's: never rise under C411 (Sol P6)
+C411_CLEANUP_EMPTY = ("survivors", "orphans_unattributed", "containers_remaining")
+
+
+def c411_cancel_wait_bound(row) -> float:
+    """inject_verify `causal`'s bound, the same formula (Sol P4): max(300, the last usage sample's context / 300)."""
+    usage = row.get("request_usage") if isinstance(row.get("request_usage"), list) else []
+    last = usage[-1] if usage and isinstance(usage[-1], list) and len(usage[-1]) >= 3 else None
+    ctx = last[2] if last is not None and isinstance(last[2], (int, float)) and not isinstance(last[2], bool) else 0
+    return max(300, ctx / 300)
+
+
+def _num(value):
+    return isinstance(value, (int, float)) and not isinstance(value, bool)
+
+
+def _int_delta(before, after, key):
+    b, a = before.get(key), after.get(key)
+    return a - b if type(a) is int and type(b) is int else None
+
+
+def c411_row_problems(row) -> list:
+    """C411: the row-level facts, from the entry's own verified row: the loop stop fired (`looping`), a client kill verified,
+    the loop's model descendants (`sleep 600`) killed and none surviving (the cleanup record complete, certain, no survivor /
+    orphan / container; Sol P3), the cancel wait within inject_verify's bound; exactly one request in flight at the kill
+    (`in_flight_at_kill` 1, the worker's `in_flight` 1 before / 0 after) which completed (`requests_started` +0,
+    `requests_completed` +1, `requests_failed` +0, no cancel / abort counter rising) and was never published (reconciliation
+    `trailing` `none`)."""
+    if not isinstance(row, dict):
+        return ["no row"]
+    gate, term = row.get("gate") or {}, row.get("termination")
+    if not isinstance(term, dict):
+        return ["the row records no termination"]
+    problems = []
+    if not (row.get("stop_reason") == gate.get("stop_reason") == term.get("reason") == "looping"):
+        problems.append("the looping stop did not fire")
+    killed = term.get("killed") if isinstance(term.get("killed"), list) else []
+    if not any(isinstance(k, dict) and k.get("role") == "client" for k in killed):
+        problems.append("the row records no client kill")
+    if not any(isinstance(k, dict) and k.get("role") == "model" and (k.get("argv") or [])[-2:] == ["sleep", "600"]
+               for k in killed):
+        problems.append("the loop's model descendants were not killed")
+    cleanup = row.get("cleanup_status")
+    if not (isinstance(cleanup, dict) and cleanup.get("completed") is True and cleanup.get("uncertain") is False
+            and all(cleanup.get(k) == [] for k in C411_CLEANUP_EMPTY)):
+        problems.append("the cleanup record does not show every descendant gone (completed, certain, no survivor / orphan / "
+                        "container)")
+    if term.get("killed_verified") is not True:
+        problems.append("the client kill is not verified")
+    wait, bound = term.get("cancel_wait_s"), c411_cancel_wait_bound(row)
+    if not _num(wait) or not 0 <= wait <= bound:
+        problems.append(f"cancel_wait_s {wait!r} is not within inject_verify's bound {bound:g} s")
+    before, after = term.get("worker_summary_before"), term.get("worker_summary_after")
+    if not _int(term.get("in_flight_at_kill"), 1):
+        problems.append(f"in_flight_at_kill {term.get('in_flight_at_kill')!r} is not 1")
+    if not (isinstance(before, dict) and isinstance(after, dict)):
+        return problems + ["the worker counters before / after the kill are missing"]
+    if not (_int(before.get("in_flight"), 1) and _int(after.get("in_flight"), 0)):
+        problems.append(f"the worker's in_flight {before.get('in_flight')!r} -> {after.get('in_flight')!r} is not 1 -> 0")
+    delta = {key: _int_delta(before, after, key) for key in C411_WORKER_DELTA}
+    if delta != C411_WORKER_DELTA:
+        problems.append(f"the worker counters moved {delta}, not {C411_WORKER_DELTA} (one request completed, none failed)")
+    for key in C411_CANCEL_COUNTERS:
+        if (key in before or key in after) and _int_delta(before, after, key) != 0:
+            problems.append(f"the worker's {key} rose or is unreadable (the request was cancelled, not completed)")
+    if (row.get("reconciliation") or {}).get("trailing") != "none":
+        problems.append(f"the trailing message is {(row.get('reconciliation') or {}).get('trailing')!r}, not 'none'")
+    return problems
+
+
+def _exact_ints(d, want):
+    return isinstance(d, dict) and set(d) == set(want) and all(type(d[k]) is int and d[k] == v for k, v in want.items())
+
+
+def transfer_c411_ok(entry) -> bool:
+    """C411's entry-level evidence (the consumer cannot re-read the row; the writer derived these from it): every field the row
+    rule checks, re-checked with exact types (Sol P1)."""
+    ev = entry.get("transfer_evidence") if isinstance(entry, dict) else None
+    return (isinstance(ev, dict) and entry.get("kind") == "loop" and ev.get("rule") == C411_RULE
+            and ev.get("verify_verdict") == C411_VERIFY_VERDICT == entry.get("verify_verdict")
+            and ev.get("stop_reason") == "looping" and _int(ev.get("in_flight_at_kill"), 1)
+            and _int(ev.get("worker_in_flight_before"), 1) and _int(ev.get("worker_in_flight_after"), 0)
+            and ev.get("killed_verified") is True and ev.get("descendants_killed") is True and ev.get("cleanup_clean") is True
+            and _num(ev.get("cancel_wait_s")) and _num(ev.get("cancel_wait_bound_s")) and ev["cancel_wait_bound_s"] >= 300
+            and 0 <= ev["cancel_wait_s"] <= ev["cancel_wait_bound_s"]
+            and _exact_ints(ev.get("worker_delta"), C411_WORKER_DELTA) and ev.get("cancel_counters_rose") is False
+            and ev.get("trailing") == "none" and _int(ev.get("probe_rc"), 0) and _int(entry.get("probe_rc"), 0)
+            and _hex64(ev.get("row_sha256")) and ev.get("row_sha256") == entry.get("row_sha256")
+            and _hex64(ev.get("stall_row_sha256")) and _hex64(ev.get("interrupt_row_sha256")))
+
+
+def stall_in_flight_ok(entry) -> bool:
+    """C411's stall partner (Sol P2): verdict PASS on inject_verify's PASS (the in-flight proof), probe rc 0, its row's sha256."""
+    return (isinstance(entry, dict) and entry.get("kind") == "stall" and entry.get("verdict") == "PASS"
+            and entry.get("verify_verdict") == "PASS" and _int(entry.get("probe_rc"), 0) and _hex64(entry.get("row_sha256")))
+
+
+def c411_partners(injects, lang):
+    """C411's record-level partners of `lang`'s loop: (that language's stall entry, the record's one interrupt entry) when the
+    stall PASSes with the in-flight proof and the one interrupt is that language's and PASSes (`interrupt_ok`); else
+    (None, why)."""
+    entries = [e for e in injects if isinstance(e, dict)]
+    stalls = [e for e in entries if e.get("language") == lang and e.get("kind") == "stall"]
+    interrupts = [e for e in entries if e.get("kind") == INTERRUPT_KIND]
+    if len(stalls) != 1 or not stall_in_flight_ok(stalls[0]):
+        return None, f"{lang}'s stall in this record is not an in-flight PASS (verdict and inject_verify PASS, rc 0, its row; C411)"
+    if len(interrupts) != 1 or interrupts[0].get("language") != lang or not interrupt_ok(interrupts[0]):
+        return None, f"the record's one interrupt positive is not {lang}'s in-flight PASS (C411)"
+    return (stalls[0], interrupts[0]), None
+
+
+def is_c411(entry) -> bool:
+    ev = entry.get("transfer_evidence") if isinstance(entry, dict) else None
+    return isinstance(ev, dict) and ev.get("rule") == C411_RULE
+
+
+def c411_problems(injects) -> list:
+    """C411, every consumer: each C411 transfer stands only on its record's same-language stall PASS and the record's one
+    interrupt PASS in that language, the rows its evidence names."""
+    problems = []
+    for e in injects:
+        if not is_c411(e):
+            continue
+        ev = e["transfer_evidence"]
+        partners, why = c411_partners(injects, e.get("language"))
+        if partners is None:
+            problems.append(f"{e.get('language')} {e.get('kind')}: {why}")
+        elif (ev.get("stall_row_sha256"), ev.get("interrupt_row_sha256")) != tuple(p.get("row_sha256") for p in partners):
+            problems.append(f"{e.get('language')} {e.get('kind')}: the C411 evidence names other stall / interrupt rows than "
+                            f"the record's")
+    return problems
+
+
 def transfer_ok(entry) -> bool:
     """A PASS_BY_TRANSFER entry is acceptable (C366 (a)): stall / loop only; the stop of the kind fired and its client kill
     verified with no request in flight; probe rc 0; the entry's own `row_sha256`; the reference is the sealed 11-17 record; the
-    arm's stop path is source-identical to the reference commit's (`cancel_path_sha256`)."""
+    arm's stop path is source-identical to the reference commit's (`cancel_path_sha256`). C411 evidence (`rule: "C411"`) takes
+    `transfer_c411_ok` instead (its record-level condition: `c411_problems`)."""
     ev = entry.get("transfer_evidence") if isinstance(entry, dict) else None
+    if isinstance(ev, dict) and "rule" in ev:
+        return ev.get("rule") == C411_RULE and transfer_c411_ok(entry)
     want = TRANSFER_KINDS.get(entry.get("kind")) if isinstance(entry, dict) else None
-    return (want is not None and isinstance(ev, dict) and ev.get("verify_verdict") == want[0]
+    return (want is not None and isinstance(ev, dict) and ev.get("verify_verdict") in TRANSFER_LABELS[entry.get("kind")]
             and ev.get("stop_reason") == want[1] and _int(ev.get("in_flight_at_kill"), 0) and ev.get("killed_verified") is True
             and _int(ev.get("probe_rc"), 0) and _hex64(ev.get("row_sha256")) and ev.get("row_sha256") == entry.get("row_sha256")
             and ev.get("reference_sha256") == TRANSFER_REFERENCE_SHA256
@@ -1372,7 +1514,9 @@ def positives_problems(doc, *, arm, commit, identity, frozen_prompt_date, image_
     # WAIVED (alloc, beside an alloc PASS) with valid evidence
     problems += [f"{lang} {k}: verdict {p.get('verdict')!r}" for (lang, k), p in sorted(injects.items()) if not inject_accepted(p)]
     problems += waiver_problems(injects.values())
-    if any(p.get("verdict") == "PASS_BY_TRANSFER" for p in injects.values()) and cancel_path_sha256 != CANCEL_PATH_SHA256:
+    problems += c411_problems(all_injects)                                   # C411: the same record's stall / interrupt
+    if any(p.get("verdict") == "PASS_BY_TRANSFER" and not is_c411(p) for p in injects.values()) and \
+            cancel_path_sha256 != CANCEL_PATH_SHA256:
         problems.append("a PASS_BY_TRANSFER entry, but the reference arm's live stop path is not the reference commit's (C366)")
     grades = {(g.get("language"), g.get("variant")): g for g in doc.get("grades") or []}
     if len(grades) != len(doc.get("grades") or []) or set(grades) != {(lang, v) for lang in TG2_LANGS for v in POSITIVE_VARIANTS}:
