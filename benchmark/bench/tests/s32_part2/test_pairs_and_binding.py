@@ -401,9 +401,24 @@ def test_new_freeze_tg2_v8_pairs_per_identity(wd, a_, b_):
 def world_tree(tmp_path_factory):
     """A copy of the committed `results/m76` tree (stage 3 AND part 1; no part-2 record exists) under `<tmp>/benchmark/results/m76`
     (hard links; built once per module: it is the slow step)."""
+    from bench import p426_plan
+
+    # S33-P1 (as S32-P12): part-2 records are committed since `049e91867`; the copy leaves out the part-2 namespaces directly below
+    # `m76/`. The list is this fixture's own (an independent oracle); mapping drift fails the fixture.
+    part2 = {"st4p2", "wave1.st4p2", "wave2.st4p2", "panel.st4p2"}
+    others = {ns for i in (p426_plan.ST3, p426_plan.ST4) for ns in (*i.ns.values(), i.tg2_ns) if ns}
+    mapped = {ns for ns in (*p426_plan.ST4P2.ns.values(), p426_plan.ST4P2.tg2_ns) if ns}
+    assert part2.isdisjoint(others), f"the fixture would drop stage-3 / part-1 namespaces {sorted(part2 & others)}"
+    assert mapped <= part2, f"part-2 namespaces {sorted(mapped - part2)} are not excluded by the fixture; update its list"
     skip = shutil.ignore_patterns("b7-simulation", "matrix", "stage2")
+
+    def ignore(d, names):
+        return set(skip(d, names)) | (part2 & set(names) if Path(d) == Path(T.M76) else set())
+
     rows = tmp_path_factory.mktemp("world") / "benchmark" / "results"
-    shutil.copytree(T.M76, rows / "m76", copy_function=_link_or_copy, ignore=skip)
+    shutil.copytree(T.M76, rows / "m76", copy_function=_link_or_copy, ignore=ignore)
+    assert not any((rows / "m76" / ns).exists() for ns in part2), "the world must hold no part-2 record"
+    assert (rows / "m76" / "B8.json").exists() and (rows / "m76" / "st4" / "B8.json").exists(), "stage-3 / part-1 records missing"
     return rows
 
 
@@ -434,7 +449,8 @@ def test_new_verify_part2_never_reads_stage3_or_part1_records_as_its_own(world):
     refuses (rc 2, naming the part-2 namespace `wave1.st4p2`); it writes nothing, not even into the other identities' B8.json."""
     before = {p: (world / "m76" / p).read_bytes() for p in ("B8.json", "st4/B8.json")}
     out = world / "m76" / "st4p2" / "B8.json"
-    out.parent.mkdir()
+    out.parent.mkdir(exist_ok=True)                 # S33-P1 (Sol P3): order-independent; the premise is asserted, not assumed
+    assert not out.exists()
     rc, _o, err = T.cli(V.main, verify_argv(world, out))
     assert T.real_refusal(rc, err, "wave1.st4p2") and not out.exists(), err
     assert {p: (world / "m76" / p).read_bytes() for p in before} == before
@@ -444,13 +460,22 @@ def test_new_verify_part2_never_reads_stage3_or_part1_records_as_its_own(world):
                                                ("st4p2/B8.json", T.PART1, "x,v"), ("st4p2/B8.json", [], "n16,x")],
                          ids=["p2-into-stage3", "p2-into-part1", "p1-into-part2", "stage3-into-part2"])
 def test_new_verify_out_path_in_another_identity_refuses(world, target, flags, pair):
-    """[NEW] an `--out` that resolves into another identity's namespace refuses (rc 2), the existing file untouched."""
+    """[NEW] an `--out` that resolves into another identity's namespace refuses (rc 2, the namespace rule's own refusal), the
+    existing file untouched. S33-P1 (Sol P2): the target is a PRIVATE copy (never a hard link into the repo) of that identity's
+    committed B8.json, seeded for the test and removed after it, so a refusal that truncates an existing file fails."""
     path = world / "m76" / target
     path.parent.mkdir(parents=True, exist_ok=True)
-    before = path.read_bytes() if path.exists() else None
-    rc, _o, err = T.cli(V.main, verify_argv(world, path, pair=pair, flags=flags))
-    assert T.real_refusal(rc, err), err
-    assert (path.read_bytes() if path.exists() else None) == before
+    committed = (T.M76 / target).read_bytes()
+    linked = path.exists()
+    path.unlink(missing_ok=True)
+    path.write_bytes(committed)
+    try:
+        rc, _o, err = T.cli(V.main, verify_argv(world, path, pair=pair, flags=flags))
+        assert T.real_refusal(rc, err, "stages never mix"), err
+        assert path.read_bytes() == committed
+    finally:
+        if not linked:
+            path.unlink(missing_ok=True)
 
 
 def test_new_verify_out_path_through_a_symlink_into_another_identity_refuses(world):
@@ -460,7 +485,7 @@ def test_new_verify_out_path_through_a_symlink_into_another_identity_refuses(wor
     link.symlink_to(world / "m76" / "st4", target_is_directory=True)
     before = (world / "m76" / "st4" / "B8.json").read_bytes()
     rc, _o, err = T.cli(V.main, verify_argv(world, link / "B8.json"))
-    assert T.real_refusal(rc, err) and (world / "m76" / "st4" / "B8.json").read_bytes() == before, err
+    assert T.real_refusal(rc, err, "stages never mix") and (world / "m76" / "st4" / "B8.json").read_bytes() == before, err
 
 
 @pytest.mark.parametrize("a,b", T.NOT_N16_V, ids=T.pid(T.NOT_N16_V))
@@ -468,7 +493,7 @@ def test_new_verify_part2_refuses_every_other_pair(world, a, b):
     out = world / "m76" / "st4p2" / "B8.json"
     out.parent.mkdir(exist_ok=True)
     rc, _o, err = T.cli(V.main, verify_argv(world, out, pair=f"{a},{b}"))
-    assert T.real_refusal(rc, err), (a, b, err)
+    assert T.real_refusal(rc, err, "runs the pair n16,v only"), (a, b, err)    # S33-P1 (Sol P1): the pair rule's refusal
     assert not out.exists()
 
 
