@@ -53,6 +53,8 @@ reproduction within noise before part 2 / A8 feed the call.
 - Frozen prompt dates are part of the comparison: match the reference run's date when an identity / reproduction check follows
   (S33-P11 / P12). The v8 binds the positives' and build inputs' dates, not the rehearsal's.
 - Read a premise from the recorded facts, not a label (`proofs: "none"` = no proof; S33-P2).
+- No heavy harness CLI beside a leg (v8 freeze / refresh proof / manifest builds): it cost a pilot rerun (S33-P15). Build the A8 v8
+  between part 2 tg1 and A8.
 
 ## Worktrees and scratch (each: resolution)
 
