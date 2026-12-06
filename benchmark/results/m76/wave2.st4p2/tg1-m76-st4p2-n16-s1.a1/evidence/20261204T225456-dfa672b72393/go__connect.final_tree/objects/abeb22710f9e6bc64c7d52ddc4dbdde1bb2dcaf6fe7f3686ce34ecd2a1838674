@@ -1,0 +1,101 @@
+package connect
+
+import "errors"
+
+// ResultOf returns the winner of a game of Hex / Polygon.
+//
+// The board is given as a slice of strings, one per row, where each cell is a
+// single character: 'X', 'O' or '.' (empty). The rows are drawn slanted (each
+// row indented by one extra space) to depict the parallelogram, but the spaces
+// are stripped before ResultOf is called, so every row has the same number of
+// cells.
+//
+// Player "X" plays from left to right and player "O" plays from top to bottom.
+// ResultOf returns "X" or "O" if that player has connected their two assigned
+// sides, or an empty string if nobody has won yet.
+func ResultOf(lines []string) (string, error) {
+	rows := len(lines)
+	if rows == 0 {
+		return "", nil
+	}
+
+	cols := len(lines[0])
+	for _, line := range lines {
+		if len(line) != cols {
+			return "", errors.New("invalid board: all rows must have the same length")
+		}
+		for _, ch := range line {
+			if ch != '.' && ch != 'X' && ch != 'O' {
+				return "", errors.New("invalid board: cells must be '.', 'X' or 'O'")
+			}
+		}
+	}
+
+	if winner := connect(lines, 'X',
+		func(r, c int) bool { return c == 0 },
+		func(r, c int) bool { return c == cols-1 }); winner != "" {
+		return winner, nil
+	}
+
+	if winner := connect(lines, 'O',
+		func(r, c int) bool { return r == 0 },
+		func(r, c int) bool { return r == rows-1 }); winner != "" {
+		return winner, nil
+	}
+
+	return "", nil
+}
+
+// connect reports whether player has a connected chain of stones from any cell
+// satisfying start to any cell satisfying goal. It returns the player's mark
+// if such a chain exists, otherwise "".
+func connect(lines []string, player byte, start, goal func(r, c int) bool) string {
+	rows := len(lines)
+	cols := len(lines[0])
+
+	// The six neighbours of a cell in the slanted hex grid.
+	neighbours := [6][2]int{
+		{-1, 0}, {-1, 1},
+		{0, -1}, {0, 1},
+		{1, -1}, {1, 0},
+	}
+
+	visited := make([][]bool, rows)
+	for r := range visited {
+		visited[r] = make([]bool, cols)
+	}
+
+	var queue [][2]int
+	for r := 0; r < rows; r++ {
+		for c := 0; c < cols; c++ {
+			if lines[r][c] == player && start(r, c) {
+				visited[r][c] = true
+				queue = append(queue, [2]int{r, c})
+			}
+		}
+	}
+
+	for len(queue) > 0 {
+		cur := queue[0]
+		queue = queue[1:]
+		r, c := cur[0], cur[1]
+
+		if goal(r, c) {
+			return string(player)
+		}
+
+		for _, d := range neighbours {
+			nr, nc := r+d[0], c+d[1]
+			if nr < 0 || nr >= rows || nc < 0 || nc >= cols {
+				continue
+			}
+			if visited[nr][nc] || lines[nr][nc] != player {
+				continue
+			}
+			visited[nr][nc] = true
+			queue = append(queue, [2]int{nr, nc})
+		}
+	}
+
+	return ""
+}

@@ -1,0 +1,84 @@
+package markdown
+
+import (
+	"fmt"
+	"strings"
+)
+
+// Render translates markdown to HTML.
+//
+// Refactoring notes:
+//
+// The original implementation processed the input character by character in
+// a single loop, tracking the header level, list depth, and whether a header
+// had been seen with several intertwined flags, and it applied emphasis
+// replacement to the whole document up front. The loop was hard to follow
+// and easy to break.
+//
+// The rewrite processes the input line by line instead. Each line is
+// classified as a header, a list item, or a paragraph, and emphasis markers
+// are applied per line. The output is accumulated in a strings.Builder, and
+// an open <ul> is closed whenever a non-list line follows it.
+func Render(markdown string) string {
+	var html strings.Builder
+	inList := false
+
+	for _, line := range strings.Split(markdown, "\n") {
+		switch {
+		case isHeader(line):
+			closeList(&html, &inList)
+			level := strings.Index(line, " ")
+			content := line[level+1:]
+			html.WriteString(fmt.Sprintf("<h%d>%s</h%d>", level, applyEmphasis(content), level))
+		case isListItem(line):
+			if !inList {
+				html.WriteString("<ul>")
+				inList = true
+			}
+			item := line[len("* "):]
+			html.WriteString("<li>" + applyEmphasis(item) + "</li>")
+		default:
+			closeList(&html, &inList)
+			html.WriteString("<p>" + applyEmphasis(line) + "</p>")
+		}
+	}
+
+	if inList {
+		html.WriteString("</ul>")
+	}
+
+	return html.String()
+}
+
+// closeList terminates an open list, if there is one.
+func closeList(html *strings.Builder, inList *bool) {
+	if *inList {
+		html.WriteString("</ul>")
+		*inList = false
+	}
+}
+
+// isHeader reports whether line is a header: 1-6 '#' characters followed
+// by a space. Seven or more hashes are plain paragraph text.
+func isHeader(line string) bool {
+	level := strings.Index(line, " ")
+	return level > 0 && level <= 6 && line[:level] == strings.Repeat("#", level)
+}
+
+// isListItem reports whether line is an unordered list item:
+// '*' followed by a space.
+func isListItem(line string) bool {
+	return strings.HasPrefix(line, "* ")
+}
+
+// applyEmphasis converts the first bold ("__...__") and italic ("_..._")
+// marker pairs in text to their HTML equivalents. Bold markers are
+// replaced before italic ones so that "__" is not matched as two single
+// "_".
+func applyEmphasis(text string) string {
+	text = strings.Replace(text, "__", "<strong>", 1)
+	text = strings.Replace(text, "__", "</strong>", 1)
+	text = strings.Replace(text, "_", "<em>", 1)
+	text = strings.Replace(text, "_", "</em>", 1)
+	return text
+}

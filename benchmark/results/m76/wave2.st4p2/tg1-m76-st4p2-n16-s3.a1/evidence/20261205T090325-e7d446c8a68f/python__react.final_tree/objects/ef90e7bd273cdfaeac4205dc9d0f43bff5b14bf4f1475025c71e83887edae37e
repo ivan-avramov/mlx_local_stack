@@ -1,0 +1,100 @@
+class Cell:
+    """Base class shared by all reactive cells.
+
+    A cell keeps track of the compute cells that depend on it so that a change
+    can be propagated through the dependency graph.
+    """
+
+    def __init__(self):
+        self._dependents = []
+
+    def _add_dependent(self, dependent):
+        self._dependents.append(dependent)
+
+
+class InputCell(Cell):
+    """A cell whose value can be set directly."""
+
+    def __init__(self, initial_value):
+        super().__init__()
+        self._value = initial_value
+
+    @property
+    def value(self):
+        return self._value
+
+    @value.setter
+    def value(self, new_value):
+        self._value = new_value
+        self._propagate()
+
+    def _propagate(self):
+        # Recompute every affected compute cell in topological order (a cell is
+        # only recomputed once all of its inputs are settled) so that each cell
+        # reads fully up-to-date values. Observers are then fired for the cells
+        # whose value changed in the new stable state.
+        affected = set()
+        stack = [self]
+        while stack:
+            cell = stack.pop()
+            for dependent in cell._dependents:
+                if dependent not in affected:
+                    affected.add(dependent)
+                    stack.append(dependent)
+
+        recomputed = set()
+        changed = []
+        pending = set(affected)
+        while pending:
+            progressed = False
+            for cell in list(pending):
+                if all(
+                    inp not in affected or inp in recomputed
+                    for inp in cell._inputs
+                ):
+                    if cell._recompute():
+                        changed.append(cell)
+                    recomputed.add(cell)
+                    pending.discard(cell)
+                    progressed = True
+            if not progressed:
+                # Defensive: a cycle in the dependency graph. Should not happen.
+                break
+
+        for cell in changed:
+            cell._fire_observers()
+
+
+class ComputeCell(Cell):
+    """A cell whose value is computed from its input cells."""
+
+    def __init__(self, inputs, compute_function):
+        super().__init__()
+        self._inputs = inputs
+        self._compute_function = compute_function
+        self._observers = []
+        self._value = None
+        self._recompute()
+        for input in inputs:
+            input._add_dependent(self)
+
+    @property
+    def value(self):
+        return self._value
+
+    def _recompute(self):
+        new_value = self._compute_function([input.value for input in self._inputs])
+        changed = new_value != self._value
+        self._value = new_value
+        return changed
+
+    def _fire_observers(self):
+        for observer in self._observers:
+            observer(self._value)
+
+    def add_callback(self, callback):
+        self._observers.append(callback)
+
+    def remove_callback(self, callback):
+        if callback in self._observers:
+            self._observers.remove(callback)

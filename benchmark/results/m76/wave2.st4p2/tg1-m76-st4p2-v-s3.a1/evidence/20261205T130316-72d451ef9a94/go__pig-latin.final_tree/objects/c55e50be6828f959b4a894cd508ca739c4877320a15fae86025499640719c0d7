@@ -1,0 +1,41 @@
+package piglatin
+
+import "strings"
+
+// Sentence translates a whole sentence from English to Pig Latin.
+func Sentence(sentence string) string {
+	words := strings.Fields(sentence)
+	for i, w := range words {
+		words[i] = pigLatinWord(w)
+	}
+	return strings.Join(words, " ")
+}
+
+func pigLatinWord(word string) string {
+	if len(word) == 0 {
+		return word
+	}
+	// Rule 1: words starting with a vowel, "xr", or "yt" just get "ay" appended.
+	if isVowel(word[0]) || strings.HasPrefix(word, "xr") || strings.HasPrefix(word, "yt") {
+		return word + "ay"
+	}
+	// Rules 2 and 4: find the end of the leading consonant cluster.
+	// A "y" counts as a vowel only when it is not the first letter.
+	i := 0
+	for i < len(word) && !isVowel(word[i]) && !(word[i] == 'y' && i > 0) {
+		i++
+	}
+	// Rule 3: if the cluster is followed by "qu", move the "qu" along with it.
+	if i < len(word) && word[i] == 'u' && i > 0 && word[i-1] == 'q' {
+		i++
+	}
+	return word[i:] + word[:i] + "ay"
+}
+
+func isVowel(c byte) bool {
+	switch c {
+	case 'a', 'e', 'i', 'o', 'u':
+		return true
+	}
+	return false
+}

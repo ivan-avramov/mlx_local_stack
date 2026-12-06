@@ -1,0 +1,83 @@
+package markdown
+
+import (
+	"fmt"
+	"strings"
+)
+
+// Render translates markdown to HTML.
+//
+// Refactor note: the original implementation scanned the input one character at
+// a time, tracking header level, list state, and a "header ended" flag with a
+// single shared loop. That made the control flow hard to follow. This version
+// instead splits the input into lines and classifies each line into one of
+// three blocks: a header, a list item, or a paragraph. Consecutive list items
+// are grouped inside a single <ul>. Inline emphasis (__bold__ and _italic_) is
+// applied to the text of each block. The output is identical to the original
+// for all supported syntax.
+func Render(markdown string) string {
+	var b strings.Builder
+
+	inList := false
+	for _, line := range strings.Split(markdown, "\n") {
+		if isListLine(line) {
+			if !inList {
+				b.WriteString("<ul>")
+				inList = true
+			}
+			b.WriteString("<li>" + formatInline(listItemText(line)) + "</li>")
+			continue
+		}
+
+		// A non-list line ends any open list.
+		if inList {
+			b.WriteString("</ul>")
+			inList = false
+		}
+
+		if level, text, ok := parseHeader(line); ok {
+			b.WriteString(fmt.Sprintf("<h%d>%s</h%d>", level, formatInline(text), level))
+		} else {
+			b.WriteString("<p>" + formatInline(line) + "</p>")
+		}
+	}
+	if inList {
+		b.WriteString("</ul>")
+	}
+	return b.String()
+}
+
+// isListLine reports whether line begins an unordered list item ("* ").
+func isListLine(line string) bool {
+	return strings.HasPrefix(line, "* ")
+}
+
+// listItemText returns the text of a list item without its leading "* ".
+func listItemText(line string) string {
+	return strings.TrimPrefix(line, "* ")
+}
+
+// parseHeader reports whether line is a header (1-6 '#' followed by a space)
+// and, if so, returns its level and the header text. Seven or more leading '#'
+// are not headers and fall through to paragraph handling.
+func parseHeader(line string) (level int, text string, ok bool) {
+	if !strings.HasPrefix(line, "#") {
+		return 0, "", false
+	}
+	level = len(line) - len(strings.TrimLeft(line, "#"))
+	if level > 6 || len(line) <= level || line[level] != ' ' {
+		return 0, "", false
+	}
+	return level, line[level+1:], true
+}
+
+// formatInline wraps the first __...__ pair in <strong> and the first _..._
+// pair in <em>. This mirrors the original behavior of replacing only the first
+// bold and first italic occurrence.
+func formatInline(s string) string {
+	s = strings.Replace(s, "__", "<strong>", 1)
+	s = strings.Replace(s, "__", "</strong>", 1)
+	s = strings.Replace(s, "_", "<em>", 1)
+	s = strings.Replace(s, "_", "</em>", 1)
+	return s
+}

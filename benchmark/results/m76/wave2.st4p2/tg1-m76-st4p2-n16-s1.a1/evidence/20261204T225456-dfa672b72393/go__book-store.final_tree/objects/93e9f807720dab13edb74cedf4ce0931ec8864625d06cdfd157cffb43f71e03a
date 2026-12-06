@@ -1,0 +1,49 @@
+package bookstore
+
+import "sort"
+
+// Cost returns the minimum price, in cents, for a basket of books.
+// Each book is identified by an integer from 1 to 5.
+func Cost(books []int) int {
+	counts := [5]int{}
+	for _, book := range books {
+		counts[book-1]++
+	}
+
+	// Sort the per-title counts in descending order.
+	c := counts[:]
+	sort.Slice(c, func(i, j int) bool { return c[i] > c[j] })
+
+	// Grouping the sorted counts greedily yields the canonical group sizes:
+	// as many full sets of 5 as possible, then 4s, 3s, 2s and 1s.
+	// groups[size-1] is the number of groups of that size.
+	groups := [5]int{
+		c[0] - c[1], // groups of 1
+		c[1] - c[2], // groups of 2
+		c[2] - c[3], // groups of 3
+		c[3] - c[4], // groups of 4
+		c[4],        // groups of 5
+	}
+
+	// A group of 5 plus a group of 3 costs 5160, while two groups of 4 cost
+	// 5120, so convert as many (5, 3) pairs as possible into (4, 4) pairs.
+	convert := min(groups[4], groups[2])
+	groups[4] -= convert
+	groups[2] -= convert
+	groups[3] += 2 * convert
+
+	// Price of a group of each size, in cents.
+	price := [5]int{800, 1520, 2160, 2560, 3000}
+	total := 0
+	for size, count := range groups {
+		total += count * price[size]
+	}
+	return total
+}
+
+func min(a, b int) int {
+	if a < b {
+		return a
+	}
+	return b
+}

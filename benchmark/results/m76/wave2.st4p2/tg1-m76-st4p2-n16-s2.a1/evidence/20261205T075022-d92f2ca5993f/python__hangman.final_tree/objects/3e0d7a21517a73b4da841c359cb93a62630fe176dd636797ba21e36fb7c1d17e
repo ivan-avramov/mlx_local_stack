@@ -1,0 +1,61 @@
+from collections import namedtuple
+
+# Game status categories
+# Change the values as you see fit
+STATUS_WIN = 'win'
+STATUS_LOSE = 'lose'
+STATUS_ONGOING = 'ongoing'
+
+MAX_GUESSES = 9
+
+# The complete game state. The state is a value derived purely from the
+# secret word and the sequence of guesses, so every transition is a pure
+# function from one state to the next.
+GameState = namedtuple('GameState', ['word', 'guessed', 'remaining_guesses', 'status'])
+
+
+def initial_state(word):
+    """The state of a new game with the given secret word."""
+    return GameState(word, frozenset(), MAX_GUESSES, STATUS_ONGOING)
+
+
+def guess(state, char):
+    """The state after guessing `char` in `state`."""
+    if state.status != STATUS_ONGOING:
+        raise ValueError("The game has already ended.")
+
+    guessed = state.guessed | {char}
+    correct = char in state.word and char not in state.guessed
+    remaining = state.remaining_guesses if correct else state.remaining_guesses - 1
+
+    if all(c in guessed for c in state.word):
+        status = STATUS_WIN
+    elif not correct and remaining < 0:
+        status = STATUS_LOSE
+    else:
+        status = STATUS_ONGOING
+
+    return GameState(state.word, guessed, max(remaining, 0), status)
+
+
+def masked_word(state):
+    """The word with every not-yet-guessed letter replaced by an underscore."""
+    return ''.join(c if c in state.guessed else '_' for c in state.word)
+
+
+class Hangman:
+    def __init__(self, word):
+        self.state = initial_state(word)
+
+    @property
+    def remaining_guesses(self):
+        return self.state.remaining_guesses
+
+    def guess(self, char):
+        self.state = guess(self.state, char)
+
+    def get_masked_word(self):
+        return masked_word(self.state)
+
+    def get_status(self):
+        return self.state.status

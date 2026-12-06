@@ -1,0 +1,108 @@
+package connect
+
+import "errors"
+
+// ResultOf computes the winner of a game of Hex / Polygon.
+//
+// The board is a parallelogram of hexagonal fields drawn as a staircase, where
+// each row is indented one cell relative to the row above. The leading spaces
+// are only for readability and are stripped before this is called, leaving a
+// uniform-width grid.
+//
+// Player "O" plays from top to bottom and player "X" plays from left to right.
+// ResultOf returns "X" or "O" if that player has connected their two assigned
+// sides, otherwise it returns an empty string.
+func ResultOf(lines []string) (string, error) {
+	if len(lines) == 0 {
+		return "", nil
+	}
+
+	height := len(lines)
+	width := len(lines[0])
+
+	// grid[r][c] holds the stone (or empty field '.') at row r, column c.
+	grid := make([][]byte, height)
+	for r, line := range lines {
+		if len(line) != width {
+			return "", errors.New("connect: board rows have inconsistent lengths")
+		}
+		grid[r] = []byte(line)
+	}
+
+	// neighbours returns the six hexagonal neighbours of cell (r, c). Because
+	// row r is shifted right by r relative to the rows around it, the neighbours
+	// in the stripped grid are:
+	//
+	//	(r, c-1), (r, c+1),
+	//	(r-1, c), (r-1, c+1),
+	//	(r+1, c-1), (r+1, c)
+	neighbours := func(r, c int) [6][2]int {
+		return [6][2]int{
+			{r, c - 1},
+			{r, c + 1},
+			{r - 1, c},
+			{r - 1, c + 1},
+			{r + 1, c - 1},
+			{r + 1, c},
+		}
+	}
+
+	// connected reports whether the given player has a chain of stones running
+	// from the start edge to the goal edge.
+	connected := func(player byte, onStart, onGoal func(r, c int) bool) bool {
+		visited := make([][]bool, height)
+		for r := range visited {
+			visited[r] = make([]bool, width)
+		}
+
+		var stack [][2]int
+		for r := 0; r < height; r++ {
+			for c := 0; c < width; c++ {
+				if grid[r][c] == player && onStart(r, c) {
+					visited[r][c] = true
+					stack = append(stack, [2]int{r, c})
+				}
+			}
+		}
+
+		for len(stack) > 0 {
+			cell := stack[len(stack)-1]
+			stack = stack[:len(stack)-1]
+			r, c := cell[0], cell[1]
+
+			if onGoal(r, c) {
+				return true
+			}
+
+			for _, n := range neighbours(r, c) {
+				nr, nc := n[0], n[1]
+				if nr < 0 || nr >= height || nc < 0 || nc >= width {
+					continue
+				}
+				if !visited[nr][nc] && grid[nr][nc] == player {
+					visited[nr][nc] = true
+					stack = append(stack, [2]int{nr, nc})
+				}
+			}
+		}
+		return false
+	}
+
+	// X connects the left side to the right side.
+	if connected('X',
+		func(r, c int) bool { return c == 0 },
+		func(r, c int) bool { return c == width-1 },
+	) {
+		return "X", nil
+	}
+
+	// O connects the top side to the bottom side.
+	if connected('O',
+		func(r, c int) bool { return r == 0 },
+		func(r, c int) bool { return r == height-1 },
+	) {
+		return "O", nil
+	}
+
+	return "", nil
+}

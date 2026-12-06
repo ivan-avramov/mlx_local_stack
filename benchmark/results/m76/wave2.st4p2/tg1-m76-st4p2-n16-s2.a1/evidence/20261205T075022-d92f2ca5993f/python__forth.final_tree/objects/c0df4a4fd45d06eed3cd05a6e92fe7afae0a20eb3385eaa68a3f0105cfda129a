@@ -1,0 +1,111 @@
+import re
+
+_NUMBER_RE = re.compile(r"-?\d+")
+
+
+class StackUnderflowError(Exception):
+    pass
+
+
+def _pop(stack, count):
+    if len(stack) < count:
+        raise StackUnderflowError("Insufficient number of items in stack")
+    return [stack.pop() for _ in range(count)]
+
+
+def _add(stack):
+    b, a = _pop(stack, 2)
+    stack.append(a + b)
+
+
+def _sub(stack):
+    b, a = _pop(stack, 2)
+    stack.append(a - b)
+
+
+def _mul(stack):
+    b, a = _pop(stack, 2)
+    stack.append(a * b)
+
+
+def _div(stack):
+    b, a = _pop(stack, 2)
+    if b == 0:
+        raise ZeroDivisionError("divide by zero")
+    stack.append(a // b)
+
+
+def _dup(stack):
+    (a,) = _pop(stack, 1)
+    stack.extend([a, a])
+
+
+def _drop(stack):
+    _pop(stack, 1)
+
+
+def _swap(stack):
+    b, a = _pop(stack, 2)
+    stack.extend([b, a])
+
+
+def _over(stack):
+    b, a = _pop(stack, 2)
+    stack.extend([a, b, a])
+
+
+_BUILTINS = {
+    "+": _add,
+    "-": _sub,
+    "*": _mul,
+    "/": _div,
+    "dup": _dup,
+    "drop": _drop,
+    "swap": _swap,
+    "over": _over,
+}
+
+
+def _execute(tokens, stack, words):
+    for token in tokens:
+        token = token.lower()
+        if _NUMBER_RE.fullmatch(token):
+            stack.append(int(token))
+        elif token in words:
+            _execute(words[token], stack, words)
+        elif token in _BUILTINS:
+            _BUILTINS[token](stack)
+        else:
+            raise ValueError("undefined operation")
+
+
+def evaluate(input_data):
+    stack = []
+    words = {}
+    for line in input_data:
+        tokens = line.split()
+        i = 0
+        while i < len(tokens):
+            token = tokens[i].lower()
+            if token == ":":
+                name = tokens[i + 1].lower()
+                if _NUMBER_RE.fullmatch(name):
+                    raise ValueError("illegal operation")
+                i += 2
+                definition = []
+                while tokens[i] != ";":
+                    part = tokens[i].lower()
+                    # Inline the current definition of any user word so that
+                    # a redefinition captures the definition in effect at the
+                    # time the new word was defined.
+                    if part in words:
+                        definition.extend(words[part])
+                    else:
+                        definition.append(part)
+                    i += 1
+                words[name] = definition
+                i += 1
+            else:
+                _execute([token], stack, words)
+                i += 1
+    return stack

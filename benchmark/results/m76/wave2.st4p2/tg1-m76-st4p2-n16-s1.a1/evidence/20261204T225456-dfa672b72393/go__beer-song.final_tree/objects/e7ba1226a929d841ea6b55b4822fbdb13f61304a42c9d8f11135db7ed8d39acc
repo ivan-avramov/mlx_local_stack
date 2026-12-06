@@ -1,0 +1,73 @@
+package beer
+
+import (
+	"errors"
+	"fmt"
+	"strings"
+	"unicode"
+	"unicode/utf8"
+)
+
+// Song returns the entire song, verses 99 down to 0.
+func Song() string {
+	song, _ := Verses(99, 0)
+	return song
+}
+
+// Verses returns the verses from start down to stop, inclusive.
+func Verses(start, stop int) (string, error) {
+	if start < stop || start > 99 || stop < 0 {
+		return "", errors.New("invalid verse range")
+	}
+	var b strings.Builder
+	for n := start; n >= stop; n-- {
+		verse, _ := Verse(n)
+		b.WriteString(verse)
+		b.WriteString("\n")
+	}
+	return b.String(), nil
+}
+
+// Verse returns the verse for the given number of bottles.
+func Verse(n int) (string, error) {
+	if n < 0 || n > 99 {
+		return "", errors.New("invalid verse")
+	}
+	next := n - 1
+	if n == 0 {
+		next = 99
+	}
+	return fmt.Sprintf("%s of beer on the wall, %s of beer.\n%s, %s of beer on the wall.\n",
+		capitalize(phrase(n)), phrase(n), action(n), phrase(next)), nil
+}
+
+// phrase returns the phrase for a count of bottles, e.g. "99 bottles",
+// "1 bottle" or "no more bottles".
+func phrase(n int) string {
+	switch {
+	case n == 0:
+		return "no more bottles"
+	case n == 1:
+		return "1 bottle"
+	default:
+		return fmt.Sprintf("%d bottles", n)
+	}
+}
+
+// action returns the second line of a verse for the given count.
+func action(n int) string {
+	switch {
+	case n == 1:
+		return "Take it down and pass it around"
+	case n == 0:
+		return "Go to the store and buy some more"
+	default:
+		return "Take one down and pass it around"
+	}
+}
+
+// capitalize uppercases the first rune of s.
+func capitalize(s string) string {
+	r, size := utf8.DecodeRuneInString(s)
+	return string(unicode.ToUpper(r)) + s[size:]
+}

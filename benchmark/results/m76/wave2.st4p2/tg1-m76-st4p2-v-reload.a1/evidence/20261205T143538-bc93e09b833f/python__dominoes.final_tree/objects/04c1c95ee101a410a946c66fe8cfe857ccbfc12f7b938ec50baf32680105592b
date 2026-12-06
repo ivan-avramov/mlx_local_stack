@@ -1,0 +1,36 @@
+def can_chain(dominoes):
+    """Return a valid chain of dominoes, or None if no chain exists.
+
+    A valid chain uses every stone exactly once (stones may be flipped),
+    has matching ends between neighbors, and matching ends at the two
+    ends of the chain.
+    """
+    if not dominoes:
+        return []
+
+    remaining = list(dominoes)
+
+    def backtrack(start, chain):
+        if not remaining:
+            return chain if chain[0][0] == chain[-1][1] else None
+        for i in range(len(remaining)):
+            a, b = remaining[i]
+            for d in ((a, b), (b, a)):
+                if d[0] != start:
+                    continue
+                remaining.pop(i)
+                result = backtrack(d[1], chain + [d])
+                remaining.insert(i, (a, b))
+                if result is not None:
+                    return result
+        return None
+
+    for i in range(len(remaining)):
+        a, b = remaining[i]
+        for d in ((a, b), (b, a)):
+            remaining.pop(i)
+            result = backtrack(d[1], [d])
+            remaining.insert(i, (a, b))
+            if result is not None:
+                return result
+    return None

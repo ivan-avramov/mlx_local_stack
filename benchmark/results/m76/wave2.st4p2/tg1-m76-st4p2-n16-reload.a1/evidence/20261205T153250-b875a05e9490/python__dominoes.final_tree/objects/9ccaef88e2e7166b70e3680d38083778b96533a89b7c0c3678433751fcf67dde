@@ -1,0 +1,37 @@
+def can_chain(dominoes):
+    """Return a chain of the given dominoes whose ends match, or None.
+
+    Each domino is used exactly once and may be flipped. The chain is
+    closed: the right end of the last domino must match the left end
+    of the first domino.
+    """
+    if not dominoes:
+        return []
+
+    remaining = list(dominoes)
+
+    def search(current, chain, start):
+        if not remaining:
+            return chain if current == start else None
+        for i, (a, b) in enumerate(remaining):
+            if a == current:
+                remaining.pop(i)
+                result = search(b, chain + [(a, b)], start)
+                if result is not None:
+                    return result
+                remaining.insert(i, (a, b))
+            elif b == current:
+                remaining.pop(i)
+                result = search(a, chain + [(b, a)], start)
+                if result is not None:
+                    return result
+                remaining.insert(i, (b, a))
+        return None
+
+    for i, (a, b) in enumerate(dominoes):
+        remaining.pop(i)
+        result = search(b, [(a, b)], a)
+        if result is not None:
+            return result
+        remaining.insert(i, (a, b))
+    return None

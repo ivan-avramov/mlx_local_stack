@@ -1,0 +1,55 @@
+from json import dumps
+
+
+class Tree:
+    def __init__(self, label, children=None):
+        self.label = label
+        self.children = children if children is not None else []
+
+    def __dict__(self):
+        return {self.label: [c.__dict__() for c in sorted(self.children)]}
+
+    def __str__(self, indent=None):
+        return dumps(self.__dict__(), indent=indent)
+
+    def __lt__(self, other):
+        return self.label < other.label
+
+    def __eq__(self, other):
+        return self.__dict__() == other.__dict__()
+
+    def from_pov(self, from_node):
+        result = self._reorient(from_node)
+        if result is None:
+            raise ValueError("Tree could not be reoriented")
+        return result
+
+    def _reorient(self, from_node):
+        if self.label == from_node:
+            return self
+        for child in self.children:
+            result = child._reorient(from_node)
+            if result is not None:
+                for i, c in enumerate(self.children):
+                    if c is child:
+                        del self.children[i]
+                        break
+                child.children.append(self)
+                return result
+        return None
+
+    def path_to(self, from_node, to_node):
+        tree = self.from_pov(from_node)
+        path = self._find_path(tree, to_node)
+        if path is None:
+            raise ValueError("No path found")
+        return path
+
+    def _find_path(self, node, to_node):
+        if node.label == to_node:
+            return [node.label]
+        for child in node.children:
+            sub = self._find_path(child, to_node)
+            if sub is not None:
+                return [node.label] + sub
+        return None

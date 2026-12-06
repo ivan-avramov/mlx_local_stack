@@ -1,0 +1,108 @@
+package dominoes
+
+// Domino represents a single domino stone with two halves.
+type Domino [2]int
+
+// MakeChain attempts to order the given dominoes so that they form a closed
+// chain: adjacent halves match, and the first and last exposed halves match.
+// It returns the ordered chain and true on success, or nil and false when no
+// valid chain exists.
+func MakeChain(input []Domino) ([]Domino, bool) {
+	if len(input) == 0 {
+		return []Domino{}, true
+	}
+
+	// Fast rejection: every value must appear an even number of times for a
+	// closed chain to be possible.
+	counts := make(map[int]int)
+	for _, d := range input {
+		counts[d[0]]++
+		counts[d[1]]++
+	}
+	for _, c := range counts {
+		if c%2 != 0 {
+			return nil, false
+		}
+	}
+
+	// Fast rejection: the graph must be connected (ignoring isolated values).
+	adj := make(map[int][]int)
+	for _, d := range input {
+		adj[d[0]] = append(adj[d[0]], d[1])
+		adj[d[1]] = append(adj[d[1]], d[0])
+	}
+	start := input[0][0]
+	if len(adj[start]) == 0 {
+		start = input[0][1]
+	}
+	seen := map[int]bool{start: true}
+	stack := []int{start}
+	for len(stack) > 0 {
+		v := stack[len(stack)-1]
+		stack = stack[:len(stack)-1]
+		for _, w := range adj[v] {
+			if !seen[w] {
+				seen[w] = true
+				stack = append(stack, w)
+			}
+		}
+	}
+	for v := range adj {
+		if !seen[v] {
+			return nil, false
+		}
+	}
+
+	// Backtracking search over the dominoes, trying both orientations.
+	used := make([]bool, len(input))
+	chain := make([]Domino, 0, len(input))
+
+	var backtrack func(current int) bool
+	backtrack = func(current int) bool {
+		if len(chain) == len(input) {
+			return chain[0][0] == current
+		}
+		for i, d := range input {
+			if used[i] {
+				continue
+			}
+			if d[0] == current {
+				used[i] = true
+				chain = append(chain, d)
+				if backtrack(d[1]) {
+					return true
+				}
+				chain = chain[:len(chain)-1]
+				used[i] = false
+			}
+			if d[1] == current && d[0] != d[1] {
+				used[i] = true
+				chain = append(chain, Domino{d[1], d[0]})
+				if backtrack(d[0]) {
+					return true
+				}
+				chain = chain[:len(chain)-1]
+				used[i] = false
+			}
+		}
+		return false
+	}
+
+	for i, d := range input {
+		for _, first := range []Domino{d, {d[1], d[0]}} {
+			if first[0] == first[1] && first != d {
+				// A double as the first stone can only be tried once.
+				continue
+			}
+			used[i] = true
+			chain = append(chain, first)
+			if backtrack(first[1]) {
+				return chain, true
+			}
+			chain = chain[:len(chain)-1]
+			used[i] = false
+		}
+	}
+
+	return nil, false
+}

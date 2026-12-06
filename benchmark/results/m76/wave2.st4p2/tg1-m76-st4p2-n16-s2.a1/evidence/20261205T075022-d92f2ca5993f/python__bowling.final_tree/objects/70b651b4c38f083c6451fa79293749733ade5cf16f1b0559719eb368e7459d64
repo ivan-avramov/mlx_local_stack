@@ -1,0 +1,61 @@
+class BowlingGame:
+    def __init__(self):
+        self._frames = []
+        self._current = []
+
+    def roll(self, pins):
+        if not 0 <= pins <= 10:
+            raise Exception("pins must be between 0 and 10")
+
+        if len(self._frames) == 10:
+            raise Exception("cannot roll after the game has ended")
+
+        frame = self._current
+        is_tenth_frame = len(self._frames) == 9
+
+        if len(frame) == 0:
+            frame.append(pins)
+            if pins == 10 and not is_tenth_frame:
+                self._complete_frame()
+            return
+
+        if len(frame) == 1:
+            frame.append(pins)
+            if frame[0] != 10 and sum(frame) > 10:
+                raise Exception(
+                    "two rolls in a frame cannot score more than 10 points"
+                )
+            if not is_tenth_frame or sum(frame) < 10:
+                self._complete_frame()
+            return
+
+        # A third roll is only possible in the tenth frame.
+        if frame[0] == 10 and frame[1] != 10 and frame[1] + pins > 10:
+            raise Exception(
+                "two rolls in a frame cannot score more than 10 points"
+            )
+        frame.append(pins)
+        self._complete_frame()
+
+    def _complete_frame(self):
+        self._frames.append(self._current)
+        self._current = []
+
+    def score(self):
+        if len(self._frames) != 10:
+            raise Exception("cannot score an incomplete game")
+
+        rolls = [pin for frame in self._frames for pin in frame]
+        total = 0
+        index = 0
+        for frame in self._frames:
+            if frame[0] == 10:
+                total += 10 + rolls[index + 1] + rolls[index + 2]
+                index += 1
+            elif sum(frame) == 10:
+                total += 10 + rolls[index + 2]
+                index += 2
+            else:
+                total += sum(frame)
+                index += 2
+        return total

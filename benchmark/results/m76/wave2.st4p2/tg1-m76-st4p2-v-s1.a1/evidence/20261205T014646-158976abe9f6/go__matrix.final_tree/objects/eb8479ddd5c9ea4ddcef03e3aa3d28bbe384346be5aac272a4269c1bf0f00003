@@ -1,0 +1,74 @@
+package matrix
+
+import (
+	"errors"
+	"strconv"
+	"strings"
+)
+
+// Matrix represents a rectangular grid of integers, stored row by row.
+type Matrix [][]int
+
+// New parses s as a matrix of integers. Each line is a row, and the
+// fields within a line are separated by whitespace. It returns an error
+// if s does not represent a valid rectangular matrix.
+func New(s string) (Matrix, error) {
+	lines := strings.Split(s, "\n")
+	m := make(Matrix, len(lines))
+	for i, line := range lines {
+		fields := strings.Fields(line)
+		row := make([]int, len(fields))
+		for j, f := range fields {
+			v, err := strconv.Atoi(f)
+			if err != nil {
+				return nil, err
+			}
+			row[j] = v
+		}
+		m[i] = row
+	}
+	// All rows must have the same length (and be non-empty).
+	width := len(m[0])
+	for _, row := range m {
+		if len(row) != width {
+			return nil, errors.New("matrix rows have uneven lengths")
+		}
+	}
+	return m, nil
+}
+
+// Cols returns the columns of the matrix, each as a copy, without
+// affecting the matrix itself.
+func (m Matrix) Cols() [][]int {
+	if len(m) == 0 {
+		return nil
+	}
+	cols := make([][]int, len(m[0]))
+	for _, row := range m {
+		for j, v := range row {
+			cols[j] = append(cols[j], v)
+		}
+	}
+	return cols
+}
+
+// Rows returns the rows of the matrix as an independent copy, without
+// affecting the matrix itself.
+func (m Matrix) Rows() [][]int {
+	rows := make([][]int, len(m))
+	for i, row := range m {
+		rows[i] = make([]int, len(row))
+		copy(rows[i], row)
+	}
+	return rows
+}
+
+// Set sets the element at row, col to val. It reports whether the
+// position was within the matrix.
+func (m Matrix) Set(row, col, val int) bool {
+	if row < 0 || row >= len(m) || col < 0 || col >= len(m[row]) {
+		return false
+	}
+	m[row][col] = val
+	return true
+}

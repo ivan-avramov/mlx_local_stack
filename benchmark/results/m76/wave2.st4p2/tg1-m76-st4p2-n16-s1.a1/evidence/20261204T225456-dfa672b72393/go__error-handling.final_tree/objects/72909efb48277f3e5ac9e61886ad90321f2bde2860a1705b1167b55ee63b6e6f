@@ -1,0 +1,49 @@
+package erratum
+
+import (
+	"errors"
+	"fmt"
+)
+
+// Use opens a resource via the given ResourceOpener, calls Frob(input) on it
+// and then closes it (exactly once, in all cases).
+//
+// While opening, TransientError values cause the open to be retried; any other
+// error is returned. If Frob panics with a FrobError, Defrob is called with
+// the panic's defrobTag before the resource is closed, and the panic value is
+// returned as an error.
+func Use(opener ResourceOpener, input string) error {
+	var resource Resource
+	var err error
+	for {
+		resource, err = opener()
+		if err == nil {
+			break
+		}
+		var te TransientError
+		if !errors.As(err, &te) {
+			return err
+		}
+	}
+
+	defer resource.Close()
+
+	// Run Frob in a closure with its own recover so that the recover (and any
+	// Defrob call it triggers) happens before the deferred Close.
+	return func() (r error) {
+		defer func() {
+			if p := recover(); p != nil {
+				if fe, ok := p.(FrobError); ok {
+					resource.Defrob(fe.defrobTag)
+				}
+				if e, ok := p.(error); ok {
+					r = e
+				} else {
+					r = errors.New(fmt.Sprint(p))
+				}
+			}
+		}()
+		resource.Frob(input)
+		return nil
+	}()
+}

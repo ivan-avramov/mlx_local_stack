@@ -1,0 +1,64 @@
+from json import dumps
+
+
+class Tree:
+    def __init__(self, label, children=None):
+        self.label = label
+        self.children = children if children is not None else []
+
+    def __dict__(self):
+        return {self.label: [c.__dict__() for c in sorted(self.children)]}
+
+    def __str__(self, indent=None):
+        return dumps(self.__dict__(), indent=indent)
+
+    def __lt__(self, other):
+        return self.label < other.label
+
+    def __eq__(self, other):
+        return self.__dict__() == other.__dict__()
+
+    def from_pov(self, from_node):
+        path = self._locate(from_node)
+        if path is None:
+            raise ValueError("Tree could not be reoriented")
+        tail = None
+        for i in range(len(path) - 1):
+            node = path[i]
+            next_node = path[i + 1]
+            rest = [c._copy() for c in node.children if c is not next_node]
+            tail = Tree(node.label, rest + ([tail] if tail is not None else []))
+        root = path[-1]
+        children = [c._copy() for c in root.children]
+        if tail is not None:
+            children.append(tail)
+        return Tree(root.label, children)
+
+    def path_to(self, from_node, to_node):
+        tree = self.from_pov(from_node)
+        path = tree._path(to_node)
+        if path is None:
+            raise ValueError("No path found")
+        return path
+
+    def _locate(self, from_node):
+        """Return the chain of Tree nodes from self to from_node, or None."""
+        if self.label == from_node:
+            return [self]
+        for child in self.children:
+            sub = child._locate(from_node)
+            if sub is not None:
+                return [self] + sub
+        return None
+
+    def _path(self, to_node):
+        if self.label == to_node:
+            return [self.label]
+        for child in self.children:
+            result = child._path(to_node)
+            if result is not None:
+                return [self.label] + result
+        return None
+
+    def _copy(self):
+        return Tree(self.label, [child._copy() for child in self.children])

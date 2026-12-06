@@ -1,0 +1,233 @@
+package forth
+
+import (
+	"errors"
+	"strconv"
+	"strings"
+)
+
+// op is a single operation applied to the stack.
+type op func(stack *[]int) error
+
+// word is the compiled body of a user-defined word: a sequence of operations.
+type word []op
+
+var errStack = errors.New("stack underflow")
+
+// builtins maps lower-case word names to their operations. User-defined words
+// take precedence over these when looked up.
+var builtins = map[string]op{
+	"+":    add,
+	"-":    sub,
+	"*":    mul,
+	"/":    div,
+	"dup":  dup,
+	"drop": drop,
+	"swap": swap,
+	"over": over,
+}
+
+// Forth evaluates the given input lines and returns the resulting stack
+// (bottom to top), or an error if the program is invalid.
+func Forth(input []string) ([]int, error) {
+	stack := []int{}
+	words := map[string]word{}
+
+	const (
+		mNormal = iota
+		mWantName
+		mInDef
+	)
+	mode := mNormal
+	var defName string
+	var defBody []string
+
+	for _, line := range input {
+		for _, raw := range strings.Fields(line) {
+			switch mode {
+			case mNormal:
+				if raw == ":" {
+					mode = mWantName
+					continue
+				}
+				if err := execToken(raw, &stack, words, builtins); err != nil {
+					return nil, err
+				}
+			case mWantName:
+				if isNumber(raw) {
+					return nil, errors.New("illegal operation: cannot redefine a number")
+				}
+				defName = strings.ToLower(raw)
+				defBody = nil
+				mode = mInDef
+			case mInDef:
+				if raw == ";" {
+					body, err := resolve(defBody, words, builtins)
+					if err != nil {
+						return nil, err
+					}
+					words[defName] = body
+					defName = ""
+					defBody = nil
+					mode = mNormal
+				} else {
+					defBody = append(defBody, raw)
+				}
+			}
+		}
+	}
+
+	return stack, nil
+}
+
+// resolve compiles a definition body into a concrete sequence of operations.
+// User-defined words are inlined (snapshotted) so that later redefinitions do
+// not affect words that were already compiled.
+func resolve(body []string, words map[string]word, builtins map[string]op) (word, error) {
+	var out word
+	for _, raw := range body {
+		if isNumber(raw) {
+			n, _ := strconv.Atoi(raw)
+			out = append(out, pushOp(n))
+			continue
+		}
+		name := strings.ToLower(raw)
+		if w, ok := words[name]; ok {
+			out = append(out, w...)
+		} else if b, ok := builtins[name]; ok {
+			out = append(out, b)
+		} else {
+			return nil, errors.New("undefined operation")
+		}
+	}
+	return out, nil
+}
+
+func execToken(raw string, stack *[]int, words map[string]word, builtins map[string]op) error {
+	if isNumber(raw) {
+		n, _ := strconv.Atoi(raw)
+		*stack = append(*stack, n)
+		return nil
+	}
+	name := strings.ToLower(raw)
+	if w, ok := words[name]; ok {
+		return execWord(w, stack)
+	}
+	if b, ok := builtins[name]; ok {
+		return b(stack)
+	}
+	return errors.New("undefined operation")
+}
+
+func execWord(w word, stack *[]int) error {
+	for _, o := range w {
+		if err := o(stack); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// isNumber reports whether s is an integer literal: an optional leading '-'
+// followed by one or more ASCII digits. A bare "-" is the subtraction word.
+func isNumber(s string) bool {
+	if s == "" {
+		return false
+	}
+	start := 0
+	if s[0] == '-' {
+		if len(s) == 1 {
+			return false
+		}
+		start = 1
+	}
+	for i := start; i < len(s); i++ {
+		if s[i] < '0' || s[i] > '9' {
+			return false
+		}
+	}
+	return true
+}
+
+func pushOp(n int) op {
+	return func(stack *[]int) error {
+		*stack = append(*stack, n)
+		return nil
+	}
+}
+
+func add(stack *[]int) error {
+	if len(*stack) < 2 {
+		return errStack
+	}
+	b := (*stack)[len(*stack)-1]
+	a := (*stack)[len(*stack)-2]
+	*stack = append((*stack)[:len(*stack)-2], a+b)
+	return nil
+}
+
+func sub(stack *[]int) error {
+	if len(*stack) < 2 {
+		return errStack
+	}
+	b := (*stack)[len(*stack)-1]
+	a := (*stack)[len(*stack)-2]
+	*stack = append((*stack)[:len(*stack)-2], a-b)
+	return nil
+}
+
+func mul(stack *[]int) error {
+	if len(*stack) < 2 {
+		return errStack
+	}
+	b := (*stack)[len(*stack)-1]
+	a := (*stack)[len(*stack)-2]
+	*stack = append((*stack)[:len(*stack)-2], a*b)
+	return nil
+}
+
+func div(stack *[]int) error {
+	if len(*stack) < 2 {
+		return errStack
+	}
+	b := (*stack)[len(*stack)-1]
+	a := (*stack)[len(*stack)-2]
+	if b == 0 {
+		return errors.New("divide by zero")
+	}
+	*stack = append((*stack)[:len(*stack)-2], a/b)
+	return nil
+}
+
+func dup(stack *[]int) error {
+	if len(*stack) < 1 {
+		return errStack
+	}
+	*stack = append(*stack, (*stack)[len(*stack)-1])
+	return nil
+}
+
+func drop(stack *[]int) error {
+	if len(*stack) < 1 {
+		return errStack
+	}
+	*stack = (*stack)[:len(*stack)-1]
+	return nil
+}
+
+func swap(stack *[]int) error {
+	if len(*stack) < 2 {
+		return errStack
+	}
+	n := len(*stack)
+	(*stack)[n-1], (*stack)[n-2] = (*stack)[n-2], (*stack)[n-1]
+	return nil
+}
+
+func over(stack *[]int) error {
+	if len(*stack) < 2 {
+		return errStack
+	}
+	*stack = append(*stack, (*stack)[len(*stack)-2])
+	return nil
+}

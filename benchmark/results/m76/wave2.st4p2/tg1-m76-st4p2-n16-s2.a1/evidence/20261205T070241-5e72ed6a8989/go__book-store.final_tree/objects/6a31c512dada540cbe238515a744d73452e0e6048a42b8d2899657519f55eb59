@@ -1,0 +1,69 @@
+package bookstore
+
+import "sort"
+
+// groupCosts[k] is the price, in cents, of a group of k distinct books.
+var groupCosts = [6]int{0, 800, 1520, 2160, 2560, 3000}
+
+// Cost returns the minimum price, in cents, of the given basket of books.
+func Cost(books []int) int {
+	counts := make([]int, 5)
+	for _, book := range books {
+		if book >= 1 && book <= 5 {
+			counts[book-1]++
+		}
+	}
+	sort.Ints(counts) // ascending
+
+	// Greedily form groups: each group takes one copy of every title that
+	// still has copies left, starting from the titles with the most copies.
+	var groups []int
+	for {
+		size := 0
+		for _, c := range counts {
+			if c > 0 {
+				size++
+			}
+		}
+		if size == 0 {
+			break
+		}
+		groups = append(groups, size)
+		for i := len(counts) - 1; i >= 0 && size > 0; i-- {
+			if counts[i] > 0 {
+				counts[i]--
+				size--
+			}
+		}
+	}
+
+	// A group of five plus a group of three costs 3000+2160, while two groups
+	// of four cost 2560+2560, so convert every such pair.
+	for {
+		i5, i3 := -1, -1
+		for i, g := range groups {
+			if g == 5 && i5 == -1 {
+				i5 = i
+			} else if g == 3 && i3 == -1 {
+				i3 = i
+			}
+		}
+		if i5 == -1 || i3 == -1 {
+			break
+		}
+		if i3 > i5 {
+			groups = append(groups[:i3], groups[i3+1:]...)
+			groups = append(groups[:i5], groups[i5+1:]...)
+		} else {
+			groups = append(groups[:i5], groups[i5+1:]...)
+			groups = append(groups[:i3], groups[i3+1:]...)
+		}
+		groups = append(groups, 4, 4)
+	}
+
+	total := 0
+	for _, g := range groups {
+		total += groupCosts[g]
+	}
+	return total
+}

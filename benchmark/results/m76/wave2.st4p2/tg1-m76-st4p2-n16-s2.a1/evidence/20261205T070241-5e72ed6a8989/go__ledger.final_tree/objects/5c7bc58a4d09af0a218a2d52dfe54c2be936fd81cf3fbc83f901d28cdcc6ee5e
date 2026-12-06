@@ -1,0 +1,176 @@
+package ledger
+
+// Refactoring log:
+//
+// The original implementation sorted entries with a hand-rolled bubble sort
+// driven by boolean-index maps, formatted rows concurrently with one
+// goroutine per entry feeding a channel, and only validated currency and
+// locale as a side effect of formatting — which required a recursive call
+// with a dummy entry when the ledger was empty.
+//
+// The rewrite keeps the exact output and error behavior but:
+//   - validates currency and locale up front, removing the dummy-entry hack
+//   - sorts with sort.Slice using an explicit date/description/change order
+//   - formats each row sequentially with small focused helpers
+//   - builds the result with strings.Builder instead of repeated concatenation
+//
+// Note: the change column is padded by rune count (not byte count), matching
+// the original behavior and the expected test output for the euro symbol.
+
+import (
+	"errors"
+	"fmt"
+	"sort"
+	"strconv"
+	"strings"
+	"unicode/utf8"
+)
+
+type Entry struct {
+	Date        string // "Y-m-d"
+	Description string
+	Change      int // in cents
+}
+
+const (
+	dateWidth   = 10
+	descWidth   = 25
+	changeWidth = 13
+)
+
+var (
+	errInvalidCurrency = errors.New("invalid currency")
+	errInvalidLocale   = errors.New("invalid locale")
+	errInvalidDate     = errors.New("invalid date")
+)
+
+func FormatLedger(currency string, locale string, entries []Entry) (string, error) {
+	if currency != "USD" && currency != "EUR" {
+		return "", errInvalidCurrency
+	}
+	if locale != "en-US" && locale != "nl-NL" {
+		return "", errInvalidLocale
+	}
+
+	sorted := make([]Entry, len(entries))
+	copy(sorted, entries)
+	sort.Slice(sorted, func(i, j int) bool {
+		a, b := sorted[i], sorted[j]
+		if a.Date != b.Date {
+			return a.Date < b.Date
+		}
+		if a.Description != b.Description {
+			return a.Description < b.Description
+		}
+		return a.Change < b.Change
+	})
+
+	var b strings.Builder
+	b.WriteString(header(locale))
+	for _, entry := range sorted {
+		line, err := formatLine(currency, locale, entry)
+		if err != nil {
+			return "", err
+		}
+		b.WriteString(line)
+	}
+	return b.String(), nil
+}
+
+func header(locale string) string {
+	dateCol, descCol, changeCol := "Date", "Description", "Change"
+	if locale == "nl-NL" {
+		dateCol, descCol, changeCol = "Datum", "Omschrijving", "Verandering"
+	}
+	return pad(dateCol, dateWidth) + " | " + pad(descCol, descWidth) + " | " + changeCol + "\n"
+}
+
+func formatLine(currency, locale string, entry Entry) (string, error) {
+	date, err := formatDate(locale, entry.Date)
+	if err != nil {
+		return "", err
+	}
+	return pad(date, dateWidth) + " | " +
+		truncate(entry.Description, descWidth) + " | " +
+		rightPad(formatChange(currency, locale, entry.Change), changeWidth) + "\n", nil
+}
+
+func formatDate(locale, date string) (string, error) {
+	if len(date) != 10 || date[4] != '-' || date[7] != '-' {
+		return "", errInvalidDate
+	}
+	year, month, day := date[0:4], date[5:7], date[8:10]
+	if locale == "nl-NL" {
+		return day + "-" + month + "-" + year, nil
+	}
+	return month + "/" + day + "/" + year, nil
+}
+
+func truncate(s string, width int) string {
+	if len(s) > width {
+		return s[:width-3] + "..."
+	}
+	return pad(s, width)
+}
+
+func formatChange(currency, locale string, cents int) string {
+	symbol := currencySymbol(currency)
+	negative := cents < 0
+	if negative {
+		cents = -cents
+	}
+	amount := groupDigits(strconv.Itoa(cents/100), locale) + decimalSeparator(locale) + fmt.Sprintf("%02d", cents%100)
+	if locale == "nl-NL" {
+		return symbol + " " + amount + signSuffix(negative)
+	}
+	if negative {
+		return "(" + symbol + amount + ")"
+	}
+	return symbol + amount + " "
+}
+
+func currencySymbol(currency string) string {
+	if currency == "EUR" {
+		return "€"
+	}
+	return "$"
+}
+
+func groupDigits(s string, locale string) string {
+	sep := ","
+	if locale == "nl-NL" {
+		sep = "."
+	}
+	var b strings.Builder
+	for i, c := range s {
+		if i > 0 && (len(s)-i)%3 == 0 {
+			b.WriteString(sep)
+		}
+		b.WriteRune(c)
+	}
+	return b.String()
+}
+
+func decimalSeparator(locale string) string {
+	if locale == "nl-NL" {
+		return ","
+	}
+	return "."
+}
+
+func signSuffix(negative bool) string {
+	if negative {
+		return "-"
+	}
+	return " "
+}
+
+func pad(s string, width int) string {
+	return s + strings.Repeat(" ", width-len(s))
+}
+
+// rightPad pads by rune count so multi-byte symbols like € match the
+// expected output width.
+func rightPad(s string, width int) string {
+	return strings.Repeat(" ", width-utf8.RuneCountInString(s)) + s
+}

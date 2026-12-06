@@ -1,0 +1,94 @@
+package kindergarten
+
+import (
+	"errors"
+	"fmt"
+	"sort"
+	"strings"
+)
+
+// Garden holds a class's garden: for each child, the four plants
+// they are responsible for.
+type Garden struct {
+	plants map[string][]string
+}
+
+// plantName returns the plant represented by a diagram code, or ""
+// if the code is not valid.
+func plantName(c rune) string {
+	switch c {
+	case 'G':
+		return "grass"
+	case 'C':
+		return "clover"
+	case 'R':
+		return "radishes"
+	case 'V':
+		return "violets"
+	}
+	return ""
+}
+
+// NewGarden creates a Garden from a diagram and the class roster.
+// The diagram must start with '\n' and contain exactly two rows of
+// equal, even length, made up of the cup codes G, C, R, and V.
+// Children are assigned to cups in alphabetical order, two cups per
+// row; the children slice is not modified.
+func NewGarden(diagram string, children []string) (*Garden, error) {
+	if !strings.HasPrefix(diagram, "\n") {
+		return nil, errors.New("diagram must start with a newline")
+	}
+	lines := strings.Split(diagram, "\n")
+	if len(lines) != 3 || lines[0] != "" {
+		return nil, errors.New("diagram must contain exactly two rows")
+	}
+	row1, row2 := lines[1], lines[2]
+	if len(row1) != len(row2) {
+		return nil, errors.New("diagram rows must be the same length")
+	}
+	if len(row1)%2 != 0 {
+		return nil, errors.New("diagram must contain an even number of cups")
+	}
+	for _, c := range row1 + row2 {
+		if plantName(c) == "" {
+			return nil, fmt.Errorf("invalid cup code %q", c)
+		}
+	}
+
+	seen := make(map[string]bool, len(children))
+	for _, child := range children {
+		if seen[child] {
+			return nil, fmt.Errorf("duplicate child name %q", child)
+		}
+		seen[child] = true
+	}
+
+	sorted := make([]string, len(children))
+	copy(sorted, children)
+	sort.Strings(sorted)
+
+	g := &Garden{
+		plants: make(map[string][]string, len(sorted)),
+	}
+	for i, child := range sorted {
+		start := 2 * i
+		if start+2 > len(row1) {
+			break // more children than cups; the lookup reports not found
+		}
+		g.plants[child] = []string{
+			plantName(rune(row1[start])),
+			plantName(rune(row1[start+1])),
+			plantName(rune(row2[start])),
+			plantName(rune(row2[start+1])),
+		}
+	}
+	return g, nil
+}
+
+// Plants returns the four plants a child is responsible for, in the
+// order: first row left, first row right, second row left, second
+// row right. ok is false if the child is not in the garden.
+func (g *Garden) Plants(child string) ([]string, bool) {
+	plants, ok := g.plants[child]
+	return plants, ok
+}

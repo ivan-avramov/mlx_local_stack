@@ -1,0 +1,92 @@
+package kindergarten
+
+import (
+	"errors"
+	"fmt"
+	"sort"
+	"strings"
+)
+
+// Garden holds the diagram of a class garden and the names of the
+// children it belongs to.
+type Garden struct {
+	rows     []string // the two rows of the diagram, without the leading newline
+	children []string // the children, sorted alphabetically
+}
+
+// plantNames maps the diagram codes to plant names.
+var plantNames = map[byte]string{
+	'G': "grass",
+	'C': "clover",
+	'R': "radishes",
+	'V': "violets",
+}
+
+// NewGarden parses the diagram and returns a Garden for the given children.
+//
+// The diagram argument starts each row with a '\n', which allows Go's raw
+// string literals to present diagrams in source code nicely as two rows
+// flush left, for example,
+//
+//	diagram := `
+//	VVCCGG
+//	VVCCGG`
+//
+// NewGarden returns an error if the diagram is malformed (missing leading
+// newline, rows of unequal length, an odd number of cups, or an invalid
+// cup code) or if the same child appears more than once. The children
+// slice is not modified.
+func NewGarden(diagram string, children []string) (*Garden, error) {
+	if !strings.HasPrefix(diagram, "\n") {
+		return nil, errors.New("diagram must start with a newline")
+	}
+	rows := strings.Split(diagram, "\n")
+	if len(rows) != 3 {
+		return nil, errors.New("diagram must have exactly two rows")
+	}
+	first, second := rows[1], rows[2]
+	if len(first) != len(second) {
+		return nil, errors.New("diagram rows must be the same length")
+	}
+	if len(first) == 0 || len(first)%2 != 0 {
+		return nil, errors.New("each row must contain an even number of cups")
+	}
+	all := first + second
+	for i := 0; i < len(all); i++ {
+		c := all[i]
+		if _, ok := plantNames[c]; !ok {
+			return nil, fmt.Errorf("invalid cup code %q", c)
+		}
+	}
+
+	names := make([]string, len(children))
+	copy(names, children)
+	sort.Strings(names)
+	for i := 1; i < len(names); i++ {
+		if names[i] == names[i-1] {
+			return nil, fmt.Errorf("duplicate child name %q", names[i])
+		}
+	}
+
+	return &Garden{rows: []string{first, second}, children: names}, nil
+}
+
+// Plants returns the four plants belonging to the named child: the two
+// cups from the row nearest the windows, then the two cups from the
+// back row. The second return value is false if the child is not in the
+// garden.
+func (g *Garden) Plants(child string) ([]string, bool) {
+	i := sort.SearchStrings(g.children, child)
+	if i >= len(g.children) || g.children[i] != child {
+		return nil, false
+	}
+	if 2*i+1 >= len(g.rows[0]) {
+		return nil, false
+	}
+	plants := make([]string, 4)
+	for r, row := range g.rows {
+		plants[2*r] = plantNames[row[2*i]]
+		plants[2*r+1] = plantNames[row[2*i+1]]
+	}
+	return plants, true
+}

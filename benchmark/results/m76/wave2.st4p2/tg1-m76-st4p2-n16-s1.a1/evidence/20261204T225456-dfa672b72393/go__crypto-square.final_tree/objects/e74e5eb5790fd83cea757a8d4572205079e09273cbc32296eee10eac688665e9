@@ -1,0 +1,54 @@
+package cryptosquare
+
+import (
+	"math"
+	"strings"
+	"unicode"
+)
+
+// Encode returns the square-code ciphertext for pt.
+//
+// The plaintext is normalized by lower-casing and stripping everything that
+// is not a letter or digit. The normalized characters are laid out in an
+// r x c rectangle (c = ceil(sqrt(n)), r = ceil(n/c)), padded with spaces,
+// and read down the columns left to right. The result is c chunks of r
+// characters separated by single spaces; short chunks are padded with a
+// trailing space.
+func Encode(pt string) string {
+	s := normalize(pt)
+	if len(s) == 0 {
+		return ""
+	}
+
+	n := len(s)
+	c := int(math.Ceil(math.Sqrt(float64(n))))
+	r := (n + c - 1) / c
+
+	chunks := make([]string, c)
+	for j := 0; j < c; j++ {
+		var chunk strings.Builder
+		chunk.Grow(r)
+		for i := 0; i < r; i++ {
+			idx := i*c + j
+			if idx < n {
+				chunk.WriteRune(s[idx])
+			} else {
+				chunk.WriteRune(' ')
+			}
+		}
+		chunks[j] = chunk.String()
+	}
+	return strings.Join(chunks, " ")
+}
+
+// normalize lower-cases pt and removes all characters that are not letters
+// or digits.
+func normalize(pt string) []rune {
+	var b strings.Builder
+	for _, r := range strings.ToLower(pt) {
+		if unicode.IsLetter(r) || unicode.IsDigit(r) {
+			b.WriteRune(r)
+		}
+	}
+	return []rune(b.String())
+}

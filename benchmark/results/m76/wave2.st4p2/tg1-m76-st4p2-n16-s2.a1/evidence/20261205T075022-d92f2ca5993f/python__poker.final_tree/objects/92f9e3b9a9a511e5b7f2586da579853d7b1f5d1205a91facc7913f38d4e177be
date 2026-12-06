@@ -1,0 +1,53 @@
+_RANKS = {
+    "2": 2, "3": 3, "4": 4, "5": 5, "6": 6, "7": 7, "8": 8, "9": 9,
+    "10": 10, "J": 11, "Q": 12, "K": 13, "A": 14,
+}
+
+
+def _parse(hand):
+    ranks = []
+    suits = set()
+    for card in hand.split():
+        suits.add(card[-1])
+        ranks.append(_RANKS[card[:-1]])
+    return ranks, suits
+
+
+def _score(hand):
+    ranks, suits = _parse(hand)
+
+    counts = {}
+    for rank in ranks:
+        counts[rank] = counts.get(rank, 0) + 1
+    groups = sorted(counts.items(), key=lambda kv: (-kv[1], -kv[0]))
+
+    is_flush = len(suits) == 1
+    unique = sorted(set(ranks))
+    is_straight = len(unique) == 5 and (
+        unique == [2, 3, 4, 5, 14] or max(unique) - min(unique) == 4
+    )
+    straight_high = 5 if unique == [2, 3, 4, 5, 14] else max(unique)
+
+    if is_straight and is_flush:
+        return (8, straight_high)
+    if is_straight:
+        return (4, straight_high)
+    if is_flush:
+        return (5, *sorted(ranks, reverse=True))
+    if groups[0][1] == 4:
+        return (7, groups[0][0], groups[1][0])
+    if groups[0][1] == 3 and groups[1][1] == 2:
+        return (6, groups[0][0], groups[1][0])
+    if groups[0][1] == 3:
+        return (3, groups[0][0], groups[1][0], groups[2][0])
+    if groups[0][1] == 2 and groups[1][1] == 2:
+        return (2, groups[0][0], groups[1][0], groups[2][0])
+    if groups[0][1] == 2:
+        return (1, groups[0][0], groups[1][0], groups[2][0], groups[3][0])
+    return (0, *sorted(ranks, reverse=True))
+
+
+def best_hands(hands):
+    scored = [(hand, _score(hand)) for hand in hands]
+    top = max(score for _, score in scored)
+    return [hand for hand, score in scored if score == top]

@@ -1,0 +1,121 @@
+package bowling
+
+import "errors"
+
+var (
+	errNegativeRoll = errors.New("negative roll is invalid")
+	errTooManyPins  = errors.New("pin count exceeds pins on the lane")
+	errGameComplete = errors.New("cannot roll after game is over")
+	errIncomplete   = errors.New("score cannot be taken until the end of the game")
+)
+
+// Game keeps track of the rolls in a game of bowling.
+type Game struct {
+	rolls        []int
+	frame        int // 1-based index of the current frame
+	remaining    int // pins still standing in the current frame (frames 1-9)
+	rollsInFrame int // rolls taken in the current frame (frames 1-9)
+	tenthRolls   int // rolls taken in the 10th frame
+	over         bool
+}
+
+// NewGame returns a new, empty bowling game.
+func NewGame() *Game {
+	return &Game{frame: 1, remaining: 10}
+}
+
+// Roll records a roll of the given number of pins.
+func (g *Game) Roll(pins int) error {
+	if g.over {
+		return errGameComplete
+	}
+	if pins < 0 {
+		return errNegativeRoll
+	}
+
+	if g.frame < 10 {
+		if pins > g.remaining {
+			return errTooManyPins
+		}
+		g.remaining -= pins
+		g.rolls = append(g.rolls, pins)
+		g.rollsInFrame++
+		if g.remaining == 0 || g.rollsInFrame == 2 {
+			g.frame++
+			g.remaining = 10
+			g.rollsInFrame = 0
+		}
+		return nil
+	}
+
+	// Tenth frame: a strike or spare earns one or two bonus rolls.
+	// Each roll may not exceed the pins left standing after the
+	// previous roll; a strike resets the rack, so a full 10 pins
+	// is allowed again.
+	if pins > g.tenthFrameLimit() {
+		return errTooManyPins
+	}
+	g.rolls = append(g.rolls, pins)
+	g.tenthRolls++
+	switch {
+	case g.tenthRolls == 3:
+		g.over = true
+	case g.tenthRolls == 2:
+		first := g.rolls[len(g.rolls)-2]
+		second := g.rolls[len(g.rolls)-1]
+		if first+second < 10 {
+			g.over = true
+		}
+	}
+	return nil
+}
+
+// tenthFrameLimit returns the maximum pins the next roll in the
+// 10th frame may knock down.
+func (g *Game) tenthFrameLimit() int {
+	if g.tenthRolls == 0 {
+		return 10
+	}
+	last := g.rolls[len(g.rolls)-1]
+	if last == 10 {
+		return 10 // the rack is set up again after a strike
+	}
+	if g.tenthRolls == 2 {
+		first := g.rolls[len(g.rolls)-2]
+		if first < 10 && first+last == 10 {
+			// A spare cleared the rack, so a full 10 pins
+			// is allowed for the bonus roll.
+			return 10
+		}
+	}
+	return 10 - last
+}
+
+// Score returns the total score of a completed game.
+func (g *Game) Score() (int, error) {
+	if !g.over {
+		return 0, errIncomplete
+	}
+	total := 0
+	i := 0
+	for frame := 0; frame < 9; frame++ {
+		switch {
+		case g.rolls[i] == 10:
+			// Strike: bonus is the next two rolls.
+			total += 10 + g.rolls[i+1] + g.rolls[i+2]
+			i++
+		case g.rolls[i]+g.rolls[i+1] == 10:
+			// Spare: bonus is the next roll.
+			total += 10 + g.rolls[i+2]
+			i += 2
+		default:
+			total += g.rolls[i] + g.rolls[i+1]
+			i += 2
+		}
+	}
+	// The 10th frame is simply the sum of its rolls.
+	for _, pins := range g.rolls[i:] {
+		total += pins
+	}
+	return total, nil
+}

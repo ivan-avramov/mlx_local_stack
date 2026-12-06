@@ -1,0 +1,51 @@
+import math
+
+from string import ascii_lowercase
+
+M = 26
+
+
+def _check_coprime(a):
+    if math.gcd(a, M) != 1:
+        raise ValueError("a and m must be coprime.")
+
+
+def _modular_inverse(a):
+    for x in range(1, M):
+        if (a * x) % M == 1:
+            return x
+    raise ValueError("a and m must be coprime.")
+
+
+def encode(plain_text, a, b):
+    _check_coprime(a)
+
+    ciphered = []
+    for char in plain_text.lower():
+        if char.isdigit():
+            ciphered.append(char)
+        elif char.isalpha():
+            i = ascii_lowercase.index(char)
+            ciphered.append(ascii_lowercase[(a * i + b) % M])
+
+    grouped = [
+        "".join(ciphered[i : i + 5])
+        for i in range(0, len(ciphered), 5)
+    ]
+    return " ".join(grouped)
+
+
+def decode(ciphered_text, a, b):
+    _check_coprime(a)
+
+    mmi = _modular_inverse(a)
+
+    plain = []
+    for char in ciphered_text:
+        if char.isdigit():
+            plain.append(char)
+        elif char.isalpha():
+            y = ascii_lowercase.index(char.lower())
+            plain.append(ascii_lowercase[(mmi * (y - b)) % M])
+
+    return "".join(plain)

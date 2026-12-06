@@ -1,0 +1,144 @@
+"""A very simple evaluator for a small subset of Forth."""
+
+import re
+
+NUMBER_RE = re.compile(r"^-?\d+$")
+
+STACK_UNDERFLOW_MSG = "Insufficient number of items in stack"
+
+
+class StackUnderflowError(Exception):
+    pass
+
+
+def _pop2(stack):
+    if len(stack) < 2:
+        raise StackUnderflowError(STACK_UNDERFLOW_MSG)
+    b = stack.pop()
+    a = stack.pop()
+    return a, b
+
+
+def _pop1(stack):
+    if not stack:
+        raise StackUnderflowError(STACK_UNDERFLOW_MSG)
+    return stack.pop()
+
+
+def _add(stack):
+    a, b = _pop2(stack)
+    stack.append(a + b)
+
+
+def _sub(stack):
+    a, b = _pop2(stack)
+    stack.append(a - b)
+
+
+def _mul(stack):
+    a, b = _pop2(stack)
+    stack.append(a * b)
+
+
+def _div(stack):
+    a, b = _pop2(stack)
+    if b == 0:
+        raise ZeroDivisionError("divide by zero")
+    quotient = abs(a) // abs(b)
+    stack.append(-quotient if (a < 0) != (b < 0) else quotient)
+
+
+def _dup(stack):
+    if not stack:
+        raise StackUnderflowError(STACK_UNDERFLOW_MSG)
+    stack.append(stack[-1])
+
+
+def _drop(stack):
+    _pop1(stack)
+
+
+def _swap(stack):
+    if len(stack) < 2:
+        raise StackUnderflowError(STACK_UNDERFLOW_MSG)
+    stack[-1], stack[-2] = stack[-2], stack[-1]
+
+
+def _over(stack):
+    if len(stack) < 2:
+        raise StackUnderflowError(STACK_UNDERFLOW_MSG)
+    stack.append(stack[-2])
+
+
+BUILTINS = {
+    "+": _add,
+    "-": _sub,
+    "*": _mul,
+    "/": _div,
+    "dup": _dup,
+    "drop": _drop,
+    "swap": _swap,
+    "over": _over,
+}
+
+
+def _expand(tokens, words):
+    """Build the body of a user-defined word.
+
+    User-defined words are inlined as they currently stand, so a later
+    redefinition of one of them does not affect this definition. Built-in
+    (or not-yet-defined) words are kept by name and resolved at run time.
+    """
+    body = []
+    for token in tokens:
+        if NUMBER_RE.match(token):
+            body.append(int(token))
+        else:
+            name = token.lower()
+            if name in words:
+                body.extend(words[name])
+            else:
+                body.append(name)
+    return body
+
+
+def _execute(body, stack, words):
+    for item in body:
+        if isinstance(item, int):
+            stack.append(item)
+        elif item in words:
+            _execute(words[item], stack, words)
+        elif item in BUILTINS:
+            BUILTINS[item](stack)
+        else:
+            raise ValueError("undefined operation")
+
+
+def evaluate(input_data):
+    stack = []
+    words = {}
+    for line in input_data:
+        tokens = line.split()
+        i = 0
+        while i < len(tokens):
+            if tokens[i] == ":":
+                end = tokens.index(";", i + 1)
+                name = tokens[i + 1].lower()
+                if NUMBER_RE.match(tokens[i + 1]):
+                    raise ValueError("illegal operation")
+                words[name] = _expand(tokens[i + 2 : end], words)
+                i = end + 1
+            else:
+                token = tokens[i]
+                if NUMBER_RE.match(token):
+                    stack.append(int(token))
+                else:
+                    name = token.lower()
+                    if name in words:
+                        _execute(words[name], stack, words)
+                    elif name in BUILTINS:
+                        BUILTINS[name](stack)
+                    else:
+                        raise ValueError("undefined operation")
+                i += 1
+    return stack

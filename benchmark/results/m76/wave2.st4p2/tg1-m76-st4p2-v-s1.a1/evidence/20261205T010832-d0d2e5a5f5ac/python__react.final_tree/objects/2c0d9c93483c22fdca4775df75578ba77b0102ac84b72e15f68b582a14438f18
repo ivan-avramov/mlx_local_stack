@@ -1,0 +1,89 @@
+class Cell:
+    """Base class for cells in the reactive system."""
+
+    def __init__(self):
+        self._dependencies = []
+        self._dependents = set()
+
+    def _register_dependent(self, cell):
+        self._dependents.add(cell)
+
+    def _propagate(self):
+        """Recompute every cell that transitively depends on this one."""
+        # Collect all cells that may be affected by the change.
+        affected = set()
+        stack = [self]
+        while stack:
+            cell = stack.pop()
+            for dependent in cell._dependents:
+                if dependent not in affected:
+                    affected.add(dependent)
+                    stack.append(dependent)
+
+        # Topologically sort the affected cells so that each cell is
+        # recomputed only after all of its dependencies have been,
+        # guaranteeing a single stable state per change.
+        order = []
+        visited = set()
+
+        def visit(cell):
+            if cell in visited:
+                return
+            visited.add(cell)
+            for dependency in cell._dependencies:
+                if dependency in affected:
+                    visit(dependency)
+            order.append(cell)
+
+        for cell in affected:
+            visit(cell)
+
+        for cell in order:
+            cell._recompute()
+
+
+class InputCell(Cell):
+    def __init__(self, initial_value):
+        super().__init__()
+        self._value = initial_value
+
+    @property
+    def value(self):
+        return self._value
+
+    @value.setter
+    def value(self, new_value):
+        self._value = new_value
+        self._propagate()
+
+
+class ComputeCell(Cell):
+    def __init__(self, inputs, compute_function):
+        super().__init__()
+        self._dependencies = inputs
+        self._compute_function = compute_function
+        self._callbacks = []
+        for dependency in inputs:
+            dependency._register_dependent(self)
+        self._value = None
+        self._recompute()
+
+    @property
+    def value(self):
+        return self._value
+
+    def _recompute(self):
+        old_value = self._value
+        self._value = self._compute_function(
+            [dependency.value for dependency in self._dependencies]
+        )
+        if self._value != old_value:
+            for callback in self._callbacks:
+                callback(self._value)
+
+    def add_callback(self, callback):
+        self._callbacks.append(callback)
+
+    def remove_callback(self, callback):
+        if callback in self._callbacks:
+            self._callbacks.remove(callback)

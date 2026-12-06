@@ -1,0 +1,116 @@
+import re
+
+_NUMBER_RE = re.compile(r"-?\d+\Z")
+
+
+class StackUnderflowError(Exception):
+    pass
+
+
+def _pop(stack, n):
+    if len(stack) < n:
+        raise StackUnderflowError("Insufficient number of items in stack")
+    return [stack.pop() for _ in range(n)]
+
+
+def _add(stack):
+    b, a = _pop(stack, 2)
+    stack.append(a + b)
+
+
+def _sub(stack):
+    b, a = _pop(stack, 2)
+    stack.append(a - b)
+
+
+def _mul(stack):
+    b, a = _pop(stack, 2)
+    stack.append(a * b)
+
+
+def _div(stack):
+    b, a = _pop(stack, 2)
+    if b == 0:
+        raise ZeroDivisionError("divide by zero")
+    q = abs(a) // abs(b)
+    stack.append(q if (a < 0) == (b < 0) else -q)
+
+
+def _dup(stack):
+    if not stack:
+        raise StackUnderflowError("Insufficient number of items in stack")
+    stack.append(stack[-1])
+
+
+def _drop(stack):
+    _pop(stack, 1)
+
+
+def _swap(stack):
+    top, second = _pop(stack, 2)
+    stack.append(top)
+    stack.append(second)
+
+
+def _over(stack):
+    if len(stack) < 2:
+        raise StackUnderflowError("Insufficient number of items in stack")
+    stack.append(stack[-2])
+
+
+_BUILTINS = {
+    "+": _add,
+    "-": _sub,
+    "*": _mul,
+    "/": _div,
+    "dup": _dup,
+    "drop": _drop,
+    "swap": _swap,
+    "over": _over,
+}
+
+
+def evaluate(input_data):
+    stack = []
+    words = {}
+
+    def execute(token):
+        if _NUMBER_RE.match(token):
+            stack.append(int(token))
+            return
+        name = token.lower()
+        if name in words:
+            for body_token in words[name]:
+                execute(body_token)
+        elif name in _BUILTINS:
+            _BUILTINS[name](stack)
+        else:
+            raise ValueError("undefined operation")
+
+    for line in input_data:
+        tokens = line.split()
+        i = 0
+        while i < len(tokens):
+            token = tokens[i]
+            if token == ":":
+                end = len(tokens)
+                for j in range(i + 1, len(tokens)):
+                    if tokens[j] == ";":
+                        end = j
+                        break
+                name = tokens[i + 1].lower()
+                if _NUMBER_RE.match(name):
+                    raise ValueError("illegal operation")
+                body = []
+                for t in tokens[i + 2 : end]:
+                    if _NUMBER_RE.match(t):
+                        body.append(t)
+                    else:
+                        body.extend(words.get(t.lower(), [t]))
+                words[name] = body
+                i = end + 1
+            else:
+                execute(token)
+                i += 1
+
+    return stack

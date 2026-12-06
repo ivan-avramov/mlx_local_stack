@@ -1,0 +1,84 @@
+package kindergarten
+
+import (
+	"errors"
+	"fmt"
+	"sort"
+	"strings"
+)
+
+// Garden maps each child's name to the four plants assigned to them.
+type Garden struct {
+	plants map[string][]string
+}
+
+var plantNames = map[byte]string{
+	'G': "grass",
+	'C': "clover",
+	'R': "radishes",
+	'V': "violets",
+}
+
+// The diagram argument starts each row with a '\n'.  This allows Go's
+// raw string literals to present diagrams in source code nicely as two
+// rows flush left, for example,
+//
+//     diagram := `
+//     VVCCGG
+//     VVCCGG`
+
+func NewGarden(diagram string, children []string) (*Garden, error) {
+	if !strings.HasPrefix(diagram, "\n") {
+		return nil, errors.New("diagram must start with a newline")
+	}
+	rows := strings.Split(diagram[1:], "\n")
+	if len(rows) != 2 {
+		return nil, errors.New("diagram must have exactly two rows")
+	}
+	if len(rows[0]) != len(rows[1]) {
+		return nil, errors.New("diagram rows must be the same length")
+	}
+	if len(rows[0])%2 != 0 {
+		return nil, errors.New("diagram must contain an even number of cups")
+	}
+	for _, row := range rows {
+		for i := 0; i < len(row); i++ {
+			if _, ok := plantNames[row[i]]; !ok {
+				return nil, fmt.Errorf("invalid cup code %q", row[i])
+			}
+		}
+	}
+
+	// Sort a copy of the names so the caller's slice is not modified.
+	names := append([]string{}, children...)
+	sort.Strings(names)
+	seen := make(map[string]bool, len(names))
+	for _, name := range names {
+		if seen[name] {
+			return nil, fmt.Errorf("duplicate name %q", name)
+		}
+		seen[name] = true
+	}
+	if len(names)*2 > len(rows[0]) {
+		return nil, errors.New("more children than cups in the garden")
+	}
+
+	g := &Garden{plants: make(map[string][]string, len(names))}
+	for i, name := range names {
+		g.plants[name] = []string{
+			plantNames[rows[0][2*i]],
+			plantNames[rows[0][2*i+1]],
+			plantNames[rows[1][2*i]],
+			plantNames[rows[1][2*i+1]],
+		}
+	}
+	return g, nil
+}
+
+// Plants returns the four plants belonging to the given child, in the
+// order: first row left, first row right, second row left, second row right.
+// The ok result is false if the child is not in the garden.
+func (g *Garden) Plants(child string) ([]string, bool) {
+	plants, ok := g.plants[child]
+	return plants, ok
+}

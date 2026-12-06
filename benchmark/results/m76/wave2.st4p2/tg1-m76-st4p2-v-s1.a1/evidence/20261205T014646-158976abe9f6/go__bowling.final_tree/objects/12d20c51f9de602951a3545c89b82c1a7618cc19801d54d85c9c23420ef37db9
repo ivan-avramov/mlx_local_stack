@@ -1,0 +1,99 @@
+package bowling
+
+import "fmt"
+
+// Game keeps track of a bowling game and can score it once complete.
+type Game struct {
+	rolls       []int
+	frame       int // current frame, 0-9
+	rollInFrame int // number of rolls made in the current frame
+	pinsInFrame int // pins knocked down in the current frame's lane
+	over        bool
+}
+
+// NewGame returns a new, empty bowling game.
+func NewGame() *Game {
+	return &Game{}
+}
+
+// Roll records a single throw of `pins` knocked down.
+func (g *Game) Roll(pins int) error {
+	if g.over {
+		return fmt.Errorf("Cannot roll after game is over")
+	}
+	if pins < 0 {
+		return fmt.Errorf("Negative roll is invalid")
+	}
+	if pins > 10 {
+		return fmt.Errorf("Pin count exceeds pins on the lane")
+	}
+	if g.pinsInFrame+pins > 10 {
+		return fmt.Errorf("Pin count exceeds pins on the lane")
+	}
+
+	g.rolls = append(g.rolls, pins)
+	g.pinsInFrame += pins
+	g.rollInFrame++
+
+	if g.frame < 9 {
+		// Frames 1-9 complete after a strike or two rolls.
+		if g.pinsInFrame == 10 || g.rollInFrame == 2 {
+			g.advanceFrame()
+		}
+	} else {
+		// Tenth frame: complete only after all earned bonus rolls.
+		switch g.rollInFrame {
+		case 1:
+			if g.pinsInFrame == 10 {
+				g.pinsInFrame = 0 // strike resets the lane
+			}
+		case 2:
+			if g.rolls[len(g.rolls)-2] == 10 {
+				// First roll was a strike; the second is a bonus roll.
+				if g.pinsInFrame == 10 {
+					g.pinsInFrame = 0 // second bonus roll was a strike
+				}
+			} else if g.pinsInFrame == 10 {
+				g.pinsInFrame = 0 // spare earns one bonus roll
+			} else {
+				g.over = true // open frame ends the game
+			}
+		default:
+			g.over = true // third roll ends the game
+		}
+	}
+	return nil
+}
+
+func (g *Game) advanceFrame() {
+	g.frame++
+	g.rollInFrame = 0
+	g.pinsInFrame = 0
+}
+
+// Score returns the total score for a completed game.
+func (g *Game) Score() (int, error) {
+	if !g.over {
+		return 0, fmt.Errorf("Score cannot be taken until the end of the game")
+	}
+
+	total := 0
+	i := 0
+	for frame := 0; frame < 10; frame++ {
+		switch {
+		case g.rolls[i] == 10:
+			// Strike: 10 plus the next two rolls.
+			total += 10 + g.rolls[i+1] + g.rolls[i+2]
+			i++
+		case g.rolls[i]+g.rolls[i+1] == 10:
+			// Spare: 10 plus the next roll.
+			total += 10 + g.rolls[i+2]
+			i += 2
+		default:
+			// Open frame.
+			total += g.rolls[i] + g.rolls[i+1]
+			i += 2
+		}
+	}
+	return total, nil
+}

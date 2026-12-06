@@ -1,0 +1,45 @@
+class ConnectGame:
+    def __init__(self, board):
+        self.rows = [row.strip().split() for row in board.strip().splitlines()]
+
+    def get_winner(self):
+        if self._connects("X", lambda r, c: c == 0, lambda r, c: c == self.width - 1):
+            return "X"
+        if self._connects("O", lambda r, c: r == 0, lambda r, c: r == self.height - 1):
+            return "O"
+        return ""
+
+    @property
+    def height(self):
+        return len(self.rows)
+
+    @property
+    def width(self):
+        return len(self.rows[0]) if self.rows else 0
+
+    def _connects(self, player, start_edge, goal_edge):
+        # Hex-grid neighbours: same row, row above, row below.
+        neighbours = ((0, -1), (0, 1), (-1, 0), (-1, 1), (1, -1), (1, 0))
+        visited = set()
+        stack = [
+            (r, c)
+            for r in range(self.height)
+            for c in range(self.width)
+            if self.rows[r][c] == player and start_edge(r, c)
+        ]
+        while stack:
+            r, c = stack.pop()
+            if (r, c) in visited:
+                continue
+            visited.add((r, c))
+            if goal_edge(r, c):
+                return True
+            for dr, dc in neighbours:
+                nr, nc = r + dr, c + dc
+                if (
+                    0 <= nr < self.height
+                    and 0 <= nc < self.width
+                    and self.rows[nr][nc] == player
+                ):
+                    stack.append((nr, nc))
+        return False

@@ -1,0 +1,86 @@
+class BowlingGame:
+    def __init__(self):
+        self.rolls = []
+
+    def roll(self, pins):
+        frame, rolls_in_frame, pins_in_frame, game_over = self._state()
+        if game_over:
+            raise Exception("Cannot roll after the game has ended")
+        if pins < 0 or pins > 10:
+            raise Exception("A roll cannot score negative points or more than 10 points")
+
+        if frame < 10:
+            if rolls_in_frame == 1 and pins_in_frame + pins > 10:
+                raise Exception("Two rolls in a frame cannot score more than 10 points")
+        elif rolls_in_frame == 1:
+            # Second roll of the tenth frame.
+            if pins_in_frame < 10 and pins_in_frame + pins > 10:
+                raise Exception("Two rolls in a frame cannot score more than 10 points")
+        elif rolls_in_frame == 2:
+            # Third roll of the tenth frame.
+            if (
+                self.rolls[-2] == 10
+                and self.rolls[-1] < 10
+                and self.rolls[-1] + pins > 10
+            ):
+                raise Exception(
+                    "The second bonus roll after a strike cannot score more than "
+                    "10 points if the first one is not a strike"
+                )
+
+        self.rolls.append(pins)
+
+    def score(self):
+        frame, _, _, game_over = self._state()
+        if not game_over:
+            raise Exception("Cannot score an incomplete game")
+
+        total = 0
+        idx = 0
+        for _ in range(10):
+            if self.rolls[idx] == 10:
+                # Strike: 10 plus the next two rolls.
+                total += 10 + self.rolls[idx + 1] + self.rolls[idx + 2]
+                idx += 1
+            elif self.rolls[idx] + self.rolls[idx + 1] == 10:
+                # Spare: 10 plus the next roll.
+                total += 10 + self.rolls[idx + 2]
+                idx += 2
+            else:
+                # Open frame.
+                total += self.rolls[idx] + self.rolls[idx + 1]
+                idx += 2
+        return total
+
+    def _state(self):
+        """Return (frame, rolls_in_frame, pins_in_frame, game_over) for the
+        rolls made so far."""
+        frame = 1
+        rolls_in_frame = 0
+        pins_in_frame = 0
+        first_roll = 0
+        for pins in self.rolls:
+            rolls_in_frame += 1
+            pins_in_frame += pins
+            if rolls_in_frame == 1:
+                first_roll = pins
+
+            complete = (
+                frame < 10
+                and (pins == 10 or rolls_in_frame == 2)
+            ) or (
+                frame == 10
+                and rolls_in_frame == 2
+                and first_roll < 10
+                and pins_in_frame < 10
+            ) or (
+                frame == 10 and rolls_in_frame == 3
+            )
+
+            if complete:
+                frame += 1
+                rolls_in_frame = 0
+                pins_in_frame = 0
+                first_roll = 0
+
+        return frame, rolls_in_frame, pins_in_frame, frame > 10

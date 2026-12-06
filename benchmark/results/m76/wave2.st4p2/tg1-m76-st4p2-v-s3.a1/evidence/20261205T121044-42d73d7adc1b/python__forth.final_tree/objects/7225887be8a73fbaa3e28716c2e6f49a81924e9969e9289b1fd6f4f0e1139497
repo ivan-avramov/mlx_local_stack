@@ -1,0 +1,135 @@
+import re
+
+_NUMBER = re.compile(r"-?\d+")
+
+
+class StackUnderflowError(Exception):
+    pass
+
+
+def _pop1(stack):
+    if not stack:
+        raise StackUnderflowError("Insufficient number of items in stack")
+    return stack.pop()
+
+
+def _pop2(stack):
+    if len(stack) < 2:
+        raise StackUnderflowError("Insufficient number of items in stack")
+    return stack.pop(), stack.pop()
+
+
+def _div(a, b):
+    if b == 0:
+        raise ZeroDivisionError("divide by zero")
+    q = abs(a) // abs(b)
+    return q if (a < 0) == (b < 0) else -q
+
+
+def _add(stack):
+    b, a = _pop2(stack)
+    stack.append(a + b)
+
+
+def _sub(stack):
+    b, a = _pop2(stack)
+    stack.append(a - b)
+
+
+def _mul(stack):
+    b, a = _pop2(stack)
+    stack.append(a * b)
+
+
+def _divw(stack):
+    b, a = _pop2(stack)
+    stack.append(_div(a, b))
+
+
+def _dup(stack):
+    if not stack:
+        raise StackUnderflowError("Insufficient number of items in stack")
+    stack.append(stack[-1])
+
+
+def _drop(stack):
+    _pop1(stack)
+
+
+def _swap(stack):
+    b, a = _pop2(stack)
+    stack.append(b)
+    stack.append(a)
+
+
+def _over(stack):
+    if len(stack) < 2:
+        raise StackUnderflowError("Insufficient number of items in stack")
+    stack.append(stack[-2])
+
+
+_BUILTINS = {
+    "+": _add,
+    "-": _sub,
+    "*": _mul,
+    "/": _divw,
+    "dup": _dup,
+    "drop": _drop,
+    "swap": _swap,
+    "over": _over,
+}
+
+
+def _exec(token, stack, definitions):
+    if _NUMBER.fullmatch(token):
+        stack.append(int(token))
+        return
+    word = token.lower()
+    if word in definitions:
+        for t in definitions[word]:
+            _exec(t, stack, definitions)
+    elif word in _BUILTINS:
+        _BUILTINS[word](stack)
+    else:
+        raise ValueError("undefined operation")
+
+
+def _compile(tokens, definitions):
+    """Compile a definition body, expanding known words into their bodies.
+
+    Expanding at definition time means a word that references itself (or
+    another word that is later redefined) captures the definition as it
+    existed when the new word was defined.
+    """
+    compiled = []
+    for token in tokens:
+        word = token.lower()
+        if word in definitions:
+            compiled.extend(definitions[word])
+        else:
+            compiled.append(token)
+    return compiled
+
+
+def evaluate(input_data):
+    stack = []
+    definitions = {}
+
+    for line in input_data:
+        tokens = line.split()
+        i = 0
+        while i < len(tokens):
+            token = tokens[i]
+            if token == ":" and i + 1 < len(tokens):
+                name = tokens[i + 1].lower()
+                if _NUMBER.fullmatch(name):
+                    raise ValueError("illegal operation")
+                body = tokens[i + 2:]
+                if body and body[-1] == ";":
+                    body = body[:-1]
+                definitions[name] = _compile(body, definitions)
+                break
+            _exec(token, stack, definitions)
+            i += 1
+
+    return stack

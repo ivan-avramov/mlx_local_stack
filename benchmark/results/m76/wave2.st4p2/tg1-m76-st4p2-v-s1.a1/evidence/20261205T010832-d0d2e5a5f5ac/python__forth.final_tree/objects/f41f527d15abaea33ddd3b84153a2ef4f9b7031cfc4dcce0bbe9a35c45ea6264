@@ -1,0 +1,134 @@
+import re
+
+_NUMBER_RE = re.compile(r"-?\d+")
+
+
+class StackUnderflowError(Exception):
+    pass
+
+
+def _tokenize(line):
+    return re.findall(r"-?\d+|\S+", line)
+
+
+def _parse(tokens):
+    """Convert raw tokens: numbers stay ints, words are lowercased."""
+    parsed = []
+    for token in tokens:
+        if _NUMBER_RE.fullmatch(token):
+            parsed.append(int(token))
+        else:
+            parsed.append(token.lower())
+    return parsed
+
+
+def _pop(stack, count):
+    if len(stack) < count:
+        raise StackUnderflowError("Insufficient number of items in stack")
+    return [stack.pop() for _ in range(count)]
+
+
+def _add(stack):
+    b, a = _pop(stack, 2)
+    stack.append(a + b)
+
+
+def _sub(stack):
+    b, a = _pop(stack, 2)
+    stack.append(a - b)
+
+
+def _mul(stack):
+    b, a = _pop(stack, 2)
+    stack.append(a * b)
+
+
+def _div(stack):
+    b, a = _pop(stack, 2)
+    if b == 0:
+        raise ZeroDivisionError("divide by zero")
+    # Integer division truncating toward zero (Forth semantics).
+    q = abs(a) // abs(b)
+    stack.append(q if (a < 0) == (b < 0) else -q)
+
+
+def _dup(stack):
+    if not stack:
+        raise StackUnderflowError("Insufficient number of items in stack")
+    stack.append(stack[-1])
+
+
+def _drop(stack):
+    _pop(stack, 1)
+
+
+def _swap(stack):
+    b, a = _pop(stack, 2)
+    stack.append(b)
+    stack.append(a)
+
+
+def _over(stack):
+    if len(stack) < 2:
+        raise StackUnderflowError("Insufficient number of items in stack")
+    stack.append(stack[-2])
+
+
+BUILTINS = {
+    "+": _add,
+    "-": _sub,
+    "*": _mul,
+    "/": _div,
+    "dup": _dup,
+    "drop": _drop,
+    "swap": _swap,
+    "over": _over,
+}
+
+
+def evaluate(input_data):
+    stack = []
+    words = dict(BUILTINS)
+
+    def execute(impl):
+        if isinstance(impl, int):
+            stack.append(impl)
+        elif callable(impl):
+            impl(stack)
+        else:
+            for sub in impl:
+                execute(sub)
+
+    for line in input_data:
+        tokens = _parse(_tokenize(line))
+        i = 0
+        while i < len(tokens):
+            token = tokens[i]
+            if token == ":":
+                name = tokens[i + 1]
+                if isinstance(name, int):
+                    raise ValueError("illegal operation")
+                j = i + 2
+                body = []
+                while j < len(tokens) and tokens[j] != ";":
+                    sub = tokens[j]
+                    if not isinstance(sub, int):
+                        impl = words.get(sub)
+                        if impl is None:
+                            raise ValueError("undefined operation")
+                        sub = impl
+                    body.append(sub)
+                    j += 1
+                words[name] = body
+                i = j + 1
+            else:
+                if isinstance(token, int):
+                    impl = token
+                else:
+                    impl = words.get(token)
+                    if impl is None:
+                        raise ValueError("undefined operation")
+                execute(impl)
+                i += 1
+
+    return stack

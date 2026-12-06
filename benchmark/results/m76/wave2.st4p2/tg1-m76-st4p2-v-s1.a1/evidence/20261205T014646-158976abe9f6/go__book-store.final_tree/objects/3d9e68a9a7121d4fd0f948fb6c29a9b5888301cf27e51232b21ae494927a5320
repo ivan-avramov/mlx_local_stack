@@ -1,0 +1,63 @@
+package bookstore
+
+import (
+	"math/bits"
+	"sort"
+)
+
+// groupCost[k] is the price, in cents, of a group of k distinct books.
+// Each book costs 800 cents, with discounts of 5%, 10%, 20% and 25%
+// for groups of 2, 3, 4 and 5 distinct titles.
+var groupCost = [6]int{0, 800, 1520, 2160, 2560, 3000}
+
+// Cost returns the cheapest possible price, in cents, for the given
+// shopping basket, giving as big a discount as possible.
+func Cost(books []int) int {
+	counts := [5]int{}
+	for _, b := range books {
+		counts[b-1]++
+	}
+	sort.Ints(counts[:])
+	return minCost(counts[:], map[[5]int]int{})
+}
+
+// minCost returns the cheapest way to group the remaining books.
+// counts holds, in ascending order, how many copies of each title are
+// left. Because all titles are interchangeable in price, the optimum
+// depends only on the sorted multiset of counts, so we try every way
+// of forming one group (any subset of the five titles) and memoize.
+func minCost(counts []int, memo map[[5]int]int) int {
+	if counts[4] == 0 {
+		return 0
+	}
+	key := [5]int{counts[0], counts[1], counts[2], counts[3], counts[4]}
+	if v, ok := memo[key]; ok {
+		return v
+	}
+	best := -1
+	for mask := 1; mask < 32; mask++ {
+		next := make([]int, 5)
+		ok := true
+		for i := 0; i < 5; i++ {
+			if mask&(1<<i) != 0 {
+				if counts[i] == 0 {
+					ok = false
+					break
+				}
+				next[i] = counts[i] - 1
+			} else {
+				next[i] = counts[i]
+			}
+		}
+		if !ok {
+			continue
+		}
+		sort.Ints(next)
+		c := groupCost[bits.OnesCount(uint(mask))] + minCost(next, memo)
+		if best < 0 || c < best {
+			best = c
+		}
+	}
+	memo[key] = best
+	return best
+}

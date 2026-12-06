@@ -1,0 +1,59 @@
+package hexadecimal
+
+import "errors"
+
+var (
+	errSyntax = errors.New("syntax error")
+	errRange  = errors.New("range error")
+)
+
+// maxInt64 is the largest value representable by an int64.
+const maxInt64 = int64(1)<<62 - 1 + (int64(1) << 62)
+
+// ParseHex converts a hexadecimal string to its decimal equivalent using
+// first principles (no conversion libraries).
+func ParseHex(in string) (int64, error) {
+	if in == "" {
+		return 0, errSyntax
+	}
+
+	var out int64
+	for _, c := range in {
+		var d int64
+		switch {
+		case c >= '0' && c <= '9':
+			d = int64(c - '0')
+		case c >= 'a' && c <= 'f':
+			d = int64(c-'a') + 10
+		case c >= 'A' && c <= 'F':
+			d = int64(c-'A') + 10
+		default:
+			return 0, errSyntax
+		}
+
+		// out*16+d would overflow if out > (maxInt64-d)/16.
+		if out > (maxInt64-d)/16 {
+			return 0, errRange
+		}
+		out = out*16 + d
+	}
+	return out, nil
+}
+
+// HandleErrors takes a list of inputs for ParseHex and returns a matching list
+// of error cases: "none", "syntax", or "range".
+func HandleErrors(inputs []string) []string {
+	results := make([]string, len(inputs))
+	for i, in := range inputs {
+		_, err := ParseHex(in)
+		switch {
+		case err == nil:
+			results[i] = "none"
+		case errors.Is(err, errRange):
+			results[i] = "range"
+		default:
+			results[i] = "syntax"
+		}
+	}
+	return results
+}

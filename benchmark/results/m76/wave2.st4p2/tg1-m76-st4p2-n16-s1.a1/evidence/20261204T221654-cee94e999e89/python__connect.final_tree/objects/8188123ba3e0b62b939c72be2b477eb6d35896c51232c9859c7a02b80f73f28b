@@ -1,0 +1,47 @@
+class ConnectGame:
+    def __init__(self, board):
+        self.board = [line.replace(" ", "") for line in board.splitlines() if line.strip()]
+
+    def get_winner(self):
+        if self._connects("X"):
+            return "X"
+        if self._connects("O"):
+            return "O"
+        return ""
+
+    def _connects(self, player):
+        rows = len(self.board)
+        if rows == 0:
+            return False
+        cols = len(self.board[0])
+
+        if player == "X":
+            # X plays from left to right
+            start = {(r, 0) for r in range(rows)}
+            goal = {(r, cols - 1) for r in range(rows)}
+        else:
+            # O plays from top to bottom
+            start = {(0, c) for c in range(cols)}
+            goal = {(rows - 1, c) for c in range(cols)}
+
+        seen = set()
+        frontier = set()
+        for (r, c) in start:
+            if self.board[r][c] == player:
+                seen.add((r, c))
+                frontier.add((r, c))
+
+        # The board is a skewed parallelogram: each row is shifted half a
+        # cell to the right, so a cell's six neighbours are:
+        neighbours = [(0, -1), (0, 1), (-1, 0), (-1, 1), (1, -1), (1, 0)]
+        while frontier:
+            r, c = frontier.pop()
+            if (r, c) in goal:
+                return True
+            for dr, dc in neighbours:
+                nr, nc = r + dr, c + dc
+                if 0 <= nr < rows and 0 <= nc < cols and (nr, nc) not in seen:
+                    if self.board[nr][nc] == player:
+                        seen.add((nr, nc))
+                        frontier.add((nr, nc))
+        return False

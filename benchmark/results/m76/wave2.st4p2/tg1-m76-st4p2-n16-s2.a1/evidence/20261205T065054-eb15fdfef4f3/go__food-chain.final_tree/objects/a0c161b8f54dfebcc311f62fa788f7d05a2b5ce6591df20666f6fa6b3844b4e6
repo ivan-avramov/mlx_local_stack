@@ -1,0 +1,62 @@
+package foodchain
+
+import "strings"
+
+// animals is the food chain, in the order they are swallowed.
+var animals = []string{"fly", "spider", "bird", "cat", "dog", "goat", "cow", "horse"}
+
+// comments holds the second line sung for each animal. The fly has no
+// comment; the horse ends the song instead of a catch chain.
+var comments = []string{
+	"",
+	"It wriggled and jiggled and tickled inside her.",
+	"How absurd to swallow a bird!",
+	"Imagine that, to swallow a cat!",
+	"What a hog, to swallow a dog!",
+	"Just opened her throat and swallowed a goat!",
+	"I don't know how she swallowed a cow!",
+	"She's dead, of course!",
+}
+
+// Verse returns the lyrics of verse v, where v is 1 for the fly
+// through 8 for the horse.
+func Verse(v int) string {
+	lines := []string{"I know an old lady who swallowed a " + animals[v-1] + "."}
+
+	if v == 8 {
+		lines = append(lines, comments[v-1])
+		return strings.Join(lines, "\n")
+	}
+
+	if comments[v-1] != "" {
+		lines = append(lines, comments[v-1])
+	}
+
+	// Each swallowed animal was eaten to catch the one before it,
+	// walking back down the chain to the fly.
+	for i := v - 1; i >= 1; i-- {
+		line := "She swallowed the " + animals[i] + " to catch the " + animals[i-1]
+		if animals[i-1] == "spider" {
+			line += " that wriggled and jiggled and tickled inside her"
+		}
+		lines = append(lines, line+".")
+	}
+
+	lines = append(lines, "I don't know why she swallowed the fly. Perhaps she'll die.")
+	return strings.Join(lines, "\n")
+}
+
+// Verses returns the lyrics of verses start through end, separated
+// by a blank line.
+func Verses(start, end int) string {
+	verses := make([]string, 0, end-start+1)
+	for v := start; v <= end; v++ {
+		verses = append(verses, Verse(v))
+	}
+	return strings.Join(verses, "\n\n")
+}
+
+// Song returns the entire song.
+func Song() string {
+	return Verses(1, len(animals))
+}

@@ -1,0 +1,238 @@
+...........F.FFF..FF................F..F.....F...F....                   [100%]
+=================================== FAILURES ===================================
+_________ ForthTest.test_combined_arithmetic_addition_and_subtraction __________
+
+self = <forth_test.ForthTest testMethod=test_combined_arithmetic_addition_and_subtraction>
+
+    def test_combined_arithmetic_addition_and_subtraction(self):
+>       self.assertEqual(evaluate(["1 2 + 4 -"]), [-1])
+E       AssertionError: Lists differ: [1] != [-1]
+E       
+E       First differing element 0:
+E       1
+E       -1
+E       
+E       - [1]
+E       + [-1]
+E       ?  +
+
+forth_test.py:119: AssertionError
+________ ForthTest.test_combined_arithmetic_multiplication_and_division ________
+
+self = <forth_test.ForthTest testMethod=test_combined_arithmetic_multiplication_and_division>
+
+    def test_combined_arithmetic_multiplication_and_division(self):
+>       self.assertEqual(evaluate(["2 4 * 3 /"]), [2])
+E       AssertionError: Lists differ: [0] != [2]
+E       
+E       First differing element 0:
+E       0
+E       2
+E       
+E       - [0]
+E       + [2]
+
+forth_test.py:122: AssertionError
+________________ ForthTest.test_division_can_divide_two_numbers ________________
+
+self = <forth_test.ForthTest testMethod=test_division_can_divide_two_numbers>
+
+    def test_division_can_divide_two_numbers(self):
+>       self.assertEqual(evaluate(["12 3 /"]), [4])
+E       AssertionError: Lists differ: [0] != [4]
+E       
+E       First differing element 0:
+E       0
+E       4
+E       
+E       - [0]
+E       + [4]
+
+forth_test.py:87: AssertionError
+______________ ForthTest.test_division_errors_if_dividing_by_zero ______________
+
+self = <forth_test.ForthTest testMethod=test_division_errors_if_dividing_by_zero>
+
+    def test_division_errors_if_dividing_by_zero(self):
+        # divide by zero
+>       with self.assertRaises(ZeroDivisionError) as err:
+             ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+E       AssertionError: ZeroDivisionError not raised
+
+forth_test.py:94: AssertionError
+__________ ForthTest.test_division_more_than_two_values_on_the_stack ___________
+
+self = <forth_test.ForthTest testMethod=test_division_more_than_two_values_on_the_stack>
+
+    def test_division_more_than_two_values_on_the_stack(self):
+>       self.assertEqual(evaluate(["1 12 3 /"]), [1, 4])
+E       AssertionError: Lists differ: [1, 0] != [1, 4]
+E       
+E       First differing element 1:
+E       0
+E       4
+E       
+E       - [1, 0]
+E       ?     ^
+E       
+E       + [1, 4]
+E       ?     ^
+
+forth_test.py:116: AssertionError
+______________ ForthTest.test_division_performs_integer_division _______________
+
+self = <forth_test.ForthTest testMethod=test_division_performs_integer_division>
+
+    def test_division_performs_integer_division(self):
+>       self.assertEqual(evaluate(["8 3 /"]), [2])
+E       AssertionError: Lists differ: [0] != [2]
+E       
+E       First differing element 0:
+E       0
+E       2
+E       
+E       - [0]
+E       + [2]
+
+forth_test.py:90: AssertionError
+_____________ ForthTest.test_subtraction_can_subtract_two_numbers ______________
+
+self = <forth_test.ForthTest testMethod=test_subtraction_can_subtract_two_numbers>
+
+    def test_subtraction_can_subtract_two_numbers(self):
+>       self.assertEqual(evaluate(["3 4 -"]), [-1])
+E       AssertionError: Lists differ: [1] != [-1]
+E       
+E       First differing element 0:
+E       1
+E       -1
+E       
+E       - [1]
+E       + [-1]
+E       ?  +
+
+forth_test.py:43: AssertionError
+_________ ForthTest.test_subtraction_more_than_two_values_on_the_stack _________
+
+self = <forth_test.ForthTest testMethod=test_subtraction_more_than_two_values_on_the_stack>
+
+    def test_subtraction_more_than_two_values_on_the_stack(self):
+>       self.assertEqual(evaluate(["1 12 3 -"]), [1, 9])
+E       AssertionError: Lists differ: [1, -9] != [1, 9]
+E       
+E       First differing element 1:
+E       -9
+E       9
+E       
+E       - [1, -9]
+E       ?     -
+E       
+E       + [1, 9]
+
+forth_test.py:62: AssertionError
+_ ForthTest.test_user_defined_words_can_define_word_that_uses_word_with_the_same_name _
+
+self = <forth_test.ForthTest testMethod=test_user_defined_words_can_define_word_that_uses_word_with_the_same_name>
+
+    def test_user_defined_words_can_define_word_that_uses_word_with_the_same_name(self):
+>       self.assertEqual(evaluate([": foo 10 ;", ": foo foo 1 + ;", "foo"]), [11])
+                         ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+forth_test.py:227: 
+_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ 
+
+input_data = [': foo 10 ;', ': foo foo 1 + ;', 'foo']
+
+    def evaluate(input_data):
+        stack = []
+        words = dict(_BUILTINS)
+    
+        for line in input_data:
+            tokens = line.split()
+            i = 0
+            while i < len(tokens):
+                token = tokens[i]
+                if token.lower() == ":":
+                    name = tokens[i + 1].lower()
+                    if _is_number(name):
+                        raise ValueError("illegal operation")
+                    end = tokens.index(";", i + 2)
+                    words[name] = [t.lower() for t in tokens[i + 2:end]]
+                    i = end + 1
+                    continue
+                if _is_number(token):
+                    stack.append(int(token))
+                else:
+                    word = token.lower()
+                    if word not in words:
+                        raise ValueError("undefined operation")
+                    body = words[word]
+                    if isinstance(body, list):
+                        for body_token in body:
+                            if _is_number(body_token):
+                                stack.append(int(body_token))
+                            else:
+>                               words[body_token](stack)
+E                               TypeError: 'list' object is not callable
+
+forth.py:108: TypeError
+_ ForthTest.test_user_defined_words_can_use_different_words_with_the_same_name _
+
+self = <forth_test.ForthTest testMethod=test_user_defined_words_can_use_different_words_with_the_same_name>
+
+    def test_user_defined_words_can_use_different_words_with_the_same_name(self):
+        self.assertEqual(
+>           evaluate([": foo 5 ;", ": bar foo ;", ": foo 6 ;", "bar foo"]), [5, 6]
+            ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+        )
+
+forth_test.py:223: 
+_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ 
+
+input_data = [': foo 5 ;', ': bar foo ;', ': foo 6 ;', 'bar foo']
+
+    def evaluate(input_data):
+        stack = []
+        words = dict(_BUILTINS)
+    
+        for line in input_data:
+            tokens = line.split()
+            i = 0
+            while i < len(tokens):
+                token = tokens[i]
+                if token.lower() == ":":
+                    name = tokens[i + 1].lower()
+                    if _is_number(name):
+                        raise ValueError("illegal operation")
+                    end = tokens.index(";", i + 2)
+                    words[name] = [t.lower() for t in tokens[i + 2:end]]
+                    i = end + 1
+                    continue
+                if _is_number(token):
+                    stack.append(int(token))
+                else:
+                    word = token.lower()
+                    if word not in words:
+                        raise ValueError("undefined operation")
+                    body = words[word]
+                    if isinstance(body, list):
+                        for body_token in body:
+                            if _is_number(body_token):
+                                stack.append(int(body_token))
+                            else:
+>                               words[body_token](stack)
+E                               TypeError: 'list' object is not callable
+
+forth.py:108: TypeError
+=========================== short test summary info ============================
+FAILED forth_test.py::ForthTest::test_combined_arithmetic_addition_and_subtraction
+FAILED forth_test.py::ForthTest::test_combined_arithmetic_multiplication_and_division
+FAILED forth_test.py::ForthTest::test_division_can_divide_two_numbers - Asser...
+FAILED forth_test.py::ForthTest::test_division_errors_if_dividing_by_zero - A...
+FAILED forth_test.py::ForthTest::test_division_more_than_two_values_on_the_stack
+FAILED forth_test.py::ForthTest::test_division_performs_integer_division - As...
+FAILED forth_test.py::ForthTest::test_subtraction_can_subtract_two_numbers - ...
+FAILED forth_test.py::ForthTest::test_subtraction_more_than_two_values_on_the_stack
+FAILED forth_test.py::ForthTest::test_user_defined_words_can_define_word_that_uses_word_with_the_same_name
+FAILED forth_test.py::ForthTest::test_user_defined_words_can_use_different_words_with_the_same_name
+10 failed, 44 passed in 0.08s

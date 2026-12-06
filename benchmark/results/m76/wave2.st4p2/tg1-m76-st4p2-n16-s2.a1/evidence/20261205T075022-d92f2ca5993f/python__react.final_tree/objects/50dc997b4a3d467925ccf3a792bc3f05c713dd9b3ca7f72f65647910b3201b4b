@@ -1,0 +1,65 @@
+class Cell:
+    def __init__(self):
+        self._dependents = []
+
+    def _add_dependent(self, dependent):
+        self._dependents.append(dependent)
+
+
+class InputCell(Cell):
+    def __init__(self, initial_value):
+        super().__init__()
+        self._value = initial_value
+
+    @property
+    def value(self):
+        return self._value
+
+    @value.setter
+    def value(self, new_value):
+        self._value = new_value
+        self._propagate()
+
+    def _propagate(self):
+        affected = []
+        visited = set()
+
+        def visit(cell):
+            for dependent in cell._dependents:
+                if id(dependent) not in visited:
+                    visited.add(id(dependent))
+                    visit(dependent)
+                    affected.append(dependent)
+
+        visit(self)
+        for cell in reversed(affected):
+            cell._recompute()
+
+
+class ComputeCell(Cell):
+    def __init__(self, inputs, compute_function):
+        super().__init__()
+        self._inputs = inputs
+        self._compute_function = compute_function
+        self._callbacks = []
+        for cell in inputs:
+            cell._add_dependent(self)
+        self._value = compute_function([cell.value for cell in inputs])
+
+    @property
+    def value(self):
+        return self._value
+
+    def _recompute(self):
+        new_value = self._compute_function([cell.value for cell in self._inputs])
+        if new_value != self._value:
+            self._value = new_value
+            for callback in list(self._callbacks):
+                callback(self._value)
+
+    def add_callback(self, callback):
+        self._callbacks.append(callback)
+
+    def remove_callback(self, callback):
+        if callback in self._callbacks:
+            self._callbacks.remove(callback)

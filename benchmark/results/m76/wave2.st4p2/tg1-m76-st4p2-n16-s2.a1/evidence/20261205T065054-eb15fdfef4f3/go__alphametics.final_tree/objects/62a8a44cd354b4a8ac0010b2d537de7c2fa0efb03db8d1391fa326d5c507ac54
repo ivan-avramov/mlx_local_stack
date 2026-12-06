@@ -1,0 +1,97 @@
+package alphametics
+
+import (
+	"errors"
+	"strings"
+)
+
+// Solve solves an alphametics puzzle of the form "WORD + WORD == WORD".
+// It returns the letter-to-digit mapping, or an error if the puzzle
+// has no valid solution.
+func Solve(puzzle string) (map[string]int, error) {
+	sides := strings.Split(puzzle, "==")
+	if len(sides) != 2 {
+		return nil, errors.New("invalid puzzle: expected exactly one '=='")
+	}
+
+	var terms []string
+	for _, side := range sides {
+		for _, term := range strings.Split(side, "+") {
+			term = strings.TrimSpace(term)
+			if term == "" {
+				return nil, errors.New("invalid puzzle: empty term")
+			}
+			terms = append(terms, term)
+		}
+	}
+
+	// Each letter gets a net coefficient: the sum of its place values on
+	// the left side, minus the sum on the right. The equation holds for a
+	// digit assignment iff the weighted sum of all coefficients is zero.
+	coeff := map[string]int{}
+	leading := map[string]bool{}
+	for i, term := range terms {
+		sign := 1
+		if i == len(terms)-1 {
+			sign = -1
+		}
+		for pos, r := range term {
+			place := 1
+			for j := pos; j < len(term)-1; j++ {
+				place *= 10
+			}
+			letter := string(r)
+			coeff[letter] += sign * place
+			if pos == 0 && len(term) > 1 {
+				leading[letter] = true
+			}
+		}
+	}
+
+	letters := make([]string, 0, len(coeff))
+	for letter := range coeff {
+		letters = append(letters, letter)
+	}
+	if len(letters) > 10 {
+		return nil, errors.New("puzzle has more than ten distinct letters")
+	}
+
+	assign := make([]int, len(letters))
+	used := make([]bool, 10)
+	result := make(map[string]int, len(letters))
+
+	var search func(i int) bool
+	search = func(i int) bool {
+		if i == len(letters) {
+			sum := 0
+			for k, letter := range letters {
+				sum += coeff[letter] * assign[k]
+			}
+			if sum != 0 {
+				return false
+			}
+			for k, letter := range letters {
+				result[letter] = assign[k]
+			}
+			return true
+		}
+		letter := letters[i]
+		for digit := 0; digit < 10; digit++ {
+			if used[digit] || leading[letter] && digit == 0 {
+				continue
+			}
+			assign[i] = digit
+			used[digit] = true
+			if search(i + 1) {
+				return true
+			}
+			used[digit] = false
+		}
+		return false
+	}
+
+	if !search(0) {
+		return nil, errors.New("puzzle has no solution")
+	}
+	return result, nil
+}

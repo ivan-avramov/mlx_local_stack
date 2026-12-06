@@ -1,0 +1,69 @@
+_all_cells = []
+
+
+def _recompute():
+    """Recompute dirty compute cells in dependency order until stable."""
+    dirty = {cell for cell in _all_cells if cell._dirty}
+    while dirty:
+        ready = [
+            cell
+            for cell in dirty
+            if all(not input_cell._dirty for input_cell in cell.inputs)
+        ]
+        if not ready:
+            break
+        for cell in ready:
+            dirty.discard(cell)
+            cell._dirty = False
+            old_value = cell._value
+            cell._value = cell.compute_function(
+                [input_cell.value for input_cell in cell.inputs]
+            )
+            if cell._value != old_value:
+                for callback in cell.callbacks:
+                    callback(cell._value)
+                for dependent in cell._dependents:
+                    dependent._dirty = True
+                    dirty.add(dependent)
+
+
+class InputCell:
+    def __init__(self, initial_value):
+        self._value = initial_value
+        self._dirty = False
+        self._dependents = []
+
+    @property
+    def value(self):
+        return self._value
+
+    @value.setter
+    def value(self, new_value):
+        self._value = new_value
+        for dependent in self._dependents:
+            dependent._dirty = True
+        _recompute()
+
+
+class ComputeCell:
+    def __init__(self, inputs, compute_function):
+        self.inputs = inputs
+        self.compute_function = compute_function
+        self._dirty = False
+        self._dependents = []
+        self.callbacks = []
+        self._value = compute_function([input_cell.value for input_cell in inputs])
+        for input_cell in inputs:
+            input_cell._dependents.append(self)
+        _all_cells.append(self)
+
+    @property
+    def value(self):
+        return self._value
+
+    def add_callback(self, callback):
+        self.callbacks.append(callback)
+
+    def remove_callback(self, callback):
+        if callback in self.callbacks:
+            self.callbacks.remove(callback)

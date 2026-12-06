@@ -1,0 +1,57 @@
+package dominoes
+
+// Domino represents a single domino stone with two halves.
+type Domino [2]int
+
+// MakeChain tries to order the given dominoes into a closed chain, i.e. a
+// sequence in which the right half of each stone matches the left half of the
+// next stone and the left half of the first stone matches the right half of
+// the last one. Each stone may be flipped. It returns the chain and true on
+// success, or nil and false if no such chain exists.
+func MakeChain(input []Domino) ([]Domino, bool) {
+	if len(input) == 0 {
+		return []Domino{}, true
+	}
+	if chain, ok := search(input, nil); ok {
+		return chain, true
+	}
+	return nil, false
+}
+
+// search performs a depth-first backtracking search over the unused dominoes,
+// trying each unused stone in both orientations at every step.
+func search(remaining []Domino, chain []Domino) ([]Domino, bool) {
+	if len(remaining) == 0 {
+		// The chain must close: the last right half must match the first left half.
+		if chain[0][0] == chain[len(chain)-1][1] {
+			return chain, true
+		}
+		return nil, false
+	}
+
+	var next int
+	if len(chain) == 0 {
+		// The first stone can start from either half.
+		next = remaining[0][0]
+	} else {
+		next = chain[len(chain)-1][1]
+	}
+
+	for i, d := range remaining {
+		rest := append(append([]Domino{}, remaining[:i]...), remaining[i+1:]...)
+
+		if d[0] == next {
+			if chain, ok := search(rest, append(chain, d)); ok {
+				return chain, true
+			}
+		}
+		if d[1] == next {
+			flipped := Domino{d[1], d[0]}
+			if chain, ok := search(rest, append(chain, flipped)); ok {
+				return chain, true
+			}
+		}
+	}
+
+	return nil, false
+}

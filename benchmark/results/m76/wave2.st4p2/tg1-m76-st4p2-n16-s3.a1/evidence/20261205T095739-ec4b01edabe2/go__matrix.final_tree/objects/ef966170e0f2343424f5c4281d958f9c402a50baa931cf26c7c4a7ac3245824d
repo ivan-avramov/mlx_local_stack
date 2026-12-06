@@ -1,0 +1,82 @@
+package matrix
+
+import (
+	"errors"
+	"strconv"
+	"strings"
+)
+
+// Matrix provides access to the rows and columns of a matrix of numbers.
+// It is an interface so that a Matrix value can be compared to nil while
+// still exposing the Rows, Cols, and Set methods.
+type Matrix interface {
+	Rows() [][]int
+	Cols() [][]int
+	Set(row, col, val int) bool
+}
+
+type matrix struct {
+	rows [][]int
+}
+
+// New parses a string representing a matrix of numbers, where rows are
+// separated by newlines and elements within a row are separated by spaces.
+func New(s string) (Matrix, error) {
+	lines := strings.Split(s, "\n")
+	rows := make([][]int, len(lines))
+	var width int
+	for i, line := range lines {
+		fields := strings.Fields(line)
+		if len(fields) == 0 {
+			return nil, errors.New("empty row")
+		}
+		if i == 0 {
+			width = len(fields)
+		} else if len(fields) != width {
+			return nil, errors.New("uneven rows")
+		}
+		row := make([]int, len(fields))
+		for j, f := range fields {
+			v, err := strconv.Atoi(f)
+			if err != nil {
+				return nil, err
+			}
+			row[j] = v
+		}
+		rows[i] = row
+	}
+	return &matrix{rows: rows}, nil
+}
+
+// Rows returns the rows of the matrix as an independent copy.
+func (m *matrix) Rows() [][]int {
+	rows := make([][]int, len(m.rows))
+	for i, row := range m.rows {
+		rows[i] = append([]int(nil), row...)
+	}
+	return rows
+}
+
+// Cols returns the columns of the matrix as an independent copy.
+func (m *matrix) Cols() [][]int {
+	if len(m.rows) == 0 {
+		return nil
+	}
+	cols := make([][]int, len(m.rows[0]))
+	for _, row := range m.rows {
+		for c, v := range row {
+			cols[c] = append(cols[c], v)
+		}
+	}
+	return cols
+}
+
+// Set sets the element at row, col to val and reports whether the
+// coordinates were in bounds.
+func (m *matrix) Set(row, col, val int) bool {
+	if row < 0 || row >= len(m.rows) || col < 0 || col >= len(m.rows[row]) {
+		return false
+	}
+	m.rows[row][col] = val
+	return true
+}

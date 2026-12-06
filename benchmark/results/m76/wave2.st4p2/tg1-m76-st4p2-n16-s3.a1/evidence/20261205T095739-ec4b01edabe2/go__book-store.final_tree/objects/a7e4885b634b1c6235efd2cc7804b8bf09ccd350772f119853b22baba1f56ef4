@@ -1,0 +1,47 @@
+package bookstore
+
+// Cost returns the total cost, in cents, of the books in the basket,
+// applying the biggest possible discount.
+func Cost(books []int) int {
+	counts := [5]int{}
+	for _, book := range books {
+		counts[book-1]++
+	}
+
+	// The copies of the books form rows: row k holds the kth copy of every
+	// title that has at least k copies. Row widths are non-increasing, from
+	// 5 down to 1.
+	var rows [5]int // rows[w-1] is the number of rows of width w
+	for k := 1; ; k++ {
+		width := 0
+		for _, c := range counts {
+			if c >= k {
+				width++
+			}
+		}
+		if width == 0 {
+			break
+		}
+		rows[width-1]++
+	}
+
+	// A row of five plus a row of three is cheaper as two rows of four:
+	// 3000 + 2160 = 5160 > 2 * 2560 = 5120. Every row of five sits above
+	// every row of three, so as many of these conversions as possible can
+	// always be made.
+	pairs := rows[4]
+	if rows[2] < pairs {
+		pairs = rows[2]
+	}
+
+	// Price of a group of n different books, in cents.
+	price := [6]int{0, 800, 1520, 2160, 2560, 3000}
+
+	total := pairs * 2 * price[4]
+	total += (rows[4] - pairs) * price[5]
+	total += (rows[2] - pairs) * price[3]
+	total += rows[3] * price[4]
+	total += rows[1] * price[2]
+	total += rows[0] * price[1]
+	return total
+}

@@ -1,0 +1,191 @@
+package forth
+
+import (
+	"errors"
+	"fmt"
+	"strconv"
+	"strings"
+)
+
+// Forth evaluates a very simple subset of Forth: integer arithmetic
+// (+, -, *, /), stack manipulation (DUP, DROP, SWAP, OVER) and user
+// defined words introduced with ": word-name definition ;".
+// Words are case-insensitive.
+func Forth(input []string) ([]int, error) {
+	stack := []int{}
+	words := map[string]func() error{}
+
+	words["dup"] = func() error {
+		if len(stack) < 1 {
+			return errors.New("empty stack")
+		}
+		stack = append(stack, stack[len(stack)-1])
+		return nil
+	}
+
+	words["drop"] = func() error {
+		if len(stack) < 1 {
+			return errors.New("empty stack")
+		}
+		stack = stack[:len(stack)-1]
+		return nil
+	}
+
+	words["swap"] = func() error {
+		if len(stack) < 2 {
+			return stackUnderflowError(len(stack))
+		}
+		top := len(stack) - 1
+		stack[top-1], stack[top] = stack[top], stack[top-1]
+		return nil
+	}
+
+	words["over"] = func() error {
+		if len(stack) < 2 {
+			return stackUnderflowError(len(stack))
+		}
+		stack = append(stack, stack[len(stack)-2])
+		return nil
+	}
+
+	applyBinary := func(op func(a, b int) (int, error)) func() error {
+		return func() error {
+			if len(stack) < 2 {
+				return stackUnderflowError(len(stack))
+			}
+			b := stack[len(stack)-1]
+			a := stack[len(stack)-2]
+			stack = stack[:len(stack)-2]
+			v, err := op(a, b)
+			if err != nil {
+				return err
+			}
+			stack = append(stack, v)
+			return nil
+		}
+	}
+
+	words["+"] = applyBinary(func(a, b int) (int, error) { return a + b, nil })
+	words["-"] = applyBinary(func(a, b int) (int, error) { return a - b, nil })
+	words["*"] = applyBinary(func(a, b int) (int, error) { return a * b, nil })
+	words["/"] = applyBinary(func(a, b int) (int, error) {
+		if b == 0 {
+			return 0, errors.New("division by zero")
+		}
+		return a / b, nil
+	})
+
+	for _, line := range input {
+		tokens := strings.Fields(strings.ToLower(line))
+		for len(tokens) > 0 {
+			if tokens[0] == ":" {
+				if err := defineWord(&tokens, &stack, words); err != nil {
+					return nil, err
+				}
+				continue
+			}
+			if isNumber(tokens[0]) {
+				v, err := strconv.Atoi(tokens[0])
+				if err != nil {
+					return nil, err
+				}
+				stack = append(stack, v)
+			} else {
+				op, ok := words[tokens[0]]
+				if !ok {
+					return nil, fmt.Errorf("undefined operation: %s", tokens[0])
+				}
+				if err := op(); err != nil {
+					return nil, err
+				}
+			}
+			tokens = tokens[1:]
+		}
+	}
+
+	return stack, nil
+}
+
+// defineWord processes a ": name definition ;" definition starting at
+// tokens[0]. The body is compiled against the dictionary as it exists
+// before the new definition is installed, so a word can refer to the
+// previous definition of itself.
+func defineWord(tokens *[]string, stack *[]int, words map[string]func() error) error {
+	if len(*tokens) < 3 {
+		return errors.New("incomplete definition")
+	}
+	name := (*tokens)[1]
+	if isNumber(name) {
+		return errors.New("illegal operation")
+	}
+	end := -1
+	for i := 2; i < len(*tokens); i++ {
+		if (*tokens)[i] == ";" {
+			end = i
+			break
+		}
+	}
+	if end < 0 {
+		return errors.New("incomplete definition")
+	}
+	ops := make([]func() error, 0, end-2)
+	push := func(v int) func() error {
+		return func() error {
+			*stack = append(*stack, v)
+			return nil
+		}
+	}
+	for _, tok := range (*tokens)[2:end] {
+		if isNumber(tok) {
+			v, err := strconv.Atoi(tok)
+			if err != nil {
+				return err
+			}
+			ops = append(ops, push(v))
+			continue
+		}
+		op, ok := words[tok]
+		if !ok {
+			return fmt.Errorf("undefined operation: %s", tok)
+		}
+		ops = append(ops, op)
+	}
+	words[name] = func() error {
+		for _, op := range ops {
+			if err := op(); err != nil {
+				return err
+			}
+		}
+		return nil
+	}
+	*tokens = (*tokens)[end+1:]
+	return nil
+}
+
+// isNumber reports whether s is a (possibly negative) sequence of one
+// or more ASCII digits.
+func isNumber(s string) bool {
+	if s == "" {
+		return false
+	}
+	start := 0
+	if s[0] == '-' {
+		start = 1
+	}
+	if start >= len(s) {
+		return false
+	}
+	for i := start; i < len(s); i++ {
+		if s[i] < '0' || s[i] > '9' {
+			return false
+		}
+	}
+	return true
+}
+
+func stackUnderflowError(n int) error {
+	if n == 0 {
+		return errors.New("empty stack")
+	}
+	return errors.New("only one value on the stack")
+}

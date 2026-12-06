@@ -1,0 +1,58 @@
+package dominoes
+
+// Domino represents a single domino tile with two numbered halves.
+type Domino [2]int
+
+// MakeChain attempts to order the given dominoes into a chain in which
+// neighboring halves match and the two open ends (first and last) match.
+// It returns the chain and true on success, or nil and false if no
+// valid chain exists. Duplicate stones are treated as distinct tiles.
+func MakeChain(input []Domino) ([]Domino, bool) {
+	if len(input) == 0 {
+		return []Domino{}, true
+	}
+
+	chain := make([]Domino, 0, len(input))
+	used := make([]bool, len(input))
+
+	// Try every domino as the starting stone.
+	for i := range input {
+		used[i] = true
+		chain = append(chain, input[i])
+		if solve(input, used, &chain) {
+			return chain, true
+		}
+		chain = chain[:len(chain)-1]
+		used[i] = false
+	}
+	return nil, false
+}
+
+// solve extends the current chain with unused dominoes until all are used,
+// checking that the open ends match once the chain is complete.
+func solve(input []Domino, used []bool, chain *[]Domino) bool {
+	if len(*chain) == len(input) {
+		return (*chain)[0][0] == (*chain)[len(*chain)-1][1]
+	}
+
+	last := (*chain)[len(*chain)-1][1]
+	for i := range input {
+		if used[i] {
+			continue
+		}
+		// Try the candidate stone in both orientations.
+		for _, d := range [2]Domino{input[i], {input[i][1], input[i][0]}} {
+			if d[0] != last {
+				continue
+			}
+			used[i] = true
+			*chain = append(*chain, d)
+			if solve(input, used, chain) {
+				return true
+			}
+			*chain = (*chain)[:len(*chain)-1]
+			used[i] = false
+		}
+	}
+	return false
+}

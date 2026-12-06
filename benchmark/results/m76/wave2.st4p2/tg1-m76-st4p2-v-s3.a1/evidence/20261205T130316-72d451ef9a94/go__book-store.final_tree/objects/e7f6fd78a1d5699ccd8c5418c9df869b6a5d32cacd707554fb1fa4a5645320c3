@@ -1,0 +1,71 @@
+package bookstore
+
+import (
+	"sort"
+)
+
+// groupCost[k] is the price, in cents, of a group of k distinct books.
+var groupCost = [6]int{0, 800, 1520, 2160, 2560, 3000}
+
+// memo caches the optimal cost for a sorted book-count vector.
+var memo = map[[5]int]int{}
+
+// Cost returns the minimum price, in cents, for the given basket of books.
+// Each book is identified by an integer 1-5.
+func Cost(books []int) int {
+	counts := [5]int{}
+	for _, b := range books {
+		counts[b-1]++
+	}
+	sort.Sort(sort.Reverse(sort.IntSlice(counts[:])))
+	return solve(counts)
+}
+
+// solve returns the minimum cost for a basket whose per-title counts are
+// given by counts (in any order; it is canonicalized by sorting).
+func solve(counts [5]int) int {
+	if v, ok := memo[counts]; ok {
+		return v
+	}
+
+	total := 0
+	for _, c := range counts {
+		total += c
+	}
+	if total == 0 {
+		memo[counts] = 0
+		return 0
+	}
+
+	// Upper bound: buy everything as single copies.
+	best := 800 * total
+
+	// Try forming one group from every non-empty subset of titles;
+	// sorting afterwards canonicalizes the state, so symmetric choices
+	// collapse into the same memoized state.
+	for mask := 1; mask < 32; mask++ {
+		size := 0
+		next := counts
+		valid := true
+		for i := 0; i < 5; i++ {
+			if mask&(1<<i) != 0 {
+				if counts[i] == 0 {
+					valid = false
+					break
+				}
+				next[i]--
+				size++
+			}
+		}
+		if !valid {
+			continue
+		}
+		sort.Sort(sort.Reverse(sort.IntSlice(next[:])))
+		if cost := groupCost[size] + solve(next); cost < best {
+			best = cost
+		}
+	}
+
+	memo[counts] = best
+	return best
+}

@@ -1,0 +1,110 @@
+package bowling
+
+import "errors"
+
+var (
+	errNegativeRoll   = errors.New("negative roll is invalid")
+	errTooManyPins    = errors.New("pin count exceeds pins on the lane")
+	errGameComplete   = errors.New("cannot roll after game is over")
+	errIncompleteGame = errors.New("score cannot be taken until the end of the game")
+)
+
+// Game keeps track of the rolls of a bowling game.
+type Game struct {
+	rolls        []int // every roll, in order
+	frame        int   // index of the current frame (0-9)
+	rollsInFrame int   // rolls taken in the current frame
+	pinsDown     int   // pins knocked down in the current frame
+}
+
+// NewGame returns a Game ready to accept rolls.
+func NewGame() *Game {
+	return &Game{}
+}
+
+// Roll records a throw of pins pins. It returns an error if the roll is
+// invalid or the game is already over.
+func (g *Game) Roll(pins int) error {
+	if pins < 0 {
+		return errNegativeRoll
+	}
+	if pins > 10 {
+		return errTooManyPins
+	}
+	if g.frame > 9 {
+		return errGameComplete
+	}
+
+	if g.frame < 9 {
+		if g.rollsInFrame == 0 {
+			g.pinsDown = pins
+			if pins == 10 {
+				g.finishFrame()
+			} else {
+				g.rollsInFrame++
+			}
+		} else {
+			if pins > 10-g.pinsDown {
+				return errTooManyPins
+			}
+			g.pinsDown += pins
+			g.finishFrame()
+		}
+	} else {
+		// The tenth frame allows one or two bonus rolls after a spare or
+		// strike, but the game ends as soon as the frame is complete.
+		switch g.rollsInFrame {
+		case 0:
+			g.pinsDown = pins
+			g.rollsInFrame++
+		case 1:
+			if g.pinsDown < 10 && pins > 10-g.pinsDown {
+				return errTooManyPins
+			}
+			g.pinsDown += pins
+			g.rollsInFrame++
+			if g.pinsDown < 10 {
+				g.finishFrame()
+			}
+		case 2:
+			if g.pinsDown < 20 && pins > 10-(g.pinsDown-10) {
+				return errTooManyPins
+			}
+			g.pinsDown += pins
+			g.finishFrame()
+		}
+	}
+
+	g.rolls = append(g.rolls, pins)
+	return nil
+}
+
+// Score returns the total score of a completed game.
+func (g *Game) Score() (int, error) {
+	if g.frame < 10 {
+		return 0, errIncompleteGame
+	}
+
+	total := 0
+	i := 0
+	for frame := 0; frame < 10; frame++ {
+		switch {
+		case g.rolls[i] == 10:
+			total += 10 + g.rolls[i+1] + g.rolls[i+2]
+			i++
+		case g.rolls[i]+g.rolls[i+1] == 10:
+			total += 10 + g.rolls[i+2]
+			i += 2
+		default:
+			total += g.rolls[i] + g.rolls[i+1]
+			i += 2
+		}
+	}
+	return total, nil
+}
+
+func (g *Game) finishFrame() {
+	g.frame++
+	g.rollsInFrame = 0
+	g.pinsDown = 0
+}

@@ -1,0 +1,120 @@
+import re
+
+
+class StackUnderflowError(Exception):
+    pass
+
+
+_NUMBER = re.compile(r"-?\d+")
+
+
+def _is_number(token):
+    return _NUMBER.fullmatch(token) is not None
+
+
+def _require(stack, count):
+    if len(stack) < count:
+        raise StackUnderflowError("Insufficient number of items in stack")
+
+
+def _pop(stack, count):
+    _require(stack, count)
+    return [stack.pop() for _ in range(count)][::-1]
+
+
+def _add(stack):
+    b, a = _pop(stack, 2)
+    stack.append(a + b)
+
+
+def _sub(stack):
+    a, b = _pop(stack, 2)
+    stack.append(a - b)
+
+
+def _mul(stack):
+    b, a = _pop(stack, 2)
+    stack.append(a * b)
+
+
+def _div(stack):
+    a, b = _pop(stack, 2)
+    if b == 0:
+        raise ZeroDivisionError("divide by zero")
+    stack.append(a // b)
+
+
+def _dup(stack):
+    _require(stack, 1)
+    stack.append(stack[-1])
+
+
+def _drop(stack):
+    _require(stack, 1)
+    stack.pop()
+
+
+def _swap(stack):
+    _require(stack, 2)
+    stack[-1], stack[-2] = stack[-2], stack[-1]
+
+
+def _over(stack):
+    _require(stack, 2)
+    stack.append(stack[-2])
+
+
+def _exec(stack, words, token):
+    if _is_number(token):
+        stack.append(int(token))
+        return
+    if token not in words:
+        raise ValueError("undefined operation")
+    body = words[token]
+    if isinstance(body, list):
+        for body_token in body:
+            _exec(stack, words, body_token)
+    else:
+        body(stack)
+
+
+_BUILTINS = {
+    "+": _add,
+    "-": _sub,
+    "*": _mul,
+    "/": _div,
+    "dup": _dup,
+    "drop": _drop,
+    "swap": _swap,
+    "over": _over,
+}
+
+
+def evaluate(input_data):
+    stack = []
+    words = dict(_BUILTINS)
+
+    for line in input_data:
+        tokens = line.split()
+        i = 0
+        while i < len(tokens):
+            token = tokens[i]
+            if token.lower() == ":":
+                name = tokens[i + 1].lower()
+                if _is_number(name):
+                    raise ValueError("illegal operation")
+                end = tokens.index(";", i + 2)
+                body = []
+                for t in tokens[i + 2:end]:
+                    tl = t.lower()
+                    if isinstance(words.get(tl), list):
+                        body.extend(words[tl])
+                    else:
+                        body.append(tl)
+                words[name] = body
+                i = end + 1
+                continue
+            _exec(stack, words, token.lower())
+            i += 1
+
+    return stack

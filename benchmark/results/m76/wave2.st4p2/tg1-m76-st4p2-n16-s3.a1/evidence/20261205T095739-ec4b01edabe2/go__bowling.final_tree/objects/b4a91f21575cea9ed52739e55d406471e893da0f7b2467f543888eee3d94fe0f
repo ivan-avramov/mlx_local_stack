@@ -1,0 +1,122 @@
+package bowling
+
+import "errors"
+
+var (
+	errNegativeRoll  = errors.New("Negative roll is invalid")
+	errPinCount      = errors.New("Pin count exceeds pins on the lane")
+	errGameOver      = errors.New("Cannot roll after game is over")
+	errScorePending  = errors.New("Score cannot be taken until the end of the game")
+)
+
+// Game keeps track of a bowling game.
+type Game struct {
+	rolls []int
+}
+
+// NewGame returns a new, empty Game.
+func NewGame() *Game {
+	return &Game{}
+}
+
+// frameStanding returns the number of pins still standing in the current
+// frame and whether the game is already over.
+func (g *Game) frameStanding() (standing int, over bool) {
+	rolls := g.rolls
+	i := 0
+	for frame := 0; frame < 9; frame++ {
+		if i >= len(rolls) {
+			// No rolls yet in this frame.
+			return 10, false
+		}
+		if rolls[i] == 10 {
+			// Strike completes the frame with a single roll.
+			i++
+		} else if i+1 >= len(rolls) {
+			// First roll made, waiting for the second.
+			return 10 - rolls[i], false
+		} else {
+			i += 2
+		}
+	}
+	// The tenth frame is special: it allows up to three rolls.
+	n := len(rolls) - i
+	switch n {
+	case 0:
+		return 10, false
+	case 1:
+		if rolls[i] == 10 {
+			// Strike: pins reset for the first bonus roll.
+			return 10, false
+		}
+		return 10 - rolls[i], false
+	case 2:
+		if rolls[i] == 10 {
+			if rolls[i+1] == 10 {
+				// Bonus strike: pins reset again.
+				return 10, false
+			}
+			// Non-strike bonus roll: second bonus shares the rack.
+			return 10 - rolls[i+1], false
+		}
+		if rolls[i]+rolls[i+1] == 10 {
+			// Spare: pins reset for the bonus roll.
+			return 10, false
+		}
+		// Open frame: game is over.
+		return 0, true
+	default:
+		// All bonus rolls have been made.
+		return 0, true
+	}
+}
+
+// Roll records a throw of the given number of pins.
+func (g *Game) Roll(pins int) error {
+	if pins < 0 {
+		return errNegativeRoll
+	}
+	if pins > 10 {
+		return errPinCount
+	}
+	standing, over := g.frameStanding()
+	if over {
+		return errGameOver
+	}
+	if pins > standing {
+		return errPinCount
+	}
+	g.rolls = append(g.rolls, pins)
+	return nil
+}
+
+// Score returns the total score for the game. It is an error if the game
+// has not yet been completed.
+func (g *Game) Score() (int, error) {
+	if _, over := g.frameStanding(); !over {
+		return 0, errScorePending
+	}
+	return g.computeScore(), nil
+}
+
+// computeScore totals the score across all ten frames.
+func (g *Game) computeScore() int {
+	rolls := g.rolls
+	score := 0
+	i := 0
+	for frame := 0; frame < 10; frame++ {
+		if rolls[i] == 10 {
+			// Strike: 10 plus the next two rolls.
+			score += 10 + rolls[i+1] + rolls[i+2]
+			i++
+		} else if rolls[i]+rolls[i+1] == 10 {
+			// Spare: 10 plus the next roll.
+			score += 10 + rolls[i+2]
+			i += 2
+		} else {
+			score += rolls[i] + rolls[i+1]
+			i += 2
+		}
+	}
+	return score
+}

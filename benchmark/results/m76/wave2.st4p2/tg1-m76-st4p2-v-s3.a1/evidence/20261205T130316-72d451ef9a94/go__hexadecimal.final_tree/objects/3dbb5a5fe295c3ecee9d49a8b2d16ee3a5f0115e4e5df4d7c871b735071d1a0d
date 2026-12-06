@@ -1,0 +1,66 @@
+package hexadecimal
+
+import (
+	"errors"
+	"fmt"
+	"math"
+)
+
+// Sentinel errors returned by ParseHex. Their messages contain the words
+// "syntax" and "range" respectively, which the tests match against.
+var (
+	ErrSyntax = errors.New("syntax error")
+	ErrRange  = errors.New("range error: value out of range")
+)
+
+// ParseHex converts a hexadecimal string (e.g. "10af8c") to its decimal
+// equivalent using first principles. It returns a syntax error for empty
+// input or invalid characters, and a range error if the value does not fit
+// in an int64.
+func ParseHex(in string) (int64, error) {
+	if len(in) == 0 {
+		return 0, ErrSyntax
+	}
+
+	var value int64
+	for _, c := range in {
+		var digit int64
+		switch {
+		case c >= '0' && c <= '9':
+			digit = int64(c - '0')
+		case c >= 'a' && c <= 'f':
+			digit = int64(c-'a') + 10
+		case c >= 'A' && c <= 'F':
+			digit = int64(c-'A') + 10
+		default:
+			return 0, fmt.Errorf("%w: invalid hexadecimal character %q", ErrSyntax, c)
+		}
+
+		// Overflow check: value*16 + digit must stay <= math.MaxInt64.
+		if value > (math.MaxInt64-digit)/16 {
+			return 0, ErrRange
+		}
+		value = value*16 + digit
+	}
+
+	return value, nil
+}
+
+// HandleErrors calls ParseHex on each input and reports, for each one, whether
+// the result was "none" (success), "syntax", or "range".
+func HandleErrors(inputs []string) []string {
+	results := make([]string, len(inputs))
+	for i, in := range inputs {
+		if _, err := ParseHex(in); err != nil {
+			switch {
+			case errors.Is(err, ErrRange):
+				results[i] = "range"
+			default:
+				results[i] = "syntax"
+			}
+		} else {
+			results[i] = "none"
+		}
+	}
+	return results
+}

@@ -1,0 +1,49 @@
+package cryptosquare
+
+import (
+	"math"
+	"strings"
+	"unicode"
+)
+
+// Encode normalizes the plaintext (lower-casing and removing spaces and
+// punctuation), arranges it in a rectangle as square as possible, and
+// reads it down the columns, left to right, outputting the result as
+// space-separated chunks of r characters.
+func Encode(pt string) string {
+	var sb strings.Builder
+	for _, r := range pt {
+		if unicode.IsLetter(r) || unicode.IsDigit(r) {
+			sb.WriteRune(unicode.ToLower(r))
+		}
+	}
+	n := sb.Len()
+	if n == 0 {
+		return ""
+	}
+
+	// c is the smallest integer such that r*c >= n with c >= r and
+	// c - r <= 1, which is the ceiling of the square root of n.
+	c := int(math.Sqrt(float64(n)))
+	if c*c < n {
+		c++
+	}
+	r := (n + c - 1) / c
+
+	text := sb.String()
+	var out strings.Builder
+	for j := 0; j < c; j++ {
+		if j > 0 {
+			out.WriteByte(' ')
+		}
+		for i := 0; i < r; i++ {
+			pos := i*c + j
+			if pos < n {
+				out.WriteByte(text[pos])
+			} else {
+				out.WriteByte(' ')
+			}
+		}
+	}
+	return out.String()
+}

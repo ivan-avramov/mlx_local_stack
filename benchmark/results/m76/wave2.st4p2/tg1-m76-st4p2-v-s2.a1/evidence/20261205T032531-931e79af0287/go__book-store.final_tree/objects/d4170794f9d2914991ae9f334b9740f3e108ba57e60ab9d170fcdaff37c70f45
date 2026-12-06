@@ -1,0 +1,37 @@
+package bookstore
+
+import "sort"
+
+// groupPrices holds the price, in cents, of a group of the given size
+// (indexed 1-5). A group of n distinct books gets the discount for n.
+var groupPrices = []int{0, 800, 1520, 2160, 2560, 3000}
+
+// Cost returns the total price, in cents, of the given basket of books,
+// grouped to give the biggest possible discount.
+func Cost(books []int) int {
+	counts := make([]int, 5)
+	for _, b := range books {
+		counts[b-1]++
+	}
+	// Sort the per-title counts in descending order so that the titles
+	// with the most copies come first.
+	sort.Slice(counts, func(i, j int) bool { return counts[i] > counts[j] })
+
+	price := 0
+	for counts[0] > 0 {
+		// Form one group from the titles with the most remaining copies.
+		// Prefer a group of four over five: two groups of four (5120)
+		// beat a group of five plus a group of three (5160). The fifth
+		// title joins the group only when it is tied with the fourth.
+		size := 0
+		for i := 0; i < 5 && counts[i] > 0; i++ {
+			if size == 4 && counts[i] < counts[i-1] {
+				break
+			}
+			counts[i]--
+			size++
+		}
+		price += groupPrices[size]
+	}
+	return price
+}

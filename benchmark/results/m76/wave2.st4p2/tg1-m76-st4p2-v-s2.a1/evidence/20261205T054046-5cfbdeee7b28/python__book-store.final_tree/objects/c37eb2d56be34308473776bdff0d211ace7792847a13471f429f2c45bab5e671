@@ -1,0 +1,34 @@
+from collections import Counter
+
+# Price per group, in cents, by group size (1-5 distinct titles).
+# Each book is $8.00 (800 cents) with discounts of 0%, 5%, 10%, 20%, 25%.
+GROUP_PRICES = {1: 800, 2: 1520, 3: 2160, 4: 2560, 5: 3000}
+
+
+def total(basket):
+    counts = sorted(Counter(basket).values(), reverse=True)
+    counts += [0] * (5 - len(counts))
+    c1, c2, c3, c4, c5 = counts
+
+    # Decompose the basket into "layers": c5 groups of 5, then (c4-c5) groups
+    # of 4, and so on down to single books.
+    fives = c5
+    fours = c4 - c5
+    threes = c3 - c4
+    twos = c2 - c3
+    ones = c1 - c2
+
+    # A group of 5 followed by a group of 3 costs more than two groups of 4,
+    # so trade each such pair for two groups of 4.
+    pairs = min(fives, threes)
+    fives -= pairs
+    threes -= pairs
+    fours += 2 * pairs
+
+    return (
+        fives * GROUP_PRICES[5]
+        + fours * GROUP_PRICES[4]
+        + threes * GROUP_PRICES[3]
+        + twos * GROUP_PRICES[2]
+        + ones * GROUP_PRICES[1]
+    )

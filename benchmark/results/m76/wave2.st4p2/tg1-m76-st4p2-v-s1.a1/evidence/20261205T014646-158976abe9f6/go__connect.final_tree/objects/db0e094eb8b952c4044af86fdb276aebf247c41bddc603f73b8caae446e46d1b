@@ -1,0 +1,92 @@
+package connect
+
+// ResultOf determines the winner of a game of Hex (Polygon / CON-TAC-TIX).
+//
+// The board is a parallelogram of hexagonal fields rendered as rows of
+// characters, where each successive row is indented one space to the right.
+// After the spaces are stripped, every row has the same number of cells.
+//
+// A cell at row r, column c has six neighbours:
+//
+//	(r, c-1), (r, c+1)     left, right
+//	(r+1, c-1), (r+1, c)   lower-left, lower-right
+//	(r-1, c), (r-1, c+1)   upper-left, upper-right
+//
+// Player "X" connects the left side (column 0) to the right side
+// (column width-1). Player "O" connects the top side (row 0) to the bottom
+// side (row height-1). The first player to make such a connection wins.
+func ResultOf(lines []string) (string, error) {
+	height := len(lines)
+	if height == 0 {
+		return "", nil
+	}
+	width := len(lines[0])
+
+	inBounds := func(r, c int) bool {
+		return r >= 0 && r < height && c >= 0 && c < len(lines[r])
+	}
+
+	neighbors := func(r, c int) [][2]int {
+		return [][2]int{
+			{r, c - 1},
+			{r, c + 1},
+			{r + 1, c - 1},
+			{r + 1, c},
+			{r - 1, c},
+			{r - 1, c + 1},
+		}
+	}
+
+	// connects reports whether player p has a path of stones from any cell
+	// on the starting edge to any cell on the opposite edge.
+	connects := func(p byte, fromEdge, toEdge func(r, c int) bool) bool {
+		visited := make([][]bool, height)
+		for r := range visited {
+			visited[r] = make([]bool, len(lines[r]))
+		}
+
+		var stack [][2]int
+		for r := 0; r < height; r++ {
+			for c := 0; c < len(lines[r]); c++ {
+				if lines[r][c] == p && fromEdge(r, c) {
+					visited[r][c] = true
+					stack = append(stack, [2]int{r, c})
+				}
+			}
+		}
+
+		for len(stack) > 0 {
+			cell := stack[len(stack)-1]
+			stack = stack[:len(stack)-1]
+			r, c := cell[0], cell[1]
+
+			if toEdge(r, c) {
+				return true
+			}
+			for _, n := range neighbors(r, c) {
+				nr, nc := n[0], n[1]
+				if inBounds(nr, nc) && !visited[nr][nc] && lines[nr][nc] == p {
+					visited[nr][nc] = true
+					stack = append(stack, [2]int{nr, nc})
+				}
+			}
+		}
+		return false
+	}
+
+	if connects('X',
+		func(r, c int) bool { return c == 0 },
+		func(r, c int) bool { return c == width-1 },
+	) {
+		return "X", nil
+	}
+
+	if connects('O',
+		func(r, c int) bool { return r == 0 },
+		func(r, c int) bool { return r == height-1 },
+	) {
+		return "O", nil
+	}
+
+	return "", nil
+}

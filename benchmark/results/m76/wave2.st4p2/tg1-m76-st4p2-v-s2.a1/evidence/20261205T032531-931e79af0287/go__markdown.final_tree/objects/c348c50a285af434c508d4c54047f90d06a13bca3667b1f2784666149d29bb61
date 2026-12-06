@@ -1,0 +1,100 @@
+package markdown
+
+import (
+	"fmt"
+	"strings"
+)
+
+// Render translates markdown to HTML.
+//
+// Refactoring notes: the original implementation scanned the input one
+// character at a time with a single loop and a handful of flags
+// (header level, list depth, "header emitted", ...), and it rewrote
+// emphasis markers with global strings.Replace calls before parsing.
+// This version instead splits the input into lines and gives each line
+// type its own clearly named branch, which makes the supported syntax
+// visible at a glance:
+//
+//   - a line starting with 1-6 '#' characters is a header,
+//   - a line starting with "* " is an unordered list item,
+//   - anything else is paragraph text,
+//   - the first '__' pair in a line becomes <strong> and the first
+//     '_' pair becomes <em>.
+func Render(markdown string) string {
+	var html strings.Builder
+	inList := false
+
+	for _, line := range strings.Split(markdown, "\n") {
+		switch {
+		case strings.HasPrefix(line, "#"):
+			level := countHeaderLevel(line)
+			if level >= 7 {
+				// Seven or more '#' characters is not a header;
+				// render the line as a paragraph instead.
+				html.WriteString("<p>" + formatEmphasis(line) + "</p>")
+			} else {
+				html.WriteString(fmt.Sprintf("<h%d>%s</h%d>", level, headerText(line, level), level))
+			}
+		case strings.HasPrefix(line, "* "):
+			if !inList {
+				html.WriteString("<ul>")
+				inList = true
+			}
+			html.WriteString("<li>" + formatEmphasis(line[2:]) + "</li>")
+		default:
+			if inList {
+				html.WriteString("</ul>")
+				inList = false
+			}
+			html.WriteString("<p>" + formatEmphasis(line) + "</p>")
+		}
+	}
+
+	if inList {
+		html.WriteString("</ul>")
+	}
+
+	return html.String()
+}
+
+// countHeaderLevel returns the number of leading '#' characters in line.
+func countHeaderLevel(line string) int {
+	level := 0
+	for level < len(line) && line[level] == '#' {
+		level++
+	}
+	return level
+}
+
+// headerText returns the text of a header line, skipping the single
+// character (normally a space) that follows the '#' markers.
+func headerText(line string, level int) string {
+	if level+1 >= len(line) {
+		return ""
+	}
+	return formatEmphasis(line[level+1:])
+}
+
+// formatEmphasis converts the first '__' pair in text to a <strong>
+// element and the first '_' pair to an <em> element. Bold is handled
+// first so that its double underscores are not mistaken for italics.
+func formatEmphasis(text string) string {
+	text = wrapFirstPair(text, "__", "<strong>", "</strong>")
+	return wrapFirstPair(text, "_", "<em>", "</em>")
+}
+
+// wrapFirstPair surrounds the text between the first two occurrences
+// of marker with the given open and close tags. If the markers are
+// not both present, text is returned unchanged.
+func wrapFirstPair(text, marker, open, close string) string {
+	start := strings.Index(text, marker)
+	if start < 0 {
+		return text
+	}
+	rest := text[start+len(marker):]
+	end := strings.Index(rest, marker)
+	if end < 0 {
+		return text
+	}
+	return text[:start] + open + rest[:end] + close + rest[end+len(marker):]
+}

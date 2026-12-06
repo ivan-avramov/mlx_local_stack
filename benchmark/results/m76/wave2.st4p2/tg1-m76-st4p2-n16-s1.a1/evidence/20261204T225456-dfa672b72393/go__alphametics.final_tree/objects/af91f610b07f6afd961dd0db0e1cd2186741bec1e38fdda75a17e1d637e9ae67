@@ -1,0 +1,130 @@
+package alphametics
+
+import (
+	"errors"
+	"fmt"
+	"sort"
+	"strings"
+	"unicode"
+)
+
+// Solve solves an alphametics puzzle such as "SEND + MORE == MONEY".
+// It returns a map from each letter to its digit, or an error if the
+// puzzle has no solution.
+func Solve(puzzle string) (map[string]int, error) {
+	eq := strings.Split(puzzle, "==")
+	if len(eq) != 2 {
+		return nil, errors.New("invalid puzzle: expected exactly one '=='")
+	}
+	addends := splitTerms(eq[0])
+	sums := splitTerms(eq[1])
+	if len(addends) == 0 || len(sums) == 0 {
+		return nil, errors.New("invalid puzzle")
+	}
+
+	coeff := map[rune]int64{}
+	leading := map[rune]bool{}
+	for _, w := range addends {
+		addWord(w, 1, coeff, leading)
+	}
+	for _, w := range sums {
+		addWord(w, -1, coeff, leading)
+	}
+
+	// Order the letters so the most influential ones are assigned first,
+	// which makes the pruning below much more effective.
+	type letterCoef struct {
+		c rune
+		k int64
+	}
+	var letters []letterCoef
+	for c, k := range coeff {
+		letters = append(letters, letterCoef{c, k})
+	}
+	sort.Slice(letters, func(i, j int) bool {
+		ai, aj := abs64(letters[i].k), abs64(letters[j].k)
+		if ai != aj {
+			return ai > aj
+		}
+		return letters[i].c < letters[j].c
+	})
+	if len(letters) > 10 {
+		return nil, errors.New("no solution: more than ten distinct letters")
+	}
+
+	assign := map[rune]int{}
+	used := [10]bool{}
+
+	var solve func(i int, sum int64) bool
+	solve = func(i int, sum int64) bool {
+		if i == len(letters) {
+			return sum == 0
+		}
+		// Loose bounds on the contribution of the letters not yet
+		// assigned; ignoring the used digits and leading-zero rule keeps
+		// the bounds valid while staying cheap.
+		minRem, maxRem := int64(0), int64(0)
+		for j := i + 1; j < len(letters); j++ {
+			if k := letters[j].k; k > 0 {
+				maxRem += k * 9
+			} else {
+				minRem += k * 9
+			}
+		}
+		l := letters[i]
+		for d := 0; d <= 9; d++ {
+			if used[d] || (d == 0 && leading[l.c]) {
+				continue
+			}
+			s := sum + l.k*int64(d)
+			if s+minRem > 0 || s+maxRem < 0 {
+				continue
+			}
+			assign[l.c] = d
+			used[d] = true
+			if solve(i+1, s) {
+				return true
+			}
+			used[d] = false
+			delete(assign, l.c)
+		}
+		return false
+	}
+
+	if !solve(0, 0) {
+		return nil, fmt.Errorf("no solution for puzzle %q", puzzle)
+	}
+
+	res := make(map[string]int, len(assign))
+	for c, d := range assign {
+		res[string(c)] = d
+	}
+	return res, nil
+}
+
+func splitTerms(s string) []string {
+	return strings.FieldsFunc(s, func(r rune) bool {
+		return r == '+' || unicode.IsSpace(r)
+	})
+}
+
+// addWord adds the signed place-value contribution of each letter in w
+// to coeff, and marks the first letter as a leading digit when the word
+// has more than one letter.
+func addWord(w string, sign int, coeff map[rune]int64, leading map[rune]bool) {
+	if len(w) > 1 {
+		leading[rune(w[0])] = true
+	}
+	pow := int64(1)
+	for i := len(w) - 1; i >= 0; i-- {
+		coeff[rune(w[i])] += int64(sign) * pow
+		pow *= 10
+	}
+}
+
+func abs64(v int64) int64 {
+	if v < 0 {
+		return -v
+	}
+	return v
+}

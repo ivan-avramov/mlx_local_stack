@@ -1,0 +1,34 @@
+def can_chain(dominoes):
+    if not dominoes:
+        return []
+
+    chain = [dominoes[0]]
+    if _chain_rest(dominoes[1:], chain[0][0], chain[0][1], chain):
+        return chain
+
+    # Try the first domino reversed (covers all cycle rotations).
+    chain = [(dominoes[0][1], dominoes[0][0])]
+    if _chain_rest(dominoes[1:], chain[0][0], chain[0][1], chain):
+        return chain
+
+    return None
+
+
+def _chain_rest(remaining, start, end, chain):
+    if not remaining:
+        return start == end
+
+    for i, (a, b) in enumerate(remaining):
+        rest = remaining[:i] + remaining[i + 1:]
+        if a == end:
+            chain.append((a, b))
+            if _chain_rest(rest, start, b, chain):
+                return True
+            chain.pop()
+        if b == end and b != a:
+            chain.append((b, a))
+            if _chain_rest(rest, start, a, chain):
+                return True
+            chain.pop()
+
+    return False

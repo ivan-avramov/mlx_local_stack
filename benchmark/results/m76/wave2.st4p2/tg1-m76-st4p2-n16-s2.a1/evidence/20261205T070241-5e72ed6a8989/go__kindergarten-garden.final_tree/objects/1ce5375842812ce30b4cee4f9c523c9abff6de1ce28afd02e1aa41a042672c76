@@ -1,0 +1,80 @@
+package kindergarten
+
+import (
+	"errors"
+	"fmt"
+	"sort"
+	"strings"
+)
+
+// Garden holds a parsed diagram (two rows) and the class roster in
+// alphabetical order, which determines each child's cup positions.
+type Garden struct {
+	rows     []string
+	children []string
+}
+
+var plantNames = map[byte]string{
+	'G': "grass",
+	'C': "clover",
+	'R': "radishes",
+	'V': "violets",
+}
+
+// NewGarden parses the diagram and the class roster. The diagram must
+// start with a newline, contain exactly two rows of equal length, have
+// an even number of cups, use only valid plant codes, and the roster
+// must contain no duplicate names. The children argument is not modified.
+func NewGarden(diagram string, children []string) (*Garden, error) {
+	if !strings.HasPrefix(diagram, "\n") {
+		return nil, errors.New("diagram must start with a newline")
+	}
+	rows := strings.Split(diagram[1:], "\n")
+	if len(rows) != 2 {
+		return nil, errors.New("diagram must have exactly two rows")
+	}
+	if len(rows[0]) != len(rows[1]) {
+		return nil, errors.New("diagram rows must be the same length")
+	}
+	if len(rows[0])%2 != 0 {
+		return nil, errors.New("diagram must have an even number of cups")
+	}
+	for _, row := range rows {
+		for i := 0; i < len(row); i++ {
+			if _, ok := plantNames[row[i]]; !ok {
+				return nil, fmt.Errorf("invalid cup code %q", row[i])
+			}
+		}
+	}
+	names := append([]string(nil), children...)
+	seen := make(map[string]bool, len(names))
+	for _, name := range names {
+		if name == "" {
+			return nil, errors.New("child names must not be empty")
+		}
+		if seen[name] {
+			return nil, fmt.Errorf("duplicate child name %q", name)
+		}
+		seen[name] = true
+	}
+	sort.Strings(names)
+	return &Garden{rows: rows, children: names}, nil
+}
+
+// Plants returns the four plants assigned to the named child, in the
+// order: first row's two cups, then second row's two cups. The boolean
+// result is false if the child is not in the garden.
+func (g *Garden) Plants(child string) ([]string, bool) {
+	for i, name := range g.children {
+		if name == child {
+			s := 2 * i
+			return []string{
+				plantNames[g.rows[0][s]],
+				plantNames[g.rows[0][s+1]],
+				plantNames[g.rows[1][s]],
+				plantNames[g.rows[1][s+1]],
+			}, true
+		}
+	}
+	return nil, false
+}

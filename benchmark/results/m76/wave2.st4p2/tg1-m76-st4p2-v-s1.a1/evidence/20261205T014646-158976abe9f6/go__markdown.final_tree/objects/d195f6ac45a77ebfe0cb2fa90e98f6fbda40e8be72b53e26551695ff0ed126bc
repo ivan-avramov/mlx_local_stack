@@ -1,0 +1,86 @@
+package markdown
+
+import (
+	"fmt"
+	"strings"
+)
+
+// Render translates markdown to HTML.
+//
+// Refactoring note: the original implementation walked the input one rune at
+// a time while juggling several flags (header level, "seen a header", list
+// depth, list opened) and pre-substituted emphasis markers across the whole
+// string. This rewrite processes the input line by line instead: each line is
+// either a header (1-6 leading '#'), a list item (leading '* '), or a
+// paragraph, and emphasis is rendered within each line.
+func Render(markdown string) string {
+	var html strings.Builder
+
+	inList := false
+	for _, line := range strings.Split(markdown, "\n") {
+		if strings.HasPrefix(line, "* ") {
+			if !inList {
+				html.WriteString("<ul>")
+				inList = true
+			}
+			html.WriteString("<li>" + renderEmphasis(line[len("* "):]) + "</li>")
+			continue
+		}
+
+		if inList {
+			html.WriteString("</ul>")
+			inList = false
+		}
+
+		if level := headerLevel(line); level > 0 {
+			html.WriteString(fmt.Sprintf("<h%d>%s</h%d>", level, renderEmphasis(line[level+1:]), level))
+		} else {
+			html.WriteString("<p>" + renderEmphasis(line) + "</p>")
+		}
+	}
+
+	if inList {
+		html.WriteString("</ul>")
+	}
+
+	return html.String()
+}
+
+// headerLevel reports the level of the header that line starts with, or 0 if
+// the line is not a header. Markdown only supports levels 1 through 6; a run
+// of seven or more '#' is left as plain paragraph text.
+func headerLevel(line string) int {
+	level := 0
+	for level < len(line) && line[level] == '#' {
+		level++
+	}
+	if level < 1 || level > 6 || level >= len(line) {
+		return 0
+	}
+	return level
+}
+
+// renderEmphasis translates paired '__' and '_' markers into <strong> and
+// <em> elements. '__' is handled first so that bold markers are not mistaken
+// for two italic markers.
+func renderEmphasis(text string) string {
+	text = replacePaired(text, "__", "<strong>", "</strong>")
+	return replacePaired(text, "_", "<em>", "</em>")
+}
+
+// replacePaired wraps each pair of marker occurrences in open and close
+// tags, leaving unpaired markers untouched.
+func replacePaired(text, marker, open, close string) string {
+	for {
+		start := strings.Index(text, marker)
+		if start < 0 {
+			return text
+		}
+		end := strings.Index(text[start+len(marker):], marker)
+		if end < 0 {
+			return text
+		}
+		end += start + len(marker)
+		text = text[:start] + open + text[start+len(marker):end] + close + text[end+len(marker):]
+	}
+}

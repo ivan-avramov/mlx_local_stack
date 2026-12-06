@@ -1,0 +1,101 @@
+package dominoes
+
+// Domino is a single stone with two halves.
+type Domino [2]int
+
+// MakeChain computes a way to order the given dominoes so they form a
+// correct domino chain: adjacent halves match and the two open ends
+// (first and last stone) match each other.
+func MakeChain(input []Domino) ([]Domino, bool) {
+	switch len(input) {
+	case 0:
+		return []Domino{}, true
+	case 1:
+		if input[0][0] == input[0][1] {
+			return []Domino{input[0]}, true
+		}
+		return nil, false
+	}
+
+	// Necessary conditions for a closed chain: every value must appear
+	// an even number of times and all dominoes must belong to a single
+	// connected component.
+	adj := make(map[int][]int)
+	for _, d := range input {
+		adj[d[0]] = append(adj[d[0]], d[1])
+		adj[d[1]] = append(adj[d[1]], d[0])
+	}
+	for _, neighbors := range adj {
+		if len(neighbors)%2 != 0 {
+			return nil, false
+		}
+	}
+	seen := make(map[int]bool)
+	var visit func(v int)
+	visit = func(v int) {
+		seen[v] = true
+		for _, w := range adj[v] {
+			if !seen[w] {
+				visit(w)
+			}
+		}
+	}
+	components := 0
+	for v := range adj {
+		if !seen[v] {
+			components++
+			visit(v)
+		}
+	}
+	if components != 1 {
+		return nil, false
+	}
+
+	// Backtracking search: try every domino as the start of the chain,
+	// then extend the chain by matching the open end.
+	used := make([]bool, len(input))
+	chain := make([]Domino, 0, len(input))
+	for i := range input {
+		used[i] = true
+		chain = append(chain, input[i])
+		if solve(input, used, &chain, input[i][0], input[i][1]) {
+			return chain, true
+		}
+		chain = chain[:len(chain)-1]
+		used[i] = false
+	}
+	return nil, false
+}
+
+// solve extends chain (whose right end is end) with further dominoes and
+// reports whether the remaining dominoes can be chained so that the
+// final end meets the start of the chain.
+func solve(input []Domino, used []bool, chain *[]Domino, start, end int) bool {
+	if len(*chain) == len(input) {
+		return end == start
+	}
+	for j, d := range input {
+		if used[j] {
+			continue
+		}
+		if d[0] == end {
+			used[j] = true
+			*chain = append(*chain, d)
+			if solve(input, used, chain, start, d[1]) {
+				return true
+			}
+			*chain = (*chain)[:len(*chain)-1]
+			used[j] = false
+		}
+		if d[1] == end && d[0] != end {
+			used[j] = true
+			*chain = append(*chain, Domino{d[1], d[0]})
+			if solve(input, used, chain, start, d[0]) {
+				return true
+			}
+			*chain = (*chain)[:len(*chain)-1]
+			used[j] = false
+		}
+	}
+	return false
+}

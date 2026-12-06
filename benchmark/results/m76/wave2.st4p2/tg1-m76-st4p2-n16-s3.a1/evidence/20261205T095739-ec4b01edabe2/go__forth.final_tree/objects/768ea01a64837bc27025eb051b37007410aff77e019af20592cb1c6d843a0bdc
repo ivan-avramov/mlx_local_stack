@@ -1,0 +1,224 @@
+package forth
+
+import (
+	"errors"
+	"strconv"
+	"strings"
+)
+
+// word is a Forth operation applied to the data stack.
+type word func(s *stack) error
+
+// stack is the Forth data stack; the top of the stack is the last element.
+type stack struct {
+	v []int
+}
+
+func (s *stack) push(n int) {
+	s.v = append(s.v, n)
+}
+
+// require returns an error unless at least n values are on the stack.
+func (s *stack) require(n int) error {
+	if len(s.v) >= n {
+		return nil
+	}
+	if len(s.v) == 0 {
+		return errors.New("empty stack")
+	}
+	return errors.New("only one value on the stack")
+}
+
+// pop2 pops the top two values, returning the deeper one first.
+func (s *stack) pop2() (a, b int, err error) {
+	if err = s.require(2); err != nil {
+		return
+	}
+	b = s.v[len(s.v)-1]
+	a = s.v[len(s.v)-2]
+	s.v = s.v[:len(s.v)-2]
+	return
+}
+
+// token is one element of a user-defined word.
+type token struct {
+	isNum bool
+	num   int
+	fn    word
+}
+
+// Forth evaluates the given Forth source lines and returns the resulting
+// stack, or an error if evaluation fails.
+func Forth(input []string) ([]int, error) {
+	s := &stack{v: []int{}}
+	words := builtinWords()
+	for _, line := range input {
+		if err := evalLine(s, words, strings.Fields(line)); err != nil {
+			return nil, err
+		}
+	}
+	return s.v, nil
+}
+
+func evalLine(s *stack, words map[string]word, toks []string) error {
+	for i := 0; i < len(toks); i++ {
+		tok := toks[i]
+		if tok == ":" {
+			consumed, err := define(words, toks[i+1:])
+			if err != nil {
+				return err
+			}
+			// define consumed tokens up to and including ";".
+			i += consumed
+			continue
+		}
+		if n, ok := parseNumber(tok); ok {
+			s.push(n)
+			continue
+		}
+		fn, ok := words[strings.ToLower(tok)]
+		if !ok {
+			return errors.New("undefined operation")
+		}
+		if err := fn(s); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// define parses a ": name definition ;" sequence and registers the new word.
+// It returns the number of tokens consumed.
+func define(words map[string]word, toks []string) (int, error) {
+	if len(toks) < 2 {
+		return 0, errors.New("malformed definition")
+	}
+	name := strings.ToLower(toks[0])
+	if _, isNum := parseNumber(name); isNum {
+		return 0, errors.New("illegal operation")
+	}
+	var def []token
+	for i := 1; i < len(toks); i++ {
+		if toks[i] == ";" {
+			words[name] = func(s *stack) error {
+				for _, t := range def {
+					if t.isNum {
+						s.push(t.num)
+						continue
+					}
+					if err := t.fn(s); err != nil {
+						return err
+					}
+				}
+				return nil
+			}
+			return i + 1, nil
+		}
+		t, err := makeToken(toks[i], words)
+		if err != nil {
+			return 0, err
+		}
+		def = append(def, t)
+	}
+	return 0, errors.New("malformed definition")
+}
+
+// makeToken converts a definition token into a token, resolving words to the
+// definitions as they exist at the time of definition.
+func makeToken(t string, words map[string]word) (token, error) {
+	if n, ok := parseNumber(t); ok {
+		return token{isNum: true, num: n}, nil
+	}
+	fn, ok := words[strings.ToLower(t)]
+	if !ok {
+		return token{}, errors.New("undefined operation")
+	}
+	return token{fn: fn}, nil
+}
+
+// parseNumber reports whether t is a (possibly negative) integer.
+func parseNumber(t string) (int, bool) {
+	digits := t
+	if t == "" {
+		return 0, false
+	}
+	neg := false
+	if t[0] == '-' {
+		neg = true
+		digits = t[1:]
+		if digits == "" {
+			return 0, false
+		}
+	}
+	for _, c := range digits {
+		if c < '0' || c > '9' {
+			return 0, false
+		}
+	}
+	n, err := strconv.Atoi(digits)
+	if err != nil {
+		return 0, false
+	}
+	if neg {
+		n = -n
+	}
+	return n, true
+}
+
+func binop(f func(a, b int) int) word {
+	return func(s *stack) error {
+		a, b, err := s.pop2()
+		if err != nil {
+			return err
+		}
+		s.push(f(a, b))
+		return nil
+	}
+}
+
+func builtinWords() map[string]word {
+	return map[string]word{
+		"+": binop(func(a, b int) int { return a + b }),
+		"-": binop(func(a, b int) int { return a - b }),
+		"*": binop(func(a, b int) int { return a * b }),
+		"/": func(s *stack) error {
+			a, b, err := s.pop2()
+			if err != nil {
+				return err
+			}
+			if b == 0 {
+				return errors.New("divide by zero")
+			}
+			s.push(a / b)
+			return nil
+		},
+		"dup": func(s *stack) error {
+			if err := s.require(1); err != nil {
+				return err
+			}
+			s.push(s.v[len(s.v)-1])
+			return nil
+		},
+		"drop": func(s *stack) error {
+			if err := s.require(1); err != nil {
+				return err
+			}
+			s.v = s.v[:len(s.v)-1]
+			return nil
+		},
+		"swap": func(s *stack) error {
+			if err := s.require(2); err != nil {
+				return err
+			}
+			s.v[len(s.v)-1], s.v[len(s.v)-2] = s.v[len(s.v)-2], s.v[len(s.v)-1]
+			return nil
+		},
+		"over": func(s *stack) error {
+			if err := s.require(2); err != nil {
+				return err
+			}
+			s.push(s.v[len(s.v)-2])
+			return nil
+		},
+	}
+}

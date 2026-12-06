@@ -1,0 +1,43 @@
+package cryptosquare
+
+import (
+	"math"
+	"strings"
+	"unicode"
+)
+
+// Encode normalizes pt by removing everything that is not a letter or digit
+// and down-casing the rest, lays the result into a rectangle as square as
+// possible, and reads it down the columns from left to right. The c column
+// chunks are separated by spaces; chunks that fall short of the full
+// rectangle height are padded with a single trailing space.
+func Encode(pt string) string {
+	var b strings.Builder
+	for _, r := range pt {
+		if unicode.IsLetter(r) || unicode.IsDigit(r) {
+			b.WriteRune(unicode.ToLower(r))
+		}
+	}
+	s := b.String()
+	if s == "" {
+		return ""
+	}
+
+	n := len(s)
+	c := int(math.Ceil(math.Sqrt(float64(n))))
+	r := int(math.Ceil(float64(n) / float64(c)))
+
+	chunks := make([]string, c)
+	for j := 0; j < c; j++ {
+		var col strings.Builder
+		for i := 0; i < r; i++ {
+			if i*c+j < n {
+				col.WriteByte(s[i*c+j])
+			} else {
+				col.WriteByte(' ')
+			}
+		}
+		chunks[j] = col.String()
+	}
+	return strings.Join(chunks, " ")
+}

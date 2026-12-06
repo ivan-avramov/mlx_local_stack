@@ -1,0 +1,40 @@
+package piglatin
+
+import "strings"
+
+func Sentence(sentence string) string {
+	words := strings.Fields(sentence)
+	for i, word := range words {
+		words[i] = translate(word)
+	}
+	return strings.Join(words, " ")
+}
+
+func translate(word string) string {
+	// Rule 1: words beginning with a vowel, "xr", or "yt" just get "ay" appended.
+	if isVowel(word[0]) || strings.HasPrefix(word, "xr") || strings.HasPrefix(word, "yt") {
+		return word + "ay"
+	}
+
+	// Find where the leading consonant cluster ends. "y" counts as a vowel
+	// only once it follows at least one consonant (rules 2 and 4).
+	i := 0
+	for i < len(word) && !isVowel(word[i]) && !(i > 0 && word[i] == 'y') {
+		i++
+	}
+
+	// Rule 3: if the cluster ends in "q" followed by "u", move the "u" along with it.
+	if i > 0 && word[i-1] == 'q' && i < len(word) && word[i] == 'u' {
+		i++
+	}
+
+	return word[i:] + word[:i] + "ay"
+}
+
+func isVowel(c byte) bool {
+	switch c {
+	case 'a', 'e', 'i', 'o', 'u':
+		return true
+	}
+	return false
+}

@@ -1,0 +1,86 @@
+package connect
+
+// ResultOf determines the winner of a game of Hex / Polygon.
+//
+// "Player O" plays from top to bottom, "Player X" plays from left to right.
+// It returns the name of the player who has connected their two assigned
+// sides with a path of their own pieces, or an empty string if nobody has
+// won yet.
+func ResultOf(lines []string) (string, error) {
+	for _, player := range []string{"X", "O"} {
+		if connects(lines, player) {
+			return player, nil
+		}
+	}
+	return "", nil
+}
+
+// connects reports whether the given player has a continuous path of their
+// own pieces running from one of their assigned sides to the opposite side.
+func connects(lines []string, player string) bool {
+	rows := len(lines)
+	if rows == 0 {
+		return false
+	}
+
+	piece := player[0]
+
+	// X connects the left edge (column 0) to the right edge (last column).
+	// O connects the top edge (row 0) to the bottom edge (last row).
+	onStart := func(r, c int) bool {
+		if player == "X" {
+			return c == 0
+		}
+		return r == 0
+	}
+	onGoal := func(r, c int) bool {
+		if player == "X" {
+			return c == len(lines[r])-1
+		}
+		return r == rows-1
+	}
+
+	visited := make([][]bool, rows)
+	for r := range visited {
+		visited[r] = make([]bool, len(lines[r]))
+	}
+
+	// A piece touches its six hexagonal neighbours. The board is a
+	// parallelogram that slants right, so the up-diagonal points right and
+	// the down-diagonal points left.
+	neighbours := [6][2]int{{0, -1}, {0, 1}, {-1, 0}, {-1, 1}, {1, 0}, {1, -1}}
+
+	stack := make([][2]int, 0, rows*len(lines[0]))
+	for r := 0; r < rows; r++ {
+		for c := 0; c < len(lines[r]); c++ {
+			if lines[r][c] == piece && onStart(r, c) {
+				visited[r][c] = true
+				stack = append(stack, [2]int{r, c})
+			}
+		}
+	}
+
+	for len(stack) > 0 {
+		pos := stack[len(stack)-1]
+		stack = stack[:len(stack)-1]
+		r, c := pos[0], pos[1]
+
+		if onGoal(r, c) {
+			return true
+		}
+
+		for _, d := range neighbours {
+			nr, nc := r+d[0], c+d[1]
+			if nr < 0 || nr >= rows || nc < 0 || nc >= len(lines[nr]) {
+				continue
+			}
+			if visited[nr][nc] || lines[nr][nc] != piece {
+				continue
+			}
+			visited[nr][nc] = true
+			stack = append(stack, [2]int{nr, nc})
+		}
+	}
+
+	return false
+}

@@ -1,0 +1,165 @@
+package alphametics
+
+import (
+	"errors"
+	"strings"
+)
+
+// Solve solves an alphametics puzzle of the form "WORD + WORD + ... == RESULT".
+// It returns a map from each distinct letter to the digit it represents, or an
+// error if the puzzle has no solution.
+func Solve(puzzle string) (map[string]int, error) {
+	eq := strings.Split(puzzle, "==")
+	if len(eq) != 2 {
+		return nil, errors.New("invalid puzzle: expected exactly one '=='")
+	}
+
+	addends := strings.Split(eq[0], "+")
+	for i := range addends {
+		addends[i] = strings.TrimSpace(addends[i])
+	}
+	result := strings.TrimSpace(eq[1])
+
+	words := append(append([]string{}, addends...), result)
+
+	// Collect distinct letters in order of first appearance.
+	var letters []string
+	letterIdx := make(map[string]int)
+	leading := make(map[string]bool)
+	for _, w := range words {
+		if len(w) == 0 {
+			return nil, errors.New("invalid puzzle: empty word")
+		}
+		for j := 0; j < len(w); j++ {
+			ch := string(w[j])
+			if _, ok := letterIdx[ch]; !ok {
+				letterIdx[ch] = len(letters)
+				letters = append(letters, ch)
+			}
+		}
+		if len(w) > 1 {
+			leading[string(w[0])] = true
+		}
+	}
+
+	n := len(letters)
+	if n > 10 {
+		return nil, errors.New("puzzle has more than ten distinct letters")
+	}
+
+	// Build the column structure (rightmost column is index 0).
+	maxLen := 0
+	for _, w := range words {
+		if len(w) > maxLen {
+			maxLen = len(w)
+		}
+	}
+
+	addendLetters := make([][]int, maxLen)
+	for _, w := range addends {
+		for col := 0; col < maxLen; col++ {
+			pos := len(w) - 1 - col
+			if pos >= 0 {
+				addendLetters[col] = append(addendLetters[col], letterIdx[string(w[pos])])
+			}
+		}
+	}
+	resultLetters := make([]int, maxLen)
+	for col := 0; col < maxLen; col++ {
+		pos := len(result) - 1 - col
+		if pos >= 0 {
+			resultLetters[col] = letterIdx[string(result[pos])]
+		} else {
+			resultLetters[col] = -1
+		}
+	}
+
+	assign := make([]int, n)
+	for i := range assign {
+		assign[i] = -1
+	}
+	used := make([]bool, 10)
+
+	var solveCol func(col, carry int) bool
+	var assignCol func(col, carry int, idx int) bool
+
+	// assignCol assigns the addend letters of a column one at a time. Once all
+	// are assigned, the result digit is forced by the column sum, so it is
+	// computed rather than branched over.
+	assignCol = func(col, carry int, idx int) bool {
+		if idx == len(addendLetters[col]) {
+			sum := carry
+			for _, li := range addendLetters[col] {
+				sum += assign[li]
+			}
+			want := sum % 10
+			rd := resultLetters[col]
+			switch {
+			case rd < 0:
+				// No result digit in this column: it must be zero.
+				if want != 0 {
+					return false
+				}
+				return solveCol(col+1, sum/10)
+			case assign[rd] != -1:
+				if assign[rd] != want {
+					return false
+				}
+				return solveCol(col+1, sum/10)
+			default:
+				if used[want] {
+					return false
+				}
+				if leading[letters[rd]] && want == 0 {
+					return false
+				}
+				assign[rd] = want
+				used[want] = true
+				if solveCol(col+1, sum/10) {
+					return true
+				}
+				assign[rd] = -1
+				used[want] = false
+				return false
+			}
+		}
+
+		li := addendLetters[col][idx]
+		if assign[li] != -1 {
+			return assignCol(col, carry, idx+1)
+		}
+		for d := 0; d < 10; d++ {
+			if used[d] {
+				continue
+			}
+			if leading[letters[li]] && d == 0 {
+				continue
+			}
+			assign[li] = d
+			used[d] = true
+			if assignCol(col, carry, idx+1) {
+				return true
+			}
+			assign[li] = -1
+			used[d] = false
+		}
+		return false
+	}
+
+	solveCol = func(col, carry int) bool {
+		if col == maxLen {
+			return carry == 0
+		}
+		return assignCol(col, carry, 0)
+	}
+
+	if !solveCol(0, 0) {
+		return nil, errors.New("no solution")
+	}
+
+	out := make(map[string]int, n)
+	for i, l := range letters {
+		out[l] = assign[i]
+	}
+	return out, nil
+}

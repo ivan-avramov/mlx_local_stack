@@ -1,0 +1,46 @@
+"""Pick the best hand(s) from a list of poker hands."""
+
+_RANKS = {rank: value for value, rank in enumerate("23456789TJQKA", start=2)}
+_RANKS["10"] = 10
+
+
+def _score(hand):
+    cards = hand.split()
+    ranks = sorted((_RANKS[card[:-1]] for card in cards), reverse=True)
+    is_flush = len({card[-1] for card in cards}) == 1
+    is_straight = ranks == list(range(ranks[0], ranks[0] - 5, -1))
+    if ranks == [14, 5, 4, 3, 2]:
+        # Ace plays low: A-2-3-4-5 is a 5-high straight.
+        is_straight = True
+        ranks = [5, 4, 3, 2, 1]
+
+    counts = {}
+    for rank in ranks:
+        counts[rank] = counts.get(rank, 0) + 1
+    groups = sorted(counts.items(), key=lambda item: (item[1], item[0]), reverse=True)
+    shape = tuple(count for _, count in groups)
+    tiebreak = tuple(rank for rank, _ in groups)
+
+    if is_straight and is_flush:
+        return (8, ranks[0])
+    if shape == (4, 1):
+        return (7, *tiebreak)
+    if shape == (3, 2):
+        return (6, *tiebreak)
+    if is_flush:
+        return (5, *ranks)
+    if is_straight:
+        return (4, ranks[0])
+    if shape == (3, 1, 1):
+        return (3, *tiebreak)
+    if shape == (2, 2, 1):
+        return (2, *tiebreak)
+    if shape == (2, 1, 1, 1):
+        return (1, *tiebreak)
+    return (0, *ranks)
+
+
+def best_hands(hands):
+    scored = [(_score(hand), hand) for hand in hands]
+    best = max(score for score, _ in scored)
+    return [hand for score, hand in scored if score == best]

@@ -1,0 +1,48 @@
+RANKS = {rank: value for value, rank in enumerate("23456789TJQKA", start=2)}
+RANKS["10"] = 10
+
+WHEEL = [14, 5, 4, 3, 2]  # A-2-3-4-5 straight
+
+
+def _score(hand):
+    values = [RANKS[card[:-1]] for card in hand.split()]
+    suits = {card[-1] for card in hand.split()}
+
+    counts = {}
+    for value in values:
+        counts[value] = counts.get(value, 0) + 1
+
+    is_flush = len(suits) == 1
+    distinct = sorted(set(values), reverse=True)
+    is_straight = len(distinct) == 5 and (
+        distinct[0] - distinct[4] == 4 or distinct == WHEEL
+    )
+    straight_high = 5 if distinct == WHEEL else distinct[0]
+
+    if is_flush and is_straight:
+        return (8, straight_high)
+    if is_straight:
+        return (4, straight_high)
+    if is_flush:
+        return (5, *sorted(values, reverse=True))
+
+    # Ranks ordered by (count, rank), descending: pairs/trips first, then kickers.
+    ordered = sorted(counts, key=lambda value: (counts[value], value), reverse=True)
+
+    if counts[ordered[0]] == 4:
+        return (7, ordered[0], ordered[1])
+    if counts[ordered[0]] == 3 and counts[ordered[1]] == 2:
+        return (6, ordered[0], ordered[1])
+    if counts[ordered[0]] == 3:
+        return (3, ordered[0], ordered[1], ordered[2])
+    if counts[ordered[0]] == 2 and counts[ordered[1]] == 2:
+        return (2, ordered[0], ordered[1], ordered[2])
+    if counts[ordered[0]] == 2:
+        return (1, ordered[0], ordered[1], ordered[2], ordered[3])
+    return (0, *sorted(values, reverse=True))
+
+
+def best_hands(hands):
+    scored = [(_score(hand), hand) for hand in hands]
+    best = max(score for score, _ in scored)
+    return [hand for score, hand in scored if score == best]

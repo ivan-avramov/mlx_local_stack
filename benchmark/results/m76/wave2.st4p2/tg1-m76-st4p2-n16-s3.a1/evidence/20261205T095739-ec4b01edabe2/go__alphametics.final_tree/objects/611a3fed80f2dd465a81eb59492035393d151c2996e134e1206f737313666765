@@ -1,0 +1,132 @@
+package alphametics
+
+import (
+	"errors"
+	"sort"
+	"strings"
+)
+
+// pow10 holds powers of ten up to 10^10, enough for words of up to 11 digits.
+var pow10 = [...]int64{1, 10, 100, 1000, 10000, 100000, 1000000, 10000000, 100000000, 1000000000, 10000000000}
+
+// Solve solves an alphametics puzzle of the form
+// "WORD1 + WORD2 + ... + WORDn == RESULT" and returns a mapping of each
+// letter to a distinct digit such that the equation holds. It returns an
+// error if the puzzle has no solution.
+func Solve(puzzle string) (map[string]int, error) {
+	eq := strings.Split(puzzle, "==")
+	if len(eq) != 2 {
+		return nil, errors.New("puzzle must contain exactly one '=='")
+	}
+
+	words := make([]string, 0)
+	for _, f := range strings.Fields(eq[0]) {
+		if f != "+" {
+			words = append(words, f)
+		}
+	}
+	if len(words) == 0 {
+		return nil, errors.New("puzzle has no addends")
+	}
+	sum := strings.TrimSpace(eq[1])
+
+	// coeff[c] is the net place-value weight of letter c across the whole
+	// equation; a solution satisfies sum(coeff[c] * digit[c]) == 0.
+	coeff := make(map[rune]int64)
+	leading := make(map[rune]bool)
+	for _, w := range words {
+		markLeading(leading, w)
+		addCoeff(coeff, w, 1)
+	}
+	markLeading(leading, sum)
+	addCoeff(coeff, sum, -1)
+
+	// Assign letters with the largest absolute weight first so the search
+	// prunes early.
+	letters := make([]rune, 0, len(coeff))
+	for c := range coeff {
+		letters = append(letters, c)
+	}
+	sort.Slice(letters, func(i, j int) bool {
+		return abs64(coeff[letters[i]]) > abs64(coeff[letters[j]])
+	})
+
+	assign := make(map[rune]int, len(letters))
+	solution, ok := backtrack(letters, 0, coeff, leading, assign, 0)
+	if !ok {
+		return nil, errors.New("no solution")
+	}
+
+	out := make(map[string]int, len(solution))
+	for c, d := range solution {
+		out[string(c)] = d
+	}
+	return out, nil
+}
+
+// markLeading records the first letter of w as a leading (non-zero) letter
+// when w has more than one digit.
+func markLeading(leading map[rune]bool, w string) {
+	if len(w) > 1 {
+		leading[rune(w[0])] = true
+	}
+}
+
+// addCoeff adds sign * (place value of each position) to coeff for each
+// letter of w.
+func addCoeff(coeff map[rune]int64, w string, sign int64) {
+	for i := 0; i < len(w); i++ {
+		coeff[rune(w[i])] += sign * pow10[len(w)-1-i]
+	}
+}
+
+// backtrack assigns digits to letters[i:] such that the weighted sum is 0.
+// It prunes branches whose partial sum cannot reach 0 with the remaining
+// letters.
+func backtrack(letters []rune, i int, coeff map[rune]int64, leading map[rune]bool, assign map[rune]int, sum int64) (map[rune]int, bool) {
+	if i == len(letters) {
+		if sum == 0 {
+			return assign, true
+		}
+		return nil, false
+	}
+
+	// The remaining letters can still contribute anywhere in [min, max].
+	min, max := int64(0), int64(0)
+	for _, r := range letters[i+1:] {
+		if cc := coeff[r]; cc < 0 {
+			min += cc * 9
+		} else {
+			max += cc * 9
+		}
+	}
+
+	used := make([]bool, 10)
+	for _, d := range assign {
+		used[d] = true
+	}
+
+	c := letters[i]
+	for d := 0; d <= 9; d++ {
+		if used[d] || (d == 0 && leading[c]) {
+			continue
+		}
+		s := sum + coeff[c]*int64(d)
+		if s+min > 0 || s+max < 0 {
+			continue
+		}
+		assign[c] = d
+		if sol, ok := backtrack(letters, i+1, coeff, leading, assign, s); ok {
+			return sol, true
+		}
+		delete(assign, c)
+	}
+	return nil, false
+}
+
+func abs64(x int64) int64 {
+	if x < 0 {
+		return -x
+	}
+	return x
+}

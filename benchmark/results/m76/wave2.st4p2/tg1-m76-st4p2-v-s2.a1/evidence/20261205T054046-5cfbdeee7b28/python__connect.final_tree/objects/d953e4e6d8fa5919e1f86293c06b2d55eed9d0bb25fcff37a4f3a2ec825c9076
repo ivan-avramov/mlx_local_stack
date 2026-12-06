@@ -1,0 +1,47 @@
+class ConnectGame:
+    def __init__(self, board):
+        self.grid = [line.split() for line in board.splitlines() if line.strip()]
+
+    def get_winner(self):
+        for player in ("X", "O"):
+            if self._wins(player):
+                return player
+        return ""
+
+    def _wins(self, player):
+        if not self.grid:
+            return False
+        height = len(self.grid)
+        width = len(self.grid[0])
+        if player == "X":
+            # X connects the left edge to the right edge.
+            start = [(r, 0) for r in range(height)]
+            goal = lambda r, c: c == width - 1
+        else:
+            # O connects the top edge to the bottom edge.
+            start = [(0, c) for c in range(width)]
+            goal = lambda r, c: r == height - 1
+
+        # Hexagonal adjacency: horizontal neighbors and the two
+        # diagonal directions consistent with the row offsets.
+        neighbors = ((0, 1), (0, -1), (1, 0), (-1, 0), (1, -1), (-1, 1))
+
+        seen = set()
+        stack = [cell for cell in start if self.grid[cell[0]][cell[1]] == player]
+        while stack:
+            r, c = stack.pop()
+            if goal(r, c):
+                return True
+            if (r, c) in seen:
+                continue
+            seen.add((r, c))
+            for dr, dc in neighbors:
+                nr, nc = r + dr, c + dc
+                if (
+                    0 <= nr < height
+                    and 0 <= nc < width
+                    and self.grid[nr][nc] == player
+                    and (nr, nc) not in seen
+                ):
+                    stack.append((nr, nc))
+        return False

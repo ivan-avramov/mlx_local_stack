@@ -1,0 +1,166 @@
+package forth
+
+import (
+	"errors"
+	"strconv"
+	"strings"
+)
+
+// action is a single compiled operation on the stack.
+type action func(stack *[]int) error
+
+// definition is a compiled sequence of actions.
+type definition []action
+
+// isNumber reports whether tok is a (possibly negative) integer literal.
+func isNumber(tok string) bool {
+	i := 0
+	if tok[0] == '-' {
+		i = 1
+	}
+	if i >= len(tok) {
+		return false
+	}
+	for _, c := range tok[i:] {
+		if c < '0' || c > '9' {
+			return false
+		}
+	}
+	return true
+}
+
+func pushAction(v int) action {
+	return func(stack *[]int) error {
+		*stack = append(*stack, v)
+		return nil
+	}
+}
+
+func binaryAction(fn func(a, b int) (int, error)) action {
+	return func(stack *[]int) error {
+		if len(*stack) < 2 {
+			return errors.New("stack underflow")
+		}
+		b := (*stack)[len(*stack)-1]
+		a := (*stack)[len(*stack)-2]
+		*stack = (*stack)[:len(*stack)-2]
+		r, err := fn(a, b)
+		if err != nil {
+			return err
+		}
+		*stack = append(*stack, r)
+		return nil
+	}
+}
+
+var builtins = map[string]action{
+	"+": binaryAction(func(a, b int) (int, error) { return a + b, nil }),
+	"-": binaryAction(func(a, b int) (int, error) { return a - b, nil }),
+	"*": binaryAction(func(a, b int) (int, error) { return a * b, nil }),
+	"/": binaryAction(func(a, b int) (int, error) {
+		if b == 0 {
+			return 0, errors.New("division by zero")
+		}
+		return a / b, nil
+	}),
+	"dup": func(stack *[]int) error {
+		if len(*stack) < 1 {
+			return errors.New("stack underflow")
+		}
+		*stack = append(*stack, (*stack)[len(*stack)-1])
+		return nil
+	},
+	"drop": func(stack *[]int) error {
+		if len(*stack) < 1 {
+			return errors.New("stack underflow")
+		}
+		*stack = (*stack)[:len(*stack)-1]
+		return nil
+	},
+	"swap": func(stack *[]int) error {
+		if len(*stack) < 2 {
+			return errors.New("stack underflow")
+		}
+		(*stack)[len(*stack)-1], (*stack)[len(*stack)-2] = (*stack)[len(*stack)-2], (*stack)[len(*stack)-1]
+		return nil
+	},
+	"over": func(stack *[]int) error {
+		if len(*stack) < 2 {
+			return errors.New("stack underflow")
+		}
+		*stack = append(*stack, (*stack)[len(*stack)-2])
+		return nil
+	},
+}
+
+// compileToken compiles a single token into an action, resolving word
+// references against the dictionary as it exists at compile time.
+func compileToken(tok string, dict map[string]definition) (action, error) {
+	if isNumber(tok) {
+		v, err := strconv.Atoi(tok)
+		if err != nil {
+			return nil, err
+		}
+		return pushAction(v), nil
+	}
+	name := strings.ToLower(tok)
+	if def, ok := dict[name]; ok {
+		return func(stack *[]int) error {
+			for _, a := range def {
+				if err := a(stack); err != nil {
+					return err
+				}
+			}
+			return nil
+		}, nil
+	}
+	if builtin, ok := builtins[name]; ok {
+		return builtin, nil
+	}
+	return nil, errors.New("undefined operation")
+}
+
+func Forth(input []string) ([]int, error) {
+	stack := []int{}
+	dict := map[string]definition{}
+
+	for _, line := range input {
+		tokens := strings.Fields(line)
+		for i := 0; i < len(tokens); {
+			if tokens[i] == ":" {
+				if i+1 >= len(tokens) {
+					return nil, errors.New("definition without a name")
+				}
+				name := strings.ToLower(tokens[i+1])
+				if isNumber(name) {
+					return nil, errors.New("cannot redefine a number")
+				}
+				i += 2
+				var body definition
+				for i < len(tokens) && strings.ToLower(tokens[i]) != ";" {
+					a, err := compileToken(tokens[i], dict)
+					if err != nil {
+						return nil, err
+					}
+					body = append(body, a)
+					i++
+				}
+				if i >= len(tokens) {
+					return nil, errors.New("unterminated definition")
+				}
+				i++ // skip ";"
+				dict[name] = body
+				continue
+			}
+			a, err := compileToken(tokens[i], dict)
+			if err != nil {
+				return nil, err
+			}
+			if err := a(&stack); err != nil {
+				return nil, err
+			}
+			i++
+		}
+	}
+	return stack, nil
+}

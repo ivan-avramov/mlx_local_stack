@@ -1,0 +1,153 @@
+package dominoes
+
+// Domino is a pair of numbers, one on each half of a stone.
+type Domino [2]int
+
+// MakeChain orders the given dominoes into a closed chain, if one exists.
+//
+// A valid chain uses every domino exactly once, with each stone's halves
+// matching its neighbours, and the first and last exposed halves matching
+// each other. This is equivalent to finding an Eulerian circuit in the graph
+// whose vertices are the numbers and whose edges are the dominoes.
+//
+// It returns the chain and true when a valid chain exists, or nil and false
+// otherwise.
+func MakeChain(input []Domino) ([]Domino, bool) {
+	n := len(input)
+	if n == 0 {
+		return []Domino{}, true
+	}
+
+	// Build the graph: each domino is an edge between two vertices.
+	degree := make(map[int]int)
+	adj := make(map[int][]int) // vertex -> indices of incident edges
+	for i, d := range input {
+		a, b := d[0], d[1]
+		degree[a]++
+		degree[b]++
+		adj[a] = append(adj[a], i)
+		adj[b] = append(adj[b], i)
+	}
+
+	// An Eulerian circuit requires every vertex to have even degree.
+	for _, deg := range degree {
+		if deg%2 != 0 {
+			return nil, false
+		}
+	}
+
+	// Every vertex with non-zero degree must lie in a single connected
+	// component (even degree alone is not sufficient).
+	start := minVertex(degree)
+	if !connected(start, degree, adj, input) {
+		return nil, false
+	}
+
+	// Hierholzer's algorithm to trace the Eulerian circuit.
+	type edgeRef struct {
+		to  int
+		idx int
+	}
+	adjEdges := make(map[int][]edgeRef)
+	for i, d := range input {
+		a, b := d[0], d[1]
+		adjEdges[a] = append(adjEdges[a], edgeRef{b, i})
+		adjEdges[b] = append(adjEdges[b], edgeRef{a, i})
+	}
+	used := make([]bool, n)
+
+	stack := []int{start}
+	var edgeStack []int // edgeStack[i] is the edge taken from stack[i] to stack[i+1]
+	var circuit []int   // vertices, built in reverse order
+	var edgeOrder []int // edge indices, built in reverse order
+	for len(stack) > 0 {
+		v := stack[len(stack)-1]
+		idx := -1
+		for i := len(adjEdges[v]) - 1; i >= 0; i-- {
+			if !used[adjEdges[v][i].idx] {
+				idx = i
+				break
+			}
+		}
+		if idx >= 0 {
+			e := adjEdges[v][idx]
+			used[e.idx] = true
+			adjEdges[v] = append(adjEdges[v][:idx], adjEdges[v][idx+1:]...)
+			stack = append(stack, e.to)
+			edgeStack = append(edgeStack, e.idx)
+		} else {
+			circuit = append(circuit, v)
+			if len(edgeStack) > 0 {
+				edgeOrder = append(edgeOrder, edgeStack[len(edgeStack)-1])
+				edgeStack = edgeStack[:len(edgeStack)-1]
+			}
+			stack = stack[:len(stack)-1]
+		}
+	}
+
+	// circuit = [v0, v1, ..., vn] with v0 == vn == start; edgeOrder[i] is the
+	// edge connecting circuit[i] to circuit[i+1].
+	reverseInts(circuit)
+	reverseInts(edgeOrder)
+
+	// Orient each domino to follow the circuit.
+	chain := make([]Domino, n)
+	for i, ei := range edgeOrder {
+		d := input[ei]
+		from, to := circuit[i], circuit[i+1]
+		if d[0] == from && d[1] == to {
+			chain[i] = d
+		} else {
+			chain[i] = Domino{d[1], d[0]}
+		}
+	}
+	return chain, true
+}
+
+// minVertex returns the smallest vertex with non-zero degree.
+func minVertex(degree map[int]int) int {
+	min := -1
+	for v := range degree {
+		if min == -1 || v < min {
+			min = v
+		}
+	}
+	return min
+}
+
+// connected reports whether every vertex with non-zero degree is reachable
+// from start.
+func connected(start int, degree map[int]int, adj map[int][]int, input []Domino) bool {
+	visited := make(map[int]bool)
+	stack := []int{start}
+	for len(stack) > 0 {
+		v := stack[len(stack)-1]
+		stack = stack[:len(stack)-1]
+		if visited[v] {
+			continue
+		}
+		visited[v] = true
+		for _, ei := range adj[v] {
+			d := input[ei]
+			nb := d[0]
+			if nb == v {
+				nb = d[1]
+			}
+			if !visited[nb] {
+				stack = append(stack, nb)
+			}
+		}
+	}
+	for v, deg := range degree {
+		if deg > 0 && !visited[v] {
+			return false
+		}
+	}
+	return true
+}
+
+func reverseInts(s []int) {
+	for i, j := 0, len(s)-1; i < j; i, j = i+1, j-1 {
+		s[i], s[j] = s[j], s[i]
+	}
+}

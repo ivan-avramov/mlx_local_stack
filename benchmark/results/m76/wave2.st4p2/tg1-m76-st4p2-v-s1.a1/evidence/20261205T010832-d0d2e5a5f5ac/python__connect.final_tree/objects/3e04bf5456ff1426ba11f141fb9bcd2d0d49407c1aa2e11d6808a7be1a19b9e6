@@ -1,0 +1,48 @@
+class ConnectGame:
+    """Compute the winner of a game of Hex / Polygon (Connect)."""
+
+    def __init__(self, board):
+        self.board = [line.strip().split() for line in board.splitlines() if line.strip()]
+
+    def get_winner(self):
+        for player in ("X", "O"):
+            if self._reaches_opposite_side(player):
+                return player
+        return ""
+
+    def _reaches_opposite_side(self, player):
+        height = len(self.board)
+        width = len(self.board[0]) if height else 0
+        if height == 0 or width == 0:
+            return False
+
+        if player == "X":
+            # X plays from left to right.
+            start = [(row, 0) for row in range(height)]
+            goal = lambda row, col: col == width - 1
+        else:
+            # O plays from top to bottom.
+            start = [(0, col) for col in range(width)]
+            goal = lambda row, col: row == height - 1
+
+        visited = set()
+        frontier = [pos for pos in start if self.board[pos[0]][pos[1]] == player]
+        while frontier:
+            row, col = frontier.pop()
+            if (row, col) in visited:
+                continue
+            visited.add((row, col))
+            if goal(row, col):
+                return True
+            for neighbor in self._neighbors(row, col, height, width):
+                if neighbor not in visited and self.board[neighbor[0]][neighbor[1]] == player:
+                    frontier.append(neighbor)
+        return False
+
+    @staticmethod
+    def _neighbors(row, col, height, width):
+        for nrow, ncol in ((row, col - 1), (row, col + 1),
+                           (row - 1, col), (row - 1, col + 1),
+                           (row + 1, col - 1), (row + 1, col)):
+            if 0 <= nrow < height and 0 <= ncol < width:
+                yield nrow, ncol

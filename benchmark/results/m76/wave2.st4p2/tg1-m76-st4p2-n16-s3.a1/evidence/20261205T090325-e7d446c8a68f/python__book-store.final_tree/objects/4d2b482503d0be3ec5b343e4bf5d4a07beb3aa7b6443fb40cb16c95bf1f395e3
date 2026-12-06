@@ -1,0 +1,46 @@
+from collections import Counter
+from functools import lru_cache
+from itertools import combinations
+
+# Price (in cents) for a single book bought as part of a group of the given size.
+PRICE_PER_BOOK = {1: 800, 2: 760, 3: 720, 4: 640, 5: 600}
+
+
+def total(basket):
+    """Return the cheapest total price (in cents) for the given basket of books.
+
+    Books are identified by an integer 1..5 (the five titles in the series).
+    A group of up to five *different* books receives a discount that grows with
+    the group size, so the basket must be split into groups to minimise cost.
+    """
+    counts = sorted(Counter(basket).values(), reverse=True)
+    counts = counts + [0] * (5 - len(counts))
+    return _cheapest(tuple(counts))
+
+
+@lru_cache(maxsize=None)
+def _cheapest(state):
+    """Minimum cost for a state: a 5-tuple of per-title counts, sorted descending."""
+    n = 0
+    while n < 5 and state[n] > 0:
+        n += 1
+    if n == 0:
+        return 0
+
+    best = None
+    for k in range(1, n + 1):
+        # Form a group of size k from any k distinct titles that still have books.
+        seen = set()
+        for subset in combinations(range(n), k):
+            nxt = list(state)
+            for i in subset:
+                nxt[i] -= 1
+            nxt.sort(reverse=True)
+            nxt = tuple(nxt)
+            if nxt in seen:
+                continue
+            seen.add(nxt)
+            cost = PRICE_PER_BOOK[k] * k + _cheapest(nxt)
+            if best is None or cost < best:
+                best = cost
+    return best

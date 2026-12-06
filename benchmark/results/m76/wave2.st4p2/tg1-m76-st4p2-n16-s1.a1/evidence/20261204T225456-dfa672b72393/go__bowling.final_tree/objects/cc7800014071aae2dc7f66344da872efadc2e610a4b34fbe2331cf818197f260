@@ -1,0 +1,152 @@
+package bowling
+
+import "errors"
+
+var (
+	errNegativeRoll = errors.New("negative roll is invalid")
+	errTooManyPins  = errors.New("pin count exceeds pins on the lane")
+	errGameOver     = errors.New("cannot roll after game is over")
+	errIncomplete   = errors.New("score cannot be taken until the end of the game")
+)
+
+// Game keeps track of a bowling game.
+type Game struct {
+	rolls       []int
+	frame       int // current frame, 0-indexed (0-9)
+	rollInFrame int // index of the next roll in the current frame (0, 1, or 2)
+	firstRoll   int // pins knocked down by the first roll of the current frame
+	secondRoll  int // pins knocked down by the second roll of the current frame
+}
+
+// NewGame returns a new, empty Game.
+func NewGame() *Game {
+	return &Game{}
+}
+
+// Roll records a ball throw that knocked down pins.
+func (g *Game) Roll(pins int) error {
+	if pins < 0 {
+		return errNegativeRoll
+	}
+	if pins > 10 {
+		return errTooManyPins
+	}
+	if g.over() {
+		return errGameOver
+	}
+	if err := g.validateRoll(pins); err != nil {
+		return err
+	}
+	g.rolls = append(g.rolls, pins)
+	g.applyRoll(pins)
+	return nil
+}
+
+// Score returns the total score for a completed game.
+func (g *Game) Score() (int, error) {
+	if !g.over() {
+		return 0, errIncomplete
+	}
+	score := 0
+	i := 0
+	for frame := 0; frame < 10; frame++ {
+		switch {
+		case g.rolls[i] == 10: // strike
+			score += 10 + g.rolls[i+1] + g.rolls[i+2]
+			i++
+		case g.rolls[i]+g.rolls[i+1] == 10: // spare
+			score += 10 + g.rolls[i+2]
+			i += 2
+		default: // open frame
+			score += g.rolls[i] + g.rolls[i+1]
+			i += 2
+		}
+	}
+	return score, nil
+}
+
+// over reports whether the game is complete.
+func (g *Game) over() bool {
+	if g.frame < 9 {
+		return false
+	}
+	switch g.rollInFrame {
+	case 0, 1:
+		return false
+	case 2:
+		// Two rolls made in the tenth frame; complete only if the frame is open.
+		return g.firstRoll < 10 && g.firstRoll+g.secondRoll < 10
+	default:
+		return true
+	}
+}
+
+// validateRoll checks that pins does not exceed the pins still standing.
+func (g *Game) validateRoll(pins int) error {
+	if g.frame < 9 {
+		if g.rollInFrame == 1 && pins+g.firstRoll > 10 {
+			return errTooManyPins
+		}
+		return nil
+	}
+	// Tenth frame.
+	switch g.rollInFrame {
+	case 0:
+		return nil
+	case 1:
+		if g.firstRoll == 10 {
+			return nil // bonus roll after a strike
+		}
+		if pins+g.firstRoll > 10 {
+			return errTooManyPins
+		}
+		return nil
+	case 2:
+		if g.firstRoll < 10 {
+			return nil // bonus roll after a spare
+		}
+		if g.secondRoll == 10 {
+			return nil // bonus roll after a double strike
+		}
+		if pins+g.secondRoll > 10 {
+			return errTooManyPins
+		}
+		return nil
+	}
+	return nil
+}
+
+// applyRoll advances the frame state after recording a valid roll.
+func (g *Game) applyRoll(pins int) {
+	if g.frame < 9 {
+		if g.rollInFrame == 0 {
+			if pins == 10 {
+				g.advanceFrame()
+			} else {
+				g.rollInFrame = 1
+				g.firstRoll = pins
+			}
+		} else {
+			g.advanceFrame()
+		}
+		return
+	}
+	// Tenth frame.
+	switch g.rollInFrame {
+	case 0:
+		g.rollInFrame = 1
+		g.firstRoll = pins
+	case 1:
+		g.rollInFrame = 2
+		g.secondRoll = pins
+	default:
+		g.rollInFrame = 3
+	}
+}
+
+func (g *Game) advanceFrame() {
+	g.frame++
+	g.rollInFrame = 0
+	g.firstRoll = 0
+	g.secondRoll = 0
+}

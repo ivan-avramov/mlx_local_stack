@@ -1,0 +1,140 @@
+package ledger
+
+// Refactoring log:
+//
+//  1. Validate currency and locale up front, returning descriptive errors
+//     instead of the original errors.New("") values.
+//  2. Replaced the hand-rolled swap-based sort with sort.Slice and an
+//     explicit less function: entries are ordered by date, then
+//     description, then change.
+//  3. Replaced the goroutine/channel fan-out with a plain sequential loop;
+//     the concurrency added complexity without any benefit.
+//  4. Extracted formatDate, using time.Parse/time.Format to validate the
+//     "Y-m-d" input and render it in the locale's format.
+//  5. Extracted formatAmount, building the digit string once and applying
+//     the locale-specific conventions (thousands/decimal separators, and
+//     parentheses for en-US negatives vs. a trailing "-" for nl-NL).
+//  6. Extracted the header and row layout into small helpers using fmt
+//     width specifiers instead of manual strings.Repeat padding.
+//  7. Kept the copy of the input slice so callers' entries are never
+//     mutated.
+
+import (
+	"errors"
+	"fmt"
+	"sort"
+	"strconv"
+	"time"
+)
+
+type Entry struct {
+	Date        string // "Y-m-d"
+	Description string
+	Change      int // in cents
+}
+
+func FormatLedger(currency string, locale string, entries []Entry) (string, error) {
+	if currency != "USD" && currency != "EUR" {
+		return "", errors.New("invalid currency")
+	}
+	if locale != "en-US" && locale != "nl-NL" {
+		return "", errors.New("invalid locale")
+	}
+
+	sorted := make([]Entry, len(entries))
+	copy(sorted, entries)
+	sort.Slice(sorted, func(i, j int) bool {
+		if sorted[i].Date != sorted[j].Date {
+			return sorted[i].Date < sorted[j].Date
+		}
+		if sorted[i].Description != sorted[j].Description {
+			return sorted[i].Description < sorted[j].Description
+		}
+		return sorted[i].Change < sorted[j].Change
+	})
+
+	var out string
+	out += header(locale)
+	for _, entry := range sorted {
+		line, err := formatLine(currency, locale, entry)
+		if err != nil {
+			return "", err
+		}
+		out += line
+	}
+	return out, nil
+}
+
+func header(locale string) string {
+	if locale == "nl-NL" {
+		return fmt.Sprintf("%-10s | %-25s | %s\n", "Datum", "Omschrijving", "Verandering")
+	}
+	return fmt.Sprintf("%-10s | %-25s | %s\n", "Date", "Description", "Change")
+}
+
+func formatLine(currency, locale string, entry Entry) (string, error) {
+	date, err := formatDate(entry.Date, locale)
+	if err != nil {
+		return "", err
+	}
+	return fmt.Sprintf("%-10s | %-25s | %13s\n",
+		date, truncate(entry.Description), formatAmount(currency, locale, entry.Change)), nil
+}
+
+func formatDate(date, locale string) (string, error) {
+	t, err := time.Parse("2006-01-02", date)
+	if err != nil {
+		return "", err
+	}
+	if locale == "nl-NL" {
+		return t.Format("02-01-2006"), nil
+	}
+	return t.Format("01/02/2006"), nil
+}
+
+func truncate(description string) string {
+	if len(description) > 25 {
+		return description[:22] + "..."
+	}
+	return description
+}
+
+func formatAmount(currency, locale string, change int) string {
+	symbol := "$"
+	if currency == "EUR" {
+		symbol = "€"
+	}
+
+	negative := change < 0
+	if negative {
+		change = -change
+	}
+
+	sep, dec := ",", "."
+	if locale == "nl-NL" {
+		sep, dec = ".", ","
+	}
+
+	intPart := groupThousands(strconv.Itoa(change/100), sep)
+	amount := intPart + dec + fmt.Sprintf("%02d", change%100)
+
+	switch {
+	case locale == "nl-NL" && negative:
+		return symbol + " " + amount + "-"
+	case locale == "nl-NL":
+		return symbol + " " + amount + " "
+	case negative:
+		return "(" + symbol + amount + ")"
+	default:
+		return symbol + amount + " "
+	}
+}
+
+// groupThousands inserts sep between every three digits of digits,
+// grouping from the right.
+func groupThousands(digits, sep string) string {
+	if len(digits) <= 3 {
+		return digits
+	}
+	return groupThousands(digits[:len(digits)-3], sep) + sep + digits[len(digits)-3:]
+}

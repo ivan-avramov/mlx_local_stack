@@ -1,0 +1,78 @@
+package matrix
+
+import (
+	"errors"
+	"strconv"
+	"strings"
+)
+
+// Matrix is a matrix of integers. It is a pointer type so that a nil
+// Matrix represents an absent matrix.
+type Matrix = *matrix
+
+type matrix struct {
+	data [][]int
+}
+
+// New parses a string of whitespace-separated numbers, one row per line,
+// into a Matrix. It returns an error if any row is empty, rows have
+// uneven lengths, or a value is not an integer (including int64 overflow).
+func New(s string) (Matrix, error) {
+	m := &matrix{}
+	for _, line := range strings.Split(s, "\n") {
+		fields := strings.Fields(line)
+		if len(fields) == 0 {
+			return nil, errors.New("matrix: empty row")
+		}
+		row := make([]int, len(fields))
+		for i, f := range fields {
+			v, err := strconv.ParseInt(f, 10, 64)
+			if err != nil {
+				return nil, err
+			}
+			row[i] = int(v)
+		}
+		if len(m.data) > 0 && len(row) != len(m.data[0]) {
+			return nil, errors.New("matrix: uneven rows")
+		}
+		m.data = append(m.data, row)
+	}
+	return m, nil
+}
+
+// Cols returns the columns of the matrix as an independent copy of the
+// element data.
+func (m Matrix) Cols() [][]int {
+	if len(m.data) == 0 {
+		return [][]int{}
+	}
+	cols := make([][]int, len(m.data[0]))
+	for c := range cols {
+		cols[c] = make([]int, len(m.data))
+		for r, row := range m.data {
+			cols[c][r] = row[c]
+		}
+	}
+	return cols
+}
+
+// Rows returns the rows of the matrix as an independent copy of the
+// element data.
+func (m Matrix) Rows() [][]int {
+	rows := make([][]int, len(m.data))
+	for i, row := range m.data {
+		rows[i] = make([]int, len(row))
+		copy(rows[i], row)
+	}
+	return rows
+}
+
+// Set sets the element at row, col to val. It returns false if the
+// coordinates are out of range, leaving the matrix unchanged.
+func (m Matrix) Set(row, col, val int) bool {
+	if row < 0 || col < 0 || row >= len(m.data) || col >= len(m.data[0]) {
+		return false
+	}
+	m.data[row][col] = val
+	return true
+}

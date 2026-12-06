@@ -1,0 +1,175 @@
+package alphametics
+
+import (
+	"errors"
+	"strings"
+)
+
+// Solve solves an alphametics puzzle. The puzzle is a string of the form
+// "WORD1 + WORD2 + ... == RESULT", where every letter stands for a distinct
+// digit and no multi-digit word may begin with zero. It returns a map from
+// each letter to the digit it represents, or an error if no solution exists.
+func Solve(puzzle string) (map[string]int, error) {
+	addends, result, err := parse(puzzle)
+	if err != nil {
+		return nil, err
+	}
+
+	// Collect the distinct letters in order of first appearance.
+	letterIndex := make(map[string]int)
+	var letters []string
+	leading := make(map[string]bool)
+
+	addWord := func(word string) {
+		for _, r := range word {
+			ch := string(r)
+			if _, ok := letterIndex[ch]; !ok {
+				letterIndex[ch] = len(letters)
+				letters = append(letters, ch)
+			}
+		}
+		if len(word) > 1 {
+			leading[word[:1]] = true
+		}
+	}
+	for _, a := range addends {
+		addWord(a)
+	}
+	addWord(result)
+
+	n := len(letters)
+	if n > 10 {
+		return nil, errors.New("more than ten distinct letters")
+	}
+
+	assignment := make([]int, n)
+	for i := range assignment {
+		assignment[i] = -1
+	}
+	used := make([]bool, 10)
+
+	// The number of columns is the length of the longest word.
+	numColumns := len(result)
+	for _, a := range addends {
+		if len(a) > numColumns {
+			numColumns = len(a)
+		}
+	}
+
+	// addendLetters[c] holds the letter index of each addend that has a letter
+	// in column c; c == 0 is the units column (rightmost).
+	addendLetters := make([][]int, numColumns)
+	for _, a := range addends {
+		for c := 0; c < numColumns; c++ {
+			pos := len(a) - 1 - c
+			if pos >= 0 {
+				addendLetters[c] = append(addendLetters[c], letterIndex[a[pos:pos+1]])
+			}
+		}
+	}
+	// resultLetter[c] is the letter index in column c, or -1 if the result has
+	// no letter there.
+	resultLetter := make([]int, numColumns)
+	for c := 0; c < numColumns; c++ {
+		resultLetter[c] = -1
+	}
+	for c := 0; c < numColumns; c++ {
+		pos := len(result) - 1 - c
+		if pos >= 0 {
+			resultLetter[c] = letterIndex[result[pos:pos+1]]
+		}
+	}
+
+	// assignAddends assigns the still-unassigned addend letters of column c,
+	// one at a time, carrying the running column sum along. Once they are all
+	// assigned the result letter is determined by the equation
+	// sum == resultDigit + 10*newCarry.
+	var rec func(c, carry int) bool
+	var assignAddends func(c, sum int, count map[int]int, set []int, idx int) bool
+	assignAddends = func(c, sum int, count map[int]int, set []int, idx int) bool {
+		if idx == len(set) {
+			resDigit := sum % 10
+			newCarry := sum / 10
+			r := resultLetter[c]
+			if r == -1 {
+				// The result has no letter here, so this column must be 0.
+				if resDigit != 0 {
+					return false
+				}
+				return rec(c+1, newCarry)
+			}
+			if assignment[r] != -1 {
+				return assignment[r] == resDigit && rec(c+1, newCarry)
+			}
+			if used[resDigit] || (resDigit == 0 && leading[letters[r]]) {
+				return false
+			}
+			assignment[r] = resDigit
+			used[resDigit] = true
+			ok := rec(c+1, newCarry)
+			if !ok {
+				assignment[r] = -1
+				used[resDigit] = false
+			}
+			return ok
+		}
+		L := set[idx]
+		ch := letters[L]
+		for d := 0; d <= 9; d++ {
+			if used[d] || (d == 0 && leading[ch]) {
+				continue
+			}
+			assignment[L] = d
+			used[d] = true
+			if assignAddends(c, sum+d*count[L], count, set, idx+1) {
+				return true
+			}
+			assignment[L] = -1
+			used[d] = false
+		}
+		return false
+	}
+
+	rec = func(c, carry int) bool {
+		if c == numColumns {
+			return carry == 0
+		}
+		// Accumulate the already-assigned addend digits of this column and
+		// collect the unassigned ones (with their multiplicity) to assign.
+		sum := carry
+		count := make(map[int]int)
+		var set []int
+		for _, L := range addendLetters[c] {
+			if assignment[L] != -1 {
+				sum += assignment[L]
+			} else {
+				if count[L] == 0 {
+					set = append(set, L)
+				}
+				count[L]++
+			}
+		}
+		return assignAddends(c, sum, count, set, 0)
+	}
+
+	if rec(0, 0) {
+		out := make(map[string]int, n)
+		for i, ch := range letters {
+			out[ch] = assignment[i]
+		}
+		return out, nil
+	}
+	return nil, errors.New("no solution")
+}
+
+func parse(puzzle string) ([]string, string, error) {
+	parts := strings.Split(puzzle, "==")
+	if len(parts) != 2 {
+		return nil, "", errors.New("puzzle must contain exactly one '=='")
+	}
+	addends := make([]string, 0)
+	for _, a := range strings.Split(parts[0], "+") {
+		addends = append(addends, strings.TrimSpace(a))
+	}
+	return addends, strings.TrimSpace(parts[1]), nil
+}

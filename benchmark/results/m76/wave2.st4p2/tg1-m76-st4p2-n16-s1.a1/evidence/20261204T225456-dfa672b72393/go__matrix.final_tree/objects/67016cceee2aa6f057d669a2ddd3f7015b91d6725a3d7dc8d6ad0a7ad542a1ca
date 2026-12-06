@@ -1,0 +1,75 @@
+package matrix
+
+import (
+	"errors"
+	"strconv"
+	"strings"
+)
+
+// Matrix is a rectangular grid of integers. It is a pointer type so that a
+// nil value represents the absence of a matrix.
+type Matrix = *matrixType
+
+type matrixType struct {
+	rows [][]int
+}
+
+// New parses a string representation of a matrix, where each line is a row
+// and entries are separated by whitespace. It returns an error if any row is
+// empty, any entry is not an integer, or the rows have unequal lengths.
+func New(s string) (Matrix, error) {
+	var m matrixType
+	for _, line := range strings.Split(s, "\n") {
+		fields := strings.Fields(line)
+		if len(fields) == 0 {
+			return nil, errors.New("matrix row is empty")
+		}
+		row := make([]int, len(fields))
+		for i, f := range fields {
+			v, err := strconv.Atoi(f)
+			if err != nil {
+				return nil, err
+			}
+			row[i] = v
+		}
+		if m.rows != nil && len(row) != len(m.rows[0]) {
+			return nil, errors.New("matrix rows have unequal lengths")
+		}
+		m.rows = append(m.rows, row)
+	}
+	return &m, nil
+}
+
+// Cols returns the columns of the matrix as an independent copy of the data.
+func (m Matrix) Cols() [][]int {
+	cols := make([][]int, len(m.rows[0]))
+	for i := range cols {
+		cols[i] = make([]int, len(m.rows))
+	}
+	for r, row := range m.rows {
+		for c, v := range row {
+			cols[c][r] = v
+		}
+	}
+	return cols
+}
+
+// Rows returns the rows of the matrix as an independent copy of the data.
+func (m Matrix) Rows() [][]int {
+	rows := make([][]int, len(m.rows))
+	for i, row := range m.rows {
+		rows[i] = make([]int, len(row))
+		copy(rows[i], row)
+	}
+	return rows
+}
+
+// Set sets the element at row, col to val. It returns false if the index is
+// out of range, leaving the matrix unchanged.
+func (m Matrix) Set(row, col, val int) bool {
+	if row < 0 || row >= len(m.rows) || col < 0 || col >= len(m.rows[row]) {
+		return false
+	}
+	m.rows[row][col] = val
+	return true
+}
