@@ -250,7 +250,7 @@ def steps_for(repo, scratch, parity, audits=None, pushed_base=None):
             Step("venv-sync", ["uv", "pip", "sync", "--python", py, "benchmark/requirements-bench.lock"], s),
             Step("imports", [py, "-c", "import mlx_vlm, mlx_serve; print(mlx_vlm.__file__, mlx_serve.__file__)"], s,
                  check="imports"),
-            Step("pytest", [py, "-m", "pytest", "-q", "-p", "no:cacheprovider", junit, "bench/tests/"], s / "benchmark",
+            Step("pytest", [py, "-m", "bench.stack_suite", "-q", "-p", "no:cacheprovider", junit, "bench/tests/"], s / "benchmark",
                  env={"STACK_WORKDIR": _workdir_or_placeholder(), "NLTK_DATA": os.environ.get("NLTK_DATA", ""),
                       PUSHED_BASE_ENV: pushed_base, **PYTEST_ENV_DROP}),
         ]
@@ -407,8 +407,12 @@ def _artifacts(dist):
     return d.is_dir() and any(d.glob("*.whl")) and any(d.glob("*.tar.gz"))
 
 
-def _gate_source():
-    return Path(__file__).read_bytes()
+def _gate_source(repo):
+    source = Path(__file__)
+    gate = source.read_bytes()
+    if repo == "stack":
+        gate += b"\0" + source.with_name("stack_suite.py").read_bytes()
+    return gate
 
 
 def _receipt_path(gate_dir, repo, sha, digest):
@@ -456,7 +460,7 @@ def _audits_for(repo, live, sha):
 
 def digest_for(repo, sha, live, baselines):
     base = (Path(baselines) / f"{repo}.skips.txt")
-    return policy_digest(repo, _gate_source(), base.read_text() if base.exists() else "<none>", current_parity(repo, live, sha),
+    return policy_digest(repo, _gate_source(repo), base.read_text() if base.exists() else "<none>", current_parity(repo, live, sha),
                          _audits_for(repo, live, sha))
 
 
@@ -545,7 +549,7 @@ def run(repo, sha, *, live, gate_dir, baselines, runner=_real_runner, busy=_real
     audits = _audits_for(repo, live, sha)
     baseline_file = Path(baselines) / f"{repo}.skips.txt"
     baseline = baseline_file.read_text() if baseline_file.exists() else None
-    digest = policy_digest(repo, _gate_source(), baseline if baseline is not None else "<none>", parity, audits)
+    digest = policy_digest(repo, _gate_source(repo), baseline if baseline is not None else "<none>", parity, audits)
     run_dir = gate_dir / "scratch" / f"{repo}-{sha[:12]}-{time.time_ns()}"
     scratch = run_dir / "mlx-vlm" if repo == "mlx-vlm" else run_dir   # M80: the fork clone beside `<run>/mlx-serve`
     receipt = dict(repo=repo, sha=sha, policy_digest=digest, parity_ref=parity, python="3.12", steps=[], problems=[],
@@ -559,6 +563,7 @@ def run(repo, sha, *, live, gate_dir, baselines, runner=_real_runner, busy=_real
         receipt["pushed_base"] = base
     last = None          # (step name, full output) of the last step that ran — kept on FAIL (M75)
     junit_bytes = None
+    suite_diagnostics = []
     try:
         for step in steps_for(repo, scratch, parity, audits, pushed_base=base):
             if busy():
@@ -637,6 +642,15 @@ def run(repo, sha, *, live, gate_dir, baselines, runner=_real_runner, busy=_real
             junit_bytes = (scratch / ".gate-junit.xml").read_bytes()
         except OSError:
             junit_bytes = None
+        if repo == "stack" and receipt["problems"]:
+            for diagnostic in sorted((scratch / ".gate-junit.stack-suite").glob("*")):
+                if not re.fullmatch(r"(?:canonical|parallel(?:\.gw[0-3])?|serial|merged)\.(?:json|xml)", diagnostic.name):
+                    continue
+                if diagnostic.is_file() and not diagnostic.is_symlink():
+                    try:
+                        suite_diagnostics.append((f".stack-suite.{diagnostic.name}", diagnostic.read_bytes()))
+                    except OSError:
+                        pass  # Keep whatever the failed phase produced before scratch cleanup.
         shutil.rmtree(run_dir, ignore_errors=True)
     receipt["verdict"] = "PASS" if not receipt["problems"] and len(receipt["steps"]) == len(steps_for(repo, scratch, parity, audits)) \
         else "FAIL"
@@ -646,6 +660,7 @@ def run(repo, sha, *, live, gate_dir, baselines, runner=_real_runner, busy=_real
     if receipt["verdict"] == "FAIL":
         keep = [(f".{last[0]}.log", last[1].encode())] if last and last[1] else []
         keep += [(".junit.xml", junit_bytes)] if junit_bytes is not None else []
+        keep += suite_diagnostics
         for suffix, data in keep:
             side = path.with_name(path.stem + suffix)
             try:

@@ -151,7 +151,7 @@ def _today_stack(s, wd):
         G.Step("venv-sync", ["uv", "pip", "sync", "--python", py, "benchmark/requirements-bench.lock"], s),
         G.Step("imports", [py, "-c", "import mlx_vlm, mlx_serve; print(mlx_vlm.__file__, mlx_serve.__file__)"], s,
                check="imports"),
-        G.Step("pytest", [py, "-m", "pytest", "-q", "-p", "no:cacheprovider", junit, "bench/tests/"], s / "benchmark",
+        G.Step("pytest", [py, "-m", "bench.stack_suite", "-q", "-p", "no:cacheprovider", junit, "bench/tests/"], s / "benchmark",
                env=dict(STACK_WORKDIR=wd, NLTK_DATA=os.environ.get("NLTK_DATA", ""), GATE_PUSHED_BASE=None,
                        PYTEST_ADDOPTS=None, PYTEST_PLUGINS=None)),  # S25-P10
     ]
@@ -170,7 +170,7 @@ def _today_serve(s):
 
 
 @pytest.mark.parametrize("name", ["s", "mlx-vlm"])   # even a scratch named like the fork clone changes nothing
-def test_stack_and_mlx_serve_step_lists_are_identical_to_today(tmp_path, monkeypatch, name):
+def test_exact_stack_coordinator_and_mlx_serve_step_lists(tmp_path, monkeypatch, name):
     monkeypatch.setenv("STACK_WORKDIR", str(tmp_path / "wd"))
     s = tmp_path / name
     assert G.steps_for("stack", s, None) == _today_stack(s, str(tmp_path / "wd"))
