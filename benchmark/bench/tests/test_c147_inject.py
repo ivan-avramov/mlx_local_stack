@@ -335,31 +335,17 @@ def sleepers():
 
 def test_real_client_loop_stops_looping_and_kills_the_detached_descendants(
         probe, pinned_binary, monkeypatch, tmp_path):
-    """Three identical shell calls. The kill path is only taken when the stop lands while the client is alive; a
-    fast mock lets the client finish its last request first (~40%), which is a different, race-free outcome that
-    still flags `looping` but kills nothing. Retry until the stop path is exercised (each attempt is isolated)."""
+    """Keep the client alive after three identical shell calls so the loop stop exercises the kill path."""
     command = "sleep 600 >/dev/null 2>&1 & sleep 1"
     call = dict(name="shell", input={"command": command})
     before = set(sleepers())
-    for attempt in range(8):
-        root = tmp_path / f"attempt{attempt}"
-        root.mkdir()
-        with MockServer({1: call, 2: call, 3: call}) as mock:
-            try:
-                f, row, man = real_inject(probe, pinned_binary, monkeypatch, root, mock, "loop")
-            except SystemExit as exc:
-                # reconcile gap for a stop landing right after the next step_start (see report); not this test
-                assert "does not reconcile" in str(exc), exc
-                continue
-        assert row["gate"]["stop_reason"] == "looping" and row["nonconv_kind"] == "looping"
-        if row["termination"]["reason"] == "looping" and any(
-                k["role"] == "client" for k in row["termination"]["killed"]):
-            break
-    else:
-        pytest.fail("the stop/kill path was never exercised in 8 attempts")
+    with MockServer({1: call, 2: call, 3: call, 4: "hang"}) as mock:
+        _, row, man = real_inject(probe, pinned_binary, monkeypatch, tmp_path, mock, "loop")
     gate = row["gate"]
+    assert gate["stop_reason"] == row["nonconv_kind"] == "looping"
     assert gate["max_identical_run_live"] >= 3 and row["scaffold"].endswith("inject:loop")
     term = row["termination"]
+    assert term["reason"] == "looping"
     assert term["killed_verified"] is True and term["client_stop"] in ("sigterm", "sigkill")
     assert isinstance(term["graceful_wait_s"], float)
     roles = [(k["role"], k["argv"][:2]) for k in term["killed"]]
