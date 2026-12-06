@@ -20,4 +20,21 @@ vs part 1's (V). Decode ratio is descriptive.
 
 **Wave 1 verdict:** reproduction within noise (Wave 1: every output byte-identical)
 
-tg1 (V′ vs V) and A8 (X′ vs stage 3's X): pending (not run yet).
+## tg1 (V′ vs V, per item and sampler seed: final tree + pass)
+
+Reference noise: part 1's V reload vs pilot — 5 / 5 identical (rate 1.0, Wilson 95 % (0.5655, 1.0)), 0 pass-discordant.
+
+| session | matched | identical | identity (Wilson 95 %) | pass discordant | pass old / new | prompt date |
+|---|---|---|---|---|---|---|
+| pilot | 5 | 5 | 1.0 (0.5655, 1.0) | 0 | 1.0 / 1.0 | Tue Dec 01 2026 |
+| s1 | 43 | 29 | 0.6744 (0.5252, 0.7951) | 0 | 1.0 / 1.0 | Tue Dec 01 2026 |
+| s2 | 43 | 25 | 0.5814 (0.4333, 0.7162) | 1 | 1.0 / 0.9767 | Tue Dec 01 2026 |
+| s3 | 43 | 29 | 0.6744 (0.5252, 0.7951) | 0 | 1.0 / 1.0 | Tue Dec 01 2026 |
+| reload | 5 | 5 | 1.0 (0.5655, 1.0) | 0 | 1.0 / 1.0 | Tue Dec 01 2026 |
+- s1 non-identical: 14 — first stored difference: environment 14
+- s2 non-identical: 18 — first stored difference: environment 18
+- s3 non-identical: 14 — first stored difference: environment 14
+
+**tg1 verdict:** reproduction within noise; investigation (S33-P16): 46 non-identical items, every first stored difference environmental (a clock or address a tool printed)
+
+A8 (X′ vs stage 3's X): pending (not run yet).

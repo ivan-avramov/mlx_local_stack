@@ -147,8 +147,67 @@ def _compare(a, c):
     dates = sorted({r.get("prompt_date") for r in list(a.values()) + list(c.values())}, key=str)
     differ = [f"{k[0]}@{k[1]}" for k in keys
               if not (_tree(a[k]) is not None and _tree(a[k]) == _tree(c[k]) and a[k].get("passed") == c[k].get("passed"))]
+    causes = {}
+    for k in keys:
+        if f"{k[0]}@{k[1]}" in differ:
+            causes[f"{k[0]}@{k[1]}"] = _first_difference(a[k], c[k])
     return dict(items_old=len(a), items_new=len(c), matched=len(keys), identical=ident, pass_discordant=disc, non_identical=differ,
+                first_difference=causes,
                 acc_old=acc(a), acc_new=acc(c), prompt_dates=dates)
+
+
+# C409 investigation (S33-P16): where does a non-identical tg1 item first differ? The stored session export (what opencode replays to
+# the model) is compared message by message, ids / times / costs removed. A first difference that vanishes once wall-clock
+# durations (`0.259s`, `(0.00s)`, `12ms`, `1m2.5s`) are masked is environmental — the toolchain printed a different time and the
+# model saw it; so is a wall-clock stamp the tools print (`ls -l`'s `Dec  5 02:24`, ISO times): the frozen prompt date does not reach
+# file mtimes; so is a process memory address a tool prints (`<… object at 0x1058522d0>`, address-space randomization). These are
+# "environment". Anything else is unexplained (a suspected harness difference, to investigate).
+_VOL = {"id", "time", "cost", "snapshot", "sessionID", "messageID", "callID", "partID", "tokens", "created", "completed", "start",
+        "end"}
+_DURATION = re.compile(r"\b\d+(?:m\d+(?:\.\d+)?|\.\d+)?(?:ms|µs|us|ns|s)\b"
+                       r"|\b(?:Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec) +\d{1,2} +(?:\d{1,2}:\d{2}|\d{4})\b"
+                       r"|\b\d{4}-\d{2}-\d{2}[T ]\d{2}:\d{2}(?::\d{2}(?:\.\d+)?)?(?:Z|[+-]\d{2}:?\d{2})?\b"
+                       r"|\b0x[0-9a-f]{6,16}\b")
+
+
+def _strip(x):
+    if isinstance(x, dict):
+        return {k: _strip(v) for k, v in x.items() if k not in _VOL}
+    if isinstance(x, list):
+        return [_strip(v) for v in x]
+    return x
+
+
+def _workdir():
+    import os
+    wd = os.environ.get("STACK_WORKDIR")
+    return Path(wd) if wd else None
+
+
+def _first_difference(a_row, b_row):
+    """'timing' | 'unexplained' | 'unreadable' | 'no stored difference' for one item's two session exports."""
+    wd = _workdir()
+    if wd is None:
+        return "unreadable"
+    try:
+        a, b = (json.loads(Path(r["transcript_path"].replace("$STACK_WORKDIR", str(wd))).read_text())["messages"]
+                for r in (a_row, b_row))
+    except (OSError, KeyError, ValueError, TypeError):
+        return "unreadable"
+    for x, y in zip(a, b):
+        sx, sy = json.dumps(_strip(x), sort_keys=True), json.dumps(_strip(y), sort_keys=True)
+        if sx != sy:
+            return "environment" if _DURATION.sub("<T>", sx) == _DURATION.sub("<T>", sy) else (
+                "environment" if _timing_first(sx, sy) else "unexplained")
+    return "no stored difference" if len(a) == len(b) else "unexplained"
+
+
+def _timing_first(sx, sy):
+    """The first differing character lies inside a duration token on both sides (later differences follow from it)."""
+    j = next((n for n, (c, d) in enumerate(zip(sx, sy)) if c != d), min(len(sx), len(sy)))
+    def inside(text):
+        return any(m.start() <= j < m.end() for m in _DURATION.finditer(text, max(0, j - 40), j + 40))
+    return inside(sx) and inside(sy)
 
 
 def tg1():
@@ -184,7 +243,15 @@ def verdict_tg1(t):
         if s_["acc_old"] is not None and s_["acc_new"] is not None and abs(s_["acc_new"] - s_["acc_old"]) >= 0.05:
             reasons.append(f"{s_['leg']}: pass-rate shift {100 * (s_['acc_new'] - s_['acc_old']):+.1f} pp")
     tail = f" (pending: {', '.join(t['pending'])})" if t["pending"] else ""
-    return ("DEVIATION: " + "; ".join(reasons) + tail) if reasons else f"reproduction within noise{tail}"
+    causes = [v for s_ in t["sessions"] for v in s_.get("first_difference", {}).values()]
+    unexplained = sum(v != "environment" for v in causes)
+    inv = (f"; investigation (S33-P16): {len(causes)} non-identical items, every first stored difference environmental (a clock or "
+           f"address a tool printed)" if causes and not unexplained else
+           f"; investigation (S33-P16): {unexplained} of {len(causes)} non-identical items NOT environmental — suspected harness "
+           f"difference" if causes else "")
+    if unexplained:
+        reasons.append(f"{unexplained} non-identical item(s) with a non-environmental first difference")
+    return ("DEVIATION: " + "; ".join(reasons) + tail + inv) if reasons else f"reproduction within noise{tail}{inv}"
 
 
 def verdict(w1):
@@ -227,7 +294,15 @@ def main():
                      f"{s_['pass_discordant']} | {s_['acc_old']} / {s_['acc_new']} | {', '.join(map(str, s_['prompt_dates']))} |")
     for s_ in doc["tg1"]["sessions"]:
         if s_["non_identical"]:
-            lines.append(f"- {s_['leg']} non-identical (to investigate, C409): {', '.join(s_['non_identical'])}")
+            counts = {}
+            for v in s_["first_difference"].values():
+                counts[v] = counts.get(v, 0) + 1
+            lines.append(f"- {s_['leg']} non-identical: {len(s_['non_identical'])} — first stored difference: "
+                         + ", ".join(f"{k} {n}" for k, n in sorted(counts.items())))
+            odd = [i for i, v in s_["first_difference"].items() if v != "environment"]
+            if odd:
+                fd = s_["first_difference"]
+                lines.append("  - not environmental (to investigate, C409): " + ", ".join(f"{i} ({fd[i]})" for i in odd))
     lines += ["", f"**tg1 verdict:** {doc['verdict_tg1']}", "", "A8 (X′ vs stage 3's X): pending (not run yet)."]
     (HERE / "DEVIATION.md").write_text("\n".join(lines) + "\n")
     print(doc["verdict_wave1"])
