@@ -1886,7 +1886,8 @@ class Sequencer:
                 m76_sim.recheck("A8", rows[ref], rows[test], out=tmp)
                 result = json.loads((Path(tmp) / "recheck-A8.json").read_text())
             doc = ph.write_exclusive(path, dict(gate=gate, axis="A8", sessions=list(RECHECK_GATES[gate]), ref=ref, test=test,
-                                                attempts=attempts, recheck=result, at=co.utc_stamp(self.clock())))
+                                                attempts=attempts, recheck=result, at=co.utc_stamp(self.clock()),
+                                                **getattr(self.a, "identity_fields", {})))     # S33-P19: the run identity
             rec = rechecks[gate] = dict(sha256=doc["sha256"], path=f"run/{path.name}", inside=bool(result.get("inside")),
                                         operator_review=bool(result.get("operator_review")))
             self.save()
