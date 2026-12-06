@@ -1,7 +1,7 @@
-# Handoff — 2026-12-04 (session 33: C′ gate PASS, C411 built, A8 positives PASS, part 2 tg1 RUNNING, A8 v8 fix pending tests)
+# Handoff — 2026-12-05 (session 33: part 2 COMPLETE (A7 PASS), A8 V − X RUNNING)
 
-THE one handoff. Read this, then `docs/PLAN.md` row **M85**, then `docs/open-questions.md` top entries (newest first: S33-P14 …
-S33-P1, C411). Model names: FULL registry names only. Review rounds: 3 per artifact. Label points `S33-P<n>` (next **S33-P15**).
+THE one handoff. Read this, then `docs/PLAN.md` row **M85**, then `docs/open-questions.md` top entries (newest first: S33-P18 …
+S33-P1, C411). Model names: FULL registry names only. Review rounds: 3 per artifact. Label points `S33-P<n>` (next **S33-P19**).
 Decisions: session 33 ruled C411 (next **C412**). Standing authority C394 / C398 / C400 / C401 / C403 carries.
 
 Operator stance: bias for **practical** quality; the designer decides within its authority as recorded lead calls; the operator
@@ -22,11 +22,13 @@ reproduction within noise before part 2 / A8 feed the call.
   and C410's between-calls label. Not exercised by the sealed positives (rust loop declined under the Nov 26 date).
 - **A8 positives on X′ PASS** `789f04fc…` (`st4/a8/run/positives.json`, frozen date `Thu Nov 26 2026`, S33-P12); FAIL records
   kept in `st4/a8/positives-20261204-fail{,2}/`. Loop detection proven in javascript only (S33-P14: carry into the V readout).
-- **Part 2 tg1 RUNNING** (launched 2026-12-04 20:05 PST by `st4p2/queue_s33.sh`, sequencer PID 66825; 10 legs ≈ 1 day; v8
-  `199f94c6…`, frozen date `Tue Dec 01 2026`, S33-P11). Log `st4p2/wave2/tg1/sequence.log`.
-- **A8 v8 refused** (S33-P13): the refresh proof compared stage 3's raw `grader_image_id`; fix UNCOMMITTED in the main tree
-  (`p426_plan.stage3_a8_v8` reads S31-P6's erratum, pinned; `p426_freeze.a8_refresh_section`; tests
-  `test_s33_a8_erratum_refresh.py`). Cold read done (Sol, 4 / 5 adopted). **Tests NOT run** (never beside a leg).
+- **Part 2 COMPLETE:** A7 tg1 V − N16 PASS +0.0 pp, loss bound 3.9 pp; 10 / 10 legs VALID (N16 pilot rerun a2, S33-P15); B8 all 5
+  pairs accepted; 0 flags; `v_eligible` blocked only on A8. C409 tg1 deviation within noise; every non-identical item first differs
+  at a tool-printed clock / address (S33-P16). Data `26bf168ee`; evidence `3b9b4c243` (local; 587 files scrubbed post-harvest, S33-P17).
+- **A8 V − X RUNNING** (launched 00:12Z 12-06, `st4/a8/launch_a8.sh`, sequencer PID 5400, 8 legs ≈ 1.5 days; v8 `b2405dbb…`;
+  log `st4/wave2.tg2/sequence.log`). S33-P13 (refresh proof through S31-P6's erratum) committed `80bfd7919`.
+- **Harvest scrub bug (S33-P17):** hostname containing the username survives as `<user>-mac-1`; post-harvest scan + scrub every
+  harvest until the four-eyes strict fix (after stage 4).
 - **Parallel gate** (S33-P6 … P10, spec `docs/specs/s33-gate-parallel.md` v1.3): four-eyes light, write phase done — candidate in
   `$STACK_WORKDIR/fe-s33c/impl` (uncommitted), tests frozen `fe-s33c/frozen-1/` (01:46:50Z), test-writer session
   `96a97e1b-d41d-4540-8116-892a448f2fd8`. Next: delivery 2, panel change review, validation (1 serial + 3 parallel, ≈ 3 h quiet
@@ -34,15 +36,15 @@ reproduction within noise before part 2 / A8 feed the call.
 
 ## FIRST (in order)
 
-1. When tg1 ends (`DONE` in its sequence.log): run `test_s33_a8_erratum_refresh.py` + `s32_arm_refresh/test_refresh_a8_v8.py` +
-   `test_fix1.py` + the C411 / positives suites; fix any closed-schema fixture that lacks `stage3_v8.erratum`; commit; then
-   `st4/a8/freeze_v8.sh` (build inputs `st4/wave2.tg2/build_inputs.json`, no typed grader id — S31-P6 measures it).
-2. A8 sequencer (pair x,v, out-base `st4/wave2.tg2`, stage 3's `wave2.tg2/launch_s30.sh` shape with `--stage 4 --part 1`), then
-   pilot → sizing re-check → s1 / s2 / reload. Meanwhile (CPU): part 2's B8 / SIGNALS `--stage 4 --part 2`, extend
-   `results/m76/st4p2/make_deviation.py` with tg1 (V′ vs part 1's V, same items / seeds / date) and regenerate.
-3. After A8: B8-A8 / SIGNALS `--stage 4 --b8-a8`; deviation (b) X′ vs stage 3's X; panel members for part 2 / A8 if the plan
-   names them; the V readout → the operator's V call (include S33-P14's loop coverage).
-4. End-of-stage-4: gate (serial) → the parallel gate's validation in the same quiet slot → push only with the operator's word.
+1. A8 (running): pilot gate → sizing re-check (stage 3 wrote `recheck-s1.json` / `recheck-s2.json`) → s1 / s2 / reload. Run-time
+   calls are the designer's. NOTHING heavy beside a leg (no tests, no v8 / refresh CLIs, no big git IO).
+2. After A8: post-harvest scan + scrub (S33-P17) → evidence commit; B8-A8 / SIGNALS `--stage 4 --b8-a8`; extend
+   `results/m76/st4p2/make_deviation.py` with section (b) X′ vs stage 3's X (per item pass / fail + final tree, first-difference
+   classification as tg1; reference noise = stage 3's X s1 vs s2 discordance); the panel members for A7 part 2 / A8 if the plan
+   names them.
+3. The V readout → the operator's V call (part 1 + part 2 + A8 + panel + deviation + speed + S33-P14's loop coverage).
+4. End-of-stage-4: serial gate → the parallel gate's validation in the same quiet slot (S33-P6 … P10) and the S33-P17 fix → push
+   only with the operator's word.
 
 ## Rules learned (session 33)
 
