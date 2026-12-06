@@ -100,6 +100,10 @@ PUSHED_BASE_ENV = "GATE_PUSHED_BASE"          # S25-P10: exported to the stack g
 GATE_BASE_REF = "refs/gate/pushed-base"       # S25-P10: the pushed base fetched into the scratch clone
 
 
+STACK_PARALLEL_LOCK = "benchmark/requirements-stack-gate.lock"
+STACK_PARALLEL_LOCK_ENV = "MLX_STACK_GATE_PARALLEL_LOCK"
+
+
 class GateError(RuntimeError):
     pass
 
@@ -252,7 +256,8 @@ def steps_for(repo, scratch, parity, audits=None, pushed_base=None):
                  check="imports"),
             Step("pytest", [py, "-m", "bench.stack_suite", "-q", "-p", "no:cacheprovider", junit, "bench/tests/"], s / "benchmark",
                  env={"STACK_WORKDIR": _workdir_or_placeholder(), "NLTK_DATA": os.environ.get("NLTK_DATA", ""),
-                      PUSHED_BASE_ENV: pushed_base, **PYTEST_ENV_DROP}),
+                      PUSHED_BASE_ENV: pushed_base, STACK_PARALLEL_LOCK_ENV: str((s / STACK_PARALLEL_LOCK).resolve()),
+                      **PYTEST_ENV_DROP}),
         ]
     if repo == "mlx-vlm":
         py = str(s / ".venv" / "bin" / "python")
@@ -412,6 +417,7 @@ def _gate_source(repo):
     gate = source.read_bytes()
     if repo == "stack":
         gate += b"\0" + source.with_name("stack_suite.py").read_bytes()
+        gate += b"\0" + (source.parent.parent.parent / STACK_PARALLEL_LOCK).read_bytes()
     return gate
 
 
@@ -644,7 +650,8 @@ def run(repo, sha, *, live, gate_dir, baselines, runner=_real_runner, busy=_real
             junit_bytes = None
         if repo == "stack" and receipt["problems"]:
             for diagnostic in sorted((scratch / ".gate-junit.stack-suite").glob("*")):
-                if not re.fullmatch(r"(?:canonical|parallel(?:\.gw[0-3])?|serial|merged)\.(?:json|xml)", diagnostic.name):
+                if diagnostic.name != "parallel-install.log" and not re.fullmatch(
+                        r"(?:canonical|parallel(?:\.gw[0-3])?|serial|merged)\.(?:json|xml)", diagnostic.name):
                     continue
                 if diagnostic.is_file() and not diagnostic.is_symlink():
                     try:

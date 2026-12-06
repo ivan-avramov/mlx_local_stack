@@ -17,6 +17,7 @@ import pytest
 
 
 WORKERS_ENV = "MLX_STACK_GATE_WORKERS"
+PARALLEL_LOCK_ENV = "MLX_STACK_GATE_PARALLEL_LOCK"
 MAX_WORKERS = 4
 PYTEST_ARGS = ("-q", "-p", "no:cacheprovider")
 TESTS = "bench/tests/"
@@ -133,13 +134,39 @@ class Coverage:
         return result
 
 
-def _run_phase(name, evidence, targets, options):
+def _install_parallel_packages(evidence):
+    env = os.environ.copy()
+    lock_value = env.pop(PARALLEL_LOCK_ENV, None)
+    if lock_value is None:
+        return None
+    lock = Path(lock_value)
+    if not lock.is_absolute() or not lock.is_file():
+        raise SuiteError(f"{PARALLEL_LOCK_ENV} must name an existing absolute lockfile")
+
+    target = evidence / "parallel-packages"
+    log_path = evidence / "parallel-install.log"
+    argv = ["uv", "pip", "install", "--python", sys.executable, "--target", str(target), "--no-deps", "-r", str(lock)]
+    with log_path.open("w", encoding="utf-8") as log:
+        try:
+            result = subprocess.run(argv, env=env, stdin=subprocess.DEVNULL, stdout=log, stderr=subprocess.STDOUT)
+        except OSError as exc:
+            log.write(f"{exc}\n")
+            raise SuiteError(f"parallel dependency installer could not start: {exc} (see {log_path})") from exc
+    if result.returncode:
+        raise SuiteError(f"parallel dependency installer exited with status {result.returncode} (see {log_path})")
+    return target
+
+
+def _run_phase(name, evidence, targets, options, *, parallel_packages=None):
     manifest = evidence / f"{name}.json"
     junit = evidence / f"{name}.xml"
     env = os.environ.copy()
-    for key in ("PYTEST_ADDOPTS", "PYTEST_PLUGINS"):
+    for key in ("PYTEST_ADDOPTS", "PYTEST_PLUGINS", PARALLEL_LOCK_ENV):
         env.pop(key, None)
     if name == "parallel":
+        if parallel_packages is not None:
+            inherited_path = env.get("PYTHONPATH")
+            env["PYTHONPATH"] = str(parallel_packages) + (os.pathsep + inherited_path if inherited_path else "")
         tmp = evidence / "parallel-tmp"
         (tmp / "controller").mkdir(parents=True)
         env["TMPDIR"] = str(tmp / "controller")
@@ -292,9 +319,11 @@ def _qualify(evidence, junit, budget, summary):
         collected_files = {nodeid.partition("::")[0] for nodeid in parallel_ids} | {skip[0] for skip in parallel_skips}
         if collected_files != paths:
             raise SuiteError("canonical collection did not cover each audited file")
+        parallel_packages = _install_parallel_packages(evidence)
         summary["xdist_workers"] = None
-        rc = _run_phase("parallel", evidence, CPU_FILES, ["-n", str(budget), "--dist=loadfile", "--max-worker-restart=0",
-                                                          f"--basetemp={evidence / 'parallel-pytest-tmp'}"])
+        parallel_options = ["-n", str(budget), "--dist=loadfile", "--max-worker-restart=0",
+                            f"--basetemp={evidence / 'parallel-pytest-tmp'}"]
+        rc = _run_phase("parallel", evidence, CPU_FILES, parallel_options, parallel_packages=parallel_packages)
         # Capture the observed worker count even when a worker failed after starting.
         controller = evidence / "parallel.json"
         if controller.is_file():

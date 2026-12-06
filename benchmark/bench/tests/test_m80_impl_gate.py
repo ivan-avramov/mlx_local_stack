@@ -153,6 +153,7 @@ def _today_stack(s, wd):
                check="imports"),
         G.Step("pytest", [py, "-m", "bench.stack_suite", "-q", "-p", "no:cacheprovider", junit, "bench/tests/"], s / "benchmark",
                env=dict(STACK_WORKDIR=wd, NLTK_DATA=os.environ.get("NLTK_DATA", ""), GATE_PUSHED_BASE=None,
+                       MLX_STACK_GATE_PARALLEL_LOCK=str(s / "benchmark/requirements-stack-gate.lock"),
                        PYTEST_ADDOPTS=None, PYTEST_PLUGINS=None)),  # S25-P10
     ]
 

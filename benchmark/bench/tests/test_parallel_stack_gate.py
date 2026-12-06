@@ -1,6 +1,8 @@
 """Exercise the official stack pytest stage in a scratch tree containing only toy tests."""
 
 from collections import Counter
+from functools import partial
+from importlib.util import find_spec
 import json
 import os
 from pathlib import Path
@@ -149,7 +151,19 @@ def make_tree(root, files):
     return bench
 
 
-def invoke(bench, workers, *, control=False, topology=None):
+@pytest.fixture(scope="module")
+def invoke(tmp_path_factory):
+    """Give nested development-mode coordinators their scheduling dependencies."""
+    if all(find_spec(name) is not None for name in ("xdist", "execnet")):
+        return partial(_invoke, scheduler_path=None)
+    target = tmp_path_factory.mktemp("nested-scheduler")
+    subprocess.run(["uv", "pip", "install", "--no-deps", "--python", sys.executable,
+                    "--target", str(target), "-r", str(BENCH / "requirements-stack-gate.lock")],
+                   check=True, timeout=60)
+    return partial(_invoke, scheduler_path=target)
+
+
+def _invoke(bench, workers, *, scheduler_path, control=False, topology=None):
     root = bench.parent
     env = {
         "PATH": os.pathsep.join((str(Path(sys.executable).parent), os.defpath, "/usr/sbin", "/sbin")),
@@ -157,6 +171,8 @@ def invoke(bench, workers, *, control=False, topology=None):
         "HOME": str(root / "home"), "TMPDIR": str(root / "tmp"),
         "STACK_WORKDIR": str(root / "work"), "GIT_CEILING_DIRECTORIES": str(root),
     }
+    if scheduler_path is not None:
+        env["PYTHONPATH"] = os.pathsep.join((str(scheduler_path), str(bench)))
     if workers is not None:
         env[WORKERS] = workers
     report = root / ("control.xml" if control else ".gate-junit.xml")
@@ -217,7 +233,7 @@ def eligible_cores():
 
 
 @pytest.fixture(scope="module")
-def audited(tmp_path_factory):
+def audited(invoke, tmp_path_factory):
     # Discover policy through actual dispatch, once. Only filenames come from
     # the original suite. Each substitute has a single dependency-free pass.
     originals = BENCH / "bench/tests"
@@ -238,7 +254,7 @@ def audited(tmp_path_factory):
 
 
 @pytest.mark.parametrize("workers", ["1", None, "4"], ids=["serial", "default", "four-requested"])
-def test_exact_execution_and_merged_junit(tmp_path, request, workers):
+def test_exact_execution_and_merged_junit(invoke, tmp_path, request, workers):
     audited = [] if workers == "1" else request.getfixturevalue("audited")
     files = {rel: CASES for rel in [*audited, SERIAL]}
     files[COLLECT_SKIP] = 'import pytest\npytest.skip("toy module skip", allow_module_level=True)\n'
@@ -292,14 +308,14 @@ def test_exact_execution_and_merged_junit(tmp_path, request, workers):
 
 
 @pytest.mark.parametrize("override", ["0", "-1", "two", "1.5"])
-def test_invalid_worker_override_refuses(tmp_path, audited, override):
+def test_invalid_worker_override_refuses(invoke, tmp_path, audited, override):
     bench = make_tree(tmp_path, {rel: "def test_valid(): pass\n" for rel in [*audited, SERIAL]})
     assert invoke(bench, override) != 0
     assert not events(bench, "worker")
     assert not events(bench, "local_item")
 
 
-def test_above_tier_request_never_schedules_an_oversize_pool(tmp_path, audited):
+def test_above_tier_request_never_schedules_an_oversize_pool(invoke, tmp_path, audited):
     bench = make_tree(tmp_path, {rel: "def test_valid(): pass\n" for rel in [*audited, SERIAL]})
     cores = eligible_cores()
     (tmp_path / "observe-budget-only").touch()
@@ -311,7 +327,7 @@ def test_above_tier_request_never_schedules_an_oversize_pool(tmp_path, audited):
 
 
 @pytest.mark.parametrize("topology", ["unknown", "1"])
-def test_default_uses_serial_for_unavailable_or_single_core_tier(tmp_path, audited, topology):
+def test_default_uses_serial_for_unavailable_or_single_core_tier(invoke, tmp_path, audited, topology):
     bench = make_tree(tmp_path, {rel: "def test_valid(): pass\n" for rel in [*audited, SERIAL]})
     assert invoke(bench, None, topology=topology) == 0
     used_command = (tmp_path / "topology-probed").exists()
@@ -401,7 +417,7 @@ def pytest_sessionfinish(session, exitstatus):
 
 
 @pytest.mark.parametrize("fault", list(FAULTS))
-def test_split_rejects_incomplete_coverage_or_failed_child(tmp_path, audited, fault):
+def test_split_rejects_incomplete_coverage_or_failed_child(invoke, tmp_path, audited, fault):
     files = {rel: "def test_probe(): pass\n" for rel in audited}
     files[SERIAL] = "def test_control(): pass\ndef test_victim(): pass\n"
     if audited and fault == "worker_cleanup":
