@@ -1,7 +1,7 @@
 # Handoff — 2026-12-05 (session 33: part 2 COMPLETE (A7 PASS), A8 V − X RUNNING)
 
-THE one handoff. Read this, then `docs/PLAN.md` row **M85**, then `docs/open-questions.md` top entries (newest first: S33-P18 …
-S33-P1, C411). Model names: FULL registry names only. Review rounds: 3 per artifact. Label points `S33-P<n>` (next **S33-P19**).
+THE one handoff. Read this, then `docs/PLAN.md` row **M85**, then `docs/open-questions.md` top entries (newest first: S33-P19 …
+S33-P1, C411). Model names: FULL registry names only. Review rounds: 3 per artifact. Label points `S33-P<n>` (next **S33-P20**).
 Decisions: session 33 ruled C411 (next **C412**). Standing authority C394 / C398 / C400 / C401 / C403 carries.
 
 Operator stance: bias for **practical** quality; the designer decides within its authority as recorded lead calls; the operator
@@ -25,7 +25,7 @@ reproduction within noise before part 2 / A8 feed the call.
 - **Part 2 COMPLETE:** A7 tg1 V − N16 PASS +0.0 pp, loss bound 3.9 pp; 10 / 10 legs VALID (N16 pilot rerun a2, S33-P15); B8 all 5
   pairs accepted; 0 flags; `v_eligible` blocked only on A8. C409 tg1 deviation within noise; every non-identical item first differs
   at a tool-printed clock / address (S33-P16). Data `26bf168ee`; evidence `3b9b4c243` (local; 587 files scrubbed post-harvest, S33-P17).
-- **A8 V − X RUNNING** (launched 00:12Z 12-06, `st4/a8/launch_a8.sh`, sequencer PID 5400, 8 legs ≈ 1.5 days; v8 `b2405dbb…`;
+- **A8 V − X RUNNING** — pilot + s1 VALID, re-check s1 acked by the designer (S33-P19), s2 started 20:02Z 12-06 (launched 00:12Z 12-06, `st4/a8/launch_a8.sh`, sequencer PID 29694 after the S33-P19 resume, 8 legs ≈ 1.5 days; v8 `b2405dbb…`;
   log `st4/wave2.tg2/sequence.log`). S33-P13 (refresh proof through S31-P6's erratum) committed `80bfd7919`.
 - **Harvest scrub bug (S33-P17):** hostname containing the username survives as `<user>-mac-1`; post-harvest scan + scrub every
   harvest until the four-eyes strict fix (after stage 4).
@@ -55,6 +55,7 @@ reproduction within noise before part 2 / A8 feed the call.
 - Frozen prompt dates are part of the comparison: match the reference run's date when an identity / reproduction check follows
   (S33-P11 / P12). The v8 binds the positives' and build inputs' dates, not the rehearsal's.
 - Read a premise from the recorded facts, not a label (`proofs: "none"` = no proof; S33-P2).
+- Build test arguments as the CLI parses them: a hand-set attribute the command never sets makes the test vacuous (S33-P19).
 - No heavy harness CLI beside a leg (v8 freeze / refresh proof / manifest builds): it cost a pilot rerun (S33-P15). Build the A8 v8
   between part 2 tg1 and A8.
 
