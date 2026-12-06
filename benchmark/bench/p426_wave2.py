@@ -1887,7 +1887,7 @@ class Sequencer:
                 result = json.loads((Path(tmp) / "recheck-A8.json").read_text())
             doc = ph.write_exclusive(path, dict(gate=gate, axis="A8", sessions=list(RECHECK_GATES[gate]), ref=ref, test=test,
                                                 attempts=attempts, recheck=result, at=co.utc_stamp(self.clock()),
-                                                **getattr(self.a, "identity_fields", {})))     # S33-P19: the run identity
+                                                **self.ident.fields))     # S33-P19: the run identity
             rec = rechecks[gate] = dict(sha256=doc["sha256"], path=f"run/{path.name}", inside=bool(result.get("inside")),
                                         operator_review=bool(result.get("operator_review")))
             self.save()
@@ -1924,6 +1924,11 @@ class Sequencer:
         """A sealed re-check document (recorded or not, verify round 2 V1) is this gate's over the CURRENT selection: its gate,
         axis, sessions, arms and attempts equal what the sequence selects now; a mismatch (e.g. a rerun selected another
         attempt) stops with rc 1 — the operator decides; it is never recomputed."""
+        from . import p426_plan
+        wrong = p426_plan.record_identity_problems(doc, self.ident, path.name)       # S33-P19 (Sol P1): before any ack / publish
+        if wrong:
+            raise Stop(1, f"STOP: {'; '.join(wrong)} — a re-check sealed without this run's identity (before S33-P19); never "
+                          "recomputed here (the operator decides: keep it aside, drop its sequence.json entry, resume)")
         ref, test = self.arms
         want = dict(gate=gate, axis="A8", sessions=list(RECHECK_GATES[gate]), ref=ref, test=test,
                     attempts=self.recheck_attempts(gate))

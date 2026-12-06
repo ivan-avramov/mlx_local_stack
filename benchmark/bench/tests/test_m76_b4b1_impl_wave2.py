@@ -880,7 +880,7 @@ def test_s33_p19_a_stage_4_recheck_carries_its_run_identity(tmp_path):
     a = SimpleNamespace(cmd="run", lever="kv", corpus="tg2", arms=("x", "v"), worktrees={"x": tmp_path, "v": tmp_path},
                         out_base=str(tmp_path / "ob"), pause_file=None, record_dir=str(tmp_path / "ob" / "run"), rerun=[],
                         rerun_reason=None, through=None, recheck_ack=None, recheck_ack_by=None, recheck_ack_ruling=None,
-                        stage=4, part=None, identity_fields=dict(p426_plan.ST4.record))
+                        stage=4, part=None)                    # as `run` parses it: no `identity_fields` (only `positives` sets it)
     seq = W2.Sequencer(a, RecheckOps(roots), lambda: 0.0, lambda s: None, tmp_path)
     for arm in ("x", "v"):
         seq.seq["legs"].append(dict(leg=f"tg2-m76-st4-{arm}-s1", attempt=1, state="VALID"))
@@ -892,3 +892,29 @@ def test_s33_p19_a_stage_4_recheck_carries_its_run_identity(tmp_path):
     doc = json.loads((tmp_path / "ob" / "run" / "recheck-s1.json").read_text())
     assert ph.sealed_ok(doc) and p426_plan.record_identity_problems(doc, p426_plan.ST4, "recheck") == [], doc.get("stage")
     assert doc["ref"] == "x" and doc["test"] == "v"
+
+
+def test_s33_p19_resume_stops_on_a_recheck_of_another_identity(tmp_path):
+    """Sol P1 (S33-P19): a sealed re-check without the run's identity (sealed before the fix) stops the resume with rc 1, naming the
+    identity, before any ack or publication; nothing is recomputed."""
+    from bench import p426_plan
+    ids = _ids("s1")
+    roots = {f"tg2-m76-st4-{arm}-s1.a1": _leg(tmp_path / arm, "s1", [dict(id=i, passed=bool(k % 2), converged=True)
+                                                                    for k, i in enumerate(ids)]) for arm in ("x", "v")}
+    a = SimpleNamespace(cmd="run", lever="kv", corpus="tg2", arms=("x", "v"), worktrees={"x": tmp_path, "v": tmp_path},
+                        out_base=str(tmp_path / "ob"), pause_file=None, record_dir=str(tmp_path / "ob" / "run"), rerun=[],
+                        rerun_reason=None, through=None, recheck_ack=None, recheck_ack_by=None, recheck_ack_ruling=None,
+                        stage=4, part=None)
+    seq = W2.Sequencer(a, RecheckOps(roots), lambda: 0.0, lambda s: None, tmp_path)
+    for arm in ("x", "v"):
+        seq.seq["legs"].append(dict(leg=f"tg2-m76-st4-{arm}-s1", attempt=1, state="VALID"))
+        seq.seq["harvested"].append(dict(attempt=f"tg2-m76-st4-{arm}-s1.a1", harvest_sha256="h"))
+    attempts = {arm: [f"tg2-m76-st4-{arm}-s1.a1"] for arm in ("x", "v")}
+    path = tmp_path / "ob" / "run" / "recheck-s1.json"
+    path.parent.mkdir(parents=True)
+    ph.write_exclusive(path, dict(gate="s1", axis="A8", sessions=["s1"], ref="x", test="v", attempts=attempts,
+                                  recheck=dict(inside=True, operator_review=False), at="t"))          # no `stage`: pre-fix
+    with pytest.raises(W2.Stop) as stop:
+        seq.ensure_recheck("s1")
+    assert stop.value.rc == 1 and "stage" in str(stop.value), stop.value
+    assert p426_plan.record_identity_problems(json.loads(path.read_text()), p426_plan.ST3) == []      # untouched
