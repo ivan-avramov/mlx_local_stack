@@ -1681,8 +1681,7 @@ def tg2_refresh(a, ops, wd, idn, arms, st, idents, inputs, roots):
     live = dict({k: idents[arms[0]].get(k) for k in IDENTITY_KEYS}, tg2_draw_sha256=schedules.TG2_DRAW_SHA256,
                 tg2_universe_sha256=schedules.TG2_UNIVERSE_SHA256, tg2_image_id=tg2_grade.pinned_image_id(),
                 grader_image_id=measured_grader_image_id(inputs))
-    a8 = dict(stage3_v8=dict(path=s3["path"], sha256=s3["sha256"], x_commit=doc.get("x_commit")),
-              fields={k: dict(stage3=doc.get(k), refreshed=live.get(k)) for k in p426_plan.A8_IDENTITY_FIELDS})
+    a8 = a8_refresh_section(s3, live)
     proof, found = p426_plan.refresh_proof(
         repo=repo, part1_record=part1, part1_record_sha256=part1_sha, part1_roots=p1_roots, refreshed_roots=dict(roots),
         entry=entry, idn=idn, sections=("tg2",), scratch=Path(wd) / idn.scratch / "refresh", workdir=wd, a8=a8,
@@ -1691,6 +1690,16 @@ def tg2_refresh(a, ops, wd, idn, arms, st, idents, inputs, roots):
                             key=p426_plan.ST3.key),
         plan_refreshed=dict(commit=heads["v"], stage=4, part=None, pair=list(arms), key=idn.key))
     return proof, problems + found
+
+
+def a8_refresh_section(s3, live) -> dict:
+    """Constraint 14's A8 section: stage 3's A8 v8 ({path, sha256, x_commit, erratum}) and, per identity field, stage 3's value
+    read through S31-P6's erratum (`s3["effective"]`, S33-P13) beside the refreshed family's `live` value."""
+    doc = s3["doc"] if isinstance(s3.get("doc"), dict) else {}
+    eff = s3["effective"] if isinstance(s3.get("effective"), dict) else doc
+    return dict(stage3_v8=dict(path=s3.get("path"), sha256=s3.get("sha256"), x_commit=doc.get("x_commit"),
+                               erratum=s3.get("erratum")),
+                fields={k: dict(stage3=eff.get(k), refreshed=live.get(k)) for k in p426_plan.A8_IDENTITY_FIELDS})
 
 
 def cmd_v8(a, ops, checks, wd):

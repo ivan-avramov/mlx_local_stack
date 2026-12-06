@@ -1717,6 +1717,8 @@ SERVED_FIELDS = ("entry_sha256", "globals_sha256", "gitlinks", "uv_lock_sha256",
 A8_IDENTITY_FIELDS = ("probe_code_sha256", "scaffold_policy_sha256", "generation_identity_sha256", "tg2_draw_sha256",
                       "tg2_universe_sha256", "tg2_image_id", "grader_image_id")
 STAGE3_A8_V8_REL = Path("benchmark") / "results" / "m76" / "wave2.tg2" / "run" / "v8_base.json"   # the C397 A8 decider's v8
+STAGE3_A8_ERRATUM_REL = STAGE3_A8_V8_REL.with_name("v8_erratum.json")    # S31-P6's sealed correction of that v8 (S33-P13)
+STAGE3_A8_ERRATUM_SEAL = "13e226c047c3a1dade0b2baba61fd8c7c3b7ccf72fcc07f14017c4faee880502"   # S31-P6's sealed record (Sol P2)
 PLAN_TIMEOUT_S = 900                                                     # one plan extraction (a subprocess, no GPU)
 # what a plan extraction needs of a tree besides `benchmark/` (outside `benchmark/results/`): the committed id sets and their
 # sources, B7's plan; the top-level files (the registry); never the results' evidence
@@ -2780,7 +2782,7 @@ def refresh_record_problems(refresh, *, arms, heads, part1_sha256, part1_heads, 
         a8doc = refresh.get("a8")
         if "a8" in refresh:
             problems += _closed(a8doc, REFRESH_A8_FIELDS, "refresh.a8")
-            problems += _closed(field(a8doc, "stage3_v8"), ("path", "sha256", "x_commit"), "refresh.a8.stage3_v8") \
+            problems += _closed(field(a8doc, "stage3_v8"), ("path", "sha256", "x_commit", "erratum"), "refresh.a8.stage3_v8") \
                 if isinstance(a8doc, dict) and "stage3_v8" in a8doc else []
             problems += _closed(field(a8doc, "fields"), A8_IDENTITY_FIELDS, "refresh.a8.fields") \
                 if isinstance(a8doc, dict) and "fields" in a8doc else []
@@ -2802,14 +2804,24 @@ def refresh_record_problems(refresh, *, arms, heads, part1_sha256, part1_heads, 
             problems.append("refresh.a8.stage3_v8.sha256: missing (stage 3's A8 decider v8 record)")
         if not _HEX40.fullmatch(str(field(a8doc, "stage3_v8", "x_commit"))):
             problems.append("refresh.a8.stage3_v8.x_commit: missing (the reference plan's commit)")
+        erratum = field(a8doc, "stage3_v8", "erratum")       # S33-P13: S31-P6's correction, when the comparison used it
+        if erratum is not None and not (isinstance(erratum, dict) and set(erratum) == {"path", "sha256"}
+                                        and erratum.get("path") == STAGE3_A8_ERRATUM_REL.as_posix()
+                                        and isinstance(erratum.get("sha256"), str) and _HEX64.fullmatch(erratum["sha256"])):
+            problems.append(f"refresh.a8.stage3_v8.erratum {_short(erratum)} is not null or {{path: "
+                            f"{STAGE3_A8_ERRATUM_REL.as_posix()}, sha256}}")
     return problems
 
 
 def stage3_a8_v8(repo=None):
     """Stage 3's A8 decider v8 record (`benchmark/results/m76/wave2.tg2/run/v8_base.json`, committed and unmodified in `repo`,
-    default `STACK_REPO`): ({path, sha256, doc}, problems)."""
+    default `STACK_REPO`): ({path, sha256, doc, effective, erratum}, problems). S33-P13: `effective` = `doc` read through S31-P6's
+    sealed erratum (`v8_erratum.json` beside it) when one exists — committed, unmodified and valid for this record
+    (`p426_verify.a8_v8_erratum_problems`); `erratum` = {path, sha256} of it, or None when absent. An invalid or uncommitted
+    erratum is a problem and corrects nothing (`effective` = `doc`)."""
     rel = STAGE3_A8_V8_REL.as_posix()
-    data, problems = committed_file(STACK_REPO if repo is None else repo, rel)
+    repo = STACK_REPO if repo is None else repo
+    data, problems = committed_file(repo, rel)
     doc = None
     if data is not None:
         try:
@@ -2822,7 +2834,33 @@ def stage3_a8_v8(repo=None):
             problems.append(f"{rel} is not stage 3's tg2 v8 of the pair {list(ST3.tg2_pair)}")
     elif data is not None and not problems:
         problems.append(f"{rel} is not a v8 record")
-    return dict(path=rel, sha256=None if data is None else hashlib.sha256(data).hexdigest(), doc=doc), problems
+    effective, erratum = (dict(doc) if isinstance(doc, dict) else doc), None
+    err_rel = STAGE3_A8_ERRATUM_REL.as_posix()
+    epath = Path(repo) / err_rel
+    tracked = _git_bytes(Path(repo), "show", f"HEAD:./{err_rel}") is not None
+    if isinstance(doc, dict) and (tracked or epath.exists() or epath.is_symlink()):   # Sol P1: absent only when nowhere
+        from bench import p426_verify                        # lazy: p426_verify imports this module
+        if epath.is_symlink() or (epath.exists() and not epath.is_file()):
+            edata, eproblems = None, [f"{err_rel} is not a regular file"]
+        else:
+            edata, eproblems = committed_file(repo, err_rel)
+        edoc = None
+        if not eproblems:
+            try:
+                edoc = json.loads(edata.decode("utf-8"))
+            except (UnicodeDecodeError, ValueError):
+                eproblems = [f"{err_rel} is not JSON"]
+        if not eproblems:
+            eproblems = [f"{err_rel}: {p}" for p in p426_verify.a8_v8_erratum_problems(edoc, doc)]
+        if not eproblems and edoc.get("sha256") != STAGE3_A8_ERRATUM_SEAL:
+            eproblems = [f"{err_rel} is not S31-P6's sealed erratum (sha256 {str(edoc.get('sha256'))[:16]}…)"]
+        if eproblems:
+            problems += [f"stage 3's A8 v8 erratum: {p}" for p in eproblems]
+        else:
+            effective[edoc["field"]] = edoc["corrected"]
+            erratum = dict(path=err_rel, sha256=hashlib.sha256(edata).hexdigest())
+    return dict(path=rel, sha256=None if data is None else hashlib.sha256(data).hexdigest(), doc=doc, effective=effective,
+                erratum=erratum), problems
 
 
 PART1_TG1_V8_REL = Path("benchmark") / "results" / KV_NS / ST4.ns["wave2"] / "run" / "v8_base.json"   # D3: part 1's tg1 v8
