@@ -1,0 +1,98 @@
+//
+// This is only a SKELETON file for the 'React' exercise. It's been provided as a
+// convenience to get you started writing code faster.
+//
+
+export class InputCell {
+  constructor(value) {
+    this.value = value;
+    this.dependents = new Set();
+  }
+
+  setValue(value) {
+    this.value = value;
+    propagate(this);
+  }
+}
+
+export class ComputeCell {
+  constructor(inputCells, fn) {
+    this.inputCells = inputCells;
+    this.fn = fn;
+    this.value = this.compute();
+    this.dependents = new Set();
+    this.callbacks = new Set();
+
+    for (const inputCell of inputCells) {
+      inputCell.dependents.add(this);
+    }
+  }
+
+  compute() {
+    return this.fn(this.inputCells);
+  }
+
+  addCallback(cb) {
+    this.callbacks.add(cb);
+  }
+
+  removeCallback(cb) {
+    this.callbacks.delete(cb);
+  }
+}
+
+export class CallbackCell {
+  constructor(fn) {
+    this.fn = fn;
+    this.values = [];
+  }
+
+  call(cell) {
+    this.values.push(this.fn(cell));
+  }
+}
+
+// Recompute every affected compute cell in dependency order (dependencies
+// first), then fire callbacks for cells whose value actually changed.
+function propagate(changedCell) {
+  // Collect every affected compute cell.
+  const affected = new Set();
+  const queue = [...changedCell.dependents];
+  while (queue.length > 0) {
+    const cell = queue.shift();
+    if (cell instanceof ComputeCell && !affected.has(cell)) {
+      affected.add(cell);
+      for (const dependent of cell.dependents) {
+        queue.push(dependent);
+      }
+    }
+  }
+
+  // Topologically sort the affected cells so that each cell's inputs are
+  // recomputed before the cell itself.
+  const processed = new Set();
+  const order = [];
+  const remaining = new Set(affected);
+  while (remaining.size > 0) {
+    for (const cell of remaining) {
+      const ready = cell.inputCells.every(
+        (input) => !affected.has(input) || processed.has(input),
+      );
+      if (ready) {
+        processed.add(cell);
+        remaining.delete(cell);
+        order.push(cell);
+      }
+    }
+  }
+
+  for (const cell of order) {
+    const newValue = cell.compute();
+    if (newValue !== cell.value) {
+      cell.value = newValue;
+      for (const cb of cell.callbacks) {
+        cb.call(cell);
+      }
+    }
+  }
+}

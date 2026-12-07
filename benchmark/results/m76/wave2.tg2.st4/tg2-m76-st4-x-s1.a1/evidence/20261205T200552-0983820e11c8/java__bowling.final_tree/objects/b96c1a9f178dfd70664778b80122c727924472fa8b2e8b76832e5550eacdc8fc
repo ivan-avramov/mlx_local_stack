@@ -1,0 +1,109 @@
+import java.util.ArrayList;
+import java.util.List;
+
+class BowlingGame {
+
+    private static final int PINS_PER_FRAME = 10;
+    private static final int FRAMES_PER_GAME = 10;
+
+    private final List<Integer> rolls = new ArrayList<>();
+
+    private int frame = 0;        // current frame, 0-based
+    private int rollInFrame = 0;  // rolls taken in the current frame
+    private int pinsDownInFrame = 0; // pins knocked down in the current frame
+
+    void roll(int pins) {
+        if (gameOver()) {
+            throw new IllegalStateException("Cannot roll after game is over");
+        }
+        if (pins < 0) {
+            throw new IllegalStateException("Negative roll is invalid");
+        }
+        if (pins > pinsOnLane()) {
+            throw new IllegalStateException("Pin count exceeds pins on the lane");
+        }
+
+        rolls.add(pins);
+        rollInFrame++;
+        pinsDownInFrame += pins;
+
+        if (frameComplete()) {
+            frame++;
+            rollInFrame = 0;
+            pinsDownInFrame = 0;
+        }
+    }
+
+    int score() {
+        if (!gameOver()) {
+            throw new IllegalStateException("Score cannot be taken until the end of the game");
+        }
+
+        int total = 0;
+        int i = 0;
+        for (int f = 0; f < FRAMES_PER_GAME; f++) {
+            if (f < FRAMES_PER_GAME - 1) {
+                if (rolls.get(i) == PINS_PER_FRAME) {
+                    total += PINS_PER_FRAME + rolls.get(i + 1) + rolls.get(i + 2);
+                    i += 1;
+                } else if (rolls.get(i) + rolls.get(i + 1) == PINS_PER_FRAME) {
+                    total += PINS_PER_FRAME + rolls.get(i + 2);
+                    i += 2;
+                } else {
+                    total += rolls.get(i) + rolls.get(i + 1);
+                    i += 2;
+                }
+            } else {
+                // Tenth frame: the total is simply every remaining roll.
+                for (int j = i; j < rolls.size(); j++) {
+                    total += rolls.get(j);
+                }
+            }
+        }
+        return total;
+    }
+
+    private boolean gameOver() {
+        return frame >= FRAMES_PER_GAME;
+    }
+
+    private boolean frameComplete() {
+        if (frame < FRAMES_PER_GAME - 1) {
+            return rollInFrame >= 2 || pinsDownInFrame >= PINS_PER_FRAME;
+        }
+        // Tenth frame.
+        if (rollInFrame == 3) {
+            return true;
+        }
+        if (rollInFrame == 2) {
+            int first = rolls.get(rolls.size() - 2);
+            int second = rolls.get(rolls.size() - 1);
+            return first != PINS_PER_FRAME && first + second < PINS_PER_FRAME;
+        }
+        return false;
+    }
+
+    private int pinsOnLane() {
+        if (frame < FRAMES_PER_GAME - 1) {
+            if (rollInFrame == 0) {
+                return PINS_PER_FRAME;
+            }
+            return PINS_PER_FRAME - rolls.get(rolls.size() - 1);
+        }
+        // Tenth frame.
+        if (rollInFrame == 0) {
+            return PINS_PER_FRAME;
+        }
+        if (rollInFrame == 1) {
+            int first = rolls.get(rolls.size() - 1);
+            return first == PINS_PER_FRAME ? PINS_PER_FRAME : PINS_PER_FRAME - first;
+        }
+        int first = rolls.get(rolls.size() - 2);
+        int second = rolls.get(rolls.size() - 1);
+        if (first == PINS_PER_FRAME) {
+            return second == PINS_PER_FRAME ? PINS_PER_FRAME : PINS_PER_FRAME - second;
+        }
+        // The first two rolls made a spare, so the bonus roll is on a fresh lane.
+        return PINS_PER_FRAME;
+    }
+}

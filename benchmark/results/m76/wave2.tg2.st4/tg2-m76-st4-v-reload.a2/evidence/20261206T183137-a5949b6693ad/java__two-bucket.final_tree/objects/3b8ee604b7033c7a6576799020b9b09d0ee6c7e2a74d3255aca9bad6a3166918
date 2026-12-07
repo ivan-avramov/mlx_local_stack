@@ -1,0 +1,92 @@
+import java.util.ArrayDeque;
+import java.util.Deque;
+import java.util.HashSet;
+import java.util.Set;
+
+class TwoBucket {
+    private final int totalMoves;
+    private final String finalBucket;
+    private final int otherBucket;
+
+    TwoBucket(int bucketOneCap, int bucketTwoCap, int desiredLiters, String startBucket) {
+        boolean startWithOne = startBucket.equals("one");
+
+        Deque<int[]> queue = new ArrayDeque<>();
+        // state: [bucketOne, bucketTwo, moves]
+        queue.add(new int[]{0, 0, 0});
+        Set<String> seen = new HashSet<>();
+        seen.add("0,0");
+
+        int finalBucketIndex = -1;
+        int other = -1;
+        int moves = -1;
+
+        while (!queue.isEmpty()) {
+            int[] state = queue.poll();
+            int a = state[0];
+            int b = state[1];
+            int m = state[2];
+
+            if (a == desiredLiters) {
+                finalBucketIndex = 0;
+                other = b;
+                moves = m;
+                break;
+            }
+            if (b == desiredLiters) {
+                finalBucketIndex = 1;
+                other = a;
+                moves = m;
+                break;
+            }
+
+            int pourIntoTwo = Math.min(a, bucketTwoCap - b);
+            int pourIntoOne = Math.min(b, bucketOneCap - a);
+            int[][] nexts = {
+                    {bucketOneCap, b}, // fill bucket one
+                    {a, bucketTwoCap}, // fill bucket two
+                    {0, b},            // empty bucket one
+                    {a, 0},            // empty bucket two
+                    {a - pourIntoTwo, b + pourIntoTwo}, // pour one into two
+                    {a + pourIntoOne, b - pourIntoOne}  // pour two into one
+            };
+
+            for (int[] next : nexts) {
+                int na = next[0];
+                int nb = next[1];
+                // Rule: after an action, the starting bucket may not be empty
+                // while the other bucket is full.
+                if (startWithOne && na == 0 && nb == bucketTwoCap) {
+                    continue;
+                }
+                if (!startWithOne && nb == 0 && na == bucketOneCap) {
+                    continue;
+                }
+                String key = na + "," + nb;
+                if (seen.add(key)) {
+                    queue.add(new int[]{na, nb, m + 1});
+                }
+            }
+        }
+
+        if (moves < 0) {
+            throw new IllegalArgumentException("No solution possible");
+        }
+
+        this.totalMoves = moves;
+        this.finalBucket = finalBucketIndex == 0 ? "one" : "two";
+        this.otherBucket = other;
+    }
+
+    int getTotalMoves() {
+        return totalMoves;
+    }
+
+    String getFinalBucket() {
+        return finalBucket;
+    }
+
+    int getOtherBucket() {
+        return otherBucket;
+    }
+}

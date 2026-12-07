@@ -1,0 +1,196 @@
+//
+// Zebra Puzzle solver.
+//
+// The puzzle is solved by backtracking over the five houses, assigning one
+// value from each attribute (color, nationality, pet, drink, hobby) per house
+// while enforcing the 15 given constraints. The unique solution determines
+// who drinks water and who owns the zebra.
+//
+
+const COLORS = ['Red', 'Green', 'Ivory', 'Yellow', 'Blue'];
+const NATIONALITIES = ['Englishman', 'Spaniard', 'Ukrainian', 'Norwegian', 'Japanese'];
+const PETS = ['Dog', 'Snail', 'Fox', 'Horse', 'Zebra'];
+const DRINKS = ['Coffee', 'Tea', 'Milk', 'Orange juice', 'Water'];
+const HOBBIES = ['Dancing', 'Reading', 'Painter', 'Football', 'Chess'];
+
+export class ZebraPuzzle {
+  constructor() {
+    this.solution = this.solve();
+  }
+
+  waterDrinker() {
+    return this.nationalityOf(this.solution, 'Water');
+  }
+
+  zebraOwner() {
+    return this.nationalityOf(this.solution, 'Zebra');
+  }
+
+  nationalityOf(solution, value) {
+    for (const house of solution) {
+      if (house.drink === value || house.pet === value) {
+        return house.nationality;
+      }
+    }
+    throw new Error('Puzzle has no solution');
+  }
+
+  solve() {
+    const houses = Array.from({ length: 5 }, () => ({
+      color: null,
+      nationality: null,
+      pet: null,
+      drink: null,
+      hobby: null,
+    }));
+
+    const occupied = {
+      color: new Set(),
+      nationality: new Set(),
+      pet: new Set(),
+      drink: new Set(),
+      hobby: new Set(),
+    };
+
+    const domains = {
+      color: COLORS,
+      nationality: NATIONALITIES,
+      pet: PETS,
+      drink: DRINKS,
+      hobby: HOBBIES,
+    };
+
+    // Constraint 9: the middle house drinks milk.
+    houses[2].drink = 'Milk';
+    occupied.drink.add('Milk');
+
+    // Constraint 10: the Norwegian lives in the first house.
+    houses[0].nationality = 'Norwegian';
+    occupied.nationality.add('Norwegian');
+
+    const assign = (house, attribute, value) => {
+      house[attribute] = value;
+      occupied[attribute].add(value);
+    };
+
+    const unassign = (house, attribute, value) => {
+      house[attribute] = null;
+      occupied[attribute].delete(value);
+    };
+
+    // Returns true if a neighbor has `value`, false if every assigned
+    // neighbor is known not to have it, or null if it may still be assigned.
+    const neighborHas = (index, attribute, value) => {
+      let assigned = false;
+      for (const n of [index - 1, index + 1]) {
+        if (n < 0 || n >= 5) continue;
+        const v = houses[n][attribute];
+        if (v === null) continue;
+        assigned = true;
+        if (v === value) return true;
+      }
+      return assigned ? false : null;
+    };
+
+    const satisfies = (h) => {
+      const house = h;
+      const color = house.color;
+      const nationality = house.nationality;
+      const pet = house.pet;
+      const drink = house.drink;
+      const hobby = house.hobby;
+
+      // Constraint 2: The Englishman lives in the red house.
+      if (nationality === 'Englishman' && color !== null && color !== 'Red') return false;
+      if (color === 'Red' && nationality !== null && nationality !== 'Englishman') return false;
+
+      // Constraint 3: The Spaniard owns the dog.
+      if (nationality === 'Spaniard' && pet !== null && pet !== 'Dog') return false;
+      if (pet === 'Dog' && nationality !== null && nationality !== 'Spaniard') return false;
+
+      // Constraint 4: The person in the green house drinks coffee.
+      if (color === 'Green' && drink !== null && drink !== 'Coffee') return false;
+      if (drink === 'Coffee' && color !== null && color !== 'Green') return false;
+
+      // Constraint 5: The Ukrainian drinks tea.
+      if (nationality === 'Ukrainian' && drink !== null && drink !== 'Tea') return false;
+      if (drink === 'Tea' && nationality !== null && nationality !== 'Ukrainian') return false;
+
+      // Constraint 6: The green house is immediately to the right of the ivory house.
+      if (color === 'Green' && house.index > 0) {
+        const left = houses[house.index - 1];
+        if (left.color !== null && left.color !== 'Ivory') return false;
+      }
+      if (color === 'Ivory' && house.index < 4) {
+        const right = houses[house.index + 1];
+        if (right.color !== null && right.color !== 'Green') return false;
+      }
+
+      // Constraint 7: The snail owner likes to go dancing.
+      if (pet === 'Snail' && hobby !== null && hobby !== 'Dancing') return false;
+      if (hobby === 'Dancing' && pet !== null && pet !== 'Snail') return false;
+
+      // Constraint 8: The person in the yellow house is a painter.
+      if (color === 'Yellow' && hobby !== null && hobby !== 'Painter') return false;
+      if (hobby === 'Painter' && color !== null && color !== 'Yellow') return false;
+
+      // Constraint 11: The person who enjoys reading lives next to the person with the fox.
+      if (hobby === 'Reading' && neighborHas(house.index, 'pet', 'Fox') === false) return false;
+      if (pet === 'Fox' && neighborHas(house.index, 'hobby', 'Reading') === false) return false;
+
+      // Constraint 12: The painter's house is next to the house with the horse.
+      if (hobby === 'Painter' && neighborHas(house.index, 'pet', 'Horse') === false) return false;
+      if (pet === 'Horse' && neighborHas(house.index, 'hobby', 'Painter') === false) return false;
+
+      // Constraint 13: The person who plays football drinks orange juice.
+      if (hobby === 'Football' && drink !== null && drink !== 'Orange juice') return false;
+      if (drink === 'Orange juice' && hobby !== null && hobby !== 'Football') return false;
+
+      // Constraint 14: The Japanese person plays chess.
+      if (nationality === 'Japanese' && hobby !== null && hobby !== 'Chess') return false;
+      if (hobby === 'Chess' && nationality !== null && nationality !== 'Japanese') return false;
+
+      // Constraint 15: The Norwegian lives next to the blue house.
+      if (nationality === 'Norwegian' && neighborHas(house.index, 'color', 'Blue') === false) return false;
+      if (color === 'Blue' && neighborHas(house.index, 'nationality', 'Norwegian') === false) return false;
+
+      return true;
+    };
+
+    const attributes = ['color', 'nationality', 'pet', 'drink', 'hobby'];
+
+    const backtrack = (houseIndex, attributeIndex) => {
+      if (houseIndex === 5) {
+        return true;
+      }
+
+      const house = houses[houseIndex];
+      if (attributeIndex === attributes.length) {
+        return backtrack(houseIndex + 1, 0);
+      }
+
+      const attribute = attributes[attributeIndex];
+      for (const value of domains[attribute]) {
+        if (occupied[attribute].has(value)) continue;
+
+        assign(house, attribute, value);
+        const prev = houseIndex > 0 ? houses[houseIndex - 1] : null;
+        if (satisfies(house) && (!prev || satisfies(prev)) && backtrack(houseIndex, attributeIndex + 1)) {
+          return true;
+        }
+        unassign(house, attribute, value);
+      }
+      return false;
+    };
+
+    houses.forEach((house, index) => {
+      house.index = index;
+    });
+
+    if (!backtrack(0, 0)) {
+      throw new Error('Puzzle has no solution');
+    }
+
+    return houses;
+  }
+}

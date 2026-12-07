@@ -1,0 +1,49 @@
+class CircularBuffer<T> {
+
+    private final T[] buffer;
+    private int readIndex;
+    private int size;
+
+    @SuppressWarnings("unchecked")
+    CircularBuffer(final int size) {
+        buffer = (T[]) new Object[size];
+        readIndex = 0;
+    }
+
+    T read() throws BufferIOException {
+        if (size == 0) {
+            throw new BufferIOException("Tried to read from empty buffer");
+        }
+        T data = buffer[readIndex];
+        buffer[readIndex] = null;
+        readIndex = (readIndex + 1) % buffer.length;
+        size--;
+        return data;
+    }
+
+    void write(T data) throws BufferIOException {
+        if (size == buffer.length) {
+            throw new BufferIOException("Tried to write to full buffer");
+        }
+        overwrite(data);
+    }
+
+    void overwrite(T data) {
+        if (size == buffer.length) {
+            buffer[readIndex] = data;
+            readIndex = (readIndex + 1) % buffer.length;
+        } else {
+            buffer[(readIndex + size) % buffer.length] = data;
+            size++;
+        }
+    }
+
+    void clear() {
+        for (int i = 0; i < buffer.length; i++) {
+            buffer[i] = null;
+        }
+        readIndex = 0;
+        size = 0;
+    }
+
+}

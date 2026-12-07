@@ -1,0 +1,51 @@
+//
+// This is the solution file for the 'OCR Numbers' exercise.
+//
+
+const DIGITS = [
+  [' _ ', '| |', '|_|', '   '], // 0
+  ['   ', '  |', '  |', '   '], // 1
+  [' _ ', ' _|', '|_ ', '   '], // 2
+  [' _ ', ' _|', ' _|', '   '], // 3
+  ['   ', '|_|', '  |', '   '], // 4
+  [' _ ', '|_ ', ' _|', '   '], // 5
+  [' _ ', '|_ ', '|_|', '   '], // 6
+  [' _ ', '  |', '  |', '   '], // 7
+  [' _ ', '|_|', '|_|', '   '], // 8
+  [' _ ', '|_|', ' _|', '   '], // 9
+];
+
+const PATTERN_MAP = {};
+DIGITS.forEach((pattern, index) => {
+  PATTERN_MAP[pattern.join('')] = String(index);
+});
+
+export const convert = (input) => {
+  const lines = input.split('\n');
+
+  if (lines.length % 4 !== 0) {
+    throw new Error('Input height must be a multiple of four');
+  }
+
+  const width = Math.max(...lines.map((line) => line.length));
+
+  if (width % 3 !== 0) {
+    throw new Error('Input width must be a multiple of three');
+  }
+
+  // Pad each row to the full width so every cell is exactly three columns wide.
+  const padded = lines.map((line) => line.padEnd(width, ' '));
+
+  const results = [];
+  for (let top = 0; top < padded.length; top += 4) {
+    const block = padded.slice(top, top + 4);
+    let number = '';
+    for (let col = 0; col < width; col += 3) {
+      const cell = block.map((row) => row.slice(col, col + 3)).join('');
+      number += PATTERN_MAP[cell] ?? '?';
+    }
+    results.push(number);
+  }
+
+  return results.join(',');
+};

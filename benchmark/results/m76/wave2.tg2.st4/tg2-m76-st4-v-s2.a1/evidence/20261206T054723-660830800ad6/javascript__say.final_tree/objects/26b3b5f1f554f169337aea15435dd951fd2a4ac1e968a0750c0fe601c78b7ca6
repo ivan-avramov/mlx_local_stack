@@ -1,0 +1,96 @@
+const UNITS = [
+  '',
+  'thousand',
+  'million',
+  'billion',
+];
+
+const ONES = [
+  '',
+  'one',
+  'two',
+  'three',
+  'four',
+  'five',
+  'six',
+  'seven',
+  'eight',
+  'nine',
+  'ten',
+  'eleven',
+  'twelve',
+  'thirteen',
+  'fourteen',
+  'fifteen',
+  'sixteen',
+  'seventeen',
+  'eighteen',
+  'nineteen',
+];
+
+const TENS = [
+  '',
+  '',
+  'twenty',
+  'thirty',
+  'forty',
+  'fifty',
+  'sixty',
+  'seventy',
+  'eighty',
+  'ninety',
+];
+
+const sayBelowHundred = (n) => {
+  if (n < 20) {
+    return ONES[n];
+  }
+
+  const tens = TENS[Math.floor(n / 10)];
+  const ones = n % 10;
+
+  return ones === 0 ? tens : `${tens}-${ONES[ones]}`;
+};
+
+const sayBelowThousand = (n) => {
+  const hundreds = Math.floor(n / 100);
+  const remainder = n % 100;
+
+  const parts = [];
+
+  if (hundreds > 0) {
+    parts.push(`${ONES[hundreds]} hundred`);
+  }
+
+  if (remainder > 0) {
+    parts.push(sayBelowHundred(remainder));
+  }
+
+  return parts.join(' ');
+};
+
+export const say = (n) => {
+  if (n < 0 || n > 999_999_999_999) {
+    throw new Error('Number must be between 0 and 999,999,999,999.');
+  }
+
+  if (n === 0) {
+    return 'zero';
+  }
+
+  const chunks = [];
+
+  let remainder = n;
+
+  for (let scale = 0; remainder > 0; scale += 1) {
+    const chunk = remainder % 1000;
+
+    if (chunk > 0) {
+      chunks.unshift(`${sayBelowThousand(chunk)} ${UNITS[scale]}`);
+    }
+
+    remainder = Math.floor(remainder / 1000);
+  }
+
+  return chunks.join(' ').trim();
+};

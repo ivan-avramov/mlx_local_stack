@@ -1,0 +1,42 @@
+#include "perfect_numbers.h"
+
+#include <cmath>
+#include <stdexcept>
+
+namespace perfect_numbers {
+
+namespace {
+
+long long aliquot_sum(int number) {
+    long long sum = 1;
+    for (long long factor = 2; factor * factor <= number; ++factor) {
+        if (number % factor == 0) {
+            sum += factor;
+            const long long other = number / factor;
+            if (other != factor) {
+                sum += other;
+            }
+        }
+    }
+    return sum;
+}
+
+}  // namespace
+
+classification classify(int number) {
+    if (number <= 0) {
+        throw std::domain_error("classify() expects a positive integer");
+    }
+
+    const long long sum = (number == 1) ? 0 : aliquot_sum(number);
+
+    if (sum == number) {
+        return classification::perfect;
+    }
+    if (sum > number) {
+        return classification::abundant;
+    }
+    return classification::deficient;
+}
+
+}  // namespace perfect_numbers

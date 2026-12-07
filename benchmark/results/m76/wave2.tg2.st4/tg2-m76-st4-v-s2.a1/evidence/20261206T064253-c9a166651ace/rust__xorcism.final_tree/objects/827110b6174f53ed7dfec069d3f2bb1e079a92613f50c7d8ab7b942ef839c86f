@@ -1,0 +1,120 @@
+use std::borrow::Borrow;
+
+#[cfg(feature = "io")]
+use std::io::{Read, Write};
+
+/// A munger which XORs a key with some data
+#[derive(Clone)]
+pub struct Xorcism<'a> {
+    key: &'a [u8],
+    pos: usize,
+}
+
+impl<'a> Xorcism<'a> {
+    /// Create a new Xorcism munger from a key
+    ///
+    /// Should accept anything which has a cheap conversion to a byte slice.
+    pub fn new<Key: AsRef<[u8]> + ?Sized>(key: &Key) -> Xorcism<'_> {
+        Xorcism {
+            key: key.as_ref(),
+            pos: 0,
+        }
+    }
+
+    /// XOR each byte of the input buffer with a byte from the key.
+    ///
+    /// Note that this is stateful: repeated calls are likely to produce different results,
+    /// even with identical inputs.
+    pub fn munge_in_place(&mut self, data: &mut [u8]) {
+        for byte in data.iter_mut() {
+            *byte ^= self.key[self.pos % self.key.len()];
+            self.pos += 1;
+        }
+    }
+
+    /// XOR each byte of the data with a byte from the key.
+    ///
+    /// Note that this is stateful: repeated calls are likely to produce different results,
+    /// even with identical inputs.
+    ///
+    /// Should accept anything which has a cheap conversion to a byte iterator.
+    /// Shouldn't matter whether the byte iterator's values are owned or borrowed.
+    pub fn munge<'b, Data: IntoIterator>(
+        &'b mut self,
+        data: Data,
+    ) -> impl Iterator<Item = u8> + 'b + use<'b, 'a, Data>
+    where
+        Data::Item: Borrow<u8>,
+        Data::IntoIter: 'b,
+    {
+        data.into_iter().map(move |item| {
+            let key_byte = self.key[self.pos % self.key.len()];
+            self.pos += 1;
+            *item.borrow() ^ key_byte
+        })
+    }
+}
+
+#[cfg(feature = "io")]
+mod io {
+    use std::io::{Read, Result, Write};
+
+    use super::Xorcism;
+
+    /// A `Read` adaptor which XORs data read from an inner reader with a key.
+    pub struct Reader<'a, R> {
+        xs: Xorcism<'a>,
+        inner: R,
+    }
+
+    impl<'a, R> Reader<'a, R> {
+        pub(super) fn new(xs: Xorcism<'a>, inner: R) -> Self {
+            Reader { xs, inner }
+        }
+    }
+
+    impl<'a, R: Read> Read for Reader<'a, R> {
+        fn read(&mut self, buf: &mut [u8]) -> Result<usize> {
+            let n = self.inner.read(buf)?;
+            self.xs.munge_in_place(&mut buf[..n]);
+            Ok(n)
+        }
+    }
+
+    /// A `Write` adaptor which XORs data written to an inner writer with a key.
+    pub struct Writer<'a, W> {
+        xs: Xorcism<'a>,
+        inner: W,
+    }
+
+    impl<'a, W> Writer<'a, W> {
+        pub(super) fn new(xs: Xorcism<'a>, inner: W) -> Self {
+            Writer { xs, inner }
+        }
+    }
+
+    impl<'a, W: Write> Write for Writer<'a, W> {
+        fn write(&mut self, buf: &[u8]) -> Result<usize> {
+            let mut out = buf.to_vec();
+            self.xs.munge_in_place(&mut out);
+            self.inner.write(&out)
+        }
+
+        fn flush(&mut self) -> Result<()> {
+            self.inner.flush()
+        }
+    }
+}
+
+#[cfg(feature = "io")]
+impl<'a> Xorcism<'a> {
+    /// Convert this munger into a `Read` adaptor which XORs the data it reads.
+    pub fn reader<T: Read>(self, inner: T) -> impl Read + use<'a, T> {
+        io::Reader::new(self, inner)
+    }
+
+    /// Convert this munger into a `Write` adaptor which XORs the data it writes.
+    pub fn writer<T: Write>(self, inner: T) -> impl Write + use<'a, T> {
+        io::Writer::new(self, inner)
+    }
+}

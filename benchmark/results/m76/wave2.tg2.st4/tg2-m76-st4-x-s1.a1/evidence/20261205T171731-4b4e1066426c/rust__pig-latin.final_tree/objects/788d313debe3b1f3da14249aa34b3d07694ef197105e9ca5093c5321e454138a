@@ -1,0 +1,41 @@
+fn is_vowel(c: char) -> bool {
+    matches!(c, 'a' | 'e' | 'i' | 'o' | 'u')
+}
+
+fn translate_word(word: &str) -> String {
+    let chars: Vec<char> = word.chars().collect();
+
+    // Find where the leading consonant cluster ends.
+    // Rule 1 exception: words starting with "xr" or "yt" keep their prefix.
+    let mut split = 0;
+    if !(word.starts_with("xr") || word.starts_with("yt")) {
+        for (i, &c) in chars.iter().enumerate() {
+            if is_vowel(c) {
+                split = i;
+                break;
+            }
+            // Rule 3: a "qu" following consonants moves together with them.
+            if c == 'q' && chars.get(i + 1) == Some(&'u') {
+                split = i + 2;
+                break;
+            }
+            // Rule 4: a "y" after at least one consonant acts as a vowel.
+            if c == 'y' && i > 0 {
+                split = i;
+                break;
+            }
+        }
+    }
+
+    let rest: String = chars[split..].iter().collect();
+    let moved: String = chars[..split].iter().collect();
+    format!("{rest}{moved}ay")
+}
+
+pub fn translate(input: &str) -> String {
+    input
+        .split_whitespace()
+        .map(translate_word)
+        .collect::<Vec<_>>()
+        .join(" ")
+}

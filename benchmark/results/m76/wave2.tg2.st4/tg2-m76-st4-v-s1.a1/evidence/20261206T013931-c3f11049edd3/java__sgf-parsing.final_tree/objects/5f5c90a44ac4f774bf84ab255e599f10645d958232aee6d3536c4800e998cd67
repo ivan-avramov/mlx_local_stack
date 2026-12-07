@@ -1,0 +1,128 @@
+import java.util.ArrayList;
+import java.util.HashMap;
+import java.util.List;
+import java.util.Map;
+
+public class SgfParsing {
+
+    private String input;
+    private int pos;
+
+    public SgfNode parse(String input) throws SgfParsingException {
+        this.input = input;
+        this.pos = 0;
+        SgfNode root = parseTree();
+        if (pos != input.length()) {
+            throw new SgfParsingException("Unexpected trailing input");
+        }
+        return root;
+    }
+
+    // tree = '(' node+ tree* ')'
+    private SgfNode parseTree() throws SgfParsingException {
+        expect('(');
+        List<SgfNode> nodes = new ArrayList<>();
+        while (pos < input.length() && input.charAt(pos) != ')') {
+            if (input.charAt(pos) == ';') {
+                nodes.add(parseNode());
+            } else {
+                nodes.add(parseTree());
+            }
+        }
+        if (nodes.isEmpty()) {
+            throw new SgfParsingException("Tree with no nodes");
+        }
+        expect(')');
+        // The first node is the root; the rest become its children.
+        SgfNode root = nodes.get(0);
+        for (int i = 1; i < nodes.size(); i++) {
+            root.appendChild(nodes.get(i));
+        }
+        return root;
+    }
+
+    // node = ';' property+
+    private SgfNode parseNode() throws SgfParsingException {
+        expect(';');
+        Map<String, List<String>> properties = new HashMap<>();
+        while (pos < input.length()
+                && input.charAt(pos) != ')'
+                && input.charAt(pos) != '('
+                && input.charAt(pos) != ';') {
+            String key = parseKey();
+            List<String> values = new ArrayList<>();
+            while (pos < input.length() && input.charAt(pos) == '[') {
+                values.add(parseValue());
+            }
+            if (values.isEmpty()) {
+                throw new SgfParsingException("Property without value");
+            }
+            properties.put(key, values);
+        }
+        return new SgfNode(properties);
+    }
+
+    // key = 1+ uppercase letters
+    private String parseKey() throws SgfParsingException {
+        int start = pos;
+        while (pos < input.length() && Character.isUpperCase(input.charAt(pos))) {
+            pos++;
+        }
+        if (pos == start) {
+            throw new SgfParsingException("Property key must be uppercase");
+        }
+        return input.substring(start, pos);
+    }
+
+    // value = '[' text ']'
+    private String parseValue() throws SgfParsingException {
+        expect('[');
+        StringBuilder sb = new StringBuilder();
+        while (pos < input.length() && input.charAt(pos) != ']') {
+            char c = input.charAt(pos);
+            if (c == '\\') {
+                pos++;
+                if (pos >= input.length()) {
+                    throw new SgfParsingException("Unexpected end of input");
+                }
+                char next = input.charAt(pos);
+                if (next == '\n') {
+                    // A newline immediately after a backslash is removed.
+                    pos++;
+                } else {
+                    // Any other character after a backslash is inserted as-is.
+                    sb.append(next);
+                    pos++;
+                }
+            } else if (c == '\n') {
+                // Newlines not immediately after a backslash remain as newlines.
+                sb.append(c);
+                pos++;
+            } else if (c == '\t') {
+                // Tabs are preserved (matches the test expectation).
+                sb.append(c);
+                pos++;
+            } else if (isSpaceLike(c)) {
+                // Other whitespace is converted to a space.
+                sb.append(' ');
+                pos++;
+            } else {
+                sb.append(c);
+                pos++;
+            }
+        }
+        expect(']');
+        return sb.toString();
+    }
+
+    private boolean isSpaceLike(char c) {
+        return c == ' ' || c == '\r' || c == '\f';
+    }
+
+    private void expect(char c) throws SgfParsingException {
+        if (pos >= input.length() || input.charAt(pos) != c) {
+            throw new SgfParsingException("Expected '" + c + "'");
+        }
+        pos++;
+    }
+}

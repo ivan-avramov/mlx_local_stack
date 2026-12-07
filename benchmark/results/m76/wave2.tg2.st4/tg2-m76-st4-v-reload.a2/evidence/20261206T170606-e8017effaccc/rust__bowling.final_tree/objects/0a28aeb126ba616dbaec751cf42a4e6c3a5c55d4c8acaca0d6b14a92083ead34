@@ -1,0 +1,90 @@
+#[derive(Debug, PartialEq, Eq)]
+pub enum Error {
+    NotEnoughPinsLeft,
+    GameComplete,
+}
+
+pub struct BowlingGame {
+    rolls: Vec<u16>,
+    frame: u8,
+    pins_left: u16,
+    rolls_in_frame: u8,
+    rolls_in_final_frame: u8,
+}
+
+impl BowlingGame {
+    pub fn new() -> Self {
+        Self {
+            rolls: Vec::new(),
+            frame: 0,
+            pins_left: 10,
+            rolls_in_frame: 0,
+            rolls_in_final_frame: 0,
+        }
+    }
+
+    pub fn roll(&mut self, pins: u16) -> Result<(), Error> {
+        if self.frame == 10 {
+            return Err(Error::GameComplete);
+        }
+        if pins > self.pins_left {
+            return Err(Error::NotEnoughPinsLeft);
+        }
+
+        self.rolls.push(pins);
+        self.pins_left -= pins;
+        self.rolls_in_frame += 1;
+
+        if self.frame < 9 {
+            if self.pins_left == 0 || self.rolls_in_frame == 2 {
+                self.frame += 1;
+                self.pins_left = 10;
+                self.rolls_in_frame = 0;
+            }
+        } else {
+            // The tenth frame allows up to three rolls: a strike or spare
+            // earns one or two fill balls, but a strike or spare on a
+            // fill ball does not earn any more.
+            self.rolls_in_final_frame += 1;
+            // The game ends after three rolls, or after two rolls that
+            // form an open frame (the first roll was not a strike).
+            if self.rolls_in_final_frame == 3
+                || (self.rolls_in_final_frame == 2
+                    && self.rolls_in_frame == 2
+                    && self.pins_left > 0)
+            {
+                self.frame = 10;
+            } else if self.pins_left == 0 {
+                self.pins_left = 10;
+                self.rolls_in_frame = 0;
+            }
+        }
+
+        Ok(())
+    }
+
+    pub fn score(&self) -> Option<u16> {
+        if self.frame != 10 {
+            return None;
+        }
+
+        let rolls = &self.rolls;
+        let mut total = 0u16;
+        let mut i = 0;
+
+        for _ in 0..10 {
+            if rolls[i] == 10 {
+                total += 10 + rolls[i + 1] + rolls[i + 2];
+                i += 1;
+            } else if rolls[i] + rolls[i + 1] == 10 {
+                total += 10 + rolls[i + 2];
+                i += 2;
+            } else {
+                total += rolls[i] + rolls[i + 1];
+                i += 2;
+            }
+        }
+
+        Some(total)
+    }
+}

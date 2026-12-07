@@ -1,0 +1,149 @@
+//! Generate musical scales from a tonic and a sequence of intervals.
+//!
+//! Scales are built on the twelve-pitch chromatic scale. Each pitch has a
+//! position (0-11) and can be spelled with either sharps or flats. The tonic
+//! determines which spelling is used for the whole scale.
+
+use std::fmt;
+
+/// Errors that can arise while constructing a [`Scale`].
+#[derive(Debug)]
+pub enum Error {
+    /// The tonic is not a valid pitch name.
+    InvalidTonic,
+    /// An interval character is not one of `m`, `M`, or `A`.
+    InvalidInterval,
+}
+
+impl fmt::Display for Error {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Error::InvalidTonic => write!(f, "invalid tonic"),
+            Error::InvalidInterval => write!(f, "invalid interval"),
+        }
+    }
+}
+
+impl std::error::Error for Error {}
+
+/// A musical scale: a tonic, a spelling (sharps or flats), and the intervals
+/// that connect successive notes.
+pub struct Scale {
+    tonic: usize,
+    spelling: Spelling,
+    intervals: Vec<usize>,
+}
+
+/// Whether the scale's pitches are spelled with sharps or flats.
+#[derive(Clone, Copy, PartialEq)]
+enum Spelling {
+    Sharps,
+    Flats,
+}
+
+/// The chromatic scale spelled with sharps, indexed by pitch position.
+const CHROMATIC_SHARPS: [&str; 12] = [
+    "A", "A#", "B", "C", "C#", "D", "D#", "E", "F", "F#", "G", "G#",
+];
+
+/// The chromatic scale spelled with flats, indexed by pitch position.
+const CHROMATIC_FLATS: [&str; 12] = [
+    "A", "Bb", "B", "C", "Db", "D", "Eb", "E", "F", "Gb", "G", "Ab",
+];
+
+/// Tonics that are spelled with flats. Any other tonic is spelled with sharps.
+///
+/// These are the keys from the "Use Flats" list:
+/// F, Bb, Eb, Ab, Db, Gb major and d, g, c, f, bb, eb minor.
+const FLATS_TONICS: [&str; 12] = [
+    "F", "Bb", "Eb", "Ab", "Db", "Gb", "d", "g", "c", "f", "bb", "eb",
+];
+
+impl Scale {
+    /// Construct a scale from a tonic and a string of intervals.
+    ///
+    /// Each interval character is one of:
+    /// - `m`: half step (minor second), 1 semitone
+    /// - `M`: whole step (major second), 2 semitones
+    /// - `A`: augmented second, 3 semitones
+    pub fn new(tonic: &str, intervals: &str) -> Result<Scale, Error> {
+        let spelling = if FLATS_TONICS.contains(&tonic) {
+            Spelling::Flats
+        } else {
+            Spelling::Sharps
+        };
+        let tonic = tonic_index(tonic).ok_or(Error::InvalidTonic)?;
+        let intervals = parse_intervals(intervals)?;
+        Ok(Scale {
+            tonic,
+            spelling,
+            intervals,
+        })
+    }
+
+    /// Construct a chromatic scale (all half steps) starting at the tonic.
+    pub fn chromatic(tonic: &str) -> Result<Scale, Error> {
+        Self::new(tonic, "mmmmmmmmmmmm")
+    }
+
+    /// List the notes of the scale, starting and ending on the tonic.
+    pub fn enumerate(&self) -> Vec<String> {
+        let mut notes = vec![self.note_name(self.tonic)];
+        let mut idx = self.tonic;
+        for interval in &self.intervals {
+            idx = (idx + interval) % 12;
+            notes.push(self.note_name(idx));
+        }
+        notes
+    }
+
+    fn note_name(&self, idx: usize) -> String {
+        match self.spelling {
+            Spelling::Sharps => CHROMATIC_SHARPS[idx].to_string(),
+            Spelling::Flats => CHROMATIC_FLATS[idx].to_string(),
+        }
+    }
+}
+
+/// Parse an interval string into a list of semitone counts.
+///
+/// Each character is one of `m` (1), `M` (2), or `A` (3).
+fn parse_intervals(intervals: &str) -> Result<Vec<usize>, Error> {
+    intervals
+        .chars()
+        .map(|c| match c {
+            'm' => Ok(1),
+            'M' => Ok(2),
+            'A' => Ok(3),
+            _ => Err(Error::InvalidInterval),
+        })
+        .collect()
+}
+
+/// Map a tonic name (e.g. `"C"`, `"F#"`, `"bb"`) to its pitch position 0-11.
+///
+/// The letter is matched case-insensitively; an optional trailing `#` or `b`
+/// adjusts the position by one semitone.
+fn tonic_index(tonic: &str) -> Option<usize> {
+    let mut chars = tonic.chars();
+    let base = match chars.next()? {
+        'A' | 'a' => 0,
+        'B' | 'b' => 2,
+        'C' | 'c' => 3,
+        'D' | 'd' => 5,
+        'E' | 'e' => 7,
+        'F' | 'f' => 8,
+        'G' | 'g' => 10,
+        _ => return None,
+    };
+    let accidental = match chars.next() {
+        None => 0,
+        Some('#') => 1,
+        Some('b') => 11, // -1 mod 12
+        _ => return None,
+    };
+    if chars.next().is_some() {
+        return None;
+    }
+    Some((base + accidental) % 12)
+}

@@ -1,0 +1,47 @@
+#include "phone_number.h"
+
+#include <stdexcept>
+
+namespace phone_number {
+
+phone_number::phone_number(const std::string& raw) {
+    for (const char c : raw) {
+        if (c == '+') {
+            continue;
+        }
+        if (c < '0' || c > '9') {
+            // Allow common formatting characters: spaces, parentheses,
+            // hyphens, and dots.
+            if (c != ' ' && c != '(' && c != ')' && c != '-' && c != '.') {
+                throw std::domain_error("phone number contains invalid characters");
+            }
+            continue;
+        }
+        digits_ += c;
+    }
+
+    if (digits_.size() == 11) {
+        if (digits_.front() != '1') {
+            throw std::domain_error("invalid country code");
+        }
+        digits_.erase(digits_.begin());
+    }
+
+    if (digits_.size() != 10) {
+        throw std::domain_error("invalid number of digits");
+    }
+
+    if (digits_[0] == '0' || digits_[0] == '1') {
+        throw std::domain_error("area code must start with 2-9");
+    }
+
+    if (digits_[3] == '0' || digits_[3] == '1') {
+        throw std::domain_error("exchange code must start with 2-9");
+    }
+}
+
+std::string phone_number::number() const {
+    return digits_;
+}
+
+}  // namespace phone_number

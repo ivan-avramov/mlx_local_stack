@@ -1,0 +1,166 @@
+#include "zebra_puzzle.h"
+
+#include <array>
+#include <cstdlib>
+
+namespace zebra_puzzle {
+
+namespace {
+
+constexpr int N = 5;  // number of houses
+
+// Attribute rows of the grid.
+enum Attr { Color = 0, Nationality, Pet, Drink, Hobby, AttrCount };
+
+// Value indices within each attribute (each attribute is a permutation of 0..4).
+// Colors:      0=red  1=green  2=ivory  3=yellow  4=blue
+// Nationality: 0=Englishman 1=Spaniard 2=Ukrainian 3=Norwegian 4=Japanese
+// Pets:        0=dog  1=snail  2=fox    3=horse    4=zebra
+// Drinks:      0=coffee 1=tea  2=milk   3=orange juice 4=water
+// Hobbies:     0=dancing 1=reading 2=painter 3=football 4=chess
+
+const char* const kNationalityNames[] = {
+    "Englishman", "Spaniard", "Ukrainian", "Norwegian", "Japanese",
+};
+
+// grid[attribute][house] = value, or -1 when unassigned.
+using Grid = std::array<std::array<int, N>, AttrCount>;
+
+// House index where `attr` holds `val`, or -1 if not yet placed.
+int findHouse(const Grid& g, int attr, int val) {
+    for (int h = 0; h < N; ++h) {
+        if (g[attr][h] == val) return h;
+    }
+    return -1;
+}
+
+// `a` is immediately to the right of `b` (a's index == b's index + 1).
+// Handles partially assigned grids.
+bool rightOf(const Grid& g, int attrA, int valA, int attrB, int valB) {
+    const int a = findHouse(g, attrA, valA);
+    const int b = findHouse(g, attrB, valB);
+    if (a >= 0 && b >= 0) return a == b + 1;
+    if (a >= 0) {
+        if (a == 0) return false;
+        return g[attrB][a - 1] < 0 || g[attrB][a - 1] == valB;
+    }
+    if (b >= 0) {
+        if (b == N - 1) return false;
+        return g[attrA][b + 1] < 0 || g[attrA][b + 1] == valA;
+    }
+    return true;
+}
+
+// `a` is in a house next to the house of `b`. Handles partially assigned grids.
+bool nextTo(const Grid& g, int attrA, int valA, int attrB, int valB) {
+    const int a = findHouse(g, attrA, valA);
+    const int b = findHouse(g, attrB, valB);
+    if (a >= 0 && b >= 0) return std::abs(a - b) == 1;
+    if (a >= 0) {
+        bool possible = false;
+        if (a > 0 && (g[attrB][a - 1] < 0 || g[attrB][a - 1] == valB)) possible = true;
+        if (a < N - 1 && (g[attrB][a + 1] < 0 || g[attrB][a + 1] == valB)) possible = true;
+        return possible;
+    }
+    if (b >= 0) {
+        bool possible = false;
+        if (b > 0 && (g[attrA][b - 1] < 0 || g[attrA][b - 1] == valA)) possible = true;
+        if (b < N - 1 && (g[attrA][b + 1] < 0 || g[attrA][b + 1] == valA)) possible = true;
+        return possible;
+    }
+    return true;
+}
+
+// Returns false if any clue is violated by the (possibly partial) grid.
+bool consistent(const Grid& g) {
+    for (int h = 0; h < N; ++h) {
+        const int c = g[Color][h];
+        const int n = g[Nationality][h];
+        const int p = g[Pet][h];
+        const int d = g[Drink][h];
+        const int o = g[Hobby][h];
+
+        // 2. The Englishman lives in the red house.
+        if ((n == 0 && c >= 0 && c != 0) || (c == 0 && n >= 0 && n != 0)) return false;
+        // 3. The Spaniard owns the dog.
+        if ((n == 1 && p >= 0 && p != 0) || (p == 0 && n >= 0 && n != 1)) return false;
+        // 4. The person in the green house drinks coffee.
+        if ((c == 1 && d >= 0 && d != 0) || (d == 0 && c >= 0 && c != 1)) return false;
+        // 5. The Ukrainian drinks tea.
+        if ((n == 2 && d >= 0 && d != 1) || (d == 1 && n >= 0 && n != 2)) return false;
+        // 7. The snail owner likes to go dancing.
+        if ((p == 1 && o >= 0 && o != 0) || (o == 0 && p >= 0 && p != 1)) return false;
+        // 8. The person in the yellow house is a painter.
+        if ((c == 3 && o >= 0 && o != 2) || (o == 2 && c >= 0 && c != 3)) return false;
+        // 13. The person who plays football drinks orange juice.
+        if ((o == 3 && d >= 0 && d != 3) || (d == 3 && o >= 0 && o != 3)) return false;
+        // 14. The Japanese person plays chess.
+        if ((n == 4 && o >= 0 && o != 4) || (o == 4 && n >= 0 && n != 4)) return false;
+    }
+
+    // 9. The person in the middle house drinks milk.
+    if (g[Drink][2] >= 0 && g[Drink][2] != 2) return false;
+    // 10. The Norwegian lives in the first house.
+    if (g[Nationality][0] >= 0 && g[Nationality][0] != 3) return false;
+
+    // 6. The green house is immediately to the right of the ivory house.
+    if (!rightOf(g, Color, 1, Color, 2)) return false;
+    // 11. The person who enjoys reading lives next to the person with the fox.
+    if (!nextTo(g, Hobby, 1, Pet, 2)) return false;
+    // 12. The painter's house is next to the house with the horse.
+    if (!nextTo(g, Hobby, 2, Pet, 3)) return false;
+    // 15. The Norwegian lives next to the blue house.
+    if (!nextTo(g, Nationality, 3, Color, 4)) return false;
+
+    return true;
+}
+
+bool search(Grid& g, int house, std::array<std::array<bool, N>, AttrCount>& used) {
+    if (house == N) return true;  // all houses filled and consistent
+
+    for (int c = 0; c < N; ++c)
+        for (int n = 0; n < N; ++n)
+            for (int p = 0; p < N; ++p)
+                for (int d = 0; d < N; ++d)
+                    for (int o = 0; o < N; ++o) {
+                        if (used[Color][c] || used[Nationality][n] || used[Pet][p] ||
+                            used[Drink][d] || used[Hobby][o]) {
+                            continue;
+                        }
+                        g[Color][house] = c;
+                        g[Nationality][house] = n;
+                        g[Pet][house] = p;
+                        g[Drink][house] = d;
+                        g[Hobby][house] = o;
+                        used[Color][c] = used[Nationality][n] = used[Pet][p] =
+                            used[Drink][d] = used[Hobby][o] = true;
+
+                        if (consistent(g) && search(g, house + 1, used)) return true;
+
+                        used[Color][c] = used[Nationality][n] = used[Pet][p] =
+                            used[Drink][d] = used[Hobby][o] = false;
+                        g[Color][house] = g[Nationality][house] = g[Pet][house] =
+                            g[Drink][house] = g[Hobby][house] = -1;
+                    }
+    return false;
+}
+
+}  // namespace
+
+Solution solve() {
+    Grid g;
+    for (auto& row : g) row.fill(-1);
+    std::array<std::array<bool, N>, AttrCount> used;
+    for (auto& row : used) row.fill(false);
+
+    search(g, 0, used);
+
+    Solution s;
+    const int waterHouse = findHouse(g, Drink, 4);  // 4 = water
+    const int zebraHouse = findHouse(g, Pet, 4);    // 4 = zebra
+    s.drinksWater = kNationalityNames[g[Nationality][waterHouse]];
+    s.ownsZebra = kNationalityNames[g[Nationality][zebraHouse]];
+    return s;
+}
+
+}  // namespace zebra_puzzle

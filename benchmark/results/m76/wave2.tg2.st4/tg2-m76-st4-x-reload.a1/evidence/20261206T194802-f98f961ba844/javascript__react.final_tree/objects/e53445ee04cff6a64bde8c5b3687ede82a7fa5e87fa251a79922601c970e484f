@@ -1,0 +1,81 @@
+//
+// This is only a SKELETON file for the 'React' exercise. It's been provided as a
+// convenience to get you started writing code faster.
+//
+
+const allComputeCells = new Set();
+const dirtyCells = new Set();
+
+function recompute() {
+  // Recompute dirty cells whose inputs have all settled, repeating until the
+  // system reaches a stable state.
+  let progress = true;
+  while (progress) {
+    progress = false;
+    for (const cell of allComputeCells) {
+      if (dirtyCells.has(cell) && cell.inputs.every((input) => !dirtyCells.has(input))) {
+        dirtyCells.delete(cell);
+        const newValue = cell.fn(cell.inputs);
+        if (newValue !== cell.value) {
+          cell.value = newValue;
+          dirtyCells.add(cell);
+          cell.dependents.forEach((dependent) => dirtyCells.add(dependent));
+          cell.callbacks.forEach((callback) => callback.call(cell));
+        }
+        progress = true;
+      }
+    }
+  }
+}
+
+export class InputCell {
+  constructor(value) {
+    this.value = value;
+    this.dependents = [];
+  }
+
+  setValue(value) {
+    if (this.value === value) {
+      return;
+    }
+    this.value = value;
+    this.dependents.forEach((dependent) => dirtyCells.add(dependent));
+    recompute();
+  }
+}
+
+export class ComputeCell {
+  constructor(inputCells, fn) {
+    this.inputs = inputCells;
+    this.fn = fn;
+    this.dependents = [];
+    this.callbacks = [];
+    this.value = this.fn(inputCells);
+    for (const input of inputCells) {
+      input.dependents.push(this);
+    }
+    allComputeCells.add(this);
+  }
+
+  addCallback(cb) {
+    this.callbacks.push(cb);
+  }
+
+  removeCallback(cb) {
+    const index = this.callbacks.indexOf(cb);
+    if (index !== -1) {
+      this.callbacks.splice(index, 1);
+    }
+  }
+}
+
+export class CallbackCell {
+  constructor(fn) {
+    this.fn = fn;
+    this.values = [];
+  }
+
+  call(cell) {
+    this.values.push(this.fn(cell));
+  }
+}

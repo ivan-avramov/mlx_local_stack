@@ -1,0 +1,34 @@
+#include "dnd_character.h"
+
+#include <algorithm>
+#include <array>
+#include <random>
+
+namespace dnd_character {
+
+int modifier(int score) {
+    const int diff = score - 10;
+    // Floor division: round down, even for negative values.
+    return diff / 2 - (diff % 2 < 0 ? 1 : 0);
+}
+
+int ability() {
+    static std::mt19937 rng{std::random_device{}()};
+    static std::uniform_int_distribution<int> die{1, 6};
+
+    std::array<int, 4> rolls{die(rng), die(rng), die(rng), die(rng)};
+    std::sort(rolls.begin(), rolls.end());
+    return rolls[1] + rolls[2] + rolls[3];  // discard the lowest die
+}
+
+Character::Character() :
+    strength(ability()),
+    dexterity(ability()),
+    constitution(ability()),
+    intelligence(ability()),
+    wisdom(ability()),
+    charisma(ability()),
+    hitpoints(10 + modifier(constitution)) {
+}
+
+}  // namespace dnd_character

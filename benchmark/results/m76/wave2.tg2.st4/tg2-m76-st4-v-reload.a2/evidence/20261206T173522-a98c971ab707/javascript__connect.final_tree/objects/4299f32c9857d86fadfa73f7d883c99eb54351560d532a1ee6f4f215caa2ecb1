@@ -1,0 +1,60 @@
+//
+// This is only a SKELETON file for the 'Connect' exercise. It's been provided as a
+// convenience to get you started writing code faster.
+//
+
+export class Board {
+  constructor(rows) {
+    this.rows = rows.map((row) => row.trim().split(' '));
+  }
+
+  winner() {
+    return this.findWinner('X') || this.findWinner('O');
+  }
+
+  findWinner(player) {
+    const rows = this.rows.length;
+    const cols = this.rows[0].length;
+
+    const isOnBoard = (row, col) =>
+      row >= 0 && row < rows && col >= 0 && col < cols;
+
+    const isPlayer = (row, col) => this.rows[row][col] === player;
+
+    const isEdge = (row, col) =>
+      player === 'X' ? col === cols - 1 : row === rows - 1;
+
+    const visited = new Set();
+
+    const search = (row, col) => {
+      const key = `${row},${col}`;
+      if (visited.has(key) || !isOnBoard(row, col) || !isPlayer(row, col)) {
+        return false;
+      }
+      visited.add(key);
+      if (isEdge(row, col)) {
+        return true;
+      }
+      return [
+        [row - 1, col],
+        [row - 1, col + 1],
+        [row, col - 1],
+        [row, col + 1],
+        [row + 1, col - 1],
+        [row + 1, col],
+      ].some(([r, c]) => search(r, c));
+    };
+
+    const startEdge = (row, col) =>
+      player === 'X' ? col === 0 : row === 0;
+
+    for (let row = 0; row < rows; row++) {
+      for (let col = 0; col < cols; col++) {
+        if (isPlayer(row, col) && startEdge(row, col) && search(row, col)) {
+          return player;
+        }
+      }
+    }
+    return '';
+  }
+}

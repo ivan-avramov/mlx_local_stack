@@ -1,0 +1,43 @@
+//
+
+const DIGITS = [
+  [' _ ', '| |', '|_|'],
+  ['   ', '  |', '  |'],
+  [' _ ', ' _|', '|_ '],
+  [' _ ', ' _|', ' _|'],
+  ['   ', '|_|', '  |'],
+  [' _ ', '|_ ', ' _|'],
+  [' _ ', '|_ ', '|_|'],
+  [' _ ', '  |', '  |'],
+  [' _ ', '|_|', '|_|'],
+  [' _ ', '|_|', ' _|'],
+];
+
+const recognize = (rows) => {
+  const key = rows.slice(0, 3).join('\n');
+  const index = DIGITS.findIndex((digit) => digit.join('\n') === key);
+  return index === -1 ? '?' : String(index);
+};
+
+export const convert = (input) => {
+  const lines = input.split('\n');
+  if (lines.length % 4 !== 0) {
+    throw new Error('Input height not multiple of four');
+  }
+  const width = Math.max(...lines.map((line) => line.length));
+  if (width % 3 !== 0) {
+    throw new Error('Input row length not multiple of three');
+  }
+
+  const numbers = [];
+  for (let block = 0; block < lines.length; block += 4) {
+    const rows = lines.slice(block, block + 4);
+    let number = '';
+    for (let col = 0; col < width; col += 3) {
+      const cell = rows.map((row) => row.slice(col, col + 3).padEnd(3, ' '));
+      number += recognize(cell);
+    }
+    numbers.push(number);
+  }
+  return numbers.join(',');
+};

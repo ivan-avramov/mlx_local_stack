@@ -1,0 +1,93 @@
+#include "yacht.h"
+
+#include <algorithm>
+
+namespace yacht {
+
+namespace {
+
+int sum(const std::vector<int>& dice) {
+    int total = 0;
+    for (const int die : dice) {
+        total += die;
+    }
+    return total;
+}
+
+bool is_straight(const std::vector<int>& dice, int first) {
+    for (int face = first; face < first + 5; ++face) {
+        if (std::find(dice.begin(), dice.end(), face) == dice.end()) {
+            return false;
+        }
+    }
+    return true;
+}
+
+}  // namespace
+
+int score(const std::vector<int>& dice, const std::string& category) {
+    int counts[7] = {0};
+    for (const int die : dice) {
+        ++counts[die];
+    }
+
+    if (category == "ones") {
+        return counts[1];
+    }
+    if (category == "twos") {
+        return 2 * counts[2];
+    }
+    if (category == "threes") {
+        return 3 * counts[3];
+    }
+    if (category == "fours") {
+        return 4 * counts[4];
+    }
+    if (category == "fives") {
+        return 5 * counts[5];
+    }
+    if (category == "sixes") {
+        return 6 * counts[6];
+    }
+    if (category == "full house") {
+        bool has_three = false;
+        bool has_two = false;
+        for (int face = 1; face <= 6; ++face) {
+            if (counts[face] == 3) {
+                has_three = true;
+            } else if (counts[face] == 2) {
+                has_two = true;
+            }
+        }
+        return has_three && has_two ? sum(dice) : 0;
+    }
+    if (category == "four of a kind") {
+        for (int face = 1; face <= 6; ++face) {
+            if (counts[face] >= 4) {
+                return 4 * face;
+            }
+        }
+        return 0;
+    }
+    if (category == "little straight") {
+        return is_straight(dice, 1) ? 30 : 0;
+    }
+    if (category == "big straight") {
+        return is_straight(dice, 2) ? 30 : 0;
+    }
+    if (category == "choice") {
+        return sum(dice);
+    }
+    if (category == "yacht") {
+        for (int face = 1; face <= 6; ++face) {
+            if (counts[face] == 5) {
+                return 50;
+            }
+        }
+        return 0;
+    }
+
+    return 0;
+}
+
+}  // namespace yacht

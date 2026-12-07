@@ -1,0 +1,77 @@
+//
+
+export class Board {
+  constructor(rows) {
+    this.rows = rows.map((row) => row.trim().split(' '));
+  }
+
+  winner() {
+    if (this.hasConnection('X')) {
+      return 'X';
+    }
+    if (this.hasConnection('O')) {
+      return 'O';
+    }
+    return '';
+  }
+
+  hasConnection(player) {
+    const rows = this.rows;
+    const height = rows.length;
+    const width = rows[0].length;
+
+    // X connects left to right, O connects top to bottom.
+    const startEdge = (r, c) => (player === 'X' ? c === 0 : r === 0);
+    const endEdge = (r, c) =>
+      player === 'X' ? c === width - 1 : r === height - 1;
+
+    const visited = Array.from({ length: height }, () =>
+      new Array(width).fill(false)
+    );
+
+    const stack = [];
+    for (let r = 0; r < height; r++) {
+      for (let c = 0; c < width; c++) {
+        if (rows[r][c] === player && startEdge(r, c)) {
+          if (endEdge(r, c)) {
+            return true;
+          }
+          visited[r][c] = true;
+          stack.push([r, c]);
+        }
+      }
+    }
+
+    // Neighbors of (r, c) in the offset hex grid.
+    const neighbors = (r, c) => [
+      [r, c - 1],
+      [r, c + 1],
+      [r - 1, c],
+      [r - 1, c + 1],
+      [r + 1, c - 1],
+      [r + 1, c],
+    ];
+
+    while (stack.length > 0) {
+      const [r, c] = stack.pop();
+      for (const [nr, nc] of neighbors(r, c)) {
+        if (
+          nr >= 0 &&
+          nr < height &&
+          nc >= 0 &&
+          nc < width &&
+          !visited[nr][nc] &&
+          rows[nr][nc] === player
+        ) {
+          if (endEdge(nr, nc)) {
+            return true;
+          }
+          visited[nr][nc] = true;
+          stack.push([nr, nc]);
+        }
+      }
+    }
+
+    return false;
+  }
+}

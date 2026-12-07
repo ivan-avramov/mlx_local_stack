@@ -1,0 +1,114 @@
+/// Given a list of poker hands, return a list of those hands which win.
+///
+/// Note the type signature: this function should return _the same_ reference to
+/// the winning hand(s) as were passed in, not reconstructed strings which happen to be equal.
+pub fn winning_hands<'a>(hands: &[&'a str]) -> Vec<&'a str> {
+    let scored: Vec<(&'a str, HandScore)> = hands
+        .iter()
+        .map(|h| (*h, score_hand(h)))
+        .collect();
+
+    let best = scored
+        .iter()
+        .map(|(_, s)| s)
+        .max_by(|a, b| a.cmp(b))
+        .copied()
+        .expect("hands must not be empty");
+
+    scored
+        .into_iter()
+        .filter(|(_, s)| *s == best)
+        .map(|(hand, _)| hand)
+        .collect()
+}
+
+/// A comparable description of a poker hand.
+///
+/// `category` ranks the hand type (higher is better), and `tiebreak` holds the
+/// relevant ranks in descending order for comparing hands of the same type.
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+struct HandScore {
+    category: u8,
+    tiebreak: [u8; 5],
+}
+
+fn rank_of(card: &str) -> u8 {
+    let rank = card[..card.len() - 1].trim();
+    match rank {
+        "2" => 2,
+        "3" => 3,
+        "4" => 4,
+        "5" => 5,
+        "6" => 6,
+        "7" => 7,
+        "8" => 8,
+        "9" => 9,
+        "10" => 10,
+        "J" => 11,
+        "Q" => 12,
+        "K" => 13,
+        "A" => 14,
+        other => panic!("unknown rank `{other}` in card `{card}`"),
+    }
+}
+
+fn score_hand(hand: &str) -> HandScore {
+    let mut ranks: Vec<u8> = hand
+        .split_whitespace()
+        .map(rank_of)
+        .collect();
+    ranks.sort_unstable_by(|a, b| b.cmp(a)); // descending
+
+    let cards = hand.split_whitespace();
+    let is_flush = {
+        let first = cards.clone().next().unwrap();
+        let suit = first.as_bytes()[first.len() - 1] as char;
+        cards.clone().all(|c| c.ends_with(suit))
+    };
+
+    // Rank multiplicities, highest rank first.
+    let mut counts: Vec<(u8, usize)> = ranks
+        .iter()
+        .fold(Vec::new(), |mut acc, &r| {
+            match acc.iter_mut().find(|(cr, _)| *cr == r) {
+                Some((_, c)) => *c += 1,
+                None => acc.push((r, 1)),
+            }
+            acc
+        });
+    counts.sort_unstable_by(|a, b| b.1.cmp(&a.1).then(b.0.cmp(&a.0)));
+
+    // Detect a straight: five consecutive ranks, with ace allowed as low.
+    let mut straight_high: Option<u8> = None;
+    let unique: Vec<u8> = {
+        let mut v = ranks.clone();
+        v.dedup();
+        v
+    };
+    if unique.len() == 5 {
+        let consecutive = (0..4)
+            .all(|i| unique[i] == unique[i + 1] + 1);
+        if consecutive {
+            straight_high = Some(unique[0]);
+        } else if unique == [14, 5, 4, 3, 2] {
+            straight_high = Some(5); // ace plays low
+        }
+    }
+
+    let shape: Vec<usize> = counts.iter().map(|&(_, c)| c).collect();
+
+    let (category, tiebreak) = match (shape.as_slice(), straight_high, is_flush) {
+        ([5], _, _) => (10, [counts[0].0, 0, 0, 0, 0]),
+        ([4, 1], _, _) => (8, [counts[0].0, counts[1].0, 0, 0, 0]),
+        ([3, 2], _, _) => (7, [counts[0].0, counts[1].0, 0, 0, 0]),
+        ([3, 1, 1], _, _) => (4, [counts[0].0, counts[1].0, counts[2].0, 0, 0]),
+        ([2, 2, 1], _, _) => (3, [counts[0].0, counts[1].0, counts[2].0, 0, 0]),
+        ([2, 1, 1, 1], _, _) => (2, [counts[0].0, counts[1].0, counts[2].0, counts[3].0, 0]),
+        ([1, 1, 1, 1, 1], Some(h), true) => (9, [h, 0, 0, 0, 0]),
+        ([1, 1, 1, 1, 1], Some(h), false) => (5, [h, 0, 0, 0, 0]),
+        ([1, 1, 1, 1, 1], None, true) => (6, ranks.clone().try_into().unwrap()),
+        ([1, 1, 1, 1, 1], None, false) => (1, ranks.clone().try_into().unwrap()),
+        _ => panic!("unrecognized hand shape in `{hand}`"),
+    };
+    HandScore { category, tiebreak }
+}

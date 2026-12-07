@@ -1,0 +1,159 @@
+#include "zebra_puzzle.h"
+
+namespace zebra_puzzle {
+
+namespace {
+
+// Attribute values. Each attribute is a permutation across the five houses.
+enum Color { Red = 0, Green, Ivory, Yellow, Blue, COLOR_COUNT };
+enum Nation { Englishman = 0, Spaniard, Ukrainian, Norwegian, Japanese, NATION_COUNT };
+enum Drink { Coffee = 0, Tea, Milk, OrangeJuice, Water, DRINK_COUNT };
+enum Pet { Dog = 0, Snail, Fox, Horse, Zebra, PET_COUNT };
+enum Hobby { Dancing = 0, Painting, Reading, Football, Chess, HOBBY_COUNT };
+
+constexpr int HOUSES = 5;
+constexpr int UNSET = -1;
+
+const char* nationName(int n) {
+    static const char* names[] = {"Englishman", "Spaniard", "Ukrainian",
+                                  "Norwegian", "Japanese"};
+    return names[n];
+}
+
+struct State {
+    int color[HOUSES];
+    int nation[HOUSES];
+    int drink[HOUSES];
+    int pet[HOUSES];
+    int hobby[HOUSES];
+
+    State() {
+        for (int h = 0; h < HOUSES; ++h) {
+            color[h] = nation[h] = drink[h] = pet[h] = hobby[h] = UNSET;
+        }
+    }
+};
+
+// Returns true if the (possibly partial) assignment violates no constraint.
+// Constraints that reference an UNSET value are simply not yet checkable.
+bool consistent(const State& s) {
+    for (int h = 0; h < HOUSES; ++h) {
+        // 2. The Englishman lives in the red house.
+        if (s.nation[h] == Englishman && s.color[h] != UNSET && s.color[h] != Red) return false;
+        if (s.color[h] == Red && s.nation[h] != UNSET && s.nation[h] != Englishman) return false;
+        // 3. The Spaniard owns the dog.
+        if (s.nation[h] == Spaniard && s.pet[h] != UNSET && s.pet[h] != Dog) return false;
+        if (s.pet[h] == Dog && s.nation[h] != UNSET && s.nation[h] != Spaniard) return false;
+        // 4. The person in the green house drinks coffee.
+        if (s.color[h] == Green && s.drink[h] != UNSET && s.drink[h] != Coffee) return false;
+        if (s.drink[h] == Coffee && s.color[h] != UNSET && s.color[h] != Green) return false;
+        // 5. The Ukrainian drinks tea.
+        if (s.nation[h] == Ukrainian && s.drink[h] != UNSET && s.drink[h] != Tea) return false;
+        if (s.drink[h] == Tea && s.nation[h] != UNSET && s.nation[h] != Ukrainian) return false;
+        // 7. The snail owner likes to go dancing.
+        if (s.pet[h] == Snail && s.hobby[h] != UNSET && s.hobby[h] != Dancing) return false;
+        if (s.hobby[h] == Dancing && s.pet[h] != UNSET && s.pet[h] != Snail) return false;
+        // 8. The person in the yellow house is a painter.
+        if (s.color[h] == Yellow && s.hobby[h] != UNSET && s.hobby[h] != Painting) return false;
+        if (s.hobby[h] == Painting && s.color[h] != UNSET && s.color[h] != Yellow) return false;
+        // 13. The person who plays football drinks orange juice.
+        if (s.hobby[h] == Football && s.drink[h] != UNSET && s.drink[h] != OrangeJuice) return false;
+        if (s.drink[h] == OrangeJuice && s.hobby[h] != UNSET && s.hobby[h] != Football) return false;
+        // 14. The Japanese person plays chess.
+        if (s.nation[h] == Japanese && s.hobby[h] != UNSET && s.hobby[h] != Chess) return false;
+        if (s.hobby[h] == Chess && s.nation[h] != UNSET && s.nation[h] != Japanese) return false;
+
+        // 6. The green house is immediately to the right of the ivory house.
+        if (s.color[h] == Green) {
+            if (h == 0) return false;
+            if (s.color[h - 1] != UNSET && s.color[h - 1] != Ivory) return false;
+        }
+        // 9. The person in the middle house drinks milk.
+        if (h == 2 && s.drink[h] != UNSET && s.drink[h] != Milk) return false;
+        // 10. The Norwegian lives in the first house.
+        if (h == 0 && s.nation[h] != UNSET && s.nation[h] != Norwegian) return false;
+    }
+
+    // "next to" constraints: at least one neighbor must carry the target value.
+    // Only reject once a neighbor is known to be something else.
+    auto nextTo = [&](int h, const int* source, int sourceVal,
+                       const int* target, int targetVal) {
+        if (source[h] != sourceVal) return true;
+        bool anyAssigned = false;
+        bool found = false;
+        for (int n : {h - 1, h + 1}) {
+            if (n < 0 || n >= HOUSES) continue;
+            if (target[n] != UNSET) {
+                anyAssigned = true;
+                if (target[n] == targetVal) found = true;
+            }
+        }
+        return !(anyAssigned && !found);
+    };
+
+    for (int h = 0; h < HOUSES; ++h) {
+        // 11. The person who enjoys reading lives next to the person with the fox.
+        if (!nextTo(h, s.hobby, Reading, s.pet, Fox)) return false;
+        // 12. The painter's house is next to the house with the horse.
+        if (!nextTo(h, s.hobby, Painting, s.pet, Horse)) return false;
+        // 15. The Norwegian lives next to the blue house.
+        if (!nextTo(h, s.nation, Norwegian, s.color, Blue)) return false;
+    }
+
+    return true;
+}
+
+bool used(const int* arr, int value, int upTo) {
+    for (int h = 0; h < upTo; ++h) {
+        if (arr[h] == value) return true;
+    }
+    return false;
+}
+
+bool search(State& s, int h) {
+    if (h == HOUSES) return true;
+
+    for (int c = 0; c < COLOR_COUNT; ++c) {
+        if (used(s.color, c, h)) continue;
+        for (int n = 0; n < NATION_COUNT; ++n) {
+            if (used(s.nation, n, h)) continue;
+            for (int d = 0; d < DRINK_COUNT; ++d) {
+                if (used(s.drink, d, h)) continue;
+                for (int p = 0; p < PET_COUNT; ++p) {
+                    if (used(s.pet, p, h)) continue;
+                    for (int hb = 0; hb < HOBBY_COUNT; ++hb) {
+                        if (used(s.hobby, hb, h)) continue;
+
+                        s.color[h] = c;
+                        s.nation[h] = n;
+                        s.drink[h] = d;
+                        s.pet[h] = p;
+                        s.hobby[h] = hb;
+
+                        if (consistent(s) && search(s, h + 1)) return true;
+
+                        s.color[h] = s.nation[h] = s.drink[h] =
+                            s.pet[h] = s.hobby[h] = UNSET;
+                    }
+                }
+            }
+        }
+    }
+    return false;
+}
+
+}  // namespace
+
+Solution solve() {
+    State s;
+    search(s, 0);
+
+    Solution sol;
+    for (int h = 0; h < HOUSES; ++h) {
+        if (s.drink[h] == Water) sol.drinksWater = nationName(s.nation[h]);
+        if (s.pet[h] == Zebra) sol.ownsZebra = nationName(s.nation[h]);
+    }
+    return sol;
+}
+
+}  // namespace zebra_puzzle

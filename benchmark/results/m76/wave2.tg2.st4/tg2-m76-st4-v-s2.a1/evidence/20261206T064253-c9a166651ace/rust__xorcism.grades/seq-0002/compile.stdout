@@ -1,0 +1,42 @@
+TG2_COMPILE_START 1cee6ef72892907d
+   Compiling xorcism v0.1.0 (/work/xorcism)
+error[E0311]: the associated type `<Data as IntoIterator>::IntoIter` may not live long enough
+  --> src/lib.rs:41:9
+   |
+38 |           &mut self,
+   |           --------- the associated type `<Data as IntoIterator>::IntoIter` must be valid for the anonymous lifetime defined here...
+...
+41 | /         data.into_iter().map(move |byte| {
+42 | |             let key_byte = self.key[self.pos % self.key.len()];
+43 | |             self.pos += 1;
+44 | |             byte ^ key_byte
+45 | |         })
+   | |__________^ ...so that the type `<Data as IntoIterator>::IntoIter` will meet its required lifetime bounds
+   |
+help: consider adding an explicit lifetime bound
+   |
+37 ~     pub fn munge<'b, Data: IntoIterator<Item = u8>>(
+38 ~         &'b mut self,
+39 |         data: Data,
+40 ~     ) -> impl Iterator<Item = u8> + 'b where <Data as IntoIterator>::IntoIter: 'b {
+   |
+
+error[E0621]: explicit lifetime required in the type of `key`
+  --> src/lib.rs:13:9
+   |
+13 | /         Xorcism {
+14 | |             key: key.as_ref(),
+15 | |             pos: 0,
+16 | |         }
+   | |_________^ lifetime `'a` required
+   |
+help: add explicit lifetime `'a` to the type of `key`
+   |
+12 |     pub fn new<Key: AsRef<[u8]> + ?Sized>(key: &'a Key) -> Xorcism<'a> {
+   |                                                 ++
+
+Some errors have detailed explanations: E0311, E0621.
+For more information about an error, try `rustc --explain E0311`.
+error: could not compile `xorcism` (lib) due to 2 previous errors
+warning: build failed, waiting for other jobs to finish...
+error: could not compile `xorcism` (lib test) due to 2 previous errors

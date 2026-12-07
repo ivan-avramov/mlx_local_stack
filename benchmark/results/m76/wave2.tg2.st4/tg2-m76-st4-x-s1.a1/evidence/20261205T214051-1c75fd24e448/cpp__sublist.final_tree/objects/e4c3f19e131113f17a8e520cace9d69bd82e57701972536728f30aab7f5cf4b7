@@ -1,0 +1,41 @@
+#include "sublist.h"
+
+#include <algorithm>
+
+namespace sublist {
+
+namespace {
+
+// Returns true if `outer` contains `inner` as a contiguous sub-sequence.
+bool contains(std::initializer_list<int> outer, std::initializer_list<int> inner) {
+    if (inner.size() == 0) {
+        return true;
+    }
+    for (auto it = outer.begin(); it != outer.end(); ++it) {
+        auto o = it;
+        auto n = inner.begin();
+        while (n != inner.end() && o != outer.end() && *o == *n) {
+            ++o;
+            ++n;
+        }
+        if (n == inner.end()) {
+            return true;
+        }
+    }
+    return false;
+}
+
+}  // namespace
+
+List_comparison sublist(std::initializer_list<int> a, std::initializer_list<int> b) {
+    if (a.size() == b.size()) {
+        return std::equal(a.begin(), a.end(), b.begin()) ? List_comparison::equal
+                                                         : List_comparison::unequal;
+    }
+    if (a.size() < b.size()) {
+        return contains(b, a) ? List_comparison::sublist : List_comparison::unequal;
+    }
+    return contains(a, b) ? List_comparison::superlist : List_comparison::unequal;
+}
+
+}  // namespace sublist

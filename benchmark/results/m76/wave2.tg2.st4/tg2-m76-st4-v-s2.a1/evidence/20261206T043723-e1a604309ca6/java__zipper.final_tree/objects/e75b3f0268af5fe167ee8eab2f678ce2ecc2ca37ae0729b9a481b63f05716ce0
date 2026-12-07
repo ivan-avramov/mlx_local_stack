@@ -1,0 +1,114 @@
+class Zipper {
+    Zipper up;
+    Zipper left;
+    Zipper right;
+    int value;
+
+    Zipper(int val) {
+        this.value = val;
+    }
+
+    BinaryTree toTree() {
+        Zipper root = this;
+        while (root.up != null) {
+            root = root.up;
+        }
+        return new BinaryTree(root);
+    }
+
+    int getValue() {
+        return value;
+    }
+
+    Zipper setLeft(Zipper leftChild) {
+        this.left = leftChild;
+        if (leftChild != null) {
+            leftChild.up = this;
+        }
+        return this;
+    }
+
+    Zipper setRight(Zipper rightChild) {
+        this.right = rightChild;
+        if (rightChild != null) {
+            rightChild.up = this;
+        }
+        return this;
+    }
+
+    void setValue(int val) {
+        this.value = val;
+    }
+}
+
+class BinaryTree {
+    private final Zipper root;
+
+    BinaryTree(int value) {
+        this.root = new Zipper(value);
+    }
+
+    BinaryTree(Zipper root) {
+        Zipper top = root;
+        while (top.up != null) {
+            top = top.up;
+        }
+        this.root = top;
+    }
+
+    Zipper getRoot() {
+        return root;
+    }
+
+    String printTree() {
+        return printNode(root);
+    }
+
+    private static String printNode(Zipper node) {
+        if (node == null) {
+            return "null";
+        }
+        return "value: " + node.getValue() + ", "
+                + "left: " + printChild(node.left) + ", "
+                + "right: " + printChild(node.right);
+    }
+
+    private static String printChild(Zipper node) {
+        if (node == null) {
+            return "null";
+        }
+        return "{ " + printNode(node) + " }";
+    }
+
+    @Override
+    public boolean equals(Object obj) {
+        if (this == obj) {
+            return true;
+        }
+        if (!(obj instanceof BinaryTree)) {
+            return false;
+        }
+        return treesEqual(root, ((BinaryTree) obj).root);
+    }
+
+    private static boolean treesEqual(Zipper a, Zipper b) {
+        if (a == null || b == null) {
+            return a == b;
+        }
+        return a.getValue() == b.getValue()
+                && treesEqual(a.left, b.left)
+                && treesEqual(a.right, b.right);
+    }
+
+    @Override
+    public int hashCode() {
+        return treesHash(root);
+    }
+
+    private static int treesHash(Zipper node) {
+        if (node == null) {
+            return 0;
+        }
+        return 31 * (31 * (31 + node.getValue()) + treesHash(node.left)) + treesHash(node.right);
+    }
+}

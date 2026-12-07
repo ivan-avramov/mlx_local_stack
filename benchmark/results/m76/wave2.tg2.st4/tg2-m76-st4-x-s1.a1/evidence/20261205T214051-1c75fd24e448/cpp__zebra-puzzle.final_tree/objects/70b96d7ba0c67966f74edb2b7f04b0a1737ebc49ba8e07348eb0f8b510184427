@@ -1,0 +1,183 @@
+#include "zebra_puzzle.h"
+
+#include <array>
+
+namespace zebra_puzzle {
+
+namespace {
+
+constexpr int kHouses = 5;
+constexpr int kUnassigned = -1;
+
+const std::array<std::string, kHouses> nationality = {"Englishman", "Spaniard", "Ukrainian", "Japanese", "Norwegian"};
+const std::array<std::string, kHouses> color = {"Red", "Green", "Ivory", "Yellow", "Blue"};
+const std::array<std::string, kHouses> drink = {"Coffee", "Tea", "Milk", "Orange juice", "Water"};
+const std::array<std::string, kHouses> hobby = {"Dancing", "Reading", "Painter", "Football", "Chess"};
+const std::array<std::string, kHouses> pet = {"Dog", "Snail", "Fox", "Horse", "Zebra"};
+
+// Per-house assignments; kUnassigned means not yet assigned.
+struct Assignment {
+    std::array<int, kHouses> nationality;
+    std::array<int, kHouses> color;
+    std::array<int, kHouses> drink;
+    std::array<int, kHouses> hobby;
+    std::array<int, kHouses> pet;
+
+    std::array<int, kHouses>& column(int index) {
+        switch (index) {
+            case 0: return nationality;
+            case 1: return color;
+            case 2: return drink;
+            case 3: return hobby;
+            default: return pet;
+        }
+    }
+};
+
+// True if every constraint that can already be evaluated is satisfied.
+// Constraints involving unassigned values are deferred, not pruned.
+bool isConsistent(const Assignment& a) {
+    // 2. The Englishman lives in the red house.
+    for (int h = 0; h < kHouses; ++h) {
+        if (a.nationality[h] == 0 && a.color[h] != kUnassigned && a.color[h] != 0) return false;
+        if (a.color[h] == 0 && a.nationality[h] != kUnassigned && a.nationality[h] != 0) return false;
+    }
+    // 3. The Spaniard owns the dog.
+    for (int h = 0; h < kHouses; ++h) {
+        if (a.nationality[h] == 1 && a.pet[h] != kUnassigned && a.pet[h] != 0) return false;
+        if (a.pet[h] == 0 && a.nationality[h] != kUnassigned && a.nationality[h] != 1) return false;
+    }
+    // 4. The person in the green house drinks coffee.
+    for (int h = 0; h < kHouses; ++h) {
+        if (a.color[h] == 1 && a.drink[h] != kUnassigned && a.drink[h] != 0) return false;
+        if (a.drink[h] == 0 && a.color[h] != kUnassigned && a.color[h] != 1) return false;
+    }
+    // 5. The Ukrainian drinks tea.
+    for (int h = 0; h < kHouses; ++h) {
+        if (a.nationality[h] == 2 && a.drink[h] != kUnassigned && a.drink[h] != 1) return false;
+        if (a.drink[h] == 1 && a.nationality[h] != kUnassigned && a.nationality[h] != 2) return false;
+    }
+    // 6. The green house is immediately to the right of the ivory house.
+    for (int h = 0; h < kHouses; ++h) {
+        if (a.color[h] == 1) {  // green
+            if (h == 0) return false;  // no house to the left for ivory
+            if (a.color[h - 1] != kUnassigned && a.color[h - 1] != 2) return false;
+        }
+        if (a.color[h] == 2) {  // ivory
+            if (h == kHouses - 1) return false;  // no house to the right for green
+            if (a.color[h + 1] != kUnassigned && a.color[h + 1] != 1) return false;
+        }
+    }
+    // 7. The snail owner likes to go dancing.
+    for (int h = 0; h < kHouses; ++h) {
+        if (a.pet[h] == 1 && a.hobby[h] != kUnassigned && a.hobby[h] != 0) return false;
+        if (a.hobby[h] == 0 && a.pet[h] != kUnassigned && a.pet[h] != 1) return false;
+    }
+    // 8. The person in the yellow house is a painter.
+    for (int h = 0; h < kHouses; ++h) {
+        if (a.color[h] == 3 && a.hobby[h] != kUnassigned && a.hobby[h] != 2) return false;
+        if (a.hobby[h] == 2 && a.color[h] != kUnassigned && a.color[h] != 3) return false;
+    }
+    // 9. The person in the middle house drinks milk.
+    if (a.drink[2] != kUnassigned && a.drink[2] != 2) return false;
+    // 10. The Norwegian lives in the first house.
+    if (a.nationality[0] != kUnassigned && a.nationality[0] != 4) return false;
+    // 11. The person who enjoys reading lives next to the person with the fox.
+    for (int h = 0; h < kHouses; ++h) {
+        if (a.hobby[h] == 1 || a.pet[h] == 2) {
+            bool hasNeighbor = false;
+            bool canStillSatisfy = false;
+            for (int n = h - 1; n <= h + 1; ++n) {
+                if (n < 0 || n >= kHouses) continue;
+                if (a.hobby[n] == 1 || a.pet[n] == 2) {
+                    hasNeighbor = true;
+                    break;
+                }
+                if (a.hobby[n] == kUnassigned || a.pet[n] == kUnassigned) {
+                    canStillSatisfy = true;
+                }
+            }
+            if (!hasNeighbor && !canStillSatisfy) return false;
+        }
+    }
+    // 12. The painter's house is next to the house with the horse.
+    for (int h = 0; h < kHouses; ++h) {
+        if (a.hobby[h] == 2 || a.pet[h] == 3) {
+            bool hasNeighbor = false;
+            bool canStillSatisfy = false;
+            for (int n = h - 1; n <= h + 1; ++n) {
+                if (n < 0 || n >= kHouses) continue;
+                if (a.hobby[n] == 2 || a.pet[n] == 3) {
+                    hasNeighbor = true;
+                    break;
+                }
+                if (a.hobby[n] == kUnassigned || a.pet[n] == kUnassigned) {
+                    canStillSatisfy = true;
+                }
+            }
+            if (!hasNeighbor && !canStillSatisfy) return false;
+        }
+    }
+    // 13. The person who plays football drinks orange juice.
+    for (int h = 0; h < kHouses; ++h) {
+        if (a.hobby[h] == 3 && a.drink[h] != kUnassigned && a.drink[h] != 3) return false;
+        if (a.drink[h] == 3 && a.hobby[h] != kUnassigned && a.hobby[h] != 3) return false;
+    }
+    // 14. The Japanese person plays chess.
+    for (int h = 0; h < kHouses; ++h) {
+        if (a.nationality[h] == 3 && a.hobby[h] != kUnassigned && a.hobby[h] != 4) return false;
+        if (a.hobby[h] == 4 && a.nationality[h] != kUnassigned && a.nationality[h] != 3) return false;
+    }
+    // 15. The Norwegian lives next to the blue house.
+    if (a.color[1] != kUnassigned && a.color[1] != 4) return false;
+    return true;
+}
+
+bool search(Assignment& a, int house, int category) {
+    if (house == kHouses) {
+        if (category < 4) {
+            return search(a, 0, category + 1);
+        }
+        return true;  // Fully assigned and consistent at every step.
+    }
+    for (int value = 0; value < kHouses; ++value) {
+        bool used = false;
+        for (int h = 0; h < house; ++h) {
+            if (a.column(category)[h] == value) {
+                used = true;
+                break;
+            }
+        }
+        if (used) continue;
+        a.column(category)[house] = value;
+        if (isConsistent(a) && search(a, house + 1, category)) {
+            return true;
+        }
+        a.column(category)[house] = kUnassigned;
+    }
+    return false;
+}
+
+}  // namespace
+
+Solution solve() {
+    Assignment a;
+    for (int h = 0; h < kHouses; ++h) {
+        a.nationality[h] = kUnassigned;
+        a.color[h] = kUnassigned;
+        a.drink[h] = kUnassigned;
+        a.hobby[h] = kUnassigned;
+        a.pet[h] = kUnassigned;
+    }
+
+    search(a, 0, 0);
+
+    Solution solution;
+    for (int h = 0; h < kHouses; ++h) {
+        if (a.drink[h] == 4) solution.drinksWater = nationality[a.nationality[h]];
+        if (a.pet[h] == 4) solution.ownsZebra = nationality[a.nationality[h]];
+    }
+    return solution;
+}
+
+}  // namespace zebra_puzzle

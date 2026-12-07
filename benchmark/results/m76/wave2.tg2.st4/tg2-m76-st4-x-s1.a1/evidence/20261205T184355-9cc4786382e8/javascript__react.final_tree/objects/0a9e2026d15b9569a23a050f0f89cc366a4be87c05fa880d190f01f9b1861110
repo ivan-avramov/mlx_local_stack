@@ -1,0 +1,76 @@
+//
+// This is only a SKELETON file for the 'React' exercise. It's been provided as a
+// convenience to get you started writing code faster.
+//
+
+let nextCellId = 0;
+
+export class InputCell {
+  constructor(value) {
+    this.value = value;
+    this.dependents = [];
+  }
+
+  setValue(value) {
+    this.value = value;
+
+    // Collect every compute cell reachable from this input.
+    const cells = [];
+    const seen = new Set();
+    const visit = (cell) => {
+      for (const dependent of cell.dependents) {
+        if (!seen.has(dependent)) {
+          seen.add(dependent);
+          cells.push(dependent);
+          visit(dependent);
+        }
+      }
+    };
+    visit(this);
+
+    // Cells are created after the cells they depend on, so sorting by
+    // creation order gives a valid topological order: every input of a
+    // cell is up to date before the cell itself is recomputed.
+    cells.sort((a, b) => a.id - b.id);
+
+    for (const cell of cells) {
+      const newValue = cell.fn(cell.inputs);
+      if (newValue !== cell.value) {
+        cell.value = newValue;
+        for (const callback of cell.callbacks) {
+          callback.values.push(callback.fn(cell));
+        }
+      }
+    }
+  }
+}
+
+export class ComputeCell {
+  constructor(inputCells, fn) {
+    this.id = nextCellId++;
+    this.inputs = inputCells;
+    this.fn = fn;
+    this.value = fn(inputCells);
+    this.callbacks = [];
+    this.dependents = [];
+
+    for (const input of inputCells) {
+      input.dependents.push(this);
+    }
+  }
+
+  addCallback(callback) {
+    this.callbacks.push(callback);
+  }
+
+  removeCallback(callback) {
+    this.callbacks = this.callbacks.filter((cb) => cb !== callback);
+  }
+}
+
+export class CallbackCell {
+  constructor(fn) {
+    this.fn = fn;
+    this.values = [];
+  }
+}

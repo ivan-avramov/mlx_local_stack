@@ -1,0 +1,62 @@
+use rand::Rng;
+use std::collections::HashSet;
+use std::sync::{Mutex, OnceLock};
+
+/// Global registry of names currently assigned to existing robots.
+///
+/// The tests force us to track every live name across `Robot` values,
+/// which is why this global mutable state exists.
+static TAKEN_NAMES: OnceLock<Mutex<HashSet<String>>> = OnceLock::new();
+
+fn taken_names() -> &'static Mutex<HashSet<String>> {
+    TAKEN_NAMES.get_or_init(|| Mutex::new(HashSet::new()))
+}
+
+/// Generate a random name in the format of two uppercase letters
+/// followed by three digits, e.g. `RX837` or `BC811`.
+///
+/// The name is guaranteed not to collide with any name currently
+/// assigned to an existing robot.
+fn generate_unique_name() -> String {
+    let taken = taken_names();
+    loop {
+        let mut guard = taken.lock().unwrap();
+        let mut rng = rand::thread_rng();
+        let mut name = String::with_capacity(5);
+        for _ in 0..2 {
+            name.push(rng.gen_range(b'A'..=b'Z') as char);
+        }
+        for _ in 0..3 {
+            name.push(rng.gen_range(b'0'..=b'9') as char);
+        }
+        if guard.insert(name.clone()) {
+            return name;
+        }
+        // Name already taken; draw again.
+    }
+}
+
+pub struct Robot {
+    name: String,
+}
+
+impl Robot {
+    pub fn new() -> Self {
+        Self {
+            name: generate_unique_name(),
+        }
+    }
+
+    pub fn name(&self) -> &str {
+        &self.name
+    }
+
+    pub fn reset_name(&mut self) {
+        // Release the old name so it may be handed out to another robot.
+        taken_names()
+            .lock()
+            .unwrap()
+            .remove(&self.name);
+        self.name = generate_unique_name();
+    }
+}

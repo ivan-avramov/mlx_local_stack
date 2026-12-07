@@ -1,0 +1,92 @@
+/// The chromatic scale expressed with sharps, indexed by pitch class.
+/// Index 0 = C, 1 = C#/Db, 2 = D, ... 11 = B.
+const SHARP_NOTES: [&str; 12] = [
+    "C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#", "B",
+];
+
+/// The chromatic scale expressed with flats, indexed by pitch class.
+/// Index 0 = C, 1 = C#/Db, 2 = D, ... 11 = B.
+const FLAT_NOTES: [&str; 12] = [
+    "C", "Db", "D", "Eb", "E", "F", "Gb", "G", "Ab", "A", "Bb", "B",
+];
+
+/// Tonics whose keys use flats.
+const FLAT_TONICS: [&str; 12] = [
+    "F", "Bb", "Eb", "Ab", "Db", "Gb", "d", "g", "c", "f", "bb", "eb",
+];
+
+#[derive(Debug)]
+pub struct Error;
+
+pub struct Scale {
+    tonic: String,
+    intervals: Vec<usize>,
+}
+
+impl Scale {
+    pub fn new(tonic: &str, intervals: &str) -> Result<Scale, Error> {
+        let intervals = intervals
+            .bytes()
+            .map(|c| match c {
+                b'm' => Ok(1), // half step / minor second
+                b'M' => Ok(2), // whole step / major second
+                b'A' => Ok(3), // augmented second
+                _ => Err(Error),
+            })
+            .collect::<Result<Vec<usize>, Error>>()?;
+        Ok(Scale {
+            tonic: tonic.to_string(),
+            intervals,
+        })
+    }
+
+    pub fn chromatic(tonic: &str) -> Result<Scale, Error> {
+        Ok(Scale {
+            tonic: tonic.to_string(),
+            intervals: vec![1; 12],
+        })
+    }
+
+    pub fn enumerate(&self) -> Vec<String> {
+        let notes = if uses_sharps(&self.tonic) {
+            SHARP_NOTES
+        } else {
+            FLAT_NOTES
+        };
+        // The tonic's note letter is always written uppercase in the output
+        // (e.g. minor tonic "bb" is displayed as "Bb"), matching the tables.
+        let tonic_display = normalize_tonic(&self.tonic);
+        let start = notes.iter().position(|n| *n == tonic_display).unwrap();
+
+        let mut result = vec![tonic_display.clone()];
+        let mut pos = start;
+        for interval in &self.intervals {
+            pos = (pos + interval) % 12;
+            result.push(notes[pos].to_string());
+        }
+        result
+    }
+}
+
+/// Uppercase the tonic's note letter, leaving the accidental intact, so the
+/// tonic matches the notation tables regardless of its input case.
+fn normalize_tonic(tonic: &str) -> String {
+    let mut result = String::with_capacity(tonic.len());
+    let mut chars = tonic.chars();
+    if let Some(c) = chars.next() {
+        result.extend(c.to_uppercase());
+    }
+    result.push_str(chars.as_str());
+    result
+}
+
+/// Decide whether a tonic's key is written with sharps or flats.
+///
+/// Tonics in the flat list use flats; every other tonic (the sharp list,
+/// plus the "no sharps or flats" keys C and a) uses sharps. For the
+/// "no sharps or flats" keys the choice is irrelevant for diatonic scales
+/// since all their notes are natural, and sharps match the chromatic
+/// default.
+fn uses_sharps(tonic: &str) -> bool {
+    !FLAT_TONICS.contains(&tonic)
+}

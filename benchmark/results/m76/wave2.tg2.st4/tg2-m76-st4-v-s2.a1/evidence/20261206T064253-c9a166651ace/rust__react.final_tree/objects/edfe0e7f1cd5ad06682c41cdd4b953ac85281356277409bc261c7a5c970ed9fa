@@ -1,0 +1,196 @@
+/// `InputCellId` is a unique identifier for an input cell.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct InputCellId(usize);
+/// `ComputeCellId` is a unique identifier for a compute cell.
+/// Values of type `InputCellId` and `ComputeCellId` should not be mutually assignable,
+/// demonstrated by the following tests:
+///
+/// ```compile_fail
+/// let mut r = react::Reactor::new();
+/// let input: react::ComputeCellId = r.create_input(111);
+/// ```
+///
+/// ```compile_fail
+/// let mut r = react::Reactor::new();
+/// let input = r.create_input(111);
+/// let compute: react::InputCellId = r.create_compute(&[react::CellId::Input(input)], |_| 222).unwrap();
+/// ```
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct ComputeCellId(usize);
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct CallbackId(usize);
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum CellId {
+    Input(InputCellId),
+    Compute(ComputeCellId),
+}
+
+#[derive(Debug, PartialEq, Eq)]
+pub enum RemoveCallbackError {
+    NonexistentCell,
+    NonexistentCallback,
+}
+
+type ComputeFn<'a, T> = Box<dyn Fn(&[T]) -> T + 'a>;
+type Callback<'a, T> = Box<dyn FnMut(T) + 'a>;
+
+/// A compute cell: its dependencies, the function that computes its value from them,
+/// its current value, and the callbacks registered on it.
+///
+/// Callbacks are stored in a `Vec<Option<...>>` so that removing a callback can mark
+/// its slot as `None` without shifting the indices of the other callbacks' `CallbackId`s.
+struct ComputeCell<'a, T> {
+    dependencies: Vec<CellId>,
+    compute_func: ComputeFn<'a, T>,
+    value: T,
+    callbacks: Vec<Option<Callback<'a, T>>>,
+}
+
+pub struct Reactor<'a, T> {
+    inputs: Vec<T>,
+    computes: Vec<ComputeCell<'a, T>>,
+}
+
+// You are guaranteed that Reactor will only be tested against types that are Copy + PartialEq.
+impl<'a, T: Copy + PartialEq> Reactor<'a, T> {
+    pub fn new() -> Self {
+        Reactor {
+            inputs: Vec::new(),
+            computes: Vec::new(),
+        }
+    }
+
+    // Creates an input cell with the specified initial value, returning its ID.
+    pub fn create_input(&mut self, initial: T) -> InputCellId {
+        self.inputs.push(initial);
+        InputCellId(self.inputs.len() - 1)
+    }
+
+    // Creates a compute cell with the specified dependencies and compute function.
+    // The compute function is expected to take in its arguments in the same order as specified in
+    // `dependencies`.
+    // You do not need to reject compute functions that expect more arguments than there are
+    // dependencies (how would you check for this, anyway?).
+    //
+    // If any dependency doesn't exist, returns an Err with that nonexistent dependency.
+    // (If multiple dependencies do not exist, exactly which one is returned is not defined and
+    // will not be tested)
+    //
+    // Notice that there is no way to *remove* a cell.
+    // This means that you may assume, without checking, that if the dependencies exist at creation
+    // time they will continue to exist as long as the Reactor exists.
+    pub fn create_compute<F: Fn(&[T]) -> T + 'a>(
+        &mut self,
+        dependencies: &[CellId],
+        compute_func: F,
+    ) -> Result<ComputeCellId, CellId> {
+        // Validate all dependencies up front and gather their current values,
+        // so that a failed creation leaves the Reactor unchanged.
+        let mut dep_values = Vec::with_capacity(dependencies.len());
+        for dependency in dependencies {
+            match dependency {
+                CellId::Input(id) => match self.inputs.get(id.0) {
+                    Some(value) => dep_values.push(*value),
+                    None => return Err(CellId::Input(*id)),
+                },
+                CellId::Compute(id) => match self.computes.get(id.0) {
+                    Some(cell) => dep_values.push(cell.value),
+                    None => return Err(CellId::Compute(*id)),
+                },
+            }
+        }
+
+        let value = compute_func(&dep_values);
+        self.computes.push(ComputeCell {
+            dependencies: dependencies.to_vec(),
+            compute_func: Box::new(compute_func),
+            value,
+            callbacks: Vec::new(),
+        });
+        Ok(ComputeCellId(self.computes.len() - 1))
+    }
+
+    // Retrieves the current value of the cell, or None if the cell does not exist.
+    pub fn value(&self, id: CellId) -> Option<T> {
+        match id {
+            CellId::Input(id) => self.inputs.get(id.0).copied(),
+            CellId::Compute(id) => self.computes.get(id.0).map(|cell| cell.value),
+        }
+    }
+
+    // Sets the value of the specified input cell.
+    //
+    // Returns false if the cell does not exist.
+    pub fn set_value(&mut self, id: InputCellId, new_value: T) -> bool {
+        let Some(input) = self.inputs.get_mut(id.0) else {
+            return false;
+        };
+        *input = new_value;
+
+        // A compute cell can only depend on cells that already existed when it was created,
+        // so creation order is a topological order of the dependency graph:
+        // recomputing every compute cell once, in creation order, reaches the new
+        // stable state.
+        for i in 0..self.computes.len() {
+            // Gather the dependency values first (immutable borrow), since the
+            // dependencies are always cells created before this one.
+            let dep_values: Vec<T> = self.computes[i]
+                .dependencies
+                .iter()
+                .map(|dependency| match dependency {
+                    CellId::Input(dep_id) => self.inputs[dep_id.0],
+                    CellId::Compute(dep_id) => self.computes[dep_id.0].value,
+                })
+                .collect();
+
+            let cell = &mut self.computes[i];
+            let new_value = (cell.compute_func)(&dep_values);
+            if new_value != cell.value {
+                cell.value = new_value;
+                for callback in cell.callbacks.iter_mut().flatten() {
+                    callback(new_value);
+                }
+            }
+        }
+        true
+    }
+
+    // Adds a callback to the specified compute cell.
+    //
+    // Returns the ID of the just-added callback, or None if the cell doesn't exist.
+    pub fn add_callback<F: FnMut(T) + 'a>(
+        &mut self,
+        id: ComputeCellId,
+        callback: F,
+    ) -> Option<CallbackId> {
+        let cell = self.computes.get_mut(id.0)?;
+        cell.callbacks.push(Some(Box::new(callback)));
+        Some(CallbackId(cell.callbacks.len() - 1))
+    }
+
+    // Removes the specified callback, using an ID returned from add_callback.
+    //
+    // Returns an Err if either the cell or callback does not exist.
+    //
+    // A removed callback should no longer be called.
+    pub fn remove_callback(
+        &mut self,
+        cell: ComputeCellId,
+        callback: CallbackId,
+    ) -> Result<(), RemoveCallbackError> {
+        let cell = self
+            .computes
+            .get_mut(cell.0)
+            .ok_or(RemoveCallbackError::NonexistentCell)?;
+        let slot = cell
+            .callbacks
+            .get_mut(callback.0)
+            .ok_or(RemoveCallbackError::NonexistentCallback)?;
+        if slot.take().is_none() {
+            // The slot exists but was already emptied by a previous removal.
+            return Err(RemoveCallbackError::NonexistentCallback);
+        }
+        Ok(())
+    }
+}

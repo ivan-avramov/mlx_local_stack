@@ -1,0 +1,44 @@
+use std::borrow::Borrow;
+use std::collections::HashMap;
+
+/// A node in a graph, with a name and a set of attributes.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Node {
+    pub name: String,
+    attrs: HashMap<String, String>,
+}
+
+impl Node {
+    /// Construct a new `Node` with the given name.
+    pub fn new(name: impl AsRef<str>) -> Self {
+        Self {
+            name: name.as_ref().to_string(),
+            attrs: HashMap::new(),
+        }
+    }
+
+    /// Return a copy of this node with the given attributes.
+    pub fn with_attrs<K, V>(&self, attrs: &[impl Borrow<(K, V)>]) -> Self
+    where
+        K: AsRef<str>,
+        V: AsRef<str>,
+    {
+        let mut new_attrs = self.attrs.clone();
+        for attr in attrs {
+            let (key, value) = attr.borrow();
+            new_attrs.insert(
+                AsRef::<str>::as_ref(key).to_string(),
+                AsRef::<str>::as_ref(value).to_string(),
+            );
+        }
+        Self {
+            attrs: new_attrs,
+            ..self.clone()
+        }
+    }
+
+    /// Look up an attribute by name.
+    pub fn attr(&self, name: &str) -> Option<&str> {
+        self.attrs.get(name).map(String::as_str)
+    }
+}

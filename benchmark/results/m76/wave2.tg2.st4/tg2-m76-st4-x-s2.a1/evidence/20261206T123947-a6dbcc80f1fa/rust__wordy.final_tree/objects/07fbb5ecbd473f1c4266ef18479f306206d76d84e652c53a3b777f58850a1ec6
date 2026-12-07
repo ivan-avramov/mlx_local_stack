@@ -1,0 +1,127 @@
+//! Parse and evaluate simple math word problems.
+//!
+//! A valid command has the form `What is <expression>?` where `<expression>`
+//! is a leading number followed by any number of `operator operand` pairs,
+//! evaluated strictly left-to-right (ignoring the usual order of operations).
+
+/// A binary operation applied between the running total and an operand.
+enum Op {
+    Add,
+    Sub,
+    Mul,
+    Div,
+    #[cfg(feature = "exponentials")]
+    Pow,
+}
+
+/// Parse and evaluate a simple math word problem.
+///
+/// Returns the integer answer, or `None` if the command is not a valid
+/// `What is ...?` math question.
+pub fn answer(command: &str) -> Option<i32> {
+    let body = command.strip_prefix("What is ")?;
+    let body = body.strip_suffix('?')?;
+    let tokens: Vec<&str> = body.split_whitespace().collect();
+    if tokens.is_empty() {
+        return None;
+    }
+    parse_expression(&tokens)
+}
+
+/// Parse a left-to-right expression: a leading number followed by any number
+/// of `operator operand` pairs.
+fn parse_expression(tokens: &[&str]) -> Option<i32> {
+    let mut acc = parse_number(tokens.first()?)?;
+    let mut i = 1;
+    while i < tokens.len() {
+        let (op, operand, next) = parse_op_operand(tokens, i)?;
+        acc = apply(op, acc, operand)?;
+        i = next;
+    }
+    Some(acc)
+}
+
+/// Parse an operator and its operand starting at `i`, returning the operator,
+/// the operand value, and the index of the next unconsumed token.
+fn parse_op_operand(tokens: &[&str], i: usize) -> Option<(Op, i32, usize)> {
+    match tokens[i] {
+        "plus" => {
+            let n = parse_number(tokens.get(i + 1)?)?;
+            Some((Op::Add, n, i + 2))
+        }
+        "minus" => {
+            let n = parse_number(tokens.get(i + 1)?)?;
+            Some((Op::Sub, n, i + 2))
+        }
+        "multiplied" => {
+            if tokens.get(i + 1) != Some(&"by") {
+                return None;
+            }
+            let n = parse_number(tokens.get(i + 2)?)?;
+            Some((Op::Mul, n, i + 3))
+        }
+        "divided" => {
+            if tokens.get(i + 1) != Some(&"by") {
+                return None;
+            }
+            let n = parse_number(tokens.get(i + 2)?)?;
+            Some((Op::Div, n, i + 3))
+        }
+        #[cfg(feature = "exponentials")]
+        "raised" => {
+            if tokens.get(i + 1) != Some(&"to") || tokens.get(i + 2) != Some(&"the") {
+                return None;
+            }
+            let n = parse_ordinal(tokens.get(i + 3)?)?;
+            if tokens.get(i + 4) != Some(&"power") {
+                return None;
+            }
+            Some((Op::Pow, n, i + 5))
+        }
+        _ => None,
+    }
+}
+
+/// Parse a plain (possibly negative) integer.
+fn parse_number(token: &str) -> Option<i32> {
+    token.parse::<i32>().ok()
+}
+
+/// Parse an ordinal number such as `5th` or `2nd`, falling back to a plain
+/// integer.
+#[cfg(feature = "exponentials")]
+fn parse_ordinal(token: &str) -> Option<i32> {
+    for suffix in ["th", "st", "nd", "rd"] {
+        if let Some(num) = token.strip_suffix(suffix) {
+            if let Ok(n) = num.parse::<i32>() {
+                return Some(n);
+            }
+        }
+    }
+    token.parse::<i32>().ok()
+}
+
+/// Apply an operation, returning `None` on overflow or division by zero.
+fn apply(op: Op, a: i32, b: i32) -> Option<i32> {
+    match op {
+        Op::Add => a.checked_add(b),
+        Op::Sub => a.checked_sub(b),
+        Op::Mul => a.checked_mul(b),
+        Op::Div => a.checked_div(b),
+        #[cfg(feature = "exponentials")]
+        Op::Pow => pow(a, b),
+    }
+}
+
+/// Integer exponentiation, computed in `i64` to reduce premature overflow.
+#[cfg(feature = "exponentials")]
+fn pow(base: i32, exp: i32) -> Option<i32> {
+    if exp < 0 {
+        return None;
+    }
+    let mut result: i64 = 1;
+    for _ in 0..exp {
+        result = result.checked_mul(base as i64)?;
+    }
+    i32::try_from(result).ok()
+}

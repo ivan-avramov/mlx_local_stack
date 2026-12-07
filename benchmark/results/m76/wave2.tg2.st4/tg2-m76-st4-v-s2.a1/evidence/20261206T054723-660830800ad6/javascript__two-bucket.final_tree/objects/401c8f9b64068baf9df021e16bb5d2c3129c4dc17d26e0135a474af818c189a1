@@ -1,0 +1,71 @@
+//
+// This is only a SKELETON file for the 'Two Bucket' exercise. It's been provided as a
+// convenience to get you started writing code faster.
+//
+
+const gcd = (a, b) => (b === 0 ? a : gcd(b, a % b));
+
+export class TwoBucket {
+  constructor(bucketOne, bucketTwo, goal, startBucket) {
+    this.bucketOne = bucketOne;
+    this.bucketTwo = bucketTwo;
+    this.goal = goal;
+    this.startBucket = startBucket;
+
+    if (goal > Math.max(bucketOne, bucketTwo) || goal % gcd(bucketOne, bucketTwo) !== 0) {
+      throw new Error('No solution possible');
+    }
+  }
+
+  solve() {
+    const one = this.bucketOne;
+    const two = this.bucketTwo;
+    const goal = this.goal;
+    const start = this.startBucket;
+
+    const isForbidden = (a, b) => {
+      // After an action, the starting bucket may not be empty while the other is full.
+      if (start === 'one') return a === 0 && b === two;
+      return b === 0 && a === one;
+    };
+
+    // State: [amount in bucket one, amount in bucket two, moves so far]
+    const queue = [[0, 0, 0]];
+    const visited = new Set(['0,0']);
+
+    while (queue.length > 0) {
+      const [a, b, moves] = queue.shift();
+
+      const nextStates = [];
+      if (a < one) nextStates.push([one, b, moves + 1]); // fill one
+      if (b < two) nextStates.push([a, two, moves + 1]); // fill two
+      if (a > 0) nextStates.push([0, b, moves + 1]); // empty one
+      if (b > 0) nextStates.push([a, 0, moves + 1]); // empty two
+      if (a > 0 && b < two) {
+        const poured = Math.min(a, two - b);
+        nextStates.push([a - poured, b + poured, moves + 1]); // pour one -> two
+      }
+      if (b > 0 && a < one) {
+        const poured = Math.min(b, one - a);
+        nextStates.push([a + poured, b - poured, moves + 1]); // pour two -> one
+      }
+
+      for (const [na, nb, nm] of nextStates) {
+        if (isForbidden(na, nb)) continue;
+        const key = `${na},${nb}`;
+        if (visited.has(key)) continue;
+        visited.add(key);
+
+        if (na === goal) {
+          return { moves: nm, goalBucket: 'one', otherBucket: nb };
+        }
+        if (nb === goal) {
+          return { moves: nm, goalBucket: 'two', otherBucket: na };
+        }
+        queue.push([na, nb, nm]);
+      }
+    }
+
+    throw new Error('No solution possible');
+  }
+}

@@ -1,0 +1,71 @@
+import java.util.List;
+
+class OpticalCharacterReader {
+
+    private static final String[][] DIGITS = {
+        {" _ ", "| |", "|_|", "   "}, // 0
+        {"   ", "  |", "  |", "   "}, // 1
+        {" _ ", " _|", "|_ ", "   "}, // 2
+        {" _ ", " _|", " _|", "   "}, // 3
+        {"   ", "|_|", "  |", "   "}, // 4
+        {" _ ", "|_ ", " _|", "   "}, // 5
+        {" _ ", "|_ ", "|_|", "   "}, // 6
+        {" _ ", "  |", "  |", "   "}, // 7
+        {" _ ", "|_|", "|_|", "   "}, // 8
+        {" _ ", "|_|", " _|", "   "}, // 9
+    };
+
+    String parse(List<String> input) {
+        int rows = input.size();
+        if (rows == 0 || rows % 4 != 0) {
+            throw new IllegalArgumentException("Number of input rows must be a positive multiple of 4");
+        }
+
+        int columns = 0;
+        for (String row : input) {
+            columns = Math.max(columns, row.length());
+        }
+        if (columns == 0 || columns % 3 != 0) {
+            throw new IllegalArgumentException("Number of input columns must be a positive multiple of 3");
+        }
+
+        StringBuilder result = new StringBuilder();
+        int lines = rows / 4;
+        for (int line = 0; line < lines; line++) {
+            if (line > 0) {
+                result.append(',');
+            }
+            int baseRow = line * 4;
+            for (int col = 0; col < columns; col += 3) {
+                result.append(recognize(input, baseRow, col));
+            }
+        }
+        return result.toString();
+    }
+
+    private char recognize(List<String> input, int baseRow, int col) {
+        for (int digit = 0; digit < DIGITS.length; digit++) {
+            boolean match = true;
+            for (int r = 0; r < 4; r++) {
+                String actual = cell(input.get(baseRow + r), col);
+                if (!DIGITS[digit][r].equals(actual)) {
+                    match = false;
+                    break;
+                }
+            }
+            if (match) {
+                return (char) ('0' + digit);
+            }
+        }
+        return '?';
+    }
+
+    private String cell(String row, int col) {
+        StringBuilder cell = new StringBuilder();
+        for (int c = 0; c < 3; c++) {
+            int idx = col + c;
+            cell.append(idx < row.length() ? row.charAt(idx) : ' ');
+        }
+        return cell.toString();
+    }
+}

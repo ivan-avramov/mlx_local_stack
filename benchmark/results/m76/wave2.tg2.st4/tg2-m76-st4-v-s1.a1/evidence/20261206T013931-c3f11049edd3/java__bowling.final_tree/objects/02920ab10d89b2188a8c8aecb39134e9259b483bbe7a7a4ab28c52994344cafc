@@ -1,0 +1,75 @@
+import java.util.ArrayList;
+import java.util.List;
+
+class BowlingGame {
+
+    private static final int PINS_PER_FRAME = 10;
+    private static final int TOTAL_FRAMES = 10;
+
+    private final List<Integer> rolls = new ArrayList<>();
+
+    private int frame = 0;
+    private int rollsInFrame = 0;
+    private int pinsStanding = PINS_PER_FRAME;
+    private boolean tenthFrameFirstRollStrike = false;
+    private boolean gameOver = false;
+
+    void roll(int pins) {
+        if (gameOver) {
+            throw new IllegalStateException("Cannot roll after game is over");
+        }
+        if (pins < 0) {
+            throw new IllegalStateException("Negative roll is invalid");
+        }
+        if (pins > pinsStanding) {
+            throw new IllegalStateException("Pin count exceeds pins on the lane");
+        }
+
+        rolls.add(pins);
+        pinsStanding -= pins;
+        rollsInFrame++;
+
+        if (frame < TOTAL_FRAMES - 1) {
+            // Frames 1-9: the frame ends on a strike, a spare, or two rolls.
+            if (pinsStanding == 0 || rollsInFrame == 2) {
+                frame++;
+                rollsInFrame = 0;
+                pinsStanding = PINS_PER_FRAME;
+            }
+        } else {
+            // Frame 10: strikes and spares earn one or two fill balls.
+            if (rollsInFrame == 1 && pins == PINS_PER_FRAME) {
+                tenthFrameFirstRollStrike = true;
+            }
+            if (rollsInFrame == 3) {
+                gameOver = true;
+            } else if (pinsStanding == 0) {
+                pinsStanding = PINS_PER_FRAME;
+            } else if (rollsInFrame == 2 && !tenthFrameFirstRollStrike) {
+                gameOver = true;
+            }
+        }
+    }
+
+    int score() {
+        if (!gameOver) {
+            throw new IllegalStateException("Score cannot be taken until the end of the game");
+        }
+
+        int score = 0;
+        int rollIndex = 0;
+        for (int f = 0; f < TOTAL_FRAMES; f++) {
+            if (rolls.get(rollIndex) == PINS_PER_FRAME) {
+                score += PINS_PER_FRAME + rolls.get(rollIndex + 1) + rolls.get(rollIndex + 2);
+                rollIndex++;
+            } else if (rolls.get(rollIndex) + rolls.get(rollIndex + 1) == PINS_PER_FRAME) {
+                score += PINS_PER_FRAME + rolls.get(rollIndex + 2);
+                rollIndex += 2;
+            } else {
+                score += rolls.get(rollIndex) + rolls.get(rollIndex + 1);
+                rollIndex += 2;
+            }
+        }
+        return score;
+    }
+}

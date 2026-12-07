@@ -1,0 +1,121 @@
+//
+// A very small evaluator for a subset of Forth.
+//
+
+const BUILTINS = {
+  '+': (s) => {
+    if (s.length < 2) throw new Error('Stack empty');
+    const b = s.pop();
+    const a = s.pop();
+    s.push(a + b);
+  },
+  '-': (s) => {
+    if (s.length < 2) throw new Error('Stack empty');
+    const b = s.pop();
+    const a = s.pop();
+    s.push(a - b);
+  },
+  '*': (s) => {
+    if (s.length < 2) throw new Error('Stack empty');
+    const b = s.pop();
+    const a = s.pop();
+    s.push(a * b);
+  },
+  '/': (s) => {
+    if (s.length < 2) throw new Error('Stack empty');
+    const b = s.pop();
+    const a = s.pop();
+    if (b === 0) throw new Error('Division by zero');
+    s.push(Math.trunc(a / b));
+  },
+  dup: (s) => {
+    if (s.length < 1) throw new Error('Stack empty');
+    s.push(s[s.length - 1]);
+  },
+  drop: (s) => {
+    if (s.length < 1) throw new Error('Stack empty');
+    s.pop();
+  },
+  swap: (s) => {
+    if (s.length < 2) throw new Error('Stack empty');
+    const b = s.pop();
+    const a = s.pop();
+    s.push(b);
+    s.push(a);
+  },
+  over: (s) => {
+    if (s.length < 2) throw new Error('Stack empty');
+    s.push(s[s.length - 2]);
+  },
+};
+
+const has = (obj, key) => Object.prototype.hasOwnProperty.call(obj, key);
+const isNumber = (token) => /^-?\d+$/.test(token);
+
+export class Forth {
+  constructor() {
+    this._stack = [];
+    this._words = {};
+  }
+
+  get stack() {
+    return this._stack;
+  }
+
+  evaluate(input) {
+    const tokens = input.split(/\s+/).filter((t) => t !== '');
+    let i = 0;
+    while (i < tokens.length) {
+      const token = tokens[i];
+      if (token.toLowerCase() === ':') {
+        // A definition: ": name body ;"
+        i += 1;
+        const name = tokens[i];
+        i += 1;
+        if (isNumber(name)) {
+          throw new Error('Invalid definition');
+        }
+        const body = [];
+        while (i < tokens.length && tokens[i].toLowerCase() !== ';') {
+          body.push(this._resolve(tokens[i]));
+          i += 1;
+        }
+        i += 1; // skip the terminating ';'
+        this._words[name.toLowerCase()] = body;
+      } else {
+        this._run(this._resolve(token));
+        i += 1;
+      }
+    }
+  }
+
+  // Turn a token into a command: a number to push, or a function to run.
+  // User-defined words are resolved eagerly so they capture the definitions
+  // that exist at the time the word is defined.
+  _resolve(token) {
+    const lower = token.toLowerCase();
+    if (isNumber(token)) {
+      return parseInt(token, 10);
+    }
+    if (has(this._words, lower)) {
+      const body = this._words[lower];
+      return (s) => {
+        for (const cmd of body) {
+          this._run(cmd, s);
+        }
+      };
+    }
+    if (has(BUILTINS, lower)) {
+      return BUILTINS[lower];
+    }
+    throw new Error('Unknown command');
+  }
+
+  _run(cmd, s = this._stack) {
+    if (typeof cmd === 'number') {
+      s.push(cmd);
+    } else {
+      cmd(s);
+    }
+  }
+}

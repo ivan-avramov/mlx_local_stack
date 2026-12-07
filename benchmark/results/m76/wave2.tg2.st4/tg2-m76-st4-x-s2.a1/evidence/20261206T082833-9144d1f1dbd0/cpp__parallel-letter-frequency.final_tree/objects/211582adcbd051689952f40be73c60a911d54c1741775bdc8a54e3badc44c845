@@ -1,0 +1,76 @@
+#include "parallel_letter_frequency.h"
+
+#include <algorithm>
+#include <array>
+#include <cctype>
+#include <thread>
+
+namespace parallel_letter_frequency {
+
+namespace {
+
+constexpr std::size_t kLetterCount = 26;
+
+using letter_counts = std::array<int, kLetterCount>;
+
+// Accumulate the letter frequencies of a single text into `counts`.
+// Only ASCII letters are counted; everything else is ignored.
+// Letters are folded to lowercase so that casing is ignored.
+void accumulate(letter_counts& counts, const std::string_view& text) {
+    for (char c : text) {
+        unsigned char const uc = static_cast<unsigned char>(c);
+        if (std::isalpha(uc)) {
+            char const lower = static_cast<char>(std::tolower(uc));
+            counts[static_cast<std::size_t>(lower - 'a')]++;
+        }
+    }
+}
+
+}
+
+frequency_table frequency(const std::vector<std::string_view>& texts) {
+    std::size_t const num_texts = texts.size();
+    if (num_texts == 0) {
+        return {};
+    }
+
+    std::size_t const num_threads = std::max<std::size_t>(
+        1, std::thread::hardware_concurrency());
+
+    // Each thread owns its own local table, so no synchronization is needed
+    // while counting. The tables are merged once all threads have joined.
+    std::vector<letter_counts> local_counts(num_threads);
+    std::vector<std::thread> threads;
+    threads.reserve(num_threads);
+
+    for (std::size_t t = 0; t < num_threads; ++t) {
+        // Split the texts into contiguous, roughly equal chunks.
+        std::size_t const start = num_texts * t / num_threads;
+        std::size_t const end = num_texts * (t + 1) / num_threads;
+        if (start >= end) {
+            continue;
+        }
+        threads.emplace_back([&texts, &local_counts, t, start, end] {
+            letter_counts& counts = local_counts[t];
+            for (std::size_t i = start; i < end; ++i) {
+                accumulate(counts, texts[i]);
+            }
+        });
+    }
+
+    for (auto& thread : threads) {
+        thread.join();
+    }
+
+    frequency_table result;
+    for (auto const& counts : local_counts) {
+        for (std::size_t j = 0; j < kLetterCount; ++j) {
+            if (counts[j] != 0) {
+                result[static_cast<char>('a' + j)] += counts[j];
+            }
+        }
+    }
+    return result;
+}
+
+}

@@ -1,0 +1,84 @@
+use std::collections::HashSet;
+use std::sync::{Mutex, OnceLock};
+
+/// A robot with a factory-assigned name.
+///
+/// Names are drawn from a global registry of names that have ever been
+/// issued, so no two robots ever share a name (and a name is never reused,
+/// even after a robot is dropped).
+pub struct Robot {
+    name: String,
+}
+
+impl Robot {
+    pub fn new() -> Self {
+        Robot {
+            name: take_unique_name(),
+        }
+    }
+
+    pub fn name(&self) -> &str {
+        &self.name
+    }
+
+    pub fn reset_name(&mut self) {
+        self.name = take_unique_name();
+    }
+}
+
+/// Names that have ever been handed out. Inserting a name claims it; if the
+/// name was already taken, the insert fails and a new candidate is drawn.
+static ISSUED_NAMES: OnceLock<Mutex<HashSet<String>>> = OnceLock::new();
+
+fn issued_names() -> &'static Mutex<HashSet<String>> {
+    ISSUED_NAMES.get_or_init(|| Mutex::new(HashSet::new()))
+}
+
+/// Draw random names until one is not yet in the registry, then claim it.
+fn take_unique_name() -> String {
+    let mut rng = SplitMix64::seeded(seed());
+
+    loop {
+        let name = format!(
+            "{}{}{:03}",
+            (b'A' + (rng.next() % 26) as u8) as char,
+            (b'A' + (rng.next() % 26) as u8) as char,
+            rng.next() % 1000,
+        );
+        if issued_names().lock().unwrap().insert(name.clone()) {
+            return name;
+        }
+    }
+}
+
+/// Seed the PRNG from the kernel's random source, falling back to the
+/// current time if `/dev/urandom` cannot be read.
+fn seed() -> u64 {
+    if let Ok(mut file) = std::fs::File::open("/dev/urandom") {
+        let mut buf = [0u8; 8];
+        if std::io::Read::read_exact(&mut file, &mut buf).is_ok() {
+            return u64::from_le_bytes(buf);
+        }
+    }
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_nanos() as u64)
+        .unwrap_or(0)
+}
+
+/// SplitMix64: a fast, well-mixed single-stream PRNG.
+struct SplitMix64(u64);
+
+impl SplitMix64 {
+    fn seeded(state: u64) -> Self {
+        Self(state)
+    }
+
+    fn next(&mut self) -> u64 {
+        self.0 = self.0.wrapping_add(0x9E37_79B9_7F4A_7C15);
+        let mut z = self.0;
+        z = (z ^ (z >> 30)).wrapping_mul(0xBF58_476D_1CE4_E5B9);
+        z = (z ^ (z >> 27)).wrapping_mul(0x94D0_49BB_1331_11EB);
+        z ^ (z >> 31)
+    }
+}

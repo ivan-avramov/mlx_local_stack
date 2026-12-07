@@ -1,0 +1,72 @@
+pub mod graph {
+    pub mod graph_items {
+        pub mod edge;
+        pub mod node;
+    }
+
+    pub use graph_items::edge::Edge;
+    pub use graph_items::node::Node;
+
+    use std::borrow::Borrow;
+    use std::collections::HashMap;
+
+    /// A graph containing nodes, edges and attributes.
+    #[derive(Debug, Clone, PartialEq, Eq)]
+    pub struct Graph {
+        pub nodes: Vec<Node>,
+        pub edges: Vec<Edge>,
+        pub attrs: HashMap<String, String>,
+    }
+
+    impl Graph {
+        /// Construct a new, empty `Graph`.
+        pub fn new() -> Self {
+            Self {
+                nodes: Vec::new(),
+                edges: Vec::new(),
+                attrs: HashMap::new(),
+            }
+        }
+
+        /// Return a copy of this graph with the given nodes.
+        pub fn with_nodes(&self, nodes: &[Node]) -> Self {
+            Self {
+                nodes: nodes.to_vec(),
+                ..self.clone()
+            }
+        }
+
+        /// Return a copy of this graph with the given edges.
+        pub fn with_edges(&self, edges: &[Edge]) -> Self {
+            Self {
+                edges: edges.to_vec(),
+                ..self.clone()
+            }
+        }
+
+        /// Return a copy of this graph with the given attributes.
+        pub fn with_attrs<K, V>(&self, attrs: &[impl Borrow<(K, V)>]) -> Self
+        where
+            K: AsRef<str>,
+            V: AsRef<str>,
+        {
+            let mut new_attrs = self.attrs.clone();
+            for attr in attrs {
+                let (key, value) = attr.borrow();
+                new_attrs.insert(
+                    AsRef::<str>::as_ref(key).to_string(),
+                    AsRef::<str>::as_ref(value).to_string(),
+                );
+            }
+            Self {
+                attrs: new_attrs,
+                ..self.clone()
+            }
+        }
+
+        /// Look up a node by name.
+        pub fn node(&self, name: &str) -> Option<&Node> {
+            self.nodes.iter().find(|node| node.name == name)
+        }
+    }
+}

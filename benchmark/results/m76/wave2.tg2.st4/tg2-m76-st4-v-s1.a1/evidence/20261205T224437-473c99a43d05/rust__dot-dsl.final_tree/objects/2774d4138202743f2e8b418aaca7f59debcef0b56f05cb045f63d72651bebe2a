@@ -1,0 +1,46 @@
+use std::borrow::Borrow;
+use std::collections::HashMap;
+
+/// A directed edge between two nodes, with a set of attributes.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Edge {
+    pub from: String,
+    pub to: String,
+    attrs: HashMap<String, String>,
+}
+
+impl Edge {
+    /// Construct a new `Edge` from one node to another.
+    pub fn new(from: impl AsRef<str>, to: impl AsRef<str>) -> Self {
+        Self {
+            from: from.as_ref().to_string(),
+            to: to.as_ref().to_string(),
+            attrs: HashMap::new(),
+        }
+    }
+
+    /// Return a copy of this edge with the given attributes.
+    pub fn with_attrs<K, V>(&self, attrs: &[impl Borrow<(K, V)>]) -> Self
+    where
+        K: AsRef<str>,
+        V: AsRef<str>,
+    {
+        let mut new_attrs = self.attrs.clone();
+        for attr in attrs {
+            let (key, value) = attr.borrow();
+            new_attrs.insert(
+                AsRef::<str>::as_ref(key).to_string(),
+                AsRef::<str>::as_ref(value).to_string(),
+            );
+        }
+        Self {
+            attrs: new_attrs,
+            ..self.clone()
+        }
+    }
+
+    /// Look up an attribute by name.
+    pub fn attr(&self, name: &str) -> Option<&str> {
+        self.attrs.get(name).map(String::as_str)
+    }
+}

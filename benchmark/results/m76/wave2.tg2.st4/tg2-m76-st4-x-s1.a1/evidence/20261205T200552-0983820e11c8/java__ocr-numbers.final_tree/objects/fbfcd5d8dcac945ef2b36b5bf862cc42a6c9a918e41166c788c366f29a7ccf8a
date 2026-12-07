@@ -1,0 +1,60 @@
+import java.util.HashMap;
+import java.util.List;
+import java.util.Map;
+
+class OpticalCharacterReader {
+
+    private static final int ROWS_PER_DIGIT = 4;
+    private static final int COLS_PER_DIGIT = 3;
+
+    private static final Map<String, Character> DIGIT_PATTERNS = buildDigitPatterns();
+
+    String parse(List<String> input) {
+        if (input.size() % ROWS_PER_DIGIT != 0 || input.size() == 0) {
+            throw new IllegalArgumentException("Number of input rows must be a positive multiple of 4");
+        }
+        for (String line : input) {
+            if (line.length() % COLS_PER_DIGIT != 0 || line.length() == 0) {
+                throw new IllegalArgumentException("Number of input columns must be a positive multiple of 3");
+            }
+        }
+
+        StringBuilder result = new StringBuilder();
+        int digitsPerRow = input.get(0).length() / COLS_PER_DIGIT;
+
+        for (int row = 0; row < input.size(); row += ROWS_PER_DIGIT) {
+            if (row > 0) {
+                result.append(',');
+            }
+            for (int col = 0; col < digitsPerRow; col++) {
+                result.append(identifyDigit(input, row, col));
+            }
+        }
+        return result.toString();
+    }
+
+    private Character identifyDigit(List<String> input, int rowOffset, int colOffset) {
+        StringBuilder pattern = new StringBuilder();
+        for (int row = 0; row < ROWS_PER_DIGIT; row++) {
+            String line = input.get(rowOffset + row);
+            pattern.append(line, colOffset * COLS_PER_DIGIT, (colOffset + 1) * COLS_PER_DIGIT);
+        }
+        Character digit = DIGIT_PATTERNS.get(pattern.toString());
+        return digit != null ? digit : '?';
+    }
+
+    private static Map<String, Character> buildDigitPatterns() {
+        Map<String, Character> patterns = new HashMap<>();
+        patterns.put(" _ " + "| |" + "|_|" + "   ", '0');
+        patterns.put("   " + "  |" + "  |" + "   ", '1');
+        patterns.put(" _ " + " _|" + "|_ " + "   ", '2');
+        patterns.put(" _ " + " _|" + " _|" + "   ", '3');
+        patterns.put("   " + "|_|" + "  |" + "   ", '4');
+        patterns.put(" _ " + "|_ " + " _|" + "   ", '5');
+        patterns.put(" _ " + "|_ " + "|_|" + "   ", '6');
+        patterns.put(" _ " + "  |" + "  |" + "   ", '7');
+        patterns.put(" _ " + "|_|" + "|_|" + "   ", '8');
+        patterns.put(" _ " + "|_|" + " _|" + "   ", '9');
+        return patterns;
+    }
+}

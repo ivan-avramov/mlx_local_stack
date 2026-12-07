@@ -1,0 +1,41 @@
+const VOWELS: &[char] = &['a', 'e', 'i', 'o', 'u'];
+
+fn is_vowel(c: char, index: usize) -> bool {
+    VOWELS.contains(&c) || (c == 'y' && index > 0)
+}
+
+fn translate_word(word: &str) -> String {
+    let chars: Vec<char> = word.chars().collect();
+
+    // Rule 1: words beginning with a vowel, or with "xr" or "yt",
+    // simply get "ay" appended.
+    if is_vowel(chars[0], 0) || word.starts_with("xr") || word.starts_with("yt") {
+        return format!("{word}ay");
+    }
+
+    // Find the first vowel (or a non-leading 'y'), which ends the
+    // consonant cluster to move to the end of the word.
+    let mut split = chars
+        .iter()
+        .enumerate()
+        .find(|(i, c)| is_vowel(**c, *i))
+        .map(|(i, _)| i)
+        .unwrap_or(chars.len());
+
+    // Rule 3: if the cluster is followed by "qu", move the "qu" too.
+    if split >= 1 && chars[split - 1] == 'q' && chars[split] == 'u' {
+        split += 1;
+    }
+
+    let prefix: String = chars[..split].iter().collect();
+    let rest: String = chars[split..].iter().collect();
+    format!("{rest}{prefix}ay")
+}
+
+pub fn translate(input: &str) -> String {
+    input
+        .split_whitespace()
+        .map(translate_word)
+        .collect::<Vec<_>>()
+        .join(" ")
+}

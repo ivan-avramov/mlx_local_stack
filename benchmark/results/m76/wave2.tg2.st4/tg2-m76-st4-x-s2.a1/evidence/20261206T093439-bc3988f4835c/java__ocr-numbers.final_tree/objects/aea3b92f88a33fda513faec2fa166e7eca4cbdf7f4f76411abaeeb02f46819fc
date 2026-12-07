@@ -1,0 +1,63 @@
+import java.util.HashMap;
+import java.util.List;
+import java.util.Map;
+
+class OpticalCharacterReader {
+
+    private static final Map<String, Character> DIGITS = new HashMap<>();
+
+    static {
+        addDigit('0', " _ ", "| |", "|_|", "   ");
+        addDigit('1', "   ", "  |", "  |", "   ");
+        addDigit('2', " _ ", " _|", "|_ ", "   ");
+        addDigit('3', " _ ", " _|", " _|", "   ");
+        addDigit('4', "   ", "|_|", "  |", "   ");
+        addDigit('5', " _ ", "|_ ", " _|", "   ");
+        addDigit('6', " _ ", "|_ ", "|_|", "   ");
+        addDigit('7', " _ ", "  |", "  |", "   ");
+        addDigit('8', " _ ", "|_|", "|_|", "   ");
+        addDigit('9', " _ ", "|_|", " _|", "   ");
+    }
+
+    private static void addDigit(char digit, String row0, String row1, String row2, String row3) {
+        DIGITS.put(row0 + row1 + row2 + row3, digit);
+    }
+
+    String parse(List<String> input) {
+        int rows = input.size();
+        if (rows == 0 || rows % 4 != 0) {
+            throw new IllegalArgumentException("Number of input rows must be a positive multiple of 4");
+        }
+
+        int cols = input.get(0).length();
+        if (cols == 0 || cols % 3 != 0) {
+            throw new IllegalArgumentException("Number of input columns must be a positive multiple of 3");
+        }
+
+        int numGroups = rows / 4;
+        int numDigits = cols / 3;
+
+        StringBuilder result = new StringBuilder();
+
+        for (int group = 0; group < numGroups; group++) {
+            if (group > 0) {
+                result.append(',');
+            }
+            for (int digit = 0; digit < numDigits; digit++) {
+                int rowBase = group * 4;
+                int colBase = digit * 3;
+
+                StringBuilder pattern = new StringBuilder();
+                for (int r = 0; r < 4; r++) {
+                    pattern.append(input.get(rowBase + r).substring(colBase, colBase + 3));
+                }
+
+                Character match = DIGITS.get(pattern.toString());
+                result.append(match != null ? match : '?');
+            }
+        }
+
+        return result.toString();
+    }
+
+}

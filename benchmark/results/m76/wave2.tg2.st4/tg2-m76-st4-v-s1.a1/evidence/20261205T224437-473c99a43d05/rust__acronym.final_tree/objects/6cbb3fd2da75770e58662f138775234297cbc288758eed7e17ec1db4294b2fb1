@@ -1,0 +1,27 @@
+pub fn abbreviate(phrase: &str) -> String {
+    let mut acronym = String::new();
+    let mut at_word_start = true;
+    let mut prev = None;
+
+    for c in phrase.chars() {
+        if c.is_alphabetic() {
+            let starts_new_word = at_word_start || is_camelcase_boundary(c, prev);
+            if starts_new_word {
+                acronym.push(c.to_ascii_uppercase());
+            }
+            at_word_start = false;
+        } else if c.is_whitespace() || c == '-' {
+            at_word_start = true;
+        }
+        // Other punctuation (apostrophes, underscores, commas, ...) is ignored.
+        prev = Some(c);
+    }
+
+    acronym
+}
+
+/// A camelCase boundary: an uppercase letter (e.g. the 'T' in "HyperText")
+/// that follows a lowercase letter.
+fn is_camelcase_boundary(c: char, prev: Option<char>) -> bool {
+    c.is_uppercase() && matches!(prev, Some(p) if p.is_lowercase())
+}

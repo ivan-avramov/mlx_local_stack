@@ -1,0 +1,74 @@
+import java.util.ArrayList;
+import java.util.List;
+import java.util.Objects;
+
+class PythagoreanTriplet {
+
+    final int a;
+    final int b;
+    final int c;
+
+    PythagoreanTriplet(int a, int b, int c) {
+        this.a = a;
+        this.b = b;
+        this.c = c;
+    }
+
+    static TripletListBuilder makeTripletsList() {
+        return new TripletListBuilder();
+    }
+
+    static class TripletListBuilder {
+
+        private int sum;
+        private int maxFactor = Integer.MAX_VALUE;
+
+        TripletListBuilder thatSumTo(int sum) {
+            this.sum = sum;
+            return this;
+        }
+
+        TripletListBuilder withFactorsLessThanOrEqualTo(int maxFactor) {
+            this.maxFactor = maxFactor;
+            return this;
+        }
+
+        List<PythagoreanTriplet> build() {
+            List<PythagoreanTriplet> triplets = new ArrayList<>();
+            for (int a = 1; a < sum / 3; a++) {
+                // From a^2 + b^2 = c^2 and c = sum - a - b:
+                //   b = sum * (sum - 2a) / (2 * (sum - a))
+                long numerator = (long) sum * (sum - 2 * a);
+                long denominator = 2L * (sum - a);
+                if (numerator % denominator != 0) {
+                    continue;
+                }
+                int b = (int) (numerator / denominator);
+                int c = sum - a - b;
+                if (b > a && c > b && c <= maxFactor) {
+                    triplets.add(new PythagoreanTriplet(a, b, c));
+                }
+            }
+            return triplets;
+        }
+
+    }
+
+    @Override
+    public boolean equals(Object o) {
+        if (this == o) {
+            return true;
+        }
+        if (!(o instanceof PythagoreanTriplet)) {
+            return false;
+        }
+        PythagoreanTriplet that = (PythagoreanTriplet) o;
+        return a == that.a && b == that.b && c == that.c;
+    }
+
+    @Override
+    public int hashCode() {
+        return Objects.hash(a, b, c);
+    }
+
+}

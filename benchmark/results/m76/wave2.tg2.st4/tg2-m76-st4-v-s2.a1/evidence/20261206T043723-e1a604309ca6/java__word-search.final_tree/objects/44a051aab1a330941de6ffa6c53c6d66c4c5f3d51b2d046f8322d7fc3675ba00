@@ -1,0 +1,67 @@
+import java.util.HashMap;
+import java.util.Map;
+import java.util.Optional;
+import java.util.Set;
+
+class WordSearcher {
+
+    private static final int[][] DIRECTIONS = {
+            {0, 1},   // left to right
+            {1, 0},   // top to bottom
+            {1, 1},   // top-left to bottom-right
+            {1, -1},  // top-right to bottom-left
+            {0, -1},  // right to left
+            {-1, 0},  // bottom to top
+            {-1, -1}, // bottom-right to top-left
+            {-1, 1}   // bottom-left to top-right
+    };
+
+    Map<String, Optional<WordLocation>> search(final Set<String> words, final char[][] grid) {
+        final Map<String, Optional<WordLocation>> locations = new HashMap<>();
+
+        for (final String word : words) {
+            locations.put(word, findWord(word, grid));
+        }
+
+        return locations;
+    }
+
+    private Optional<WordLocation> findWord(final String word, final char[][] grid) {
+        final int rows = grid.length;
+        final int cols = rows > 0 ? grid[0].length : 0;
+
+        for (int row = 0; row < rows; row++) {
+            for (int col = 0; col < cols; col++) {
+                for (final int[] direction : DIRECTIONS) {
+                    final WordLocation location = matchesAt(word, grid, row, col, direction);
+                    if (location != null) {
+                        return Optional.of(location);
+                    }
+                }
+            }
+        }
+
+        return Optional.empty();
+    }
+
+    private WordLocation matchesAt(final String word, final char[][] grid,
+                                   final int row, final int col, final int[] direction) {
+        final int dr = direction[0];
+        final int dc = direction[1];
+
+        for (int i = 0; i < word.length(); i++) {
+            final int r = row + dr * i;
+            final int c = col + dc * i;
+
+            if (r < 0 || r >= grid.length || c < 0 || c >= grid[0].length
+                    || grid[r][c] != word.charAt(i)) {
+                return null;
+            }
+        }
+
+        final int last = word.length() - 1;
+        return new WordLocation(
+                new Pair(col + 1, row + 1),
+                new Pair(col + dc * last + 1, row + dr * last + 1));
+    }
+}

@@ -1,0 +1,34 @@
+TG2_COMPILE_START ac3c1769ba887605
+   Compiling xorcism v0.1.0 (/work/xorcism)
+error[E0309]: the associated type `<Data as IntoIterator>::IntoIter` may not live long enough
+  --> src/lib.rs:54:9
+   |
+19 |   impl<'a> Xorcism<'a> {
+   |        -- the associated type `<Data as IntoIterator>::IntoIter` must be valid for the lifetime `'a` as defined here...
+...
+54 | /         data.into_iter()
+55 | |             .map(move |byte| byte ^ next_key_byte(self.key, &mut self.pos))
+   | |___________________________________________________________________________^ ...so that the type `<Data as IntoIterator>::IntoIter` will meet its required lifetime bounds
+   |
+help: consider adding an explicit lifetime bound
+   |
+52 |         Data: IntoIterator<Item = u8>, <Data as IntoIterator>::IntoIter: 'a
+   |                                        ++++++++++++++++++++++++++++++++++++
+
+error: lifetime may not live long enough
+  --> src/lib.rs:54:9
+   |
+19 |   impl<'a> Xorcism<'a> {
+   |        -- lifetime `'a` defined here
+...
+50 |       pub fn munge<Data>(&mut self, data: Data) -> impl Iterator<Item = u8> + 'a
+   |                          - let's call the lifetime of this reference `'1`
+...
+54 | /         data.into_iter()
+55 | |             .map(move |byte| byte ^ next_key_byte(self.key, &mut self.pos))
+   | |___________________________________________________________________________^ method was supposed to return data with lifetime `'a` but it is returning data with lifetime `'1`
+
+For more information about this error, try `rustc --explain E0309`.
+error: could not compile `xorcism` (lib test) due to 2 previous errors
+warning: build failed, waiting for other jobs to finish...
+error: could not compile `xorcism` (lib) due to 2 previous errors

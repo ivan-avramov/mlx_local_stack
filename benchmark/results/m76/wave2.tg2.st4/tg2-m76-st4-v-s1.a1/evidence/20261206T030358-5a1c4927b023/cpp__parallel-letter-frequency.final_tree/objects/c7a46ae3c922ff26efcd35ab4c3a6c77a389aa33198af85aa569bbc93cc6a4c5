@@ -1,0 +1,86 @@
+#include "parallel_letter_frequency.h"
+
+#include <algorithm>
+#include <cctype>
+#include <cstddef>
+#include <thread>
+#include <vector>
+
+namespace parallel_letter_frequency {
+
+namespace {
+
+using FrequencyMap = std::map<char, int>;
+
+// Counts the letter frequencies of the texts in texts[begin, end).
+//
+// Each character is only counted when it is a letter; the case is folded to
+// lower case before counting.
+FrequencyMap countRange(const std::vector<std::string_view>& texts,
+                        std::size_t begin, std::size_t end) {
+    FrequencyMap local;
+    for (std::size_t i = begin; i < end; ++i) {
+        for (char c : texts[i]) {
+            const unsigned char uc = static_cast<unsigned char>(c);
+            if (std::isalpha(uc) != 0) {
+                local[static_cast<char>(std::tolower(uc))] += 1;
+            }
+        }
+    }
+    return local;
+}
+
+}  // namespace
+
+std::map<char, int> frequency(const std::vector<std::string_view>& texts) {
+    const std::size_t n = texts.size();
+    if (n == 0) {
+        return {};
+    }
+
+    // Use one worker per available hardware thread, but never more workers
+    // than there are texts to process.
+    std::size_t nthreads = std::thread::hardware_concurrency();
+    if (nthreads == 0) {
+        nthreads = 1;
+    }
+    nthreads = std::min(nthreads, n);
+
+    // A single worker is enough; avoid the overhead of spawning a thread.
+    if (nthreads == 1) {
+        return countRange(texts, 0, n);
+    }
+
+    std::vector<FrequencyMap> partials(nthreads);
+    std::vector<std::thread> workers;
+    workers.reserve(nthreads);
+
+    // Split the texts into roughly equal contiguous chunks, one per worker.
+    const std::size_t chunk = (n + nthreads - 1) / nthreads;
+    for (std::size_t t = 0; t < nthreads; ++t) {
+        const std::size_t begin = t * chunk;
+        const std::size_t end = std::min(begin + chunk, n);
+        if (begin >= end) {
+            break;
+        }
+        workers.emplace_back(
+            [&partials, &texts, t, begin, end] {
+                partials[t] = countRange(texts, begin, end);
+            });
+    }
+
+    for (auto& worker : workers) {
+        worker.join();
+    }
+
+    // Merge the per-worker frequency maps into the total.
+    FrequencyMap total;
+    for (const auto& partial : partials) {
+        for (const auto& [letter, count] : partial) {
+            total[letter] += count;
+        }
+    }
+    return total;
+}
+
+}  // namespace parallel_letter_frequency

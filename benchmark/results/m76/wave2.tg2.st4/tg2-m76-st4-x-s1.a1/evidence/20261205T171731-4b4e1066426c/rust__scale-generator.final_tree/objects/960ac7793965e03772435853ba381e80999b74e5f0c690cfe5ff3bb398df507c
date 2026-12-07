@@ -1,0 +1,109 @@
+#[derive(Debug)]
+pub struct Error;
+
+#[derive(Debug)]
+pub struct Scale {
+    notes: Vec<String>,
+}
+
+impl Scale {
+    /// Construct a new scale with the given tonic and interval pattern.
+    ///
+    /// Intervals are written as: `m` (half step), `M` (whole step),
+    /// `A` (augmented second, three half steps).
+    pub fn new(tonic: &str, intervals: &str) -> Result<Scale, Error> {
+        let chromatic = chromatic_scale(tonic);
+        let start = pitch_class(tonic).ok_or(Error)?;
+
+        let mut notes = vec![chromatic[start].clone()];
+        let mut index = start;
+        for interval in intervals.chars() {
+            let step = match interval {
+                'm' => 1,
+                'M' => 2,
+                'A' => 3,
+                _ => return Err(Error),
+            };
+            index = (index + step) % chromatic.len();
+            notes.push(chromatic[index].clone());
+        }
+
+        Ok(Scale { notes })
+    }
+
+    /// Construct a chromatic scale starting at the given tonic.
+    pub fn chromatic(tonic: &str) -> Result<Scale, Error> {
+        let chromatic = chromatic_scale(tonic);
+        let start = pitch_class(tonic).ok_or(Error)?;
+
+        let notes = chromatic[start..]
+            .iter()
+            .chain(chromatic[..start].iter())
+            .chain(std::iter::once(&chromatic[start]))
+            .cloned()
+            .collect();
+
+        Ok(Scale { notes })
+    }
+
+    /// Return the notes of the scale as strings.
+    pub fn enumerate(&self) -> Vec<String> {
+        self.notes.clone()
+    }
+}
+
+/// The chromatic scale written with sharps, indexed by pitch class
+/// (index 0 = C).
+const SHARP_CHROMATIC: [&str; 12] = [
+    "C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#", "B",
+];
+
+/// The chromatic scale written with flats, indexed by pitch class
+/// (index 0 = C).
+const FLAT_CHROMATIC: [&str; 12] = [
+    "C", "Db", "D", "Eb", "E", "F", "Gb", "G", "Ab", "A", "Bb", "B",
+];
+
+/// The collection of tonics whose scales are written with flats.
+///
+/// F, Bb, Eb, Ab, Db, Gb major
+/// d, g, c, f, bb, eb minor
+const FLAT_TONICS: [&str; 12] = [
+    "F", "Bb", "Eb", "Ab", "Db", "Gb", "d", "g", "c", "f", "bb", "eb",
+];
+
+/// Build the 12-note chromatic scale, indexed by pitch class, in the
+/// notation (sharps or flats) appropriate for the given tonic.
+fn chromatic_scale(tonic: &str) -> Vec<String> {
+    let table = if FLAT_TONICS.contains(&tonic) {
+        &FLAT_CHROMATIC
+    } else {
+        &SHARP_CHROMATIC
+    };
+    table.iter().map(|note| note.to_string()).collect()
+}
+
+/// Compute the pitch class (0–11, where 0 = C) of a note name such as
+/// `"C"`, `"f#"`, `"bb"`, or `"Db"`. The note letter is matched
+/// case-insensitively; the accidental (`#`/`b`) adjusts by one semitone.
+fn pitch_class(tonic: &str) -> Option<usize> {
+    let mut chars = tonic.trim().chars();
+    let letter = chars.next()?;
+    let base: i32 = match letter.to_ascii_uppercase() {
+        'C' => 0,
+        'D' => 2,
+        'E' => 4,
+        'F' => 5,
+        'G' => 7,
+        'A' => 9,
+        'B' => 11,
+        _ => return None,
+    };
+    let accidental: i32 = match chars.next() {
+        Some('#') => 1,
+        Some('b') => -1,
+        None => 0,
+        _ => return None,
+    };
+    Some(base.wrapping_add(accidental).rem_euclid(12) as usize)
+}

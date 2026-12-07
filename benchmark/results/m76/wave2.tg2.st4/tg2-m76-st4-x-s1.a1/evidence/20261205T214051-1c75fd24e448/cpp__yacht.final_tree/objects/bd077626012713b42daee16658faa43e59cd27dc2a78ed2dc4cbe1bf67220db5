@@ -1,0 +1,97 @@
+#include "yacht.h"
+
+#include <algorithm>
+#include <numeric>
+
+namespace yacht {
+
+namespace {
+
+constexpr int straightPoints = 30;
+constexpr int yachtPoints = 50;
+
+int sumOfFace(const std::vector<int>& dice, int face) {
+    return static_cast<int>(std::count(dice.begin(), dice.end(), face)) * face;
+}
+
+}  // namespace
+
+int score(const std::vector<int>& dice, const std::string& category) {
+    const int total = std::accumulate(dice.begin(), dice.end(), 0);
+
+    if (category == "ones") {
+        return sumOfFace(dice, 1);
+    }
+    if (category == "twos") {
+        return sumOfFace(dice, 2);
+    }
+    if (category == "threes") {
+        return sumOfFace(dice, 3);
+    }
+    if (category == "fours") {
+        return sumOfFace(dice, 4);
+    }
+    if (category == "fives") {
+        return sumOfFace(dice, 5);
+    }
+    if (category == "sixes") {
+        return sumOfFace(dice, 6);
+    }
+    if (category == "full house") {
+        std::vector<int> counts(7, 0);
+        for (int die : dice) {
+            ++counts[die];
+        }
+        int pairs = 0;
+        int triples = 0;
+        for (int count : counts) {
+            if (count == 2) {
+                ++pairs;
+            } else if (count == 3) {
+                ++triples;
+            }
+        }
+        return (pairs == 1 && triples == 1) ? total : 0;
+    }
+    if (category == "four of a kind") {
+        std::vector<int> counts(7, 0);
+        for (int die : dice) {
+            ++counts[die];
+        }
+        for (int face = 1; face <= 6; ++face) {
+            if (counts[face] >= 4) {
+                return 4 * face;
+            }
+        }
+        return 0;
+    }
+    if (category == "little straight") {
+        return (total == 15 && dice.size() == 5 &&
+                std::all_of(dice.begin(), dice.end(), [](int die) {
+                    return die >= 1 && die <= 5;
+                }))
+                   ? straightPoints
+                   : 0;
+    }
+    if (category == "big straight") {
+        return (total == 20 && dice.size() == 5 &&
+                std::all_of(dice.begin(), dice.end(), [](int die) {
+                    return die >= 2 && die <= 6;
+                }))
+                   ? straightPoints
+                   : 0;
+    }
+    if (category == "choice") {
+        return total;
+    }
+    if (category == "yacht") {
+        return std::adjacent_find(dice.begin(), dice.end(), [](int a, int b) {
+                   return a != b;
+               }) == dice.end()
+                   ? yachtPoints
+                   : 0;
+    }
+    return 0;
+}
+
+}  // namespace yacht

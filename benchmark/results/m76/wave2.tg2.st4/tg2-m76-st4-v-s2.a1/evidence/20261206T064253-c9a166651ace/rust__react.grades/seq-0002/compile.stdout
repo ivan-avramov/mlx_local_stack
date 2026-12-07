@@ -1,0 +1,82 @@
+TG2_COMPILE_START 3dcc64d32b42f39d
+   Compiling react v2.0.0 (/work/react)
+error[E0308]: mismatched types
+  --> src/lib.rs:89:31
+   |
+53 |   impl<T: Copy + PartialEq> Reactor<T> {
+   |        - found this type parameter
+...
+89 |               .map(|dependency| match dependency {
+   |  _______________________________^
+90 | |                 CellId::Input(id) => match self.inputs.get(id.0) {
+91 | |                     Some(value) => *value,
+92 | |                     None => return Err(CellId::Input(*id)),
+...  |
+97 | |                 },
+98 | |             })
+   | |_____________^ expected `Result<_, CellId>`, found type parameter `T`
+   |
+   = note:        expected enum `Result<_, CellId>`
+           found type parameter `T`
+note: return type inferred to be `Result<_, CellId>` here
+  --> src/lib.rs:92:36
+   |
+92 |                     None => return Err(CellId::Input(*id)),
+   |                                    ^^^^^^^^^^^^^^^^^^^^^^^
+help: try wrapping the expression in `Ok`
+   |
+89 ~             .map(|dependency| Ok(match dependency {
+90 |                 CellId::Input(id) => match self.inputs.get(id.0) {
+...
+97 |                 },
+98 ~             }))
+   |
+
+error[E0277]: a value of type `Vec<T>` cannot be built from an iterator over elements of type `Result<_, CellId>`
+  --> src/lib.rs:99:14
+   |
+99 |             .collect();
+   |              ^^^^^^^ value of type `Vec<T>` cannot be built from `std::iter::Iterator<Item=Result<_, CellId>>`
+   |
+help: the trait `FromIterator<Result<_, CellId>>` is not implemented for `Vec<T>`
+      but trait `FromIterator<T>` is implemented for it
+  --> /rustc/8bab26f4f68e0e26f0bb7960be334d5b520ea452/library/alloc/src/vec/mod.rs:3923:0
+   = help: for that trait implementation, expected `T`, found `Result<_, CellId>`
+note: the method call chain might not have had the expected associated types
+  --> src/lib.rs:89:14
+   |
+87 |           let dep_values: Vec<T> = dependencies
+   |                                    ------------ this expression has type `&[CellId]`
+88 |               .iter()
+   |                ------ `Iterator::Item` is `&CellId` here
+89 |               .map(|dependency| match dependency {
+   |  ______________^
+90 | |                 CellId::Input(id) => match self.inputs.get(id.0) {
+91 | |                     Some(value) => *value,
+92 | |                     None => return Err(CellId::Input(*id)),
+...  |
+97 | |                 },
+98 | |             })
+   | |______________^ `Iterator::Item` changed to `Result<_, CellId>` here
+note: required by a bound in `collect`
+  --> /rustc/8bab26f4f68e0e26f0bb7960be334d5b520ea452/library/core/src/iter/traits/iterator.rs:2077:4
+
+error[E0310]: the parameter type `F` may not live long enough
+   --> src/lib.rs:161:34
+    |
+161 |         cell.callbacks.push(Some(Box::new(callback)));
+    |                                  ^^^^^^^^^^^^^^^^^^
+    |                                  |
+    |                                  the parameter type `F` must be valid for the static lifetime...
+    |                                  ...so that the type `F` will meet its required lifetime bounds
+    |
+help: consider adding an explicit lifetime bound
+    |
+159 |     pub fn add_callback<F: FnMut(T) + 'static>(&mut self, id: ComputeCellId, callback: F) -> Option<CallbackId> {
+    |                                     +++++++++
+
+Some errors have detailed explanations: E0277, E0308, E0310.
+For more information about an error, try `rustc --explain E0277`.
+error: could not compile `react` (lib) due to 3 previous errors
+warning: build failed, waiting for other jobs to finish...
+error: could not compile `react` (lib test) due to 3 previous errors

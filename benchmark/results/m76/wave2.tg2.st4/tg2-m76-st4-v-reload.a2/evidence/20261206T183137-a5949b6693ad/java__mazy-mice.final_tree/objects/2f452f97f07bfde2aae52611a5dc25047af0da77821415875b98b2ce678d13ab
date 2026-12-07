@@ -1,0 +1,184 @@
+import java.util.Random;
+import java.util.Stack;
+
+public class MazeGenerator {
+
+    private static final int MIN_SIZE = 5;
+    private static final int MAX_SIZE = 100;
+
+    // Direction indices: 0 = north, 1 = east, 2 = south, 3 = west.
+    private static final int NORTH = 0;
+    private static final int EAST = 1;
+    private static final int SOUTH = 2;
+    private static final int WEST = 3;
+
+    private static final int[] DR = {-1, 0, 1, 0};
+    private static final int[] DC = {0, 1, 0, -1};
+    private static final int[] OPPOSITE = {SOUTH, WEST, NORTH, EAST};
+
+    public char[][] generatePerfectMaze(int rows, int columns) {
+        return generatePerfectMaze(rows, columns, new Random());
+    }
+
+    public char[][] generatePerfectMaze(int rows, int columns, int seed) {
+        return generatePerfectMaze(rows, columns, new Random(seed));
+    }
+
+    private char[][] generatePerfectMaze(int rows, int columns, Random random) {
+        if (rows < MIN_SIZE || rows > MAX_SIZE || columns < MIN_SIZE || columns > MAX_SIZE) {
+            throw new IllegalArgumentException(
+                    "rows and columns must be between " + MIN_SIZE + " and " + MAX_SIZE);
+        }
+
+        boolean[][][] walls = buildWalls(rows, columns, random);
+        return render(rows, columns, walls, random);
+    }
+
+    /**
+     * Generates a perfect maze (a spanning tree of the cell grid) using the
+     * recursive backtracker algorithm, returning the per-cell wall layout.
+     */
+    private boolean[][][] buildWalls(int rows, int columns, Random random) {
+        boolean[][][] walls = new boolean[rows][columns][4];
+        for (int r = 0; r < rows; r++) {
+            for (int c = 0; c < columns; c++) {
+                for (int d = 0; d < 4; d++) {
+                    walls[r][c][d] = true;
+                }
+            }
+        }
+
+        boolean[][] visited = new boolean[rows][columns];
+        Stack<int[]> stack = new Stack<>();
+        stack.push(new int[]{0, 0});
+        visited[0][0] = true;
+
+        while (!stack.isEmpty()) {
+            int[] current = stack.peek();
+            int r = current[0];
+            int c = current[1];
+
+            int[] candidates = new int[4];
+            int count = 0;
+            for (int d = 0; d < 4; d++) {
+                int nr = r + DR[d];
+                int nc = c + DC[d];
+                if (nr >= 0 && nr < rows && nc >= 0 && nc < columns && !visited[nr][nc]) {
+                    candidates[count++] = d;
+                }
+            }
+
+            if (count == 0) {
+                stack.pop();
+            } else {
+                int d = candidates[random.nextInt(count)];
+                int nr = r + DR[d];
+                int nc = c + DC[d];
+                walls[r][c][d] = false;
+                walls[nr][nc][OPPOSITE[d]] = false;
+                visited[nr][nc] = true;
+                stack.push(new int[]{nr, nc});
+            }
+        }
+
+        return walls;
+    }
+
+    private char[][] render(int rows, int columns, boolean[][][] walls, Random random) {
+        int height = 2 * rows + 1;
+        int width = 2 * columns + 1;
+        char[][] maze = new char[height][width];
+
+        for (int r = 0; r < height; r++) {
+            for (int c = 0; c < width; c++) {
+                maze[r][c] = ' ';
+            }
+        }
+
+        // Lay down the walls. Wall segments always sit on even-odd positions
+        // (horizontal) or odd-even positions (vertical), never on corners.
+        for (int r = 0; r < rows; r++) {
+            for (int c = 0; c < columns; c++) {
+                int cr = 2 * r + 1;
+                int cc = 2 * c + 1;
+                maze[cr][cc] = ' ';
+                for (int d = 0; d < 4; d++) {
+                    if (walls[r][c][d]) {
+                        maze[cr + DR[d]][cc + DC[d]] = (d == NORTH || d == SOUTH) ? '─' : '│';
+                    }
+                }
+            }
+        }
+
+        // Resolve the corner nodes (even-even positions) into proper
+        // box-drawing characters based on which surrounding edges are walls.
+        for (int r = 0; r < height; r += 2) {
+            for (int c = 0; c < width; c += 2) {
+                maze[r][c] = cornerChar(
+                        isWall(maze, r - 1, c),
+                        isWall(maze, r + 1, c),
+                        isWall(maze, r, c - 1),
+                        isWall(maze, r, c + 1));
+            }
+        }
+
+        // Open the entrance on the left and the exit on the right.
+        int entranceRow = random.nextInt(rows);
+        int exitRow = random.nextInt(rows);
+        maze[2 * entranceRow + 1][0] = '⇨';
+        maze[2 * exitRow + 1][width - 1] = '⇨';
+
+        return maze;
+    }
+
+    private boolean isWall(char[][] maze, int r, int c) {
+        if (r < 0 || r >= maze.length || c < 0 || c >= maze[0].length) {
+            return false;
+        }
+        char ch = maze[r][c];
+        return ch == '─' || ch == '│';
+    }
+
+    private char cornerChar(boolean up, boolean down, boolean left, boolean right) {
+        if (up && down && left && right) {
+            return '┼';
+        }
+        if (up && down && left) {
+            return '┤';
+        }
+        if (up && down && right) {
+            return '├';
+        }
+        if (up && left && right) {
+            return '┴';
+        }
+        if (down && left && right) {
+            return '┬';
+        }
+        if (up && left) {
+            return '┘';
+        }
+        if (up && right) {
+            return '└';
+        }
+        if (down && left) {
+            return '┐';
+        }
+        if (down && right) {
+            return '┌';
+        }
+        if (up && down) {
+            return '│';
+        }
+        if (left && right) {
+            return '─';
+        }
+        if (up || down) {
+            return '│';
+        }
+        if (left || right) {
+            return '─';
+        }
+        return ' ';
+    }
+}

@@ -1,0 +1,96 @@
+//
+// This is only a SKELETON file for the 'Forth' exercise. It's been provided as a
+// convenience to get you started writing code faster.
+//
+
+const BUILTINS = {
+  '+': (s) => {
+    const [top, second] = pop2(s);
+    s.push(second + top);
+  },
+  '-': (s) => {
+    const [top, second] = pop2(s);
+    s.push(second - top);
+  },
+  '*': (s) => {
+    const [top, second] = pop2(s);
+    s.push(second * top);
+  },
+  '/': (s) => {
+    const [top, second] = pop2(s);
+    if (top === 0) throw new Error('Division by zero');
+    s.push(Math.trunc(second / top));
+  },
+  dup: (s) => {
+    requireStack(s, 1);
+    s.push(s[s.length - 1]);
+  },
+  drop: (s) => {
+    requireStack(s, 1);
+    s.pop();
+  },
+  swap: (s) => {
+    requireStack(s, 2);
+    const n = s.length;
+    [s[n - 1], s[n - 2]] = [s[n - 2], s[n - 1]];
+  },
+  over: (s) => {
+    requireStack(s, 2);
+    s.push(s[s.length - 2]);
+  },
+};
+
+function requireStack(stack, n) {
+  if (stack.length < n) throw new Error('Stack empty');
+}
+
+function pop2(stack) {
+  requireStack(stack, 2);
+  return [stack.pop(), stack.pop()];
+}
+
+export class Forth {
+  constructor() {
+    this.stack = [];
+    this.words = {};
+  }
+
+  evaluate(input) {
+    const tokens = input.trim().split(/\s+/).filter(Boolean);
+    for (let i = 0; i < tokens.length; i++) {
+      const token = tokens[i];
+      if (token === ':') {
+        const end = tokens.indexOf(';', i);
+        if (end === -1) throw new Error('Invalid definition');
+        const name = tokens[i + 1].toLowerCase();
+        if (/^-?\d+$/.test(name)) throw new Error('Invalid definition');
+        this.words[name] = tokens.slice(i + 2, end).flatMap((t) => {
+          const n = t.toLowerCase();
+          return this.words[n] && !/^-?\d+$/.test(t) ? this.words[n] : [t];
+        });
+        i = end;
+      } else {
+        this.exec(token);
+      }
+    }
+  }
+
+  exec(token) {
+    if (/^-?\d+$/.test(token)) {
+      this.stack.push(parseInt(token, 10));
+      return;
+    }
+    const name = token.toLowerCase();
+    const fn = this.words[name];
+    if (fn) {
+      for (const t of fn) this.exec(t);
+      return;
+    }
+    const builtin = BUILTINS[name];
+    if (builtin) {
+      builtin(this.stack);
+      return;
+    }
+    throw new Error('Unknown command');
+  }
+}

@@ -1,0 +1,75 @@
+#[derive(PartialEq, Eq, Debug)]
+pub enum Bucket {
+    One,
+    Two,
+}
+
+/// A struct to hold your results in.
+#[derive(PartialEq, Eq, Debug)]
+pub struct BucketStats {
+    /// The total number of "moves" it should take to reach the desired number of liters, including
+    /// the first fill.
+    pub moves: u8,
+    /// Which bucket should end up with the desired number of liters? (Either "one" or "two")
+    pub goal_bucket: Bucket,
+    /// How many liters are left in the other bucket?
+    pub other_bucket: u8,
+}
+
+/// Solve the bucket problem
+pub fn solve(
+    capacity_1: u8,
+    capacity_2: u8,
+    goal: u8,
+    start_bucket: &Bucket,
+) -> Option<BucketStats> {
+    // The goal can never be held if it exceeds both buckets.
+    if goal > capacity_1 && goal > capacity_2 {
+        return None;
+    }
+
+    // A state is forbidden when the starting bucket is empty and the other is full.
+    let forbidden = |a: u8, b: u8| match start_bucket {
+        Bucket::One => a == 0 && b == capacity_2,
+        Bucket::Two => b == 0 && a == capacity_1,
+    };
+
+    let mut visited: std::collections::HashSet<(u8, u8)> = std::collections::HashSet::new();
+    let mut queue: std::collections::VecDeque<(u8, u8, u32)> = std::collections::VecDeque::new();
+
+    queue.push_back((0, 0, 0));
+    visited.insert((0, 0));
+
+    while let Some((a, b, moves)) = queue.pop_front() {
+        // Generate every successor state reachable by a single action.
+        let pour1 = a.min(capacity_2 - b); // pour one into two
+        let pour2 = b.min(capacity_1 - a); // pour two into one
+        let successors = [
+            (capacity_1, b), // fill one
+            (a, capacity_2), // fill two
+            (0, b),          // empty one
+            (a, 0),         // empty two
+            (a - pour1, b + pour1),
+            (a + pour2, b - pour2),
+        ];
+
+        for &(na, nb) in &successors {
+            if visited.contains(&(na, nb)) || forbidden(na, nb) {
+                continue;
+            }
+            visited.insert((na, nb));
+
+            if na == goal || nb == goal {
+                return Some(BucketStats {
+                    moves: (moves + 1) as u8,
+                    goal_bucket: if na == goal { Bucket::One } else { Bucket::Two },
+                    other_bucket: if na == goal { nb } else { na },
+                });
+            }
+
+            queue.push_back((na, nb, moves + 1));
+        }
+    }
+
+    None
+}

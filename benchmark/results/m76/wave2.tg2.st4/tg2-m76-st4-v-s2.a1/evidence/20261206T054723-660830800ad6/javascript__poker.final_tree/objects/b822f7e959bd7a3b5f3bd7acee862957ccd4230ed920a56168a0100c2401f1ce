@@ -1,0 +1,85 @@
+//
+// This is only a SKELETON file for the 'Poker' exercise. It's been provided as a
+// convenience to get you started writing code faster.
+//
+
+const RANK_VALUES = {
+  '2': 2,
+  '3': 3,
+  '4': 4,
+  '5': 5,
+  '6': 6,
+  '7': 7,
+  '8': 8,
+  '9': 9,
+  '10': 10,
+  J: 11,
+  Q: 12,
+  K: 13,
+  A: 14,
+};
+
+const scoreHand = (hand) => {
+  const cards = hand.split(' ').map((card) => ({
+    rank: RANK_VALUES[card.slice(0, -1)],
+    suit: card.slice(-1),
+  }));
+
+  const ranks = cards.map((card) => card.rank).sort((a, b) => b - a);
+  const isFlush = cards.every((card) => card.suit === cards[0].suit);
+
+  // Group ranks by count, highest count first, then highest rank first.
+  const counts = {};
+  for (const rank of ranks) {
+    counts[rank] = (counts[rank] || 0) + 1;
+  }
+  const groups = Object.entries(counts)
+    .map(([rank, count]) => [Number(rank), count])
+    .sort((a, b) => b[1] - a[1] || b[0] - a[0]);
+  const groupRanks = groups.map(([rank]) => rank);
+  const groupCounts = groups.map(([, count]) => count);
+
+  // Straight detection; ace can be high (10-J-Q-K-A) or low (A-2-3-4-5).
+  const unique = [...new Set(ranks)];
+  let straightHigh = 0;
+  if (unique.length === 5 && unique[0] - unique[4] === 4) {
+    straightHigh = unique[0];
+  } else if (unique.join(',') === '14,5,4,3,2') {
+    straightHigh = 5;
+  }
+
+  if (straightHigh && isFlush) return [8, straightHigh];
+  if (groupCounts[0] === 4) return [7, ...groupRanks];
+  if (groupCounts[0] === 3 && groupCounts[1] === 2) return [6, ...groupRanks];
+  if (isFlush) return [5, ...ranks];
+  if (straightHigh) return [4, straightHigh];
+  if (groupCounts[0] === 3) return [3, ...groupRanks];
+  if (groupCounts[0] === 2 && groupCounts[1] === 2) return [2, ...groupRanks];
+  if (groupCounts[0] === 2) return [1, ...groupRanks];
+  return [0, ...ranks];
+};
+
+const isGreater = (a, b) => {
+  for (let i = 0; i < a.length; i += 1) {
+    if (a[i] !== b[i]) return a[i] > b[i];
+  }
+  return false;
+};
+
+export const bestHands = (hands) => {
+  const winners = [];
+  let bestScore = null;
+
+  for (const hand of hands) {
+    const score = scoreHand(hand);
+    if (bestScore === null || isGreater(score, bestScore)) {
+      bestScore = score;
+      winners.length = 0;
+      winners.push(hand);
+    } else if (!isGreater(bestScore, score)) {
+      winners.push(hand);
+    }
+  }
+
+  return winners;
+};

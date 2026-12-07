@@ -1,0 +1,113 @@
+//
+// This is the solution file for the 'React' exercise.
+//
+
+export class InputCell {
+  constructor(value) {
+    this.value = value;
+    this.dependents = new Set();
+  }
+
+  setValue(value) {
+    if (this.value === value) {
+      return;
+    }
+    this.value = value;
+    this._propagate();
+  }
+
+  _propagate() {
+    // Collect every compute cell that transitively depends on this input.
+    const affected = new Set();
+    const stack = [...this.dependents];
+    while (stack.length > 0) {
+      const cell = stack.pop();
+      if (affected.has(cell)) {
+        continue;
+      }
+      affected.add(cell);
+      for (const dependent of cell.dependents) {
+        stack.push(dependent);
+      }
+    }
+
+    // Topologically order the affected cells (Kahn's algorithm) so that a
+    // cell is only recomputed after all of its changed inputs have settled.
+    const inDegree = new Map();
+    for (const cell of affected) {
+      let degree = 0;
+      for (const input of cell.inputCells) {
+        if (affected.has(input)) {
+          degree += 1;
+        }
+      }
+      inDegree.set(cell, degree);
+    }
+
+    const queue = [...affected].filter((cell) => inDegree.get(cell) === 0);
+    const ordered = [];
+    while (queue.length > 0) {
+      const cell = queue.shift();
+      ordered.push(cell);
+      for (const dependent of cell.dependents) {
+        if (affected.has(dependent)) {
+          inDegree.set(dependent, inDegree.get(dependent) - 1);
+          if (inDegree.get(dependent) === 0) {
+            queue.push(dependent);
+          }
+        }
+      }
+    }
+
+    for (const cell of ordered) {
+      const newValue = cell.compute();
+      if (newValue !== cell.value) {
+        cell.value = newValue;
+        cell._notifyCallbacks();
+      }
+    }
+  }
+}
+
+export class ComputeCell {
+  constructor(inputCells, fn) {
+    this.inputCells = inputCells;
+    this.fn = fn;
+    this.dependents = new Set();
+    this.callbacks = new Set();
+    this.value = this.compute();
+
+    for (const inputCell of inputCells) {
+      inputCell.dependents.add(this);
+    }
+  }
+
+  compute() {
+    return this.fn(this.inputCells);
+  }
+
+  addCallback(callback) {
+    this.callbacks.add(callback);
+  }
+
+  removeCallback(callback) {
+    this.callbacks.delete(callback);
+  }
+
+  _notifyCallbacks() {
+    for (const callback of this.callbacks) {
+      callback.call(this);
+    }
+  }
+}
+
+export class CallbackCell {
+  constructor(fn) {
+    this.fn = fn;
+    this.values = [];
+  }
+
+  call(cell) {
+    this.values.push(this.fn(cell));
+  }
+}

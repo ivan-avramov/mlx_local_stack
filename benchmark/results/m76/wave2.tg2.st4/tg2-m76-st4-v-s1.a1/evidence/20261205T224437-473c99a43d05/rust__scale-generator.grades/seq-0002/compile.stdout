@@ -1,0 +1,63 @@
+TG2_COMPILE_START 88045213dba7be6f
+   Compiling scale_generator v2.0.0 (/work/scale-generator)
+error[E0308]: mismatched types
+  --> src/lib.rs:30:22
+   |
+30 |               .map(|c| match c {
+   |  ______________________^
+31 | |                 b'm' => 1, // half step / minor second
+32 | |                 b'M' => 2, // whole step / major second
+33 | |                 b'A' => 3, // augmented second
+34 | |                 _ => return Err(Error),
+35 | |             })
+   | |_____________^ expected `Result<_, Error>`, found integer
+   |
+   = note: expected enum `Result<_, Error>`
+              found type `{integer}`
+note: return type inferred to be `Result<_, Error>` here
+  --> src/lib.rs:34:29
+   |
+34 |                 _ => return Err(Error),
+   |                             ^^^^^^^^^^
+help: try wrapping the expression in `Ok`
+   |
+30 ~             .map(|c| Ok(match c {
+31 |                 b'm' => 1, // half step / minor second
+...
+34 |                 _ => return Err(Error),
+35 ~             }))
+   |
+
+error[E0277]: a value of type `Vec<usize>` cannot be built from an iterator over elements of type `Result<_, Error>`
+  --> src/lib.rs:36:14
+   |
+36 |             .collect();
+   |              ^^^^^^^ value of type `Vec<usize>` cannot be built from `std::iter::Iterator<Item=Result<_, Error>>`
+   |
+help: the trait `FromIterator<Result<_, Error>>` is not implemented for `Vec<usize>`
+      but trait `FromIterator<usize>` is implemented for it
+  --> /rustc/8bab26f4f68e0e26f0bb7960be334d5b520ea452/library/alloc/src/vec/mod.rs:3923:0
+   = help: for that trait implementation, expected `usize`, found `Result<_, Error>`
+note: the method call chain might not have had the expected associated types
+  --> src/lib.rs:30:14
+   |
+28 |           let intervals = intervals
+   |                           --------- this expression has type `&str`
+29 |               .bytes()
+   |                ------- `Iterator::Item` is `u8` here
+30 |               .map(|c| match c {
+   |  ______________^
+31 | |                 b'm' => 1, // half step / minor second
+32 | |                 b'M' => 2, // whole step / major second
+33 | |                 b'A' => 3, // augmented second
+34 | |                 _ => return Err(Error),
+35 | |             })
+   | |______________^ `Iterator::Item` changed to `Result<_, Error>` here
+note: required by a bound in `collect`
+  --> /rustc/8bab26f4f68e0e26f0bb7960be334d5b520ea452/library/core/src/iter/traits/iterator.rs:2077:4
+
+Some errors have detailed explanations: E0277, E0308.
+For more information about an error, try `rustc --explain E0277`.
+error: could not compile `scale_generator` (lib) due to 2 previous errors
+warning: build failed, waiting for other jobs to finish...
+error: could not compile `scale_generator` (lib test) due to 2 previous errors

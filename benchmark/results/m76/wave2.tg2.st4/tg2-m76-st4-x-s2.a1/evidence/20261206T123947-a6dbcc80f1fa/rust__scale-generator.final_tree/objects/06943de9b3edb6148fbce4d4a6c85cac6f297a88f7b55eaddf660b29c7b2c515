@@ -1,0 +1,178 @@
+//! Generate musical scales from a tonic and a sequence of intervals.
+//!
+//! Scales are built on the 12-note chromatic scale. The tonic decides how the
+//! notes are spelled (with sharps, flats, or neither), and the intervals decide
+//! how far to step between successive notes.
+
+#[derive(Debug)]
+pub struct Error;
+
+/// How the notes of a scale should be spelled.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Mode {
+    /// Use neither sharps nor flats (fall back to sharps for accidentals).
+    Natural,
+    /// Spell accidentals with sharps.
+    Sharps,
+    /// Spell accidentals with flats.
+    Flats,
+}
+
+pub struct Scale {
+    notes: Vec<String>,
+}
+
+impl Scale {
+    /// Construct a scale starting at `tonic`, stepping by the given `intervals`.
+    ///
+    /// Intervals are single characters: `m` (minor second, 1 semitone),
+    /// `M` (major second, 2 semitones), and `A` (augmented second, 3 semitones).
+    pub fn new(tonic: &str, intervals: &str) -> Result<Scale, Error> {
+        let mode = determine_mode(tonic);
+        let start = tonic_position(tonic);
+
+        let mut notes = vec![spell(start, mode)];
+        let mut pos = start;
+        for c in intervals.chars() {
+            pos += interval_steps(c);
+            notes.push(spell(pos % 12, mode));
+        }
+
+        Ok(Scale { notes })
+    }
+
+    /// Construct the chromatic scale starting at `tonic` (every semitone up an
+    /// octave, so 13 notes including the repeated tonic).
+    pub fn chromatic(tonic: &str) -> Result<Scale, Error> {
+        let mode = determine_mode(tonic);
+        let start = tonic_position(tonic);
+
+        let mut notes = Vec::with_capacity(13);
+        for i in 0..=12 {
+            notes.push(spell((start + i) % 12, mode));
+        }
+
+        Ok(Scale { notes })
+    }
+
+    /// Return the notes of the scale as strings.
+    pub fn enumerate(&self) -> Vec<String> {
+        self.notes.clone()
+    }
+}
+
+/// Decide how a scale rooted at `tonic` should be spelled.
+///
+/// The tonic's own accidental decides outright (a sharp tonic uses sharps, a
+/// flat tonic uses flats). For a naturally-spelled tonic the key signature
+/// decides, following the standard convention given in the specification.
+fn determine_mode(tonic: &str) -> Mode {
+    let has_accidental = tonic.chars().count() > 1;
+    if has_accidental && tonic.ends_with('#') {
+        return Mode::Sharps;
+    }
+    if has_accidental && tonic.ends_with('b') {
+        return Mode::Flats;
+    }
+
+    let first = tonic.chars().next().unwrap();
+    let letter = first.to_ascii_lowercase();
+    let is_major = first.is_ascii_uppercase();
+
+    if is_major {
+        match letter {
+            'c' => Mode::Natural,
+            'f' => Mode::Flats,
+            // D, E, G, A, B major all use sharps.
+            _ => Mode::Sharps,
+        }
+    } else {
+        match letter {
+            'a' => Mode::Natural,
+            // b and e minor use sharps.
+            'b' | 'e' => Mode::Sharps,
+            // c, d, f, g minor use flats.
+            _ => Mode::Flats,
+        }
+    }
+}
+
+/// Map a tonic to its position (0-11) on the chromatic circle, counting
+/// semitones up from C.
+fn tonic_position(tonic: &str) -> usize {
+    let base = match tonic.chars().next().unwrap().to_ascii_lowercase() {
+        'c' => 0,
+        'd' => 2,
+        'e' => 4,
+        'f' => 5,
+        'g' => 7,
+        'a' => 9,
+        'b' => 11,
+        _ => return 0,
+    };
+
+    let has_accidental = tonic.chars().count() > 1;
+    let accidental = if has_accidental {
+        if tonic.ends_with('#') {
+            1
+        } else if tonic.ends_with('b') {
+            -1
+        } else {
+            0
+        }
+    } else {
+        0
+    };
+
+    let pos: i32 = base as i32 + accidental;
+    pos.rem_euclid(12) as usize
+}
+
+/// Number of semitones an interval character represents.
+fn interval_steps(c: char) -> usize {
+    match c {
+        'm' => 1,
+        'M' => 2,
+        'A' => 3,
+        _ => 0,
+    }
+}
+
+/// Spell a chromatic position (0-11) according to the given mode.
+fn spell(pos: usize, mode: Mode) -> String {
+    match pos {
+        0 => "C".to_string(),
+        1 => match mode {
+            Mode::Flats => "Db",
+            _ => "C#",
+        }
+        .to_string(),
+        2 => "D".to_string(),
+        3 => match mode {
+            Mode::Flats => "Eb",
+            _ => "D#",
+        }
+        .to_string(),
+        4 => "E".to_string(),
+        5 => "F".to_string(),
+        6 => match mode {
+            Mode::Flats => "Gb",
+            _ => "F#",
+        }
+        .to_string(),
+        7 => "G".to_string(),
+        8 => match mode {
+            Mode::Flats => "Ab",
+            _ => "G#",
+        }
+        .to_string(),
+        9 => "A".to_string(),
+        10 => match mode {
+            Mode::Flats => "Bb",
+            _ => "A#",
+        }
+        .to_string(),
+        11 => "B".to_string(),
+        _ => unreachable!("position must be reduced modulo 12"),
+    }
+}

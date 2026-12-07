@@ -1,0 +1,118 @@
+import java.util.ArrayDeque;
+import java.util.Deque;
+import java.util.HashSet;
+import java.util.Set;
+
+class TwoBucket {
+
+    private final int totalMoves;
+    private final String finalBucket;
+    private final int otherBucket;
+
+    TwoBucket(int bucketOneCap, int bucketTwoCap, int desiredLiters, String startBucket) {
+        int[] result = bfs(bucketOneCap, bucketTwoCap, desiredLiters, startBucket);
+        this.totalMoves = result[0];
+        this.finalBucket = result[1] == 0 ? "one" : "two";
+        this.otherBucket = result[1] == 0 ? result[3] : result[2];
+    }
+
+    /**
+     * Breadth-first search over states (liters in bucket one, liters in bucket two).
+     * Returns [moves, finalBucketIndex, litersOne, litersTwo], or null if impossible.
+     */
+    private int[] bfs(int capOne, int capTwo, int desired, String startBucket) {
+        boolean startWithOne = startBucket.equals("one");
+        Deque<int[]> queue = new ArrayDeque<>();
+        // state: [litersOne, litersTwo, moves, finalBucketIndex]
+        queue.add(new int[]{startWithOne ? capOne : 0, startWithOne ? 0 : capTwo, 1, -1});
+        Set<String> visited = new HashSet<>();
+        visited.add(key(startWithOne ? capOne : 0, startWithOne ? 0 : capTwo));
+
+        while (!queue.isEmpty()) {
+            int[] state = queue.removeFirst();
+            int one = state[0];
+            int two = state[1];
+            int moves = state[2];
+
+            if (one == desired) {
+                return new int[]{moves, 0, one, two};
+            }
+            if (two == desired) {
+                return new int[]{moves, 1, one, two};
+            }
+
+            for (int[] next : successors(one, two, capOne, capTwo, startBucket)) {
+                String k = key(next[0], next[1]);
+                if (!visited.contains(k)) {
+                    visited.add(k);
+                    queue.addLast(new int[]{next[0], next[1], moves + 1, -1});
+                }
+            }
+        }
+        return null;
+    }
+
+    private int[][] successors(int one, int two, int capOne, int capTwo, String startBucket) {
+        boolean startWithOne = startBucket.equals("one");
+        int[][] nexts = new int[4][];
+        int n = 0;
+
+        // Fill bucket one
+        if (one < capOne) {
+            nexts[n++] = new int[]{capOne, two};
+        }
+        // Fill bucket two
+        if (two < capTwo) {
+            nexts[n++] = new int[]{one, capTwo};
+        }
+        // Empty bucket one
+        if (one > 0) {
+            nexts[n++] = new int[]{0, two};
+        }
+        // Empty bucket two
+        if (two > 0) {
+            nexts[n++] = new int[]{one, 0};
+        }
+        // Pour one into two
+        if (one > 0 && two < capTwo) {
+            int pour = Math.min(one, capTwo - two);
+            nexts[n++] = new int[]{one - pour, two + pour};
+        }
+        // Pour two into one
+        if (two > 0 && one < capOne) {
+            int pour = Math.min(two, capOne - one);
+            nexts[n++] = new int[]{one + pour, two - pour};
+        }
+
+        // Rule: after an action, the starting bucket must not be empty while the other is full.
+        int[][] kept = new int[n][];
+        int m = 0;
+        for (int i = 0; i < n; i++) {
+            int o = nexts[i][0];
+            int t = nexts[i][1];
+            if (startWithOne ? (o == 0 && t == capTwo) : (t == 0 && o == capOne)) {
+                continue;
+            }
+            kept[m++] = nexts[i];
+        }
+        int[][] result = new int[m][];
+        System.arraycopy(kept, 0, result, 0, m);
+        return result;
+    }
+
+    private String key(int one, int two) {
+        return one + "," + two;
+    }
+
+    int getTotalMoves() {
+        return totalMoves;
+    }
+
+    String getFinalBucket() {
+        return finalBucket;
+    }
+
+    int getOtherBucket() {
+        return otherBucket;
+    }
+}

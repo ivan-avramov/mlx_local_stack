@@ -1,0 +1,54 @@
+use rand::Rng;
+use std::collections::HashSet;
+use std::sync::{LazyLock, Mutex};
+
+/// Global registry of every name ever handed out.
+///
+/// Once a name is issued it is retired forever: when a robot is reset its old
+/// name stays in the registry, so no two robots — and no robot before and
+/// after a reset — can ever share a name.
+static USED_NAMES: LazyLock<Mutex<HashSet<String>>> =
+    LazyLock::new(|| Mutex::new(HashSet::new()));
+
+pub struct Robot {
+    name: String,
+}
+
+impl Robot {
+    pub fn new() -> Self {
+        Robot {
+            name: Self::take_unique_name(),
+        }
+    }
+
+    pub fn name(&self) -> &str {
+        &self.name
+    }
+
+    pub fn reset_name(&mut self) {
+        // The old name remains in the registry, so the replacement is
+        // guaranteed to be different from it.
+        self.name = Self::take_unique_name();
+    }
+
+    /// Draw random names until one is not in the registry, then claim it.
+    fn take_unique_name() -> String {
+        loop {
+            let name = Self::random_name();
+            let mut used = USED_NAMES.lock().unwrap();
+            if used.insert(name.clone()) {
+                return name;
+            }
+        }
+    }
+
+    /// Generate a random name: two uppercase letters followed by three digits.
+    fn random_name() -> String {
+        let mut rng = rand::thread_rng();
+        let letters = (0..2)
+            .map(|_| (rng.gen_range(0..26) as u8 + b'A') as char)
+            .collect::<String>();
+        let digits = rng.gen_range(0..1000);
+        format!("{}{:03}", letters, digits)
+    }
+}

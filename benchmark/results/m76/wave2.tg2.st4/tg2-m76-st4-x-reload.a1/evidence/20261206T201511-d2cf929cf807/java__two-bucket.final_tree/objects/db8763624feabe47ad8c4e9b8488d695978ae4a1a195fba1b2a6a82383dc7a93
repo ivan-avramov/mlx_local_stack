@@ -1,0 +1,113 @@
+import java.util.ArrayDeque;
+import java.util.Deque;
+import java.util.HashSet;
+import java.util.Set;
+
+class TwoBucket {
+
+    private final int moves;
+    private final String finalBucket;
+    private final int otherBucket;
+
+    TwoBucket(int bucketOneCap, int bucketTwoCap, int desiredLiters, String startBucket) {
+        boolean startWithOne = startBucket.equals("one");
+
+        // State is encoded as a single int: bucketOne * 1000 + bucketTwo.
+        // Capacities and the goal are small, so this compact encoding keeps the
+        // visited set simple.
+        Deque<int[]> queue = new ArrayDeque<>(); // {bucketOne, bucketTwo, moves}
+        Set<Integer> visited = new HashSet<>();
+
+        queue.add(new int[] {0, 0, 0});
+        visited.add(encode(0, 0, bucketTwoCap));
+
+        int totalMoves = -1;
+        int finalOne = -1;
+        int finalTwo = -1;
+
+        while (!queue.isEmpty()) {
+            int[] current = queue.poll();
+            int one = current[0];
+            int two = current[1];
+            int step = current[2];
+
+            if (one == desiredLiters || two == desiredLiters) {
+                totalMoves = step;
+                finalOne = one;
+                finalTwo = two;
+                break;
+            }
+
+            for (int[] next : successors(one, two, bucketOneCap, bucketTwoCap, startWithOne)) {
+                int key = encode(next[0], next[1], bucketTwoCap);
+                if (visited.add(key)) {
+                    queue.add(new int[] {next[0], next[1], step + 1});
+                }
+            }
+        }
+
+        this.moves = totalMoves;
+        if (finalOne == desiredLiters) {
+            this.finalBucket = "one";
+            this.otherBucket = finalTwo;
+        } else {
+            this.finalBucket = "two";
+            this.otherBucket = finalOne;
+        }
+    }
+
+    // All single actions: fill/empty either bucket, or pour one into the other.
+    private static int[][] successors(int one, int two, int capOne, int capTwo, boolean startWithOne) {
+        int[][] all = new int[][] {
+            {capOne, two}, // fill bucket one
+            {one, capTwo}, // fill bucket two
+            {0, two},      // empty bucket one
+            {one, 0},      // empty bucket two
+            pour(one, two, capOne, capTwo, true),  // pour one -> two
+            pour(one, two, capOne, capTwo, false), // pour two -> one
+        };
+
+        // Rule: never arrive at a state where the starting bucket is empty and
+        // the other bucket is full.
+        return filter(all, startWithOne, capOne, capTwo);
+    }
+
+    private static int[][] filter(int[][] states, boolean startWithOne, int capOne, int capTwo) {
+        java.util.List<int[]> kept = new java.util.ArrayList<>();
+        for (int[] s : states) {
+            if (startWithOne) {
+                if (s[0] == 0 && s[1] == capTwo) continue;
+            } else {
+                if (s[1] == 0 && s[0] == capOne) continue;
+            }
+            kept.add(s);
+        }
+        return kept.toArray(new int[0][]);
+    }
+
+    private static int[] pour(int one, int two, int capOne, int capTwo, boolean oneToTwo) {
+        if (oneToTwo) {
+            int amount = Math.min(one, capTwo - two);
+            return new int[] {one - amount, two + amount};
+        } else {
+            int amount = Math.min(two, capOne - one);
+            return new int[] {one + amount, two - amount};
+        }
+    }
+
+    private static int encode(int one, int two, int capTwo) {
+        return one * (capTwo + 1) + two;
+    }
+
+    int getTotalMoves() {
+        return moves;
+    }
+
+    String getFinalBucket() {
+        return finalBucket;
+    }
+
+    int getOtherBucket() {
+        return otherBucket;
+    }
+}

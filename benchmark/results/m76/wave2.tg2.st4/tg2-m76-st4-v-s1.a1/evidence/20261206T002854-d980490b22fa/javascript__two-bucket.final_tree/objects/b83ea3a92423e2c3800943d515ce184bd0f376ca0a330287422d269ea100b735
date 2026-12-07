@@ -1,0 +1,92 @@
+//
+// This is only a SKELETON file for the 'Two Bucket' exercise. It's been provided as a
+// convenience to get you started writing code faster.
+//
+
+function gcd(a, b) {
+  while (b) {
+    [a, b] = [b, a % b];
+  }
+  return a;
+}
+
+function stateKey(a, b) {
+  return `${a},${b}`;
+}
+
+// All the states reachable from [a, b] in a single action.
+function successors([a, b], sizeOne, sizeTwo) {
+  const next = [];
+
+  // Fill bucket one.
+  if (a !== sizeOne) next.push([sizeOne, b]);
+  // Fill bucket two.
+  if (b !== sizeTwo) next.push([a, sizeTwo]);
+  // Empty bucket one.
+  if (a !== 0) next.push([0, b]);
+  // Empty bucket two.
+  if (b !== 0) next.push([a, 0]);
+  // Pour bucket one into bucket two.
+  if (a > 0 && b < sizeTwo) {
+    const poured = Math.min(a, sizeTwo - b);
+    next.push([a - poured, b + poured]);
+  }
+  // Pour bucket two into bucket one.
+  if (b > 0 && a < sizeOne) {
+    const poured = Math.min(b, sizeOne - a);
+    next.push([a + poured, b - poured]);
+  }
+
+  return next;
+}
+
+export class TwoBucket {
+  constructor(bucketOne, bucketTwo, goal, startBucket) {
+    this.bucketOne = bucketOne;
+    this.bucketTwo = bucketTwo;
+    this.goal = goal;
+    this.startBucket = startBucket;
+
+    const max = Math.max(bucketOne, bucketTwo);
+    if (goal > max || goal % gcd(bucketOne, bucketTwo) !== 0) {
+      throw new Error('No solution possible');
+    }
+  }
+
+  solve() {
+    const { bucketOne, bucketTwo, goal, startBucket } = this;
+
+    // The first action is filling the starting bucket.
+    const start = startBucket === 'one' ? [bucketOne, 0] : [0, bucketTwo];
+
+    // Rule 3: after an action you may not arrive at a state where the
+    // starting bucket is empty and the other bucket is full.
+    const forbidden = startBucket === 'one' ? [0, bucketTwo] : [bucketOne, 0];
+    const isForbidden = (s) => s[0] === forbidden[0] && s[1] === forbidden[1];
+
+    const isGoal = (s) => s[0] === goal || s[1] === goal;
+
+    const visited = new Set([stateKey(...start)]);
+    const queue = [[start, 1]];
+
+    while (queue.length > 0) {
+      const [state, moves] = queue.shift();
+
+      if (isGoal(state)) {
+        const [a, b] = state;
+        if (a === goal) {
+          return { moves, goalBucket: 'one', otherBucket: b };
+        }
+        return { moves, goalBucket: 'two', otherBucket: a };
+      }
+
+      for (const next of successors(state, bucketOne, bucketTwo)) {
+        if (isForbidden(next) || visited.has(stateKey(...next))) continue;
+        visited.add(stateKey(...next));
+        queue.push([next, moves + 1]);
+      }
+    }
+
+    throw new Error('No solution possible');
+  }
+}

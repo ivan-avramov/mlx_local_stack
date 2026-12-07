@@ -1,0 +1,105 @@
+//
+// This is only a SKELETON file for the 'Rational Numbers' exercise. It's been provided as a
+// convenience to get you started writing code faster.
+//
+
+export class Rational {
+  constructor(numerator, denominator) {
+    this.numerator = numerator;
+    this.denominator = denominator;
+  }
+
+  add(other) {
+    return new Rational(
+      this.numerator * other.denominator + other.numerator * this.denominator,
+      this.denominator * other.denominator,
+    ).reduce();
+  }
+
+  sub(other) {
+    return new Rational(
+      this.numerator * other.denominator - other.numerator * this.denominator,
+      this.denominator * other.denominator,
+    ).reduce();
+  }
+
+  mul(other) {
+    return new Rational(
+      this.numerator * other.numerator,
+      this.denominator * other.denominator,
+    ).reduce();
+  }
+
+  div(other) {
+    return new Rational(
+      this.numerator * other.denominator,
+      this.denominator * other.numerator,
+    ).reduce();
+  }
+
+  abs() {
+    return new Rational(Math.abs(this.numerator), Math.abs(this.denominator)).reduce();
+  }
+
+  exprational(power) {
+    if (power === 0) {
+      return new Rational(1, 1);
+    }
+    if (power > 0) {
+      return new Rational(
+        integerPow(this.numerator, power),
+        integerPow(this.denominator, power),
+      ).reduce();
+    }
+    return new Rational(
+      integerPow(this.denominator, -power),
+      integerPow(this.numerator, -power),
+    ).reduce();
+  }
+
+  expreal(base) {
+    const powered = Math.pow(base, this.numerator);
+    // Math.cbrt is the only correctly-rounded root in JavaScript, so prefer it
+    // to avoid floating-point error (e.g. 4096 ** (1/3) !== 16).
+    if (this.denominator === 3) {
+      return Math.cbrt(powered);
+    }
+    return Math.pow(powered, 1 / this.denominator);
+  }
+
+  reduce() {
+    let numerator = this.numerator;
+    let denominator = this.denominator;
+
+    // Standard form: the denominator must be positive.
+    if (denominator < 0) {
+      numerator = -numerator;
+      denominator = -denominator;
+    }
+
+    const divisor = gcd(numerator, denominator);
+    if (divisor !== 0) {
+      numerator /= divisor;
+      denominator /= divisor;
+    }
+
+    return new Rational(numerator, denominator);
+  }
+}
+
+function gcd(a, b) {
+  a = Math.abs(a);
+  b = Math.abs(b);
+  while (b !== 0) {
+    [a, b] = [b, a % b];
+  }
+  return a;
+}
+
+function integerPow(base, exponent) {
+  let result = 1;
+  for (let i = 0; i < exponent; i += 1) {
+    result *= base;
+  }
+  return result;
+}

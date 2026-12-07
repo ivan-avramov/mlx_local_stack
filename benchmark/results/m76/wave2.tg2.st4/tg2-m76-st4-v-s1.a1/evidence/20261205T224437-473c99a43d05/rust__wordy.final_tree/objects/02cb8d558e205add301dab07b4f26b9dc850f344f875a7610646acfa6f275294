@@ -1,0 +1,121 @@
+//! Parser and evaluator for simple math word problems.
+
+/// The operations a word problem can contain.
+///
+/// `Pow` carries its exponent directly, because in a phrase like
+/// "raised to the 5th power" the exponent is embedded in the operator
+/// rather than appearing as a separate operand.
+enum Op {
+    Add,
+    Sub,
+    Mul,
+    Div,
+    Pow(i32),
+}
+
+/// Parse and evaluate a word problem such as `"What is 5 plus 13?"`.
+///
+/// Expressions are evaluated strictly left-to-right, ignoring the usual
+/// order of operations. Returns `None` for anything that is not a
+/// well-formed math question.
+pub fn answer(command: &str) -> Option<i32> {
+    let trimmed = command.trim();
+    let rest = trimmed.strip_prefix("What is ")?;
+    let rest = rest.strip_suffix('?')?;
+
+    let tokens: Vec<&str> = rest.split_whitespace().collect();
+    if tokens.is_empty() {
+        return None;
+    }
+
+    let mut pos = 0;
+
+    // The expression always starts with a number.
+    let mut result = parse_number(&tokens, &mut pos)?;
+
+    loop {
+        if pos >= tokens.len() {
+            break;
+        }
+
+        let (op, consumed) = parse_operator(&tokens, pos)?;
+        pos += consumed;
+
+        match op {
+            Op::Pow(exp) => {
+                result = pow(result, exp)?;
+            }
+            op => {
+                // Every other operator must be followed by a numeric operand.
+                if pos >= tokens.len() {
+                    return None;
+                }
+                let operand = parse_number(&tokens, &mut pos)?;
+                result = apply(op, result, operand)?;
+            }
+        }
+    }
+
+    // Any leftover tokens mean the question is malformed.
+    (pos == tokens.len()).then_some(result)
+}
+
+/// Parse the integer at `tokens[*pos]`, advancing `pos` on success.
+fn parse_number(tokens: &[&str], pos: &mut usize) -> Option<i32> {
+    let token = tokens.get(*pos)?;
+    let value = token.parse::<i32>().ok()?;
+    *pos += 1;
+    Some(value)
+}
+
+/// Recognise an operator starting at `tokens[pos]`.
+///
+/// Returns the operator together with the number of tokens it consumes.
+fn parse_operator(tokens: &[&str], pos: usize) -> Option<(Op, usize)> {
+    match *tokens.get(pos)? {
+        "plus" => Some((Op::Add, 1)),
+        "minus" => Some((Op::Sub, 1)),
+        "multiplied" if tokens.get(pos + 1) == Some(&"by") => Some((Op::Mul, 2)),
+        "divided" if tokens.get(pos + 1) == Some(&"by") => Some((Op::Div, 2)),
+        "raised" => {
+            // "raised to the <ordinal> power"
+            if tokens.get(pos + 1) == Some(&"to")
+                && tokens.get(pos + 2) == Some(&"the")
+                && tokens.get(pos + 4) == Some(&"power")
+            {
+                let exponent = parse_ordinal(tokens.get(pos + 3)?)?;
+                Some((Op::Pow(exponent), 5))
+            } else {
+                None
+            }
+        }
+        _ => None,
+    }
+}
+
+/// Turn an ordinal such as "5th" (or a plain "5") into its numeric value.
+fn parse_ordinal(token: &str) -> Option<i32> {
+    let stripped = token
+        .strip_suffix("st")
+        .or_else(|| token.strip_suffix("nd"))
+        .or_else(|| token.strip_suffix("rd"))
+        .or_else(|| token.strip_suffix("th"))
+        .unwrap_or(token);
+    stripped.parse::<i32>().ok()
+}
+
+/// Apply a binary operator with overflow checking.
+fn apply(op: Op, a: i32, b: i32) -> Option<i32> {
+    Some(match op {
+        Op::Add => a.checked_add(b)?,
+        Op::Sub => a.checked_sub(b)?,
+        Op::Mul => a.checked_mul(b)?,
+        Op::Div => a.checked_div(b)?,
+        Op::Pow(_) => unreachable!("Pow is handled without a second operand"),
+    })
+}
+
+/// Raise `base` to a non-negative `exp`, returning `None` on overflow.
+fn pow(base: i32, exp: i32) -> Option<i32> {
+    (exp >= 0).then(|| base.checked_pow(exp as u32)).flatten()
+}

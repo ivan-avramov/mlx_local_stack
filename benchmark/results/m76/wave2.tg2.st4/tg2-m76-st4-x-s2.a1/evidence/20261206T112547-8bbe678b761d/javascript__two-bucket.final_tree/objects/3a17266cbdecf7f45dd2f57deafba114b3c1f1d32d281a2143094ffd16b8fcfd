@@ -1,0 +1,81 @@
+//
+// This is only a SKELETON file for the 'Two Bucket' exercise. It's been provided as a
+// convenience to get you started writing code faster.
+//
+
+function gcd(a, b) {
+  while (b) {
+    [a, b] = [b, a % b];
+  }
+  return a;
+}
+
+export class TwoBucket {
+  constructor(bucketOne, bucketTwo, goal, startBucket) {
+    this.bucketOne = bucketOne;
+    this.bucketTwo = bucketTwo;
+    this.goal = goal;
+    this.startBucket = startBucket;
+
+    // The goal is unreachable if it exceeds both bucket sizes or is not a
+    // multiple of the greatest common divisor of the two sizes.
+    if (goal > Math.max(bucketOne, bucketTwo) || goal % gcd(bucketOne, bucketTwo) !== 0) {
+      throw new Error('No solution possible for the given goal');
+    }
+  }
+
+  solve() {
+    const sizeOne = this.bucketOne;
+    const sizeTwo = this.bucketTwo;
+    const goal = this.goal;
+    const startIsOne = this.startBucket === 'one';
+
+    // Rule 3: after an action, the starting bucket may not be empty while the
+    // other bucket is full.
+    const forbidden = (a, b) =>
+      startIsOne ? a === 0 && b === sizeTwo : b === 0 && a === sizeOne;
+
+    const key = (a, b) => `${a}:${b}`;
+    const start = startIsOne ? [sizeOne, 0] : [0, sizeTwo];
+
+    const visited = new Set([key(start[0], start[1])]);
+    const queue = [[start, 1]]; // [state, moves]
+
+    while (queue.length > 0) {
+      const [[a, b], moves] = queue.shift();
+
+      if (a === goal) {
+        return { moves, goalBucket: 'one', otherBucket: b };
+      }
+      if (b === goal) {
+        return { moves, goalBucket: 'two', otherBucket: a };
+      }
+
+      const successors = [
+        [sizeOne, b], // fill bucket one
+        [a, sizeTwo], // fill bucket two
+        [0, b], // empty bucket one
+        [a, 0], // empty bucket two
+      ];
+
+      // The only allowed pour is from the starting bucket into the other one.
+      if (startIsOne) {
+        const amount = Math.min(a, sizeTwo - b);
+        successors.push([a - amount, b + amount]);
+      } else {
+        const amount = Math.min(b, sizeOne - a);
+        successors.push([a + amount, b - amount]);
+      }
+
+      for (const [na, nb] of successors) {
+        if (forbidden(na, nb) || visited.has(key(na, nb))) {
+          continue;
+        }
+        visited.add(key(na, nb));
+        queue.push([[na, nb], moves + 1]);
+      }
+    }
+
+    throw new Error('No solution possible for the given goal');
+  }
+}

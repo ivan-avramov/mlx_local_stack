@@ -1,0 +1,107 @@
+TG2_COMPILE_START 98a16730f509458b
+   Compiling luhn-from v0.0.0 (/work/luhn-from)
+error[E0277]: the size for values of type `str` cannot be known at compilation time
+  --> src/lib.rs:54:6
+   |
+54 | impl From<str> for Luhn {
+   |      ^^^^^^^^^ doesn't have a size known at compile-time
+   |
+   = help: the trait `Sized` is not implemented for `str`
+note: required by an implicit `Sized` bound in `From`
+  --> /rustc/8bab26f4f68e0e26f0bb7960be334d5b520ea452/library/core/src/convert/mod.rs:588:0
+
+error[E0277]: a value of type `Vec<u32>` cannot be built from an iterator over elements of type `Option<u32>`
+  --> src/lib.rs:10:14
+   |
+10 |             .collect();
+   |              ^^^^^^^ value of type `Vec<u32>` cannot be built from `std::iter::Iterator<Item=Option<u32>>`
+   |
+help: the trait `FromIterator<Option<u32>>` is not implemented for `Vec<u32>`
+      but trait `FromIterator<u32>` is implemented for it
+  --> /rustc/8bab26f4f68e0e26f0bb7960be334d5b520ea452/library/alloc/src/vec/mod.rs:3923:0
+   = help: for that trait implementation, expected `u32`, found `Option<u32>`
+note: the method call chain might not have had the expected associated types
+  --> src/lib.rs:9:14
+   |
+ 5 |           let digits: Vec<u32> = self
+   |  ________________________________-
+ 6 | |             .0
+   | |______________- this expression has type `String`
+ 7 |               .chars()
+   |                ------- `Iterator::Item` is `char` here
+ 8 |               .filter(|c| *c != ' ')
+   |                --------------------- `Iterator::Item` remains `char` here
+ 9 |               .map(|c| c.to_digit(10))
+   |                ^^^^^^^^^^^^^^^^^^^^^^^ `Iterator::Item` changed to `Option<u32>` here
+note: required by a bound in `collect`
+  --> /rustc/8bab26f4f68e0e26f0bb7960be334d5b520ea452/library/core/src/iter/traits/iterator.rs:2077:4
+
+error[E0631]: type mismatch in function arguments
+  --> src/lib.rs:13:30
+   |
+13 |         if digits.iter().any(Option::is_none) {
+   |                          --- ^^^^^^^^^^^^^^^
+   |                          |   |
+   |                          |   expected due to this
+   |                          |   found signature defined here
+   |                          required by a bound introduced by this call
+   |
+   = note: expected function signature `fn(&u32) -> _`
+              found function signature `fn(&Option<_>) -> _`
+note: required by a bound in `any`
+  --> /rustc/8bab26f4f68e0e26f0bb7960be334d5b520ea452/library/core/src/iter/traits/iterator.rs:2885:4
+help: consider wrapping the function in a closure
+   |
+13 |         if digits.iter().any(|arg0: &u32| Option::is_none(/* &Option<_> */)) {
+   |                              ++++++++++++                ++++++++++++++++++
+
+error[E0631]: type mismatch in function arguments
+  --> src/lib.rs:22:55
+   |
+22 |         let digits: Vec<u32> = digits.into_iter().map(Option::unwrap).collect();
+   |                                                   --- ^^^^^^^^^^^^^^
+   |                                                   |   |
+   |                                                   |   expected due to this
+   |                                                   |   found signature defined here
+   |                                                   required by a bound introduced by this call
+   |
+   = note: expected function signature `fn(u32) -> _`
+              found function signature `fn(Option<_>) -> _`
+note: required by a bound in `map`
+  --> /rustc/8bab26f4f68e0e26f0bb7960be334d5b520ea452/library/core/src/iter/traits/iterator.rs:831:4
+help: consider wrapping the function in a closure
+   |
+22 |         let digits: Vec<u32> = digits.into_iter().map(|arg0: u32| Option::unwrap(/* Option<_> */)).collect();
+   |                                                       +++++++++++               +++++++++++++++++
+
+error[E0599]: the method `collect` exists for struct `Map<std::vec::IntoIter<u32>, fn(Option<_>) -> _ {Option::<_>::unwrap}>`, but its trait bounds were not satisfied
+  --> src/lib.rs:22:71
+   |
+22 |         let digits: Vec<u32> = digits.into_iter().map(Option::unwrap).collect();
+   |                                                                       ^^^^^^^ method cannot be called due to unsatisfied trait bounds
+   |
+   = note: the following trait bounds were not satisfied:
+           `<fn(Option<_>) -> _ {Option::<_>::unwrap} as FnOnce<(u32,)>>::Output = _`
+           which is required by `Map<std::vec::IntoIter<u32>, fn(Option<_>) -> _ {Option::<_>::unwrap}>: Iterator`
+           `fn(Option<_>) -> _ {Option::<_>::unwrap}: FnMut<(u32,)>`
+           which is required by `Map<std::vec::IntoIter<u32>, fn(Option<_>) -> _ {Option::<_>::unwrap}>: Iterator`
+           `Map<std::vec::IntoIter<u32>, fn(Option<_>) -> _ {Option::<_>::unwrap}>: Iterator`
+           which is required by `&mut Map<std::vec::IntoIter<u32>, fn(Option<_>) -> _ {Option::<_>::unwrap}>: Iterator`
+
+error[E0277]: the size for values of type `str` cannot be known at compilation time
+  --> src/lib.rs:55:20
+   |
+55 |     fn from(input: str) -> Self {
+   |                    ^^^ doesn't have a size known at compile-time
+   |
+   = help: the trait `Sized` is not implemented for `str`
+help: function arguments must have a statically known size, borrowed types always have a known size
+   |
+55 |     fn from(input: &str) -> Self {
+   |                    +
+
+Some errors have detailed explanations: E0277, E0599, E0631.
+For more information about an error, try `rustc --explain E0277`.
+error: could not compile `luhn-from` (lib test) due to 6 previous errors
+warning: build failed, waiting for other jobs to finish...
+error: could not compile `luhn-from` (lib) due to 6 previous errors

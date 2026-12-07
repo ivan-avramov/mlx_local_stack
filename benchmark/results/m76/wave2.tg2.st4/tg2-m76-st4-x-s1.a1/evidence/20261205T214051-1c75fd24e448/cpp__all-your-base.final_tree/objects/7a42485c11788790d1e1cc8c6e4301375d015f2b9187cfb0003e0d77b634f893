@@ -1,0 +1,46 @@
+#include "all_your_base.h"
+
+#include <algorithm>
+#include <stdexcept>
+
+namespace all_your_base {
+
+namespace {
+
+unsigned long long to_value(unsigned int base, const std::vector<unsigned int>& digits) {
+    unsigned long long value = 0;
+    for (unsigned int digit : digits) {
+        if (digit >= base) {
+            throw std::invalid_argument("digit out of range for input base");
+        }
+        value = value * base + digit;
+    }
+    return value;
+}
+
+}  // namespace
+
+std::vector<unsigned int> convert(unsigned int input_base,
+                                  const std::vector<unsigned int>& digits,
+                                  unsigned int output_base) {
+    if (input_base < 2 || output_base < 2) {
+        throw std::invalid_argument("bases must be greater than one");
+    }
+
+    unsigned long long value = to_value(input_base, digits);
+
+    if (value == 0) {
+        return {};
+    }
+
+    std::vector<unsigned int> result;
+    while (value > 0) {
+        result.push_back(static_cast<unsigned int>(value % output_base));
+        value /= output_base;
+    }
+
+    std::reverse(result.begin(), result.end());
+    return result;
+}
+
+}  // namespace all_your_base

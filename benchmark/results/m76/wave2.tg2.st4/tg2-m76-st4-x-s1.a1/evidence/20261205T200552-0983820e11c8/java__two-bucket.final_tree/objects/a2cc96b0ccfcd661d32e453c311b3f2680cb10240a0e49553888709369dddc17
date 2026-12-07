@@ -1,0 +1,106 @@
+import java.util.ArrayDeque;
+import java.util.ArrayList;
+import java.util.Deque;
+import java.util.HashSet;
+import java.util.List;
+import java.util.Set;
+
+class TwoBucket {
+    private final int totalMoves;
+    private final String finalBucket;
+    private final int otherBucket;
+
+    TwoBucket(int bucketOneCap, int bucketTwoCap, int desiredLiters, String startBucket) {
+        boolean startOne = "one".equals(startBucket);
+
+        int[] result = search(bucketOneCap, bucketTwoCap, desiredLiters, startOne);
+        this.totalMoves = result[0];
+        this.finalBucket = result[1] == desiredLiters ? "one" : "two";
+        this.otherBucket = result[1] == desiredLiters ? result[2] : result[1];
+    }
+
+    int getTotalMoves() {
+        return totalMoves;
+    }
+
+    String getFinalBucket() {
+        return finalBucket;
+    }
+
+    int getOtherBucket() {
+        return otherBucket;
+    }
+
+    // Breadth-first search over (bucketOne, bucketTwo) states. The first time a
+    // state is reached it is by the shortest sequence of actions, so the first
+    // state that satisfies the goal is the optimal answer.
+    private static int[] search(int capOne, int capTwo, int goal, boolean startOne) {
+        Set<String> visited = new HashSet<>();
+        Deque<int[]> queue = new ArrayDeque<>();
+        Deque<Integer> distances = new ArrayDeque<>();
+
+        queue.add(new int[]{0, 0});
+        distances.add(0);
+        visited.add(key(0, 0));
+
+        while (!queue.isEmpty()) {
+            int[] state = queue.poll();
+            int moves = distances.poll();
+
+            for (int[] next : neighbors(state, capOne, capTwo, startOne)) {
+                String k = key(next[0], next[1]);
+                if (visited.contains(k)) {
+                    continue;
+                }
+                visited.add(k);
+                int nextMoves = moves + 1;
+                if (next[0] == goal || next[1] == goal) {
+                    return new int[]{nextMoves, next[0], next[1]};
+                }
+                queue.add(next);
+                distances.add(nextMoves);
+            }
+        }
+
+        // No solution exists (e.g. the goal is not a multiple of the gcd of the
+        // capacities). The exercise's inputs are always solvable.
+        return new int[]{0, 0, 0};
+    }
+
+    private static List<int[]> neighbors(int[] state, int capOne, int capTwo, boolean startOne) {
+        int b1 = state[0];
+        int b2 = state[1];
+
+        int pourOneToTwo = Math.min(b1, capTwo - b2);
+        int pourTwoToOne = Math.min(b2, capOne - b1);
+
+        int[][] candidates = {
+            {capOne, b2},                  // fill bucket one
+            {b1, capTwo},                  // fill bucket two
+            {0, b2},                       // empty bucket one
+            {b1, 0},                       // empty bucket two
+            {b1 - pourOneToTwo, b2 + pourOneToTwo}, // pour one -> two
+            {b1 + pourTwoToOne, b2 - pourTwoToOne}, // pour two -> one
+        };
+
+        List<int[]> result = new ArrayList<>();
+        for (int[] c : candidates) {
+            if (!isForbidden(c, capOne, capTwo, startOne)) {
+                result.add(c);
+            }
+        }
+        return result;
+    }
+
+    private static boolean isForbidden(int[] state, int capOne, int capTwo, boolean startOne) {
+        // The starting bucket must not be empty while the other bucket is full.
+        if (startOne) {
+            return state[0] == 0 && state[1] == capTwo;
+        }
+        return state[1] == 0 && state[0] == capOne;
+    }
+
+    private static String key(int b1, int b2) {
+        return b1 + "," + b2;
+    }
+}

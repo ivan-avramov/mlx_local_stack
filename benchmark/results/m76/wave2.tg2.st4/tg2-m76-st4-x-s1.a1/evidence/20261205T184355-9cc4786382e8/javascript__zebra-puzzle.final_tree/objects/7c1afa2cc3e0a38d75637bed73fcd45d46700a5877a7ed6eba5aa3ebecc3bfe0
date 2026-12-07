@@ -1,0 +1,180 @@
+//
+// This is only a SKELETON file for the 'Zebra Puzzle' exercise. It's been provided as a
+// convenience to get you started writing code faster.
+//
+
+const COLORS = ['Red', 'Green', 'Ivory', 'Yellow', 'Blue'];
+const NATIONS = ['Englishman', 'Spaniard', 'Ukrainian', 'Norwegian', 'Japanese'];
+const DRINKS = ['Coffee', 'Tea', 'Milk', 'OrangeJuice', 'Water'];
+const PETS = ['Dog', 'Snail', 'Fox', 'Horse', 'Zebra'];
+const HOBBIES = ['Dancing', 'Reading', 'Painting', 'Football', 'Chess'];
+
+// Clues 2, 3, 4, 5, 7, 8, 13 and 14 are exact pairings: each value on one
+// attribute uniquely determines the value on the other.
+const PAIRS = [
+  ['nation', 'Englishman', 'color', 'Red'],
+  ['nation', 'Spaniard', 'pet', 'Dog'],
+  ['color', 'Green', 'drink', 'Coffee'],
+  ['nation', 'Ukrainian', 'drink', 'Tea'],
+  ['pet', 'Snail', 'hobby', 'Dancing'],
+  ['color', 'Yellow', 'hobby', 'Painting'],
+  ['hobby', 'Football', 'drink', 'OrangeJuice'],
+  ['nation', 'Japanese', 'hobby', 'Chess'],
+];
+
+const housesWith = (houses, field, value) =>
+  houses.map((h, i) => (h[field] === value ? i : -1)).filter((i) => i !== -1);
+
+const nextTo = (a, b) => Math.abs(a - b) === 1;
+
+export class ZebraPuzzle {
+  constructor() {
+    this.solution = this._solve();
+  }
+
+  waterDrinker() {
+    return this._nationWhere((h) => h.drink === 'Water');
+  }
+
+  zebraOwner() {
+    return this._nationWhere((h) => h.pet === 'Zebra');
+  }
+
+  _nationWhere(predicate) {
+    const house = this.solution.find(predicate);
+    return house.nation;
+  }
+
+  _solve() {
+    // Each house is an object with color, nation, drink, pet, hobby.
+    const houses = Array.from({ length: 5 }, () => ({
+      color: null,
+      nation: null,
+      drink: null,
+      pet: null,
+      hobby: null,
+    }));
+
+    const used = (field, value) => houses.some((h) => h[field] === value);
+
+    // Clues 9 and 10 are fixed facts.
+    houses[2].drink = 'Milk';
+    houses[0].nation = 'Norwegian';
+
+    // Fill in every value that a pair clue forces. Returns false on a
+    // contradiction (a forced value that is already taken or conflicts).
+    const propagate = () => {
+      let changed = true;
+      while (changed) {
+        changed = false;
+        for (const [fieldA, valueA, fieldB, valueB] of PAIRS) {
+          for (const house of houses) {
+            if (house[fieldA] === valueA) {
+              if (house[fieldB] === null) {
+                if (used(fieldB, valueB)) return false;
+                house[fieldB] = valueB;
+                changed = true;
+              } else if (house[fieldB] !== valueB) {
+                return false;
+              }
+            } else if (house[fieldB] === valueB) {
+              if (house[fieldA] === null) {
+                if (used(fieldA, valueA)) return false;
+                house[fieldA] = valueA;
+                changed = true;
+              } else if (house[fieldA] !== valueA) {
+                return false;
+              }
+            }
+          }
+        }
+      }
+      return true;
+    };
+
+    // The positional clues (6, 11, 12, 15) are checked, not propagated.
+    const positionalOk = () =>
+      this._greenRightOfIvory(houses) &&
+      this._readingNextToFox(houses) &&
+      this._painterNextToHorse(houses) &&
+      this._norwegianNextToBlue(houses);
+
+    const FIELDS = ['nation', 'color', 'drink', 'pet', 'hobby'];
+    const values = {
+      nation: NATIONS,
+      color: COLORS,
+      drink: DRINKS,
+      pet: PETS,
+      hobby: HOBBIES,
+    };
+
+    const snapshot = () => houses.map((h) => ({ ...h }));
+    const restore = (snap) => houses.forEach((h, i) => Object.assign(h, snap[i]));
+
+    // Fill the grid house by house and attribute by attribute, propagating
+    // after every single assignment so the clues prune as early as possible.
+    const solve = (houseIdx, fieldIdx) => {
+      if (houseIdx === houses.length) {
+        // Every house must be completely filled.
+        return houses.every(
+          (h) => h.color && h.nation && h.drink && h.pet && h.hobby
+        );
+      }
+      if (fieldIdx === FIELDS.length) {
+        return solve(houseIdx + 1, 0);
+      }
+      const field = FIELDS[fieldIdx];
+      // The slot may already be filled by a fixed fact or by propagation.
+      if (houses[houseIdx][field] !== null) {
+        return solve(houseIdx, fieldIdx + 1);
+      }
+      for (const value of values[field]) {
+        if (used(field, value)) continue;
+        const snap = snapshot();
+        houses[houseIdx][field] = value;
+        if (propagate() && positionalOk() && solve(houseIdx, fieldIdx + 1)) {
+          return true;
+        }
+        restore(snap);
+      }
+      return false;
+    };
+
+    if (!solve(0, 0)) {
+      throw new Error('The puzzle has no solution');
+    }
+    return houses;
+  }
+
+  // Clue 6: the green house is immediately to the right of the ivory house.
+  _greenRightOfIvory(houses) {
+    const green = housesWith(houses, 'color', 'Green');
+    const ivory = housesWith(houses, 'color', 'Ivory');
+    if (green.length === 0 || ivory.length === 0) return true;
+    return green[0] === ivory[0] + 1;
+  }
+
+  // Clue 11: the reader lives next to the fox.
+  _readingNextToFox(houses) {
+    const readers = housesWith(houses, 'hobby', 'Reading');
+    const foxes = housesWith(houses, 'pet', 'Fox');
+    if (readers.length === 0 || foxes.length === 0) return true;
+    return readers.some((r) => foxes.some((f) => nextTo(r, f)));
+  }
+
+  // Clue 12: the painter's house is next to the horse.
+  _painterNextToHorse(houses) {
+    const painters = housesWith(houses, 'hobby', 'Painting');
+    const horses = housesWith(houses, 'pet', 'Horse');
+    if (painters.length === 0 || horses.length === 0) return true;
+    return painters.some((p) => horses.some((h) => nextTo(p, h)));
+  }
+
+  // Clue 15: the Norwegian lives next to the blue house.
+  _norwegianNextToBlue(houses) {
+    const norwegians = housesWith(houses, 'nation', 'Norwegian');
+    const blues = housesWith(houses, 'color', 'Blue');
+    if (norwegians.length === 0 || blues.length === 0) return true;
+    return norwegians.some((n) => blues.some((b) => nextTo(n, b)));
+  }
+}

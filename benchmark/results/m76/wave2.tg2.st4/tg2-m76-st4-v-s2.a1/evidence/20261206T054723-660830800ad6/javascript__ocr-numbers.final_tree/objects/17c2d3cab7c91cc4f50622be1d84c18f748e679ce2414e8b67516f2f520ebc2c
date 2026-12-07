@@ -1,0 +1,38 @@
+const DIGITS = {
+  ' _ \n| |\n|_|': '0',
+  '   \n  |\n  |': '1',
+  ' _ \n _|\n|_ ': '2',
+  ' _ \n _|\n _|': '3',
+  '   \n|_|\n  |': '4',
+  ' _ \n|_ \n _|': '5',
+  ' _ \n|_ \n|_|': '6',
+  ' _ \n  |\n  |': '7',
+  ' _ \n|_|\n|_|': '8',
+  ' _ \n|_|\n _|': '9',
+};
+
+function convertGroup(lines) {
+  const width = Math.max(...lines.map((line) => line.length));
+  if (width % 3 !== 0) {
+    throw new Error('Input is not a valid OCR grid');
+  }
+  const padded = lines.map((line) => line.padEnd(width, ' '));
+  const digits = [];
+  for (let x = 0; x < width; x += 3) {
+    const glyph = padded.slice(0, 3).map((line) => line.slice(x, x + 3)).join('\n');
+    digits.push(DIGITS[glyph] ?? '?');
+  }
+  return digits.join('');
+}
+
+export const convert = (input) => {
+  const lines = input.split('\n');
+  if (lines.length === 0 || lines.length % 4 !== 0) {
+    throw new Error('Input is not a valid OCR grid');
+  }
+  const groups = [];
+  for (let i = 0; i < lines.length; i += 4) {
+    groups.push(convertGroup(lines.slice(i, i + 4)));
+  }
+  return groups.join(',');
+};

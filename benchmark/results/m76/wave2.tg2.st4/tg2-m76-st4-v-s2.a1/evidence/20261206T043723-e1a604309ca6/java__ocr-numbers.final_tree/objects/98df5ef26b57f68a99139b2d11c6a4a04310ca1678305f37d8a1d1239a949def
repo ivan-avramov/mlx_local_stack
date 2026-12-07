@@ -1,0 +1,55 @@
+import java.util.ArrayList;
+import java.util.HashMap;
+import java.util.List;
+import java.util.Map;
+
+class OpticalCharacterReader {
+
+    private static final Map<String, String> DIGITS = new HashMap<>();
+
+    static {
+        DIGITS.put(" _ \n| |\n|_|\n   ", "0");
+        DIGITS.put("   \n  |\n  |\n   ", "1");
+        DIGITS.put(" _ \n _|\n|_ \n   ", "2");
+        DIGITS.put(" _ \n _|\n _|\n   ", "3");
+        DIGITS.put("   \n|_|\n  |\n   ", "4");
+        DIGITS.put(" _ \n|_ \n _|\n   ", "5");
+        DIGITS.put(" _ \n|_ \n|_|\n   ", "6");
+        DIGITS.put(" _ \n  |\n  |\n   ", "7");
+        DIGITS.put(" _ \n|_|\n|_|\n   ", "8");
+        DIGITS.put(" _ \n|_|\n _|\n   ", "9");
+    }
+
+    String parse(List<String> input) {
+        if (input == null || input.size() % 4 != 0 || input.isEmpty()) {
+            throw new IllegalArgumentException("Number of input rows must be a positive multiple of 4");
+        }
+
+        int columns = input.stream().mapToInt(String::length).max().orElse(0);
+        if (columns % 3 != 0 || columns == 0) {
+            throw new IllegalArgumentException("Number of input columns must be a positive multiple of 3");
+        }
+
+        List<String> lines = new ArrayList<>();
+        for (int row = 0; row < input.size(); row += 4) {
+            StringBuilder line = new StringBuilder();
+            for (int col = 0; col < columns; col += 3) {
+                StringBuilder cell = new StringBuilder();
+                for (int r = 0; r < 4; r++) {
+                    String source = input.get(row + r);
+                    for (int c = col; c < col + 3; c++) {
+                        cell.append(c < source.length() ? source.charAt(c) : ' ');
+                    }
+                    if (r < 3) {
+                        cell.append('\n');
+                    }
+                }
+                line.append(DIGITS.getOrDefault(cell.toString(), "?"));
+            }
+            lines.add(line.toString());
+        }
+
+        return String.join(",", lines);
+    }
+
+}

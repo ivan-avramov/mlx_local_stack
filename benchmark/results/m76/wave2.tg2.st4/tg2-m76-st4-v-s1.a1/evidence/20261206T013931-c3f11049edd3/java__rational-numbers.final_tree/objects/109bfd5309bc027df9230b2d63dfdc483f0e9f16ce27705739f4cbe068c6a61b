@@ -1,0 +1,121 @@
+import java.util.Objects;
+
+class Rational {
+
+    private final int numerator;
+    private final int denominator;
+
+    Rational(int numerator, int denominator) {
+        int sign = 1;
+        if ((numerator < 0) ^ (denominator < 0)) {
+            sign = -1;
+        }
+
+        int absNumerator = Math.abs(numerator);
+        int absDenominator = Math.abs(denominator);
+        int gcd = gcd(absNumerator, absDenominator);
+
+        this.numerator = sign * (absNumerator / gcd);
+        this.denominator = absDenominator / gcd;
+    }
+
+    int getNumerator() {
+        return this.numerator;
+    }
+
+    int getDenominator() {
+        return this.denominator;
+    }
+
+    Rational add(Rational other) {
+        return new Rational(
+                this.numerator * other.denominator + other.numerator * this.denominator,
+                this.denominator * other.denominator);
+    }
+
+    Rational subtract(Rational other) {
+        return new Rational(
+                this.numerator * other.denominator - other.numerator * this.denominator,
+                this.denominator * other.denominator);
+    }
+
+    Rational multiply(Rational other) {
+        return new Rational(
+                this.numerator * other.numerator,
+                this.denominator * other.denominator);
+    }
+
+    Rational divide(Rational other) {
+        return new Rational(
+                this.numerator * other.denominator,
+                this.denominator * other.numerator);
+    }
+
+    Rational abs() {
+        return new Rational(Math.abs(this.numerator), Math.abs(this.denominator));
+    }
+
+    Rational pow(int power) {
+        if (power >= 0) {
+            return new Rational(pow(this.numerator, power), pow(this.denominator, power));
+        }
+
+        return new Rational(pow(this.denominator, -power), pow(this.numerator, -power));
+    }
+
+    double exp(double exponent) {
+        // x^(a/b) = root(x^a, b), i.e. the b-th root of x^a
+        return root(Math.pow(exponent, this.numerator), this.denominator);
+    }
+
+    private static double root(double value, int degree) {
+        if (degree == 2) {
+            return Math.sqrt(value);
+        }
+
+        if (degree == 3) {
+            return Math.cbrt(value);
+        }
+
+        return Math.pow(value, 1.0 / degree);
+    }
+
+    private static int pow(int base, int exponent) {
+        int result = 1;
+        for (int i = 0; i < exponent; i++) {
+            result *= base;
+        }
+
+        return result;
+    }
+
+    private static int gcd(int a, int b) {
+        while (b != 0) {
+            int remainder = a % b;
+            a = b;
+            b = remainder;
+        }
+
+        return a;
+    }
+
+    @Override
+    public String toString() {
+        return String.format("%d/%d", this.getNumerator(), this.getDenominator());
+    }
+
+    @Override
+    public boolean equals(Object obj) {
+        if (obj instanceof Rational other) {
+            return this.getNumerator() == other.getNumerator()
+                    && this.getDenominator() == other.getDenominator();
+        }
+
+        return false;
+    }
+
+    @Override
+    public int hashCode() {
+        return Objects.hash(this.getNumerator(), this.getDenominator());
+    }
+}

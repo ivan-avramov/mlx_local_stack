@@ -1,0 +1,65 @@
+import java.util.HashMap;
+import java.util.Map;
+import java.util.Optional;
+import java.util.Set;
+
+class WordSearcher {
+
+    private static final int[][] DIRECTIONS = {
+            {1, 0}, {-1, 0}, {0, 1}, {0, -1},
+            {1, 1}, {1, -1}, {-1, 1}, {-1, -1}
+    };
+
+    Map<String, Optional<WordLocation>> search(final Set<String> words, final char[][] grid) {
+        final Map<String, Optional<WordLocation>> locations = new HashMap<>();
+
+        for (final String word : words) {
+            locations.put(word, findWord(word, grid));
+        }
+
+        return locations;
+    }
+
+    private Optional<WordLocation> findWord(final String word, final char[][] grid) {
+        final int rows = grid.length;
+        final int columns = rows > 0 ? grid[0].length : 0;
+
+        for (int row = 0; row < rows; row++) {
+            for (int col = 0; col < columns; col++) {
+                for (final int[] direction : DIRECTIONS) {
+                    final WordLocation location = match(word, grid, row, col, direction[0], direction[1]);
+                    if (location != null) {
+                        return Optional.of(location);
+                    }
+                }
+            }
+        }
+
+        return Optional.empty();
+    }
+
+    private WordLocation match(final String word, final char[][] grid,
+                               final int startRow, final int startCol,
+                               final int dRow, final int dCol) {
+        final int rows = grid.length;
+        final int columns = grid[0].length;
+
+        for (int i = 0; i < word.length(); i++) {
+            final int row = startRow + i * dRow;
+            final int col = startCol + i * dCol;
+
+            if (row < 0 || row >= rows || col < 0 || col >= columns) {
+                return null;
+            }
+
+            if (grid[row][col] != word.charAt(i)) {
+                return null;
+            }
+        }
+
+        final int endRow = startRow + (word.length() - 1) * dRow;
+        final int endCol = startCol + (word.length() - 1) * dCol;
+
+        return new WordLocation(new Pair(startCol + 1, startRow + 1), new Pair(endCol + 1, endRow + 1));
+    }
+}

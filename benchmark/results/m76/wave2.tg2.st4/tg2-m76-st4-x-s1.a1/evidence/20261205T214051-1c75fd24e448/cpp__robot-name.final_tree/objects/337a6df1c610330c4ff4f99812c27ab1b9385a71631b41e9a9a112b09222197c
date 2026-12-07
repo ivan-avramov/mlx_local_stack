@@ -1,0 +1,73 @@
+#include "robot_name.h"
+
+#include <mutex>
+#include <random>
+#include <string>
+#include <unordered_set>
+
+namespace robot_name {
+
+namespace {
+
+std::mt19937& engine()
+{
+    static std::random_device rd;
+    static std::mt19937 gen(rd());
+    return gen;
+}
+
+std::mutex& mutex()
+{
+    static std::mutex m;
+    return m;
+}
+
+std::unordered_set<std::string>& used_names()
+{
+    static std::unordered_set<std::string> names;
+    return names;
+}
+
+std::string generate_name()
+{
+    static const char letters[] = "ABCDEFGHIJKLMNOPQRSTUVWXYZ";
+    static const char digits[] = "0123456789";
+
+    std::uniform_int_distribution<int> letter_dist(0, 25);
+    std::uniform_int_distribution<int> digit_dist(0, 9);
+
+    auto& gen = engine();
+    return std::string(
+        {letters[letter_dist(gen)],
+         letters[letter_dist(gen)],
+         digits[digit_dist(gen)],
+         digits[digit_dist(gen)],
+         digits[digit_dist(gen)]});
+}
+
+}  // namespace
+
+robot::robot()
+{
+    std::lock_guard<std::mutex> lock(mutex());
+    do {
+        _name = generate_name();
+    } while (used_names().count(_name) != 0);
+    used_names().insert(_name);
+}
+
+const std::string& robot::name() const
+{
+    return _name;
+}
+
+void robot::reset()
+{
+    std::lock_guard<std::mutex> lock(mutex());
+    do {
+        _name = generate_name();
+    } while (used_names().count(_name) != 0);
+    used_names().insert(_name);
+}
+
+}  // namespace robot_name

@@ -1,0 +1,95 @@
+#include "parallel_letter_frequency.h"
+
+#include <array>
+#include <algorithm>
+#include <cstddef>
+#include <thread>
+#include <vector>
+
+namespace parallel_letter_frequency {
+
+namespace {
+
+constexpr std::size_t letters = 26;
+
+// Counts the letters of a single text into a 26-element array, ignoring
+// everything that is not an ASCII letter. Uppercase letters are folded into
+// their lowercase counterpart.
+std::array<int, letters> count_text(std::string_view text) {
+    std::array<int, letters> counts{};
+    for (char c : text) {
+        unsigned char const uc = static_cast<unsigned char>(c);
+        if (uc >= 'a' && uc <= 'z') {
+            ++counts[uc - 'a'];
+        } else if (uc >= 'A' && uc <= 'Z') {
+            ++counts[uc - 'A'];
+        }
+    }
+    return counts;
+}
+
+}  // namespace
+
+std::map<char, int> frequency(const std::vector<std::string_view>& texts) {
+    std::array<int, letters> total{};
+
+    if (texts.empty()) {
+        return {};
+    }
+
+    unsigned const hw = std::thread::hardware_concurrency();
+    std::size_t const nthreads =
+        std::min<std::size_t>(hw == 0 ? 1 : hw, texts.size());
+
+    if (nthreads == 1) {
+        for (auto const& text : texts) {
+            auto const local = count_text(text);
+            for (std::size_t i = 0; i < letters; ++i) {
+                total[i] += local[i];
+            }
+        }
+    } else {
+        std::size_t const chunk = (texts.size() + nthreads - 1) / nthreads;
+        std::vector<std::array<int, letters>> partials(nthreads);
+        std::vector<std::thread> threads;
+        threads.reserve(nthreads);
+
+        for (std::size_t t = 0; t < nthreads; ++t) {
+            std::size_t const begin = t * chunk;
+            if (begin >= texts.size()) {
+                break;
+            }
+            std::size_t const end = std::min(texts.size(), begin + chunk);
+            threads.emplace_back(
+                [&texts, &partials, t, begin, end]() {
+                    auto& acc = partials[t];
+                    for (std::size_t i = begin; i < end; ++i) {
+                        auto const local = count_text(texts[i]);
+                        for (std::size_t k = 0; k < letters; ++k) {
+                            acc[k] += local[k];
+                        }
+                    }
+                });
+        }
+
+        for (auto& thread : threads) {
+            thread.join();
+        }
+
+        for (auto const& partial : partials) {
+            for (std::size_t k = 0; k < letters; ++k) {
+                total[k] += partial[k];
+            }
+        }
+    }
+
+    std::map<char, int> result;
+    for (std::size_t k = 0; k < letters; ++k) {
+        if (total[k] != 0) {
+            result[static_cast<char>('a' + k)] = total[k];
+        }
+    }
+    return result;
+}
+
+}

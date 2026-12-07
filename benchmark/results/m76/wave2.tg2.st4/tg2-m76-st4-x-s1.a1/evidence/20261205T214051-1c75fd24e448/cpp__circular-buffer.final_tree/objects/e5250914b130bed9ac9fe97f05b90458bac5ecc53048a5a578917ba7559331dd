@@ -1,0 +1,49 @@
+#if !defined(CIRCULAR_BUFFER_H)
+#define CIRCULAR_BUFFER_H
+
+#include <cstddef>
+#include <deque>
+#include <stdexcept>
+
+namespace circular_buffer {
+
+template <typename T>
+class circular_buffer {
+public:
+    explicit circular_buffer(std::size_t capacity) : capacity_(capacity) {}
+
+    void write(const T& item) {
+        if (buffer_.size() == capacity_) {
+            throw std::domain_error("buffer is full");
+        }
+        buffer_.push_back(item);
+    }
+
+    void overwrite(const T& item) {
+        if (buffer_.size() == capacity_) {
+            buffer_.pop_front();
+        }
+        buffer_.push_back(item);
+    }
+
+    T read() {
+        if (buffer_.empty()) {
+            throw std::domain_error("buffer is empty");
+        }
+        T item = buffer_.front();
+        buffer_.pop_front();
+        return item;
+    }
+
+    void clear() {
+        buffer_.clear();
+    }
+
+private:
+    std::size_t capacity_;
+    std::deque<T> buffer_;
+};
+
+}  // namespace circular_buffer
+
+#endif // CIRCULAR_BUFFER_H

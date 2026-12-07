@@ -1,0 +1,57 @@
+#if !defined(CIRCULAR_BUFFER_H)
+#define CIRCULAR_BUFFER_H
+
+#include <cstddef>
+#include <stdexcept>
+#include <vector>
+
+namespace circular_buffer {
+
+template <typename T>
+class circular_buffer {
+ public:
+  explicit circular_buffer(std::size_t capacity)
+      : capacity_(capacity), items_(capacity), read_index_(0), size_(0) {}
+
+  void write(const T& item) {
+    if (size_ == capacity_) {
+      throw std::domain_error("Buffer is full");
+    }
+    items_[(read_index_ + size_) % capacity_] = item;
+    ++size_;
+  }
+
+  void overwrite(const T& item) {
+    if (size_ == capacity_) {
+      items_[read_index_] = item;
+      read_index_ = (read_index_ + 1) % capacity_;
+    } else {
+      write(item);
+    }
+  }
+
+  T read() {
+    if (size_ == 0) {
+      throw std::domain_error("Buffer is empty");
+    }
+    T item = items_[read_index_];
+    read_index_ = (read_index_ + 1) % capacity_;
+    --size_;
+    return item;
+  }
+
+  void clear() {
+    read_index_ = 0;
+    size_ = 0;
+  }
+
+ private:
+  std::size_t capacity_;
+  std::vector<T> items_;
+  std::size_t read_index_;
+  std::size_t size_;
+};
+
+}  // namespace circular_buffer
+
+#endif // CIRCULAR_BUFFER_H

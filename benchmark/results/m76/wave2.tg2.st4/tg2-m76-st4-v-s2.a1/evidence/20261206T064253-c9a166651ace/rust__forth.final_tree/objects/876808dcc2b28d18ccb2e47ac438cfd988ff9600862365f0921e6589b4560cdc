@@ -1,0 +1,247 @@
+use std::collections::HashMap;
+
+pub type Value = i32;
+pub type Result = std::result::Result<(), Error>;
+
+pub struct Forth {
+    stack: Vec<Value>,
+    definitions: Vec<Definition>,
+    dictionary: HashMap<String, usize>,
+}
+
+#[derive(Debug, PartialEq, Eq)]
+pub enum Error {
+    DivisionByZero,
+    StackUnderflow,
+    UnknownWord,
+    InvalidWord,
+}
+
+/// A built-in stack operation.
+#[derive(Clone, Copy)]
+enum Op {
+    Add,
+    Sub,
+    Mul,
+    Div,
+    Dup,
+    Drop,
+    Swap,
+    Over,
+}
+
+/// A single compiled instruction.
+#[derive(Clone, Copy)]
+enum Instruction {
+    /// Push a literal value onto the stack.
+    Push(Value),
+    /// Perform a built-in stack operation.
+    Op(Op),
+    /// Invoke a user-defined word by its definition id.
+    Call(usize),
+}
+
+/// The body of a user-defined word.
+struct Definition {
+    body: Vec<Instruction>,
+}
+
+/// Which program the execution loop is currently reading from.
+#[derive(Clone, Copy)]
+enum ProgSource {
+    /// The top-level program passed to `execute`.
+    Top,
+    /// A user-defined word, referenced by definition id.
+    Def(usize),
+}
+
+impl Forth {
+    pub fn new() -> Forth {
+        Forth {
+            stack: Vec::new(),
+            definitions: Vec::new(),
+            dictionary: HashMap::new(),
+        }
+    }
+
+    pub fn stack(&self) -> &[Value] {
+        &self.stack
+    }
+
+    pub fn eval(&mut self, input: &str) -> Result {
+        let tokens: Vec<&str> = input.split_whitespace().collect();
+        if tokens.is_empty() {
+            return Ok(());
+        }
+        if tokens[0] == ":" {
+            self.define(&tokens)?;
+        } else {
+            let program = self.compile(&tokens)?;
+            self.execute(program)?;
+        }
+        Ok(())
+    }
+
+    /// Parse and store a `: name body ;` definition.
+    fn define(&mut self, tokens: &[&str]) -> Result {
+        // tokens[0] is ":"; we need at least ": name ;"
+        if tokens.len() < 3 {
+            return Err(Error::InvalidWord);
+        }
+        let name_token = tokens[1];
+        // Numbers cannot be used as word names.
+        if parse_number(name_token).is_some() {
+            return Err(Error::InvalidWord);
+        }
+        let name = name_token.to_lowercase();
+        // The body runs from after the name up to (but not including) ";".
+        let body_tokens: Vec<&str> = tokens[2..]
+            .iter()
+            .copied()
+            .take_while(|t| *t != ";")
+            .collect();
+        let body = self.compile(&body_tokens)?;
+        let id = self.definitions.len();
+        self.definitions.push(Definition { body });
+        self.dictionary.insert(name, id);
+        Ok(())
+    }
+
+    /// Turn tokens into a list of instructions, resolving words against the
+    /// current dictionary. Word references are stored as ids, so a definition
+    /// captures the meaning of each word *as it was at definition time* without
+    /// eagerly expanding (and duplicating) sub-definitions.
+    fn compile(&self, tokens: &[&str]) -> std::result::Result<Vec<Instruction>, Error> {
+        let mut program = Vec::new();
+        for token in tokens {
+            if let Some(value) = parse_number(token) {
+                program.push(Instruction::Push(value));
+            } else {
+                let name = token.to_lowercase();
+                if let Some(&id) = self.dictionary.get(&name) {
+                    program.push(Instruction::Call(id));
+                } else if let Some(op) = builtin_op(&name) {
+                    program.push(Instruction::Op(op));
+                } else {
+                    return Err(Error::UnknownWord);
+                }
+            }
+        }
+        Ok(program)
+    }
+
+    /// Run a program, using an explicit call stack to invoke user-defined words.
+    fn execute(&mut self, top_program: Vec<Instruction>) -> Result {
+        let mut call_stack: Vec<(ProgSource, usize)> = Vec::new();
+        let mut current = ProgSource::Top;
+        let mut idx = 0;
+        loop {
+            let len = match current {
+                ProgSource::Top => top_program.len(),
+                ProgSource::Def(id) => self.definitions[id].body.len(),
+            };
+            if idx >= len {
+                match call_stack.pop() {
+                    Some((src, i)) => {
+                        current = src;
+                        idx = i;
+                    }
+                    None => return Ok(()),
+                }
+                continue;
+            }
+            let instr = match current {
+                ProgSource::Top => top_program[idx],
+                ProgSource::Def(id) => self.definitions[id].body[idx],
+            };
+            idx += 1;
+            match instr {
+                Instruction::Push(v) => self.stack.push(v),
+                Instruction::Op(op) => self.exec_op(op)?,
+                Instruction::Call(id) => {
+                    call_stack.push((current, idx));
+                    current = ProgSource::Def(id);
+                    idx = 0;
+                }
+            }
+        }
+    }
+
+    fn exec_op(&mut self, op: Op) -> Result {
+        match op {
+            Op::Add | Op::Sub | Op::Mul | Op::Div => {
+                let b = self.pop()?;
+                let a = self.pop()?;
+                let result = match op {
+                    Op::Add => a + b,
+                    Op::Sub => a - b,
+                    Op::Mul => a * b,
+                    Op::Div => {
+                        if b == 0 {
+                            return Err(Error::DivisionByZero);
+                        }
+                        a / b
+                    }
+                    _ => unreachable!(),
+                };
+                self.stack.push(result);
+            }
+            Op::Dup => {
+                let a = self.pop()?;
+                self.stack.push(a);
+                self.stack.push(a);
+            }
+            Op::Drop => {
+                self.pop()?;
+            }
+            Op::Swap => {
+                let b = self.pop()?;
+                let a = self.pop()?;
+                self.stack.push(b);
+                self.stack.push(a);
+            }
+            Op::Over => {
+                let b = self.pop()?;
+                let a = self.pop()?;
+                self.stack.push(a);
+                self.stack.push(b);
+                self.stack.push(a);
+            }
+        }
+        Ok(())
+    }
+
+    fn pop(&mut self) -> std::result::Result<Value, Error> {
+        self.stack.pop().ok_or(Error::StackUnderflow)
+    }
+}
+
+/// Parse a token as a signed integer. A number is one or more ASCII digits,
+/// optionally prefixed by a single `-`. Anything else is `None` (a word).
+fn parse_number(token: &str) -> Option<Value> {
+    if let Some(rest) = token.strip_prefix('-') {
+        if !rest.is_empty() && rest.bytes().all(|b| b.is_ascii_digit()) {
+            return token.parse().ok();
+        }
+        return None;
+    }
+    if !token.is_empty() && token.bytes().all(|b| b.is_ascii_digit()) {
+        return token.parse().ok();
+    }
+    None
+}
+
+/// Map a lower-cased built-in word name to its operation.
+fn builtin_op(name: &str) -> Option<Op> {
+    match name {
+        "+" => Some(Op::Add),
+        "-" => Some(Op::Sub),
+        "*" => Some(Op::Mul),
+        "/" => Some(Op::Div),
+        "dup" => Some(Op::Dup),
+        "drop" => Some(Op::Drop),
+        "swap" => Some(Op::Swap),
+        "over" => Some(Op::Over),
+        _ => None,
+    }
+}

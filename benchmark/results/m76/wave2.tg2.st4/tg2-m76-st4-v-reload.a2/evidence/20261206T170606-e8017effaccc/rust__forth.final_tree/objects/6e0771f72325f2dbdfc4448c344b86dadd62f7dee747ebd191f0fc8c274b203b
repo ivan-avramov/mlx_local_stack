@@ -1,0 +1,237 @@
+use std::collections::HashMap;
+
+pub type Value = i32;
+pub type Result = std::result::Result<(), Error>;
+
+/// A single instruction in a word's definition.
+///
+/// Definitions are stored as a list of these. A `Call` points at another
+/// definition *by index*, capturing the definition exactly as it was at the
+/// moment the referencing word was defined. This avoids eagerly expanding
+/// sub-definitions (which would blow up memory for recursive/self-referential
+/// definitions) while still giving each word a stable snapshot of the words it
+/// was built from.
+#[derive(Debug, Clone, Copy)]
+enum Instruction {
+    Push(Value),
+    Add,
+    Sub,
+    Mul,
+    Div,
+    Dup,
+    Drop,
+    Swap,
+    Over,
+    Call(usize),
+}
+
+type Definition = Vec<Instruction>;
+
+pub struct Forth {
+    stack: Vec<Value>,
+    definitions: Vec<Definition>,
+    /// Lower-cased word name -> index into `definitions`.
+    words: HashMap<String, usize>,
+}
+
+#[derive(Debug, PartialEq, Eq)]
+pub enum Error {
+    DivisionByZero,
+    StackUnderflow,
+    UnknownWord,
+    InvalidWord,
+}
+
+impl Forth {
+    pub fn new() -> Forth {
+        let mut definitions: Vec<Definition> = Vec::new();
+        let mut words: HashMap<String, usize> = HashMap::new();
+
+        let builtins: [(&str, Instruction); 8] = [
+            ("+", Instruction::Add),
+            ("-", Instruction::Sub),
+            ("*", Instruction::Mul),
+            ("/", Instruction::Div),
+            ("dup", Instruction::Dup),
+            ("drop", Instruction::Drop),
+            ("swap", Instruction::Swap),
+            ("over", Instruction::Over),
+        ];
+        for (name, instr) in builtins {
+            words.insert(name.to_string(), definitions.len());
+            definitions.push(vec![instr]);
+        }
+
+        Forth {
+            stack: Vec::new(),
+            definitions,
+            words,
+        }
+    }
+
+    pub fn stack(&self) -> &[Value] {
+        &self.stack
+    }
+
+    pub fn eval(&mut self, input: &str) -> Result {
+        let tokens: Vec<&str> = input.split_whitespace().collect();
+        let mut i = 0;
+        while i < tokens.len() {
+            let token = tokens[i];
+            i += 1;
+            if token == ":" {
+                self.define(&tokens, &mut i)?;
+            } else {
+                self.run_token(token)?;
+            }
+        }
+        Ok(())
+    }
+
+    /// Parse and register a `: name ... ;` definition, advancing `i` past it.
+    fn define(&mut self, tokens: &[&str], i: &mut usize) -> Result {
+        if *i >= tokens.len() {
+            return Err(Error::InvalidWord);
+        }
+        let name = tokens[*i];
+        *i += 1;
+
+        // A word name must not be a number.
+        if name.parse::<Value>().is_ok() {
+            return Err(Error::InvalidWord);
+        }
+
+        let mut def: Vec<Instruction> = Vec::new();
+        loop {
+            if *i >= tokens.len() {
+                return Err(Error::InvalidWord);
+            }
+            let t = tokens[*i];
+            *i += 1;
+            if t == ";" {
+                break;
+            }
+            def.push(self.resolve(t)?);
+        }
+
+        let idx = self.definitions.len();
+        self.words.insert(name.to_lowercase(), idx);
+        self.definitions.push(def);
+        Ok(())
+    }
+
+    /// Execute a single non-`:` token: either push a number or run a word.
+    fn run_token(&mut self, token: &str) -> Result {
+        match token.parse::<Value>() {
+            Ok(v) => self.stack.push(v),
+            Err(_) => {
+                let idx = self
+                    .words
+                    .get(&token.to_lowercase())
+                    .copied()
+                    .ok_or(Error::UnknownWord)?;
+                self.execute(idx)?;
+            }
+        }
+        Ok(())
+    }
+
+    /// Turn a definition token into an instruction, resolving word references
+    /// to their *current* definition index.
+    fn resolve(&self, token: &str) -> std::result::Result<Instruction, Error> {
+        match token.parse::<Value>() {
+            Ok(v) => Ok(Instruction::Push(v)),
+            Err(_) => {
+                let idx = self
+                    .words
+                    .get(&token.to_lowercase())
+                    .copied()
+                    .ok_or(Error::UnknownWord)?;
+                Ok(Instruction::Call(idx))
+            }
+        }
+    }
+
+    /// Execute the definition at `idx`, following `Call`s recursively.
+    fn execute(&mut self, idx: usize) -> Result {
+        let def = self.definitions[idx].clone();
+        for instr in def {
+            match instr {
+                Instruction::Push(v) => self.stack.push(v),
+                Instruction::Add => self.apply_add()?,
+                Instruction::Sub => self.apply_sub()?,
+                Instruction::Mul => self.apply_mul()?,
+                Instruction::Div => self.apply_div()?,
+                Instruction::Dup => self.apply_dup()?,
+                Instruction::Drop => self.apply_drop()?,
+                Instruction::Swap => self.apply_swap()?,
+                Instruction::Over => self.apply_over()?,
+                Instruction::Call(target) => self.execute(target)?,
+            }
+        }
+        Ok(())
+    }
+
+    fn pop(&mut self) -> std::result::Result<Value, Error> {
+        self.stack.pop().ok_or(Error::StackUnderflow)
+    }
+
+    fn apply_add(&mut self) -> Result {
+        let b = self.pop()?;
+        let a = self.pop()?;
+        self.stack.push(a + b);
+        Ok(())
+    }
+
+    fn apply_sub(&mut self) -> Result {
+        let b = self.pop()?;
+        let a = self.pop()?;
+        self.stack.push(a - b);
+        Ok(())
+    }
+
+    fn apply_mul(&mut self) -> Result {
+        let b = self.pop()?;
+        let a = self.pop()?;
+        self.stack.push(a * b);
+        Ok(())
+    }
+
+    fn apply_div(&mut self) -> Result {
+        let b = self.pop()?;
+        let a = self.pop()?;
+        if b == 0 {
+            return Err(Error::DivisionByZero);
+        }
+        self.stack.push(a / b);
+        Ok(())
+    }
+
+    fn apply_dup(&mut self) -> Result {
+        let top = *self.stack.last().ok_or(Error::StackUnderflow)?;
+        self.stack.push(top);
+        Ok(())
+    }
+
+    fn apply_drop(&mut self) -> Result {
+        self.pop()?;
+        Ok(())
+    }
+
+    fn apply_swap(&mut self) -> Result {
+        let b = self.pop()?;
+        let a = self.pop()?;
+        self.stack.push(b);
+        self.stack.push(a);
+        Ok(())
+    }
+
+    fn apply_over(&mut self) -> Result {
+        if self.stack.len() < 2 {
+            return Err(Error::StackUnderflow);
+        }
+        let second = self.stack[self.stack.len() - 2];
+        self.stack.push(second);
+        Ok(())
+    }
+}

@@ -1,0 +1,53 @@
+pub fn answer(command: &str) -> Option<i32> {
+    let inner = command.strip_prefix("What is")?;
+    let inner = inner.strip_suffix('?')?;
+    let mut tokens = inner.split_whitespace();
+
+    let mut acc = parse_number(tokens.next()?)?;
+
+    loop {
+        match tokens.next() {
+            None => return Some(acc),
+            Some("plus") => acc += parse_number(tokens.next()?)?,
+            Some("minus") => acc -= parse_number(tokens.next()?)?,
+            Some("multiplied") => {
+                if tokens.next()? != "by" {
+                    return None;
+                }
+                acc = acc.checked_mul(parse_number(tokens.next()?)?)?;
+            }
+            Some("divided") => {
+                if tokens.next()? != "by" {
+                    return None;
+                }
+                acc = acc.checked_div(parse_number(tokens.next()?)?)?;
+            }
+            #[cfg(feature = "exponentials")]
+            Some("raised") => {
+                if tokens.next()? != "to" || tokens.next()? != "the" {
+                    return None;
+                }
+                let exponent = parse_ordinal(tokens.next()?)?;
+                if tokens.next()? != "power" {
+                    return None;
+                }
+                acc = acc.checked_pow(exponent as u32)?;
+            }
+            Some(_) => return None,
+        }
+        // After an operand, the next token (if any) must be an operator;
+        // otherwise the loop rejects it on the next iteration.
+    }
+}
+
+fn parse_number(token: &str) -> Option<i32> {
+    token.parse().ok()
+}
+
+fn parse_ordinal(token: &str) -> Option<i32> {
+    let digits = token
+        .trim_end_matches(['s', 't', 'n', 'r', 'd', 'h'])
+        .parse::<i32>()
+        .ok()?;
+    Some(digits)
+}
