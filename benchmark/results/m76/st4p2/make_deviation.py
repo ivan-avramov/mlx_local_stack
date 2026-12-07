@@ -7,7 +7,9 @@ Section W1: part 2's V' vs part 1's V on every Wave 1 axis / block — per-item 
 reasoning sha256), score discordance, decode-rate ratio (descriptive). Section tg1 (S33): per session, per (item, sampler seed),
 V''s final tree (every file's sha256 and the missing list) and pass / fail vs part 1's V; reference noise = part 1's own same-seed
 reload control vs the session it replays (identity rate, Wilson 95 %); both runs' frozen prompt dates must be equal (S33-P11).
-A8 (X' vs stage 3's X) is added when it exists. Deviation (C409): an identity rate below the reference noise beyond its interval,
+Section A8 (C409 (b), S33): part 1's X' (A8 V − X, refreshed arm, the C397
+identity, frozen date Thu Nov 26 2026) vs stage 3's X on the same items / seeds — per (item, sampler seed) final tree + pass, the
+same first-difference classification; reference noise = stage 3's X s1 vs s2 pass discordance on shared items (Wilson 95 %). Deviation (C409): an identity rate below the reference noise beyond its interval,
 or an accuracy shift >= 5 pp.
 """
 from __future__ import annotations
@@ -197,9 +199,29 @@ def _first_difference(a_row, b_row):
     for x, y in zip(a, b):
         sx, sy = json.dumps(_strip(x), sort_keys=True), json.dumps(_strip(y), sort_keys=True)
         if sx != sy:
-            return "environment" if _DURATION.sub("<T>", sx) == _DURATION.sub("<T>", sy) else (
-                "environment" if _timing_first(sx, sy) else "unexplained")
+            if _DURATION.sub("<T>", sx) == _DURATION.sub("<T>", sy) or _timing_first(sx, sy):
+                return "environment"
+            return "reordered" if _reordered_tool_output(x, y) else "unexplained"
     return "no stored difference" if len(a) == len(b) else "unexplained"
+
+
+def _reordered_tool_output(x, y):
+    """S33 (structural, no new pattern): the first differing part of the two messages is a tool result whose call (name + input)
+    is identical on both sides and whose output holds the same lines in another order (clock tokens masked as above) — a tool
+    printing in scheduling order (parallel test threads, build-task interleaving)."""
+    px, py = (m.get("content") or m.get("parts") or [] for m in (x, y))
+    for p, q in zip(px, py):
+        if json.dumps(_strip(p), sort_keys=True) == json.dumps(_strip(q), sort_keys=True):
+            continue
+        if not (isinstance(p, dict) and isinstance(q, dict) and p.get("name") and p.get("name") == q.get("name")):
+            return False
+        call = lambda t: json.dumps(_strip(t.get("input") or (t.get("state") or {}).get("input")), sort_keys=True)
+        if call(p) != call(q):
+            return False
+        out = lambda t: "\n".join(c.get("text", "") for c in ((t.get("state") or {}).get("content") or []) if isinstance(c, dict))
+        lines = lambda t: sorted(_DURATION.sub("<T>", out(t)).splitlines())
+        return out(p) != out(q) and lines(p) == lines(q)
+    return False
 
 
 def _timing_first(sx, sy):
@@ -225,6 +247,69 @@ def tg1():
         s_["identity_rate"] = round(s_["identical"] / s_["matched"], 4) if s_["matched"] else None
         s_["wilson95"] = _wilson(s_["identical"], s_["matched"])
     return dict(sessions=sessions, pending=pending, reference=ref)
+
+
+A8_OLD, A8_NEW = HERE.parent / "wave2.tg2", HERE.parent / "wave2.tg2.st4"
+A8_LEGS = ("pilot", "s1", "s2", "reload")
+
+
+def _latest_attempt(base, prefix, leg):
+    """The highest attempt directory `<prefix>-<leg>.a<n>` under `base` whose leg.json says VALID; None when none."""
+    best = None
+    for d in sorted(base.glob(f"{prefix}-{leg}.a*")):
+        try:
+            if json.loads((d / "leg.json").read_text()).get("state") != "VALID":
+                continue
+        except (OSError, ValueError):
+            continue
+        n = int(d.name.rsplit(".a", 1)[1])
+        best = d if best is None or n > int(best.name.rsplit(".a", 1)[1]) else best
+    return best
+
+
+def a8():
+    old, new = {}, {}
+    for leg in A8_LEGS:
+        o, n = _latest_attempt(A8_OLD, "tg2-m76-x", leg), _latest_attempt(A8_NEW, "tg2-m76-st4-x", leg)
+        old[leg] = _tg1_rows(o, leg) if o else {}
+        new[leg] = _tg1_rows(n, leg) if n else {}
+    sessions = [dict(leg=leg, **_compare(old[leg], new[leg])) for leg in A8_LEGS if old[leg] and new[leg]]
+    for s_ in sessions:
+        s_["pass_discordance_rate"] = round(s_["pass_discordant"] / s_["matched"], 4) if s_["matched"] else None
+        s_["identity_rate"] = round(s_["identical"] / s_["matched"], 4) if s_["matched"] else None
+    pending = [leg for leg in A8_LEGS if old[leg] and not new[leg]]
+    a, b = old["s1"], old["s2"]
+    by_item = lambda rows: {k[0]: bool(r.get("passed")) for k, r in rows.items()}
+    ia, ib = by_item(a), by_item(b)
+    shared = sorted(set(ia) & set(ib))
+    disc = sum(ia[i] != ib[i] for i in shared)
+    ref = dict(sessions="s1 vs s2 (stage 3's X, shared items, different seeds)", matched=len(shared), pass_discordant=disc,
+               rate=round(disc / len(shared), 4) if shared else None, wilson95=_wilson(disc, len(shared)))
+    return dict(sessions=sessions, pending=pending, reference=ref)
+
+
+def verdict_a8(t):
+    if not t["sessions"]:
+        return "pending (no refreshed A8 session yet)"
+    reasons = []
+    hi = (t["reference"] or {}).get("wilson95", (None, None))[1]
+    for s_ in t["sessions"]:
+        if len(s_["prompt_dates"]) != 1:
+            reasons.append(f"{s_['leg']}: frozen prompt dates differ {s_['prompt_dates']}")
+        if s_["matched"] != s_["items_old"] or s_["matched"] != s_["items_new"]:
+            reasons.append(f"{s_['leg']}: item sets differ ({s_['items_old']} / {s_['items_new']} / matched {s_['matched']})")
+        if hi is not None and s_["pass_discordance_rate"] is not None and s_["pass_discordance_rate"] > hi:
+            reasons.append(f"{s_['leg']}: pass discordance {s_['pass_discordance_rate']} above the reference's Wilson upper bound {hi}")
+        if s_["acc_old"] is not None and s_["acc_new"] is not None and abs(s_["acc_new"] - s_["acc_old"]) >= 0.05:
+            reasons.append(f"{s_['leg']}: pass-rate shift {100 * (s_['acc_new'] - s_['acc_old']):+.1f} pp")
+    causes = [v for s_ in t["sessions"] for v in s_.get("first_difference", {}).values()]
+    unexplained = sum(v not in ("environment", "reordered") for v in causes)
+    if unexplained:
+        reasons.append(f"{unexplained} of {len(causes)} non-identical item(s) with a first difference neither a printed clock / "
+                       f"address nor reordered tool output (listed in A8_FIRST_DIFFERENCES.md)")
+    tail = f" (pending: {', '.join(t['pending'])})" if t["pending"] else ""
+    inv = f"; {len(causes)} non-identical items, {len(causes) - unexplained} with an environmental first difference" if causes else ""
+    return ("DEVIATION: " + "; ".join(reasons) + tail + inv) if reasons else f"reproduction within noise{tail}{inv}"
 
 
 def verdict_tg1(t):
@@ -269,8 +354,9 @@ def verdict(w1):
 def main():
     w1 = wave1()
     doc = dict(generator="benchmark/results/m76/st4p2/make_deviation.py", ruling="C409", arm="v", old=OLD, new=NEW,
-               wave1=w1, tg1=tg1(), a8=None, verdict_wave1=verdict(w1))
+               wave1=w1, tg1=tg1(), a8=a8(), verdict_wave1=verdict(w1))
     doc["verdict_tg1"] = verdict_tg1(doc["tg1"])
+    doc["verdict_a8"] = verdict_a8(doc["a8"])
     (HERE / "DEVIATION.json").write_text(json.dumps(doc, indent=1, sort_keys=True) + "\n")
     lines = ["# M76 stage 4 — harness-deviation analysis (C409)", "",
              "Generated by `make_deviation.py`; never hand-edited. Same arm (V), same items and seeds: part 2's refreshed harness (V′)",
@@ -299,14 +385,30 @@ def main():
                 counts[v] = counts.get(v, 0) + 1
             lines.append(f"- {s_['leg']} non-identical: {len(s_['non_identical'])} — first stored difference: "
                          + ", ".join(f"{k} {n}" for k, n in sorted(counts.items())))
-            odd = [i for i, v in s_["first_difference"].items() if v != "environment"]
+            odd = [i for i, v in s_["first_difference"].items() if v not in ("environment", "reordered")]
             if odd:
                 fd = s_["first_difference"]
                 lines.append("  - not environmental (to investigate, C409): " + ", ".join(f"{i} ({fd[i]})" for i in odd))
-    lines += ["", f"**tg1 verdict:** {doc['verdict_tg1']}", "", "A8 (X′ vs stage 3's X): pending (not run yet)."]
+    lines += ["", f"**tg1 verdict:** {doc['verdict_tg1']}", "", "## A8 (C409 (b): part 1's X′ vs stage 3's X, per item and sampler seed)", ""]
+    ref = doc["a8"]["reference"]
+    lines.append(f"Reference noise: {ref['sessions']} — {ref['pass_discordant']} / {ref['matched']} pass-discordant (rate {ref['rate']}, "
+                 f"Wilson 95 % {ref['wilson95']}).")
+    lines += ["", "| session | matched | identical | pass discordant (rate) | pass old / new | prompt date |", "|---|---|---|---|---|---|"]
+    for s_ in doc["a8"]["sessions"]:
+        lines.append(f"| {s_['leg']} | {s_['matched']} | {s_['identical']} | {s_['pass_discordant']} ({s_['pass_discordance_rate']}) | "
+                     f"{s_['acc_old']} / {s_['acc_new']} | {', '.join(map(str, s_['prompt_dates']))} |")
+    for s_ in doc["a8"]["sessions"]:
+        if s_["non_identical"]:
+            counts = {}
+            for v in s_["first_difference"].values():
+                counts[v] = counts.get(v, 0) + 1
+            lines.append(f"- {s_['leg']} non-identical: {len(s_['non_identical'])} — first stored difference: "
+                         + ", ".join(f"{k} {n}" for k, n in sorted(counts.items())))
+    lines += ["", f"**A8 verdict:** {doc['verdict_a8']}"]
     (HERE / "DEVIATION.md").write_text("\n".join(lines) + "\n")
     print(doc["verdict_wave1"])
     print("tg1:", doc["verdict_tg1"])
+    print("A8:", doc["verdict_a8"])
 
 
 if __name__ == "__main__":
