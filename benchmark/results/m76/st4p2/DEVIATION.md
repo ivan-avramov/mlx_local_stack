@@ -37,4 +37,19 @@ Reference noise: part 1's V reload vs pilot — 5 / 5 identical (rate 1.0, Wilso
 
 **tg1 verdict:** reproduction within noise; investigation (S33-P16): 46 non-identical items, every first stored difference environmental (a clock or address a tool printed)
 
-A8 (X′ vs stage 3's X): pending (not run yet).
+## A8 (C409 (b): part 1's X′ vs stage 3's X, per item and sampler seed)
+
+Reference noise: s1 vs s2 (stage 3's X, shared items, different seeds) — 3 / 80 pass-discordant (rate 0.0375, Wilson 95 % (0.0128, 0.1045)).
+
+| session | matched | identical | pass discordant (rate) | pass old / new | prompt date |
+|---|---|---|---|---|---|
+| pilot | 4 | 3 | 0 (0.0) | 1.0 / 1.0 | Thu Nov 26 2026 |
+| s1 | 80 | 46 | 0 (0.0) | 0.9625 / 0.9625 | Thu Nov 26 2026 |
+| s2 | 80 | 49 | 5 (0.0625) | 0.925 / 0.9375 | Thu Nov 26 2026 |
+| reload | 20 | 9 | 1 (0.05) | 0.95 / 1.0 | Thu Nov 26 2026 |
+- pilot non-identical: 1 — first stored difference: environment 1
+- s1 non-identical: 34 — first stored difference: environment 24, reordered 2, unexplained 8
+- s2 non-identical: 31 — first stored difference: environment 19, unexplained 12
+- reload non-identical: 11 — first stored difference: environment 4, reordered 1, unexplained 6
+
+**A8 verdict:** DEVIATION: reload: pass-rate shift +5.0 pp; 26 of 77 non-identical item(s) with a first difference neither a printed clock / address nor reordered tool output (listed in A8_FIRST_DIFFERENCES.md); 77 non-identical items, 51 with an environmental first difference
