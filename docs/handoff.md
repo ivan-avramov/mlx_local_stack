@@ -36,7 +36,8 @@ sees only major calls (picks / ship, pushes, scope). Every push needs its own wo
 
 ## Gate
 
-Session 33 launched the serial gate on its final `main` sha (`m76/p426/s30-gate/gate-<sha9>.log`). If
+Session 33 launched the serial gate on `main` `2006717122623d858a03656bb5e9ea88a9bfe8b6` (2026-12-07 ≈ 12:40 PST, PID 72876, ≈ 2.5 h;
+log `m76/p426/s30-gate/gate-200671712.log`); nothing may run beside it. If
 `$STACK_WORKDIR/gate/stack-<that sha>-ee514674f361.json` reads PASS, the push needs only the operator's word (push exactly that
 sha; later commits wait for the next gate). Launch any gate with `m76/p426/s30-gate/launch_detached.sh <sha>`.
 
