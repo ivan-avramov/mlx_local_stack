@@ -355,13 +355,21 @@ models:
     kv_prealloc_tokens: 262144   # standing rule: prealloc = cap
     cache_session_shrink: true  # C85: compact idle padding; restore the full floor on active reuse.
     kv_quant_scheme: turboquant
-    # CERTIFIED M76 2026-11-29 (C396; X = TQ4 KV + tq4_attention m72_exact, MTP ON, build s4): X - N16 by the pre-registered B7 rule,
+    # CERTIFIED M76 stage 4 2026-12-07 (C412; V = TQ4 KV + tq4_attention m72_v1, MTP ON, build s4; supersedes X below): V - X and
+    # V - N16 by the pre-registered B7 rule, acc_strict@budget, every gate PASS (v_eligible PASS, C396 (2) + C404): V - X A1 +0.0 pp
+    # (loss bound 8.8), A5 0/72 discordant (9.2), A7 tg1 +2.3 pp (0.0), A8 tg2 +1.25 pp [-2.5, +5.6] (2.5); V - N16 A1 +2.0 (0.0),
+    # A5 (9.2), A7 +0.0 (3.9); 0 flags; panel complete (10 members, none significant after Holm; a directional lean to X on open
+    # answers / one tg1 session, S33-P23 / P25); decode V/X 1.27x long context, 1.23x reasoning, ~1.00x short / agentic context;
+    # memory = X. Lossy lever: MMA verify (k = 2..5) is not bit-identical to MTP-OFF decode (S33-P26). Certified MTP-ON shipped
+    # state; predictor ON/OFF not re-certified on the V attention path (as X). benchmark/results/m76/st4/SIGNALS.md,
+    # benchmark/results/m76/st4p2/SIGNALS.md; README M76 stage-4 rows.
+    # HISTORY (superseded by C412): CERTIFIED M76 2026-11-29 (C396; X = TQ4 KV + tq4_attention m72_exact, MTP ON, build s4): X - N16 by the pre-registered B7 rule,
     # acc_strict@budget: A1 Math500 PASS +2.0 pp (loss bound 0.0), A5 long context PASS 0/72 discordant (bound 9.2), A7 tg1 PASS
     # +1.6 pp (bound 3.9), A8 tg2 PASS +2.5 pp [-3.1, +9.4] (bound 3.1 at alpha* 0.001; no language HOLD or C392 guard); panel complete,
     # 0 flags (A8-s1 0.495 / A8-s2 0.502, Holm p 1.0); decode X/N16 0.85-0.92; -13 GB at 256K (stage 1). B8-A8 applies the sealed v8
     # erratum S31-P6. benchmark/results/m76/SIGNALS.md; README M76 row. Supersedes the native16 default (C81) below.
     kv_bits: 4
-    tq4_attention: m72_exact
+    tq4_attention: m72_v1
     # HISTORY (superseded by M76): PROVISIONAL KV mode (C81, 2026-09-13): M42 peak47.14GB; C80 math/code pilot no outcome changes.
     # Measured on c5a6f97b / MLX0.32.2; earlier M40 all-axis certification used TQ4.
     # C82 2026-09-14: native16 retained after matched uniform8 pilot/capacity; at261449 prompt tokens,

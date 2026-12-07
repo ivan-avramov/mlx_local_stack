@@ -497,14 +497,15 @@ def test_the_real_entry_is_the_one_the_specification_edits():
     assert any(re.match(r"^    kv_bits: 0\s+#", ln) for ln in lines[start:end])
 
 
-def test_the_shipped_entry_is_the_f45_x_arm_of_the_base():
-    """(b, C396) The committed registry ships the certified X: its entry equals (as data) the f45 X arm built from the base —
-    kv_bits 4, tq4_attention m72_exact, MTP kept — and every other entry and top-level key equals the base's."""
+def test_the_shipped_entry_is_the_f45_v_arm_of_the_base():
+    """(b, C396 → C412) The committed registry ships the certified V (M76 stage 4, C412; X before it, C396): its entry equals (as
+    data) the f45 V arm built from the base — kv_bits 4, tq4_attention m72_v1, MTP kept — and every other entry and top-level
+    key equals the base's."""
     shipped = SHIPPED_REGISTRY.read_text()
     e = entry_of(shipped)
-    assert e["kv_bits"] == 4 and e["tq4_attention"] == "m72_exact" and e["kv_quant_scheme"] == "turboquant"
+    assert e["kv_bits"] == 4 and e["tq4_attention"] == "m72_v1" and e["kv_quant_scheme"] == "turboquant"
     assert e["draft_kind"] == "mtp" and e["draft_model"] and e["mtp_verify_scan"] == "joint_v1"
-    assert e == entry_of(K.arm_registry_text(real_text(), "X", campaign="f45"))
+    assert e == entry_of(K.arm_registry_text(real_text(), "V", campaign="f45"))
     base_doc, doc = yaml.safe_load(real_text()), yaml.safe_load(shipped)
     assert [m for m in doc["models"] if m["name"] != F45_PICK] == [m for m in base_doc["models"] if m["name"] != F45_PICK]
     assert {k: v for k, v in doc.items() if k != "models"} == {k: v for k, v in base_doc.items() if k != "models"}

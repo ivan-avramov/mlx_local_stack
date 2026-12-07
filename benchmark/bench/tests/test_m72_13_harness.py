@@ -116,11 +116,12 @@ def pick_entry():
 
 
 # [invariant] the pick's KV mode is the certified one: native16 until certification, then (M76 C396, CERTIFIED 2026-11-29) TQ4
-# KV + tq4_attention m72_exact; no other registry entry carries tq4_attention
+# KV + tq4_attention m72_exact, then (M76 stage 4, C412, CERTIFIED 2026-12-07) TQ4 KV + tq4_attention m72_v1; no other registry
+# entry carries tq4_attention
 def test_registry_pick_is_the_certified_kv_mode():
     entry = pick_entry()
     assert entry.get("kv_bits") == 4 and entry.get("kv_quant_scheme") == "turboquant"
-    assert entry.get("tq4_attention") == "m72_exact"
+    assert entry.get("tq4_attention") == "m72_v1"
     assert [m["name"] for m in registry()["models"] if "tq4_attention" in m] == [PICK]
 
 
