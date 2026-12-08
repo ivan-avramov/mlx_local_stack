@@ -1,6 +1,6 @@
 # S34-P8 — one `main`: V (C412) and the APC integration line merged, V carried over to the new forks, pushed
 
-v1.3 (designer, 2026-12-08; v1.3: change review r2 Sol P1–P11 adopted (fix round 3), not re-reviewed; v1.2: the instrument's test round — `run --phase`, the APC prefix rule, the roster guard; v1.1 applied design review r1 (Sol P1–P9, GLM F1–F10) once, not re-reviewed; operator: "proceed as you recommend" on S34-P6 call A — (c) spec the merge, then (a)). Four-eyes
+v1.4 (designer, 2026-12-08; v1.4: the restore evidence is what the forks record — no INFO restore line exists at either pin (source checked); v1.3: change review r2 Sol P1–P11 adopted (fix round 3), not re-reviewed; v1.2: the instrument's test round — `run --phase`, the APC prefix rule, the roster guard; v1.1 applied design review r1 (Sol P1–P9, GLM F1–F10) once, not re-reviewed; operator: "proceed as you recommend" on S34-P6 call A — (c) spec the merge, then (a)). Four-eyes
 strict (the served stack and two qualified lines).
 
 ## Goal
@@ -42,8 +42,9 @@ shown to behave as the certified V, gated and pushed; every sha a record cites s
   - **v1.3 (change review r2):** the roster is exact (every registered prompt id, `--prompts` cases per A5 length, each row in its
     phase, no duplicates); `compare` reads digests of the raw response fields (the published copy alone is scrubbed); NEW is
     the approved merge sha exactly; `PYTHONPATH` is refused and each worker's imported fork packages resolve inside its own arm;
-    the shrink and the full-floor restore are attributed to the continuation session and the worker's effective session limit is
-    checked; the `m72_v1` route counter itself must rise (fallback-only refuses); a stream without its terminal `[DONE]` is a
+    the shrink is attributed to the continuation session, its turn 2 reports `cached_tokens > 0`, and turn 2's output is identical
+    OLD vs NEW (the forks log no restore line: the floor is re-applied on write, `generate/ar.py`; the restore itself is not
+    separately observable — a residual); the worker's effective session limit is checked; the `m72_v1` route counter itself must rise (fallback-only refuses); a stream without its terminal `[DONE]` is a
     transport failure; each phase writes an explicit worker INFO log; lean phases stop only the processes they started (full
     teardown only for the smoke stack); the smoke re-checks the APC rule on the launched router before any completion and
     requires a valid assistant completion on cold load and reload.
