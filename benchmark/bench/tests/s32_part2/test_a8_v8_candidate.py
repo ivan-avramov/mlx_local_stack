@@ -311,14 +311,51 @@ def test_a8_resume_refuses_a_v8_without_the_recorded_trigger(box):
 
 
 # ------------------------------------------------------------------------------------------------ B8-A8 absence
-def test_a8_part1_verify_writes_no_b8_a8_without_a_part1_tg2_namespace(tmp_path):
-    """[candidate; baseline passes too] `verify all --stage 4 --pair x,v` on the committed rows (no `wave2.tg2.st4/`) writes B8.json only."""
-    out_dir = tmp_path / "benchmark" / "results" / "m76" / "st4"
+def _part1_verify(rows, out_dir):
+    return T.cli(V.main, ["--lever", "kv", "all", "--results-root", str(rows / "m76"), "--rows-root", str(rows), "--repo", str(T.REPO),
+                          "--pair", "x,v", "--out", str(out_dir / "B8.json"), *T.PART1])
+
+
+def test_a8_part1_verify_writes_no_b8_a8_without_a_part1_tg2_namespace(tmp_path, monkeypatch):
+    """[candidate; baseline passes too] `verify all --stage 4 --pair x,v` on rows with no `wave2.tg2.st4/` writes B8.json only.
+    S34-P4 (as S33-P1): part 1's A8 rows are committed since `8fffc3df2`; the world is a hard-linked copy of the committed rows
+    (`benchmark/results/`) without that namespace (the premise asserted)."""
+    import shutil
+
+    tg2 = PL.ST4.tg2_ns
+    assert tg2 == "wave2.tg2.st4" and (T.M76 / tg2).is_dir()
+    rows = tmp_path / "world" / "benchmark" / "results"
+
+    def link(src, dst):
+        try:
+            os.link(src, dst)
+        except OSError:
+            shutil.copy2(src, dst)
+
+    shutil.copytree(T.ROWS, rows, copy_function=link,            # the whole results tree: model rows live beside m76/
+                    ignore=lambda d, names: {tg2} & set(names) if Path(d) == T.M76 else set())
+    assert not (rows / "m76" / tg2).exists() and (rows / "m76" / "st4" / "B8.json").exists()
+    from bench import generate
+
+    monkeypatch.setattr(generate, "results_root", lambda: rows)   # the copy is the A1 regrade's results root
+    out_dir = tmp_path / "out" / "benchmark" / "results" / "m76" / "st4"
     out_dir.mkdir(parents=True)
-    rc, _o, err = T.cli(V.main, ["--lever", "kv", "all", "--results-root", str(T.M76), "--rows-root", str(T.ROWS), "--repo", str(T.REPO),
-                                 "--pair", "x,v", "--out", str(out_dir / "B8.json"), *T.PART1])
+    rc, _o, err = _part1_verify(rows, out_dir)
     assert rc == 0, err
     assert [p.name for p in out_dir.iterdir()] == ["B8.json"]
+    assert (out_dir / "B8.json").read_bytes() == (T.M76 / "st4" / "B8.json").read_bytes()   # Sol P1: B8 never reads the tg2 rows
+
+
+def test_s34_part1_verify_on_the_committed_rows_regenerates_b8_a8_byte_identically(tmp_path):
+    """S34-P4: on the committed rows (with `wave2.tg2.st4/`) the same invocation writes B8.json and B8-A8.json, both byte-identical
+    to the committed `st4/` records."""
+    out_dir = tmp_path / "benchmark" / "results" / "m76" / "st4"
+    out_dir.mkdir(parents=True)
+    rc, _o, err = _part1_verify(T.ROWS, out_dir)
+    assert rc == 0, err
+    assert sorted(p.name for p in out_dir.iterdir()) == ["B8-A8.json", "B8.json"]
+    for name in ("B8.json", "B8-A8.json"):
+        assert (out_dir / name).read_bytes() == (T.M76 / "st4" / name).read_bytes(), name
 
 
 # ------------------------------------------------------------------------------------------------ host_env, the candidate's seam

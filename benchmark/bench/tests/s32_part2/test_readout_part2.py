@@ -25,7 +25,12 @@ import pytest
 from bench import p426_signals as S
 from bench.tests.s32_part2 import support as T
 
-REAL = json.loads((T.M76 / "st4" / "SIGNALS.json").read_text())
+COMMITTED = json.loads((T.M76 / "st4" / "SIGNALS.json").read_text())
+# S34-P4 (as S33-P1; Sol P3): these tests model part 1's sheet BEFORE its A8 readout (committed since `8fffc3df2`, S33-P21): the base
+# is that historical sheet itself (git, pinned blob), never the current one with sections removed; the premises are asserted.
+REAL = json.loads(T.pre_a8_sheet("SIGNALS.json"))
+assert "A8" not in REAL["axes"], "the pre-A8 part-1 sheet has an A8 section"
+assert COMMITTED["axes"]["A8"]["verdict"] == "PASS", "the committed part-1 sheet's A8 is not the S33-P21 PASS"
 AXES = ("A1", "A5", "A7")
 STATES = ("PASS", "LOSS", "UNDECIDED")
 
@@ -376,3 +381,11 @@ def test_new_the_part2_sheet_skeleton_is_labelled_and_stamped():
 def test_new_the_part2_markdown_sheet_names_v_minus_n16(tmp_path, monkeypatch):
     r = run(tmp_path, monkeypatch)
     assert "V − N16" in r.out_md.read_text()
+
+
+def test_s34_the_committed_part1_sheet_with_its_a8_pass_makes_v_eligible_pass(tmp_path, monkeypatch):
+    """S34-P4: the committed part-1 SIGNALS as it is (A8 V − X PASS, S33-P21) → `axes.A8.part1.verdict` PASS and `v_eligible` PASS
+    (S33-P22's reading)."""
+    r = Readout(tmp_path, monkeypatch, p1_text=T.dumps(COMMITTED)).run()
+    assert r.rc == 0, r.err
+    assert r.doc["axes"]["A8"]["part1"]["verdict"] == "PASS" and r.top("v_eligible") == "PASS"

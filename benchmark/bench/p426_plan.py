@@ -2817,7 +2817,7 @@ def stage3_a8_v8(repo=None):
     """Stage 3's A8 decider v8 record (`benchmark/results/m76/wave2.tg2/run/v8_base.json`, committed and unmodified in `repo`,
     default `STACK_REPO`): ({path, sha256, doc, effective, erratum}, problems). S33-P13: `effective` = `doc` read through S31-P6's
     sealed erratum (`v8_erratum.json` beside it) when one exists — committed, unmodified and valid for this record
-    (`p426_verify.a8_v8_erratum_problems`); `erratum` = {path, sha256} of it, or None when absent. An invalid or uncommitted
+    (`p426_erratum.a8_v8_erratum_problems`); `erratum` = {path, sha256} of it, or None when absent. An invalid or uncommitted
     erratum is a problem and corrects nothing (`effective` = `doc`)."""
     rel = STAGE3_A8_V8_REL.as_posix()
     repo = STACK_REPO if repo is None else repo
@@ -2839,7 +2839,7 @@ def stage3_a8_v8(repo=None):
     epath = Path(repo) / err_rel
     tracked = _git_bytes(Path(repo), "show", f"HEAD:./{err_rel}") is not None
     if isinstance(doc, dict) and (tracked or epath.exists() or epath.is_symlink()):   # Sol P1: absent only when nowhere
-        from bench import p426_verify                        # lazy: p426_verify imports this module
+        from bench.p426_erratum import a8_v8_erratum_problems   # S34-P3: the leaf, never p426_verify (tg1's core)
         if epath.is_symlink() or (epath.exists() and not epath.is_file()):
             edata, eproblems = None, [f"{err_rel} is not a regular file"]
         else:
@@ -2851,7 +2851,7 @@ def stage3_a8_v8(repo=None):
             except (UnicodeDecodeError, ValueError):
                 eproblems = [f"{err_rel} is not JSON"]
         if not eproblems:
-            eproblems = [f"{err_rel}: {p}" for p in p426_verify.a8_v8_erratum_problems(edoc, doc)]
+            eproblems = [f"{err_rel}: {p}" for p in a8_v8_erratum_problems(edoc, doc)]
         if not eproblems and edoc.get("sha256") != STAGE3_A8_ERRATUM_SEAL:
             eproblems = [f"{err_rel} is not S31-P6's sealed erratum (sha256 {str(edoc.get('sha256'))[:16]}…)"]
         if eproblems:

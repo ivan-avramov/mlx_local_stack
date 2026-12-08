@@ -144,3 +144,17 @@ def reseal(doc):
 
 def dumps(doc):
     return json.dumps(doc, sort_keys=True, indent=1) + "\n"
+
+
+# S34-P4 (Sol P2 / P3): part 1's sheet BEFORE its A8 readout — the committed `st4/SIGNALS.{json,md}` at `8fffc3df2^` (the A8 commit's
+# parent), read from git history (the gate's scratch is a full clone) and pinned by blob id; never a copied fixture.
+PRE_A8_COMMIT = "8fffc3df2"
+PRE_A8_BLOBS = {"SIGNALS.json": "ca487bf1c6f3da6354694bdb2af1b58944d81bfd", "SIGNALS.md": "506118130217923bc9ce142f322ded47dee0c928"}
+
+
+def pre_a8_sheet(name):
+    """The bytes of part 1's pre-A8 `st4/<name>`; a blob other than the pinned one fails."""
+    spec = f"{PRE_A8_COMMIT}^:benchmark/results/m76/st4/{name}"
+    blob = subprocess.run(["git", "-C", str(REPO), "rev-parse", spec], capture_output=True, text=True, check=True).stdout.strip()
+    assert blob == PRE_A8_BLOBS[name], f"{spec} is blob {blob}, not the pinned {PRE_A8_BLOBS[name]}"
+    return subprocess.run(["git", "-C", str(REPO), "cat-file", "blob", blob], capture_output=True, check=True).stdout

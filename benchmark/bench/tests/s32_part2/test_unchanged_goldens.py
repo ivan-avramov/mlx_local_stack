@@ -32,7 +32,8 @@ def part1(request, tmp_path_factory):
     rc, err, out = _b8_part1(out_dir, request.param)
     sig = T.cli(S.main, ["all", "--lever", "kv", "--results-root", str(T.M76), "--rows-root", str(T.ROWS), "--b8", str(out), "--out-md",
                          str(out_dir / "SIGNALS.md"), "--out-json", str(out_dir / "SIGNALS.json"), *T.PART1, *request.param,
-                         "--panel", str(T.M76 / "panel.st4")])  # S32: the committed sheet carries the panel (c1400283f)
+                         "--panel", str(T.M76 / "panel.st4"),   # S32: the committed sheet carries the panel (c1400283f)
+                         "--b8-a8", str(out_dir / "B8-A8.json")])  # S34-P4: and part 1's A8 since `8fffc3df2` (S33-P21)
     return request.param, rc, err, out_dir, sig
 
 
@@ -46,12 +47,35 @@ def test_part1_b8_regenerates_byte_identically(part1):
 
 
 def test_part1_signals_regenerate_byte_identically(part1):
-    """[INV] / [NEW]: the committed `st4/SIGNALS.{json,md}`; without `--b8-a8` part 1's committed readout is unchanged (no A8 section,
-    no `part1` / `c396` keys — those are part 2's)."""
+    """[INV] / [NEW]: the committed `st4/SIGNALS.{json,md}` regenerate through the invocation that wrote them (S34-P4: with `--b8-a8`
+    since part 1's A8 readout, S33-P21); part 1's readout has an A8 section and no `part` / `part1` keys (those are part 2's)."""
     extra, rc, _err, out_dir, (src, _o, serr) = part1
     assert rc == 0 and src == 0, (extra, serr)
     assert (out_dir / "SIGNALS.json").read_bytes() == (T.M76 / "st4" / "SIGNALS.json").read_bytes()
     assert (out_dir / "SIGNALS.md").read_bytes() == (T.M76 / "st4" / "SIGNALS.md").read_bytes()
+    doc = json.loads((out_dir / "SIGNALS.json").read_text())
+    assert "A8" in doc["axes"] and "part" not in doc["header"] and "part1" not in doc["header"] and "part1" not in doc
+
+
+@pytest.fixture(scope="module", params=[[], ["--part", "1"]], ids=["no-part", "part-1"])
+def part1_no_a8(request, tmp_path_factory):
+    """S34-P4 (Sol P2): the same invocations WITHOUT `--b8-a8` (the readout before part 1's A8, `8fffc3df2^`)."""
+    out_dir = tmp_path_factory.mktemp("p1n") / "benchmark" / "results" / "m76" / "st4"
+    out_dir.mkdir(parents=True)
+    rc, err, out = _b8_part1(out_dir, request.param)
+    sig = T.cli(S.main, ["all", "--lever", "kv", "--results-root", str(T.M76), "--rows-root", str(T.ROWS), "--b8", str(out), "--out-md",
+                         str(out_dir / "SIGNALS.md"), "--out-json", str(out_dir / "SIGNALS.json"), *T.PART1, *request.param,
+                         "--panel", str(T.M76 / "panel.st4")])
+    return request.param, rc, err, out_dir, sig
+
+
+def test_s34_part1_signals_without_b8_a8_regenerate_the_pre_a8_sheet_byte_identically(part1_no_a8):
+    """S34-P4 (Sol P2): omitting `--b8-a8` keeps part 1's pre-A8 readout — byte-identical to the committed sheet at `8fffc3df2^`
+    (pinned blobs): no A8 section, no `part` / `part1` keys. A readout that auto-discovers `B8-A8.json` fails here."""
+    extra, rc, _err, out_dir, (src, _o, serr) = part1_no_a8
+    assert rc == 0 and src == 0, (extra, serr)
+    for name in ("SIGNALS.json", "SIGNALS.md"):
+        assert (out_dir / name).read_bytes() == T.pre_a8_sheet(name), (extra, name)
     doc = json.loads((out_dir / "SIGNALS.json").read_text())
     assert "A8" not in doc["axes"] and "part" not in doc["header"] and "part1" not in doc["header"] and "part1" not in doc
 

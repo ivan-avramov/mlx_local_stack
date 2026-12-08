@@ -22,7 +22,8 @@ def regenerated(tmp_path_factory):
                                  "--pair", "x,v", "--out", str(out), *T.PART1])
     sig = T.cli(S.main, ["all", "--lever", "kv", "--results-root", str(T.M76), "--rows-root", str(T.ROWS), "--b8", str(out), "--out-md",
                          str(out_dir / "SIGNALS.md"), "--out-json", str(out_dir / "SIGNALS.json"), *T.PART1,
-                         "--panel", str(T.M76 / "panel.st4")])  # S32: the committed sheet carries the panel (c1400283f)
+                         "--panel", str(T.M76 / "panel.st4"),   # S32: the committed sheet carries the panel (c1400283f)
+                         "--b8-a8", str(out_dir / "B8-A8.json")])  # S34-P4: and part 1's A8 since `8fffc3df2` (S33-P21)
     return rc, err, out_dir, sig
 
 

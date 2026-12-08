@@ -1,7 +1,7 @@
-# Handoff — 2026-12-07 (session 33 → 34: stage 4 DONE, V SHIPPED (C412); PLAN M86 is the queue)
+# Handoff — 2026-12-07 (session 34, in progress: the end-of-stage-4 gate FAILED; fixes S34-P3 / P4; re-gate; PLAN M86)
 
 THE one handoff. Read this, then `docs/PLAN.md` row **M86** (and M85 phase 6), then `docs/open-questions.md` top entries (newest
-first: C412, S33-P28 … S33-P1, C411). Model names: FULL registry names only. Review rounds: 3 per artifact. Label points `S34-P<n>`.
+first: S34-P4 … S34-P1, C412, S33-P28 … S33-P1, C411). Model names: FULL registry names only. Review rounds: 3 per artifact. Label points `S34-P<n>`.
 Decisions: session 33 ruled C411, C412 (next **C413**). Standing authority C394 / C398 / C400 / C401 / C403 carries.
 
 Operator stance: bias for **practical** quality; the designer decides within its authority as recorded lead calls; the operator
@@ -36,10 +36,12 @@ sees only major calls (picks / ship, pushes, scope). Every push needs its own wo
 
 ## Gate
 
-Session 33 launched the serial gate on `main` `2006717122623d858a03656bb5e9ea88a9bfe8b6` (2026-12-07 ≈ 12:40 PST, PID 72876, ≈ 2.5 h;
-log `m76/p426/s30-gate/gate-200671712.log`); nothing may run beside it. If
-`$STACK_WORKDIR/gate/stack-<that sha>-ee514674f361.json` reads PASS, the push needs only the operator's word (push exactly that
-sha; later commits wait for the next gate). Launch any gate with `m76/p426/s30-gate/launch_detached.sh <sha>`.
+The serial gate on `200671712` FAILED (S34-P3 / P4: 10 failed, 21 313 passed; receipt `gate/stack-200671712…-ee514674f361.json`;
+nothing pushed). Fix commit: S34-P3 (tg1 campaign core held the tg2 Gradle home; the erratum validator moved to the leaf
+`bench/p426_erratum.py`) + S34-P4 (8 test premises; historical pre-A8 sheet from `8fffc3df2^`); cold read Sol (`fe-s34a/`), all
+three findings adopted. The evidence commit (S34-P1, stage `$STACK_WORKDIR/s34-evstage`, script
+`fe-s34a/s34_evcommit.sh`; stage / scrub scripts beside it) runs BEFORE the re-gate (big git IO never beside a gate). Re-gate the fixed
+`main` head with `m76/p426/s30-gate/launch_detached.sh <sha>`; on PASS push exactly that sha + `evidence`, with the operator's word.
 
 ## Rules learned (session 33)
 
