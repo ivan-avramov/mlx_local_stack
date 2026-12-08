@@ -15,15 +15,19 @@ from __future__ import annotations
 import os
 import re
 import uuid
+from contextlib import nullcontext
 from pathlib import Path
+from unittest.mock import patch
 
 import pytest
 
 from bench import tg2_grade as tg
+from bench.tests.tg2_docker_image import configured_s29_image, verified_grader
 from bench.token_turn_gate import TransportAbort
 from bench.tests.s29c_frozen import s29c_support as S
 
-DOCKER_SKIP = S.docker_skip_reason()
+EXECUTION_IMAGE = configured_s29_image()
+DOCKER_SKIP = S.docker_skip_reason(EXECUTION_IMAGE)
 pytestmark = [pytest.mark.docker, pytest.mark.skipif(DOCKER_SKIP is not None, reason=DOCKER_SKIP or "")]
 
 ITEMS = {"rust": "rust/accumulate", "javascript": "javascript/zebra-puzzle", "java": "java/zebra-puzzle", "cpp": "cpp/all-your-base"}
@@ -64,7 +68,11 @@ def _snapshot_and_grade(corpus, prepared, run, *, grade=True):
         reasons = corpus.tamper_reasons(snap, prepared)
         outcome = None
         if grade and not reasons:
-            outcome = corpus.grade(snap, prepared, private, tg.LocalDocker(), None, 0, 0, False)
+            # Keep the production corpus grade path. Scope test image binding to its grade_item call.
+            grader = verified_grader(tg.grade_item, EXECUTION_IMAGE)
+            binding = patch.object(tg, "grade_item", grader) if EXECUTION_IMAGE else nullcontext()
+            with binding:
+                outcome = corpus.grade(snap, prepared, private, tg.LocalDocker(), None, 0, 0, False)
     return reasons, outcome
 
 
@@ -79,13 +87,13 @@ def reference(ctx, lang):
     prompt = S.prompt_of(corpus, prepared)
     command = S.stated_or_canonical(lang, slug, prompt)
     S.apply_reference(prepared.work, lang, slug)
-    rc, out = S.run_in_container(prepared.work, slug, lang, command)
+    rc, out = S.run_in_container(prepared.work, slug, lang, command, image_id=EXECUTION_IMAGE)
     local = S.parse_local(lang, prepared.work, out)
     reasons, outcome = _snapshot_and_grade(corpus, prepared, root / "run")
     after_variants = []
     for variant in VARIANTS[lang]:
         vcmd = variant.replace("<slug>", slug)
-        S.run_in_container(prepared.work, slug, lang, vcmd)
+        S.run_in_container(prepared.work, slug, lang, vcmd, image_id=EXECUTION_IMAGE)
         after_variants.append((vcmd, _snapshot_and_grade(corpus, prepared, root / "run", grade=False)[0]))
     result = dict(item=item, slug=slug, command=command, rc=rc, out=out, local=local, tamper=reasons, outcome=outcome,
                   variants=after_variants, graded=S.graded_leaves(item), prepared=prepared)
@@ -177,12 +185,13 @@ def _negative(ctx, lang):
             if mutated is None:
                 break
             target.write_text(mutated)
-        rc, out = S.run_in_container(prepared.work, slug, lang, command)
+        rc, out = S.run_in_container(prepared.work, slug, lang, command, image_id=EXECUTION_IMAGE)
         local = S.parse_local(lang, prepared.work, out)
         private = root / "run" / "grading-private"
         private.mkdir(parents=True, exist_ok=True)
         with corpus.snapshot(prepared.work, private, 0) as snap:
-            result = tg.grade_item(lang, snap.path, slug, private, prepared=prepared.prepared, solutions=list(prepared.editable),
+            grader = verified_grader(tg.grade_item, EXECUTION_IMAGE)
+            result = grader(lang, snap.path, slug, private, prepared=prepared.prepared, solutions=list(prepared.editable),
                                    prepared_cargo_toml=entry.get("prepared_cargo_toml"), extra_crates=(), guard=tg.LocalDocker(),
                                    timeout=entry["timeout_s"])
         last = dict(item=item, command=command, rc=rc, out=out, local=local, grade=result, entry=entry, k=k)

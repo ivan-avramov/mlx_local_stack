@@ -158,8 +158,8 @@ def test_the_remaining_mlx_vlm_steps_keep_their_relative_order_and_count_of_audi
     assert rest == ["clone", "upstream", "sync", "extras", "pre-commit", *[f"audit:{i}" for i in range(8)], "pytest"]
 
 
-# (c) byte-identical stack / mlx-serve step lists (expected values copied from the baseline code)
-def test_stack_steps_are_unchanged(tmp_path, monkeypatch):
+# (c) exact stack coordinator and mlx-serve step lists
+def test_exact_stack_steps_use_stack_suite(tmp_path, monkeypatch):
     monkeypatch.setenv("STACK_WORKDIR", "/wd")
     monkeypatch.setenv("NLTK_DATA", "/nl")
     s = tmp_path / "s"
@@ -171,8 +171,10 @@ def test_stack_steps_are_unchanged(tmp_path, monkeypatch):
         ("venv", ["uv", "venv", "--python", "3.12", "--python-preference", "only-managed", str(s / ".venv-bench")], s, {}, None),
         ("venv-sync", ["uv", "pip", "sync", "--python", py, "benchmark/requirements-bench.lock"], s, {}, None),
         ("imports", [py, "-c", "import mlx_vlm, mlx_serve; print(mlx_vlm.__file__, mlx_serve.__file__)"], s, {}, "imports"),
-        ("pytest", [py, "-m", "pytest", "-q", "-p", "no:cacheprovider", f"--junitxml={s / '.gate-junit.xml'}", "bench/tests/"],
-         s / "benchmark", dict(STACK_WORKDIR="/wd", NLTK_DATA="/nl", GATE_PUSHED_BASE=None, PYTEST_ADDOPTS=None, PYTEST_PLUGINS=None), None),  # S25-P10
+        ("pytest", [py, "-m", "bench.stack_suite", "-q", "-p", "no:cacheprovider", f"--junitxml={s / '.gate-junit.xml'}", "bench/tests/"],
+         s / "benchmark", dict(STACK_WORKDIR="/wd", NLTK_DATA="/nl", GATE_PUSHED_BASE=None,
+                               MLX_STACK_GATE_PARALLEL_LOCK=str(s / "benchmark/requirements-stack-gate.lock"),
+                               PYTEST_ADDOPTS=None, PYTEST_PLUGINS=None), None),  # S25-P10
     ]
 
 

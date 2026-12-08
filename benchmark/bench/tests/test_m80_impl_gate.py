@@ -151,8 +151,9 @@ def _today_stack(s, wd):
         G.Step("venv-sync", ["uv", "pip", "sync", "--python", py, "benchmark/requirements-bench.lock"], s),
         G.Step("imports", [py, "-c", "import mlx_vlm, mlx_serve; print(mlx_vlm.__file__, mlx_serve.__file__)"], s,
                check="imports"),
-        G.Step("pytest", [py, "-m", "pytest", "-q", "-p", "no:cacheprovider", junit, "bench/tests/"], s / "benchmark",
+        G.Step("pytest", [py, "-m", "bench.stack_suite", "-q", "-p", "no:cacheprovider", junit, "bench/tests/"], s / "benchmark",
                env=dict(STACK_WORKDIR=wd, NLTK_DATA=os.environ.get("NLTK_DATA", ""), GATE_PUSHED_BASE=None,
+                       MLX_STACK_GATE_PARALLEL_LOCK=str(s / "benchmark/requirements-stack-gate.lock"),
                        PYTEST_ADDOPTS=None, PYTEST_PLUGINS=None)),  # S25-P10
     ]
 
@@ -170,7 +171,7 @@ def _today_serve(s):
 
 
 @pytest.mark.parametrize("name", ["s", "mlx-vlm"])   # even a scratch named like the fork clone changes nothing
-def test_stack_and_mlx_serve_step_lists_are_identical_to_today(tmp_path, monkeypatch, name):
+def test_exact_stack_coordinator_and_mlx_serve_step_lists(tmp_path, monkeypatch, name):
     monkeypatch.setenv("STACK_WORKDIR", str(tmp_path / "wd"))
     s = tmp_path / name
     assert G.steps_for("stack", s, None) == _today_stack(s, str(tmp_path / "wd"))
@@ -400,6 +401,22 @@ def test_a_realistic_marker_listing_parses_to_the_junit_ids():
     ])
 
 
+def test_pytest9_collection_warning_naming_an_unselected_test_is_not_a_node():
+    # Excerpt from the fork gate: pytest reports the source of a deprecation in an unselected test.
+    listing = """mlx_vlm/tests/test_sync_managed_boundary.py::test_managed_outer_router_has_only_supported_routes_and_monitoring_outputs
+
+=============================== warnings summary ===============================
+.venv/lib/python3.12/site-packages/_pytest/python.py:144
+  Test: mlx_vlm/tests/test_training_skill.py::test_example_options_exist_and_pass_the_training_parser, argvalues type: generator
+  Please convert to a list or tuple.
+
+1/15423 tests collected (15422 deselected) in 7.20s
+"""
+    assert G.marked_from_listing(listing) == [
+        "mlx_vlm.tests.test_sync_managed_boundary::test_managed_outer_router_has_only_supported_routes_and_monitoring_outputs",
+    ]
+
+
 def test_a_realistic_listing_whose_count_disagrees_is_refused():
     with pytest.raises(G.GateError, match="5 collected but 4"):
         G.marked_from_listing(TRANSCRIPT.replace(
@@ -409,6 +426,8 @@ def test_a_realistic_listing_whose_count_disagrees_is_refused():
 @pytest.mark.parametrize("nodeid, want", [
     ("mlx_vlm/tests/test_x.py::test_y[a-b]", "mlx_vlm.tests.test_x::test_y[a-b]"),
     ("mlx_vlm/tests/test_x.py::TestC::test_y", "mlx_vlm.tests.test_x.TestC::test_y"),
+    ("mlx_vlm/tests/test_x.py::TestC::test_y[a::b c]", "mlx_vlm.tests.test_x.TestC::test_y[a::b c]"),
+    ("  Test: mlx_vlm/tests/test_x.py::test_y, argvalues type: generator", None),
     ("2/9 tests collected (7 deselected) in 0.01s", None),
     ("mlx_vlm/tests/test_x.py", None),
 ])
