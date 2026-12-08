@@ -1,6 +1,6 @@
 # S34-P2 — W1: the A/A null panel (four-eyes light; PLAN M86 (1))
 
-v1.1 (designer, 2026-12-07; v1.1 adopts the research step-back S34-P5: six cross-seed members, per-axis reading, overlap diagnostics). Descriptive only: it calibrates the V − X panel reading (S33-P23 / P25); it never changes C412, a
+v1.2 (designer, 2026-12-08; v1.2: test-round clarifications — items keyed in both legs, diff-text tokens, committed-record binding; v1.1 adopted the research step-back S34-P5: six cross-seed members, per-axis reading, overlap diagnostics). Descriptive only: it calibrates the V − X panel reading (S33-P23 / P25); it never changes C412, a
 pick, a certification or any pre-registered readout.
 
 ## Goal
@@ -13,7 +13,8 @@ same arm. W1 judges same-arm pairs with the stage-4 judges and protocol and repo
 
 Cross-seed, same arm, stage 4 part 1 legs (the runs the V − X panel judged). Sessions run the same items on different seed bases
 (1001 / 2002 / 3003), so the two outputs diverge from the first token, like V vs X (median first divergence ≈ 110 tokens). The
-expected share is exactly 0.5. "test" (pseudo-treatment) is the later session for the whole member, never randomized per item;
+expected share is exactly 0.5. A member covers the items B8 (A7) / B8-A8 (A8) keys in both legs; an item keyed in one leg only
+is excluded and listed. "test" (pseudo-treatment) is the later session for the whole member, never randomized per item;
 the slot shown to a judge is randomized per item as `kv_make_pairs` does (seed 426).
 
 | member | axis | ref leg | test leg |
@@ -42,7 +43,8 @@ The text axes (A1–A5) stay uncalibrated: no same-arm repeats with distinct out
   existing panel namespaces, records and CLIs are unchanged (the committed `panel.st4` members revalidate byte-identical).
 - The pair is two RUNS of one arm: every record names the ref and test legs (run identities), never the arm key twice; a
   scorer that keys treatment by arm is not reused unchanged.
-- Reads committed rows and the local `evidence` ref only; no GPU, no server, no network beyond the two judge clients.
+- Reads committed rows and the local `evidence` ref only: `--results-root` is `<repo>/benchmark/results/m76` of the given `--repo`,
+  and sources are the attempts the committed B8 / B8-A8 records accepted (a fixture is a git repository holding such records); no GPU, no server, no network beyond the two judge clients.
 
 ## Interfaces
 
@@ -62,7 +64,8 @@ changes no existing module's behaviour):
 ## Readout (generated, never hand-copied)
 
 Before any judge runs (part of the export): per member, n eligible / judged / identical / excluded, and the divergence of the
-judged pairs' final trees — token edit distance (normalized), |log diff-length ratio| (the packet length definition), total diff
+judged pairs' final trees — token edit distance (normalized; tokens = word runs and single symbols of the judged diff text, what
+the judges see), |log diff-length ratio| (the packet length definition), total diff
 size, tool-count difference — beside the same features of the V − X pairs on the same items and sessions (by axis and
 language). Descriptive; no trimming to common support.
 
