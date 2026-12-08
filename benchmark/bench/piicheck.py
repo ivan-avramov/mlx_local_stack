@@ -62,10 +62,14 @@ PLACEHOLDER_USERS = frozenset({"remoteuser", "user", "username", "youruser", "me
                                # committed result rows — a dataset directory, not a person.
                                "datasets"})
 
-# S30-P12: `.local` names that are file names, not hosts. The tg2 carrier's allowed-command test vector
-# lists a file of an Exercism exercise directory under this name. Exempt only as a complete hostname (see
-# `_is_exempt_local_name`). Residual: a real mDNS host of this name would pass.
-EXEMPT_LOCAL_NAMES = frozenset({"exercism.local"})
+# `.local` names that are not hosts. Each is exempt only standing alone as a complete hostname (see
+# `_is_exempt_local_name`), only in `commit_violations` / `diff_violations`; `violations` still reports it.
+#   * `exercism.local` (S30-P12): an Exercism exercise file name, listed by the tg2 carrier's allowed-command
+#     test vector.
+#   * `self.local` (S34-P7): a Python attribute (`self.local = local`, from `unittest.mock`) in a recorded tool
+#     output on the `evidence` branch; scrubbing it would falsify the recording.
+# Residual: a real mDNS host of either name, standing alone, would pass.
+EXEMPT_LOCAL_NAMES = frozenset({"exercism.local", "self.local"})
 _MDNS_WHY = "mDNS hostname"
 
 # A line whose PURPOSE is this check's own pattern name, kept separate from the `why` string a
@@ -147,12 +151,23 @@ def _hostname_continues(ch: str) -> bool:
     return ch in ".-_" or unicodedata.category(ch)[0] in "LM" or unicodedata.category(ch) == "Nd"
 
 
+# S34-P7: neighbours that also deny an exempt name standing alone — a backslash (a JSON / string escape such as
+# backslash-u-002e, which may encode a continuing `.`), `%` (percent-encoding, e.g. %2e), the IDNA full stop variants
+# (U+3002, U+FF0E, U+FF61) and the dot look-alikes U+2024, U+FE52 (r1, r2). Unicode format characters (Cf) also deny it.
+# Holds only neighbours that `_hostname_continues` does not already cover.
+_EXEMPT_NAME_BREAKERS = frozenset({chr(0x5C), chr(0x25), chr(0x3002), chr(0xFF0E), chr(0xFF61), chr(0x2024), chr(0xFE52)})
+
+
+def _denies_standalone(ch: str) -> bool:
+    return _hostname_continues(ch) or ch in _EXEMPT_NAME_BREAKERS or unicodedata.category(ch) == "Cf"
+
+
 def _is_exempt_local_name(s: str, start: int, end: int) -> bool:
     """True if `s[start:end]` is an `EXEMPT_LOCAL_NAMES` name standing alone in `s` as a complete hostname."""
     if s[start:end] not in EXEMPT_LOCAL_NAMES:
         return False
-    return not ((start > 0 and _hostname_continues(s[start - 1]))
-                or (end < len(s) and _hostname_continues(s[end])))
+    return not ((start > 0 and _denies_standalone(s[start - 1]))
+                or (end < len(s) and _denies_standalone(s[end])))
 
 
 def is_exempt(path: str) -> bool:
@@ -202,7 +217,7 @@ def violations(text: str, *, path: str = "<text>", line: int = 0) -> list[Violat
 
 def commit_violations(text: str, *, path: str = "<text>", line: int = 0) -> list[Violation]:
     """What the commit-time scan reports for committed `text`: `violations` less each mDNS match that is an
-    `EXEMPT_LOCAL_NAMES` name standing alone as a complete hostname (S30-P12). One definition for the commit hook
+    `EXEMPT_LOCAL_NAMES` name standing alone as a complete hostname (S30-P12, S34-P7). One definition for the commit hook
     (`diff_violations`, per added line) and the repository-wide regression over committed files."""
     return [v for v, start, end in violation_spans(text, path=path, line=line)
             if not (v.why == _MDNS_WHY and _is_exempt_local_name(text, start, end))]
