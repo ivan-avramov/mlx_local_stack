@@ -2,7 +2,7 @@
 
 THE one handoff. Read this, then `docs/PLAN.md` row **M86** (and M85 phase 6), then `docs/open-questions.md` top entries (newest
 first: S34-P4 … S34-P1, C412, S33-P28 … S33-P1, C411). Model names: FULL registry names only. Review rounds: 3 per artifact. Label points `S34-P<n>`.
-Decisions: session 33 ruled C411, C412; session 34 ruled C413–C415 (next **C416**). Standing authority C394 / C398 / C400 / C401 / C403 carries.
+Decisions: session 33 ruled C411, C412; session 34 ruled C413–C419 (next **C420**). Standing authority C394 / C398 / C400 / C401 / C403 carries.
 
 Operator stance: bias for **practical** quality; the designer decides within its authority as recorded lead calls; the operator
 sees only major calls (picks / ship, pushes, scope). Every push needs its own word.
