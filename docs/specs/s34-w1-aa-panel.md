@@ -1,6 +1,6 @@
 # S34-P2 — W1: the A/A null panel (four-eyes light; PLAN M86 (1))
 
-v1.2 (designer, 2026-12-08; v1.2: test-round clarifications — items keyed in both legs, diff-text tokens, committed-record binding; v1.1 adopted the research step-back S34-P5: six cross-seed members, per-axis reading, overlap diagnostics). Descriptive only: it calibrates the V − X panel reading (S33-P23 / P25); it never changes C412, a
+v1.3 (designer, 2026-12-08; v1.3: change review r1 (Sol, GLM) adopted for fix round 1, not re-reviewed; v1.2: test-round clarifications — items keyed in both legs, diff-text tokens, committed-record binding; v1.1 adopted the research step-back S34-P5: six cross-seed members, per-axis reading, overlap diagnostics). Descriptive only: it calibrates the V − X panel reading (S33-P23 / P25); it never changes C412, a
 pick, a certification or any pre-registered readout.
 
 ## Goal
@@ -45,6 +45,22 @@ The text axes (A1–A5) stay uncalibrated: no same-arm repeats with distinct out
   scorer that keys treatment by arm is not reused unchanged.
 - Reads committed rows and the local `evidence` ref only: `--results-root` is `<repo>/benchmark/results/m76` of the given `--repo`,
   and sources are the attempts the committed B8 / B8-A8 records accepted (a fixture is a git repository holding such records); no GPU, no server, no network beyond the two judge clients.
+
+## v1.3 (change review r1)
+
+- Ratified (beyond v1.2's letter, kept): `--out` is `<results-root>/panel.aa`; the readout needs all six members complete and
+  bound to the `--vx-signals` record's B8 hashes; the judges are read from the committed V − X freezes.
+- The readout takes the V − X shares of exactly the five pre-registered members (A7-s1 / s2 / s3, A8-s1 / s2) from a SIGNALS
+  whose bytes equal the committed `st4/SIGNALS.json`; outputs only to `benchmark/results/m76/aa/AA.{json,md}` (staged, both or none).
+- The pre-registered judge identities are re-checked at export, `cursor`, `seal` and readout (a FROZEN edit refuses).
+- Blinding: judge-facing paths carry no member, arm, session or run identity (an opaque id); the leak scan covers the member's leg
+  names, run ids and aliases (`x-s2` …).
+- Before freezing, each packet's ordered response bodies and lengths are checked against its verified sides; identical pairs' final
+  -tree manifests are verified and bound too; each member freezes only its own dependencies.
+- A member with zero judged packets freezes; its inclusive mean is 0.5, its length-adjusted share unavailable, and the axis reads
+  "cannot be computed under the rule".
+- A8: repo inputs resolve against `--repo`; the divergence text is the judge-visible response body (binary entries as shown).
+- `length_adjusted` data mirror the V − X filter (both lengths > 0). The rule compares exactly (no tolerance band).
 
 ## Interfaces
 
