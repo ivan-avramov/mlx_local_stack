@@ -53,6 +53,21 @@ shown to behave as the certified V, gated and pushed; every sha a record cites s
 - (AGENTS) Fork changes, if any are needed, are committed and pushed in the fork before the gitlink moves (push with the
   operator's word: given for this item, "go for push as well for the forks").
 
+## Interfaces (the carry-over instrument; mechanisms free)
+
+- New `benchmark/bench/s34_carry_over.py` (may reuse `benchmark/spikes/m77_served_greedy.py` and `m72_13_served_smoke.py`):
+  - `freeze --prompts-file <prompts.json> --corpus-root <dir> --corpus-commit <sha> --out <requests.json>`: every fixture's
+    exact request body (messages, sampling, seed, session id, stream flag, turn order) and its sha256; refuses an existing out.
+  - `run --requests <requests.json> --arm-worktree <dir> --registry <main_models.yaml> --out <arm.json>`: verifies the arm at
+    entry (the checks above; refusal rc 2, `REFUSED:`, nothing written), sends every request in order to `127.0.0.1:8000`,
+    records per request the decoded text, completion-token count, finish reason, token ids when returned, timings and route
+    counters, verifies the arm at exit; transport error → rc 1 (never a partial PASS).
+  - `compare <old.json> <new.json> --requests <requests.json>`: rc 0 when every fixture is present on both and identical by the
+    rule; rc 3 with each differing fixture and its first-difference position; rc 2 on a roster / request-sha mismatch or an
+    empty set.
+- `benchmark/results/m76/carry-over-s34/run_carry_over_s34.sh <old-worktree> <new-worktree>`: lean router per arm (APC opt-ins
+  cleared after `.env`), `run`, verified stop, then `compare`; exits with `compare`'s status (never masked).
+
 ## Steps
 
 1. Merge in a temporary worktree branch `s34/merge-apc` (from local `main`); run the suites the merge touches (origin's new and
