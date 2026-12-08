@@ -1,6 +1,6 @@
 # S34-P8 — one `main`: V (C412) and the APC integration line merged, V carried over to the new forks, pushed
 
-v1.4 (designer, 2026-12-08; v1.4: the restore evidence is what the forks record — no INFO restore line exists at either pin (source checked); v1.3: change review r2 Sol P1–P11 adopted (fix round 3), not re-reviewed; v1.2: the instrument's test round — `run --phase`, the APC prefix rule, the roster guard; v1.1 applied design review r1 (Sol P1–P9, GLM F1–F10) once, not re-reviewed; operator: "proceed as you recommend" on S34-P6 call A — (c) spec the merge, then (a)). Four-eyes
+v1.5 (designer, 2026-12-08; v1.5: the restore's size is proven from the shrink log (A2 = A1), the runner's port check counts non-empty output; v1.4: the restore evidence is what the forks record — no INFO restore line exists at either pin (source checked); v1.3: change review r2 Sol P1–P11 adopted (fix round 3), not re-reviewed; v1.2: the instrument's test round — `run --phase`, the APC prefix rule, the roster guard; v1.1 applied design review r1 (Sol P1–P9, GLM F1–F10) once, not re-reviewed; operator: "proceed as you recommend" on S34-P6 call A — (c) spec the merge, then (a)). Four-eyes
 strict (the served stack and two qualified lines).
 
 ## Goal
@@ -43,10 +43,11 @@ shown to behave as the certified V, gated and pushed; every sha a record cites s
     phase, no duplicates); `compare` reads digests of the raw response fields (the published copy alone is scrubbed); NEW is
     the approved merge sha exactly; `PYTHONPATH` is refused and each worker's imported fork packages resolve inside its own arm;
     the shrink is attributed to the continuation session, its turn 2 reports `cached_tokens > 0`, and turn 2's output is identical
-    OLD vs NEW (the forks log no restore line: the floor is re-applied on write, `generate/ar.py`; the restore itself is not
-    separately observable — a residual); the worker's effective session limit is checked; the `m72_v1` route counter itself must rise (fallback-only refuses); a stream without its terminal `[DONE]` is a
+    OLD vs NEW; the restore's size is proven from the shrink log: the continuation retires twice, and the second
+    `Session cache shrink-on-retire: … (A -> B MiB)` line's A (the owned buffers held after the restore) equals the first's A (the
+    full floor) on each arm, and both equal OLD vs NEW (the forks log no restore line; the floor is re-applied on write); the worker's effective session limit is checked; the `m72_v1` route counter itself must rise (fallback-only refuses); a stream without its terminal `[DONE]` is a
     transport failure; each phase writes an explicit worker INFO log; lean phases stop only the processes they started (full
-    teardown only for the smoke stack); the smoke re-checks the APC rule on the launched router before any completion and
+    teardown only for the smoke stack); a port's listeners are counted from non-empty `lsof` output (never line endings); the smoke re-checks the APC rule on the launched router before any completion and
     requires a valid assistant completion on cold load and reload.
   - **NEW only, after the comparison:** one bounded daily-path smoke through `runserver.sh` (APC off): both services ready,
     V cold-loads, unloads, reloads, one request; teardown verified (`stack_stop.sh`, :8000 free).
