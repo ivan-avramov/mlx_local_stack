@@ -18,8 +18,8 @@ sees only major calls (picks / ship, pushes, scope). Every push needs its own wo
   as X's vs fp32 (≈ 3.8e-3 vs 3.3e-3 rel) but not bit-identical to one-token decode, so a near-threshold sample flips and the
   trajectories diverge (median ≈ 110 tokens). V's speed is kernel speed (≈ 1.9× per full-attention layer at 131K), not more
   accepted drafts (acceptance equal or slightly lower). Gain only at long context (1.27×); agentic ≈ 1.00×.
-- **Nothing pushed** beyond `main` `f51ac1dc7` / `evidence` `d8e25a592`. Local `evidence` holds `3b9b4c243` (part 2 tg1) and
-  `e1f0c54b9` (A8); rehearsals + positives evidence not committed yet.
+- **Nothing pushed** beyond `main` `f51ac1dc7` / `evidence` `d8e25a592`. Local `evidence` holds `3b9b4c243` (part 2 tg1),
+  `e1f0c54b9` (A8) and `ac1e46a3b` (rehearsals 20261204a + A8 positives, S34-P1).
 - **End-of-stage-4 gate:** see "Gate" below.
 - **Parallel gate (S33-P6 … P10):** write phase done — candidate `$STACK_WORKDIR/fe-s33c/impl` (uncommitted), tests frozen
   `fe-s33c/frozen-1/`, test-writer session `96a97e1b-d41d-4540-8116-892a448f2fd8`. Validation needs ≈ 3 h quiet box.
@@ -39,8 +39,7 @@ sees only major calls (picks / ship, pushes, scope). Every push needs its own wo
 The serial gate on `200671712` FAILED (S34-P3 / P4: 10 failed, 21 313 passed; receipt `gate/stack-200671712…-ee514674f361.json`;
 nothing pushed). Fix commit: S34-P3 (tg1 campaign core held the tg2 Gradle home; the erratum validator moved to the leaf
 `bench/p426_erratum.py`) + S34-P4 (8 test premises; historical pre-A8 sheet from `8fffc3df2^`); cold read Sol (`fe-s34a/`), all
-three findings adopted. The evidence commit (S34-P1, stage `$STACK_WORKDIR/s34-evstage`, script
-`fe-s34a/s34_evcommit.sh`; stage / scrub scripts beside it) runs BEFORE the re-gate (big git IO never beside a gate). Re-gate the fixed
+three findings adopted. The evidence is committed on local `evidence` `ac1e46a3b` (S34-P1; 1 414 files incl. 98 scrub entries; sparse worktree removed). Re-gate the fixed
 `main` head with `m76/p426/s30-gate/launch_detached.sh <sha>`; on PASS push exactly that sha + `evidence`, with the operator's word.
 
 ## Rules learned (session 33)
