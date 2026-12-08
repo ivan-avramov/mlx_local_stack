@@ -1,0 +1,11 @@
+- 2026-12-04T21:34:48Z RUN router: MLX_VLM_CACHE_SESSION_MAX=1 MLX_SERVE_CONFIG=$STACK_WORKDIR/worktrees/m76-st4-x/main_models.yaml uv run --frozen --no-sync mlx-serve start (cwd=$STACK_WORKDIR/worktrees/m76-st4-x)
+- 2026-12-04T21:34:50Z router pid=87238 owns :8000; problems=none
+- 2026-12-04T21:34:50Z RUN load Qwen3.8-27B-Fable-Distill-OptiQ-4.5bpw-mixed
+- 2026-12-04T21:35:00Z worker pid=87249 cmdline: 87249 $STACK_WORKDIR/worktrees/m76-st4-x/.venv/bin/python $STACK_WORKDIR/worktrees/m76-st4-x/.venv/bin/mlx_vlm.server --model caslca/Qwen3.8-27B-Fable-Distill-OptiQ-4.5bpw-mixed --host 127.0.0.1 --port 8091 --max-kv-size 262144 --kv-prealloc-tokens 262144 --cache-session-shrink on --attention-policy fused_v1 --lazy-prompt-embeddings --mtp-verif
+- 2026-12-04T21:35:00Z RUN A4 v2 gate (Qwen3.8-27B-Fable-Distill-OptiQ-4.5bpw-mixed) -> a4_positives.log
+- 2026-12-04T21:35:24Z A4 v2 rc=0 pass=True fresh=True run_id=a4-v2-_f7mfl72
+- 2026-12-04T22:02:34Z unload Qwen3.8-27B-Fable-Distill-OptiQ-4.5bpw-mixed ok
+- 2026-12-04T22:02:35Z stop_stack: signal SIGTERM -> own router pid 87238
+- 2026-12-04T22:02:35Z stop_stack: signal SIGTERM -> own router pid 87235
+- 2026-12-04T22:03:05Z stop_stack: signal SIGKILL -> own router pid 87235
+- 2026-12-04T22:03:15Z stop_stack: own router stopped; :8000 free=True

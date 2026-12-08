@@ -1,0 +1,27 @@
+- 2026-12-04T22:19:06Z campaign core c2dc516c078ec2d9f16e9a3bb0ca09e7995a14ea (c2dc516c078e): probe and chain closures equal the current ones
+- 2026-12-04T22:19:07Z policy: scaffold_policy_sha256 2aa6be93b4519525a7431ac7ed6e6693eb039d674caec71c061de56cf9ab0ab1 derived from the probe's --print-identity
+- 2026-12-04T22:19:07Z GATE adapter=140W 28.0V batt=80% orphans=0 -> ok
+- 2026-12-04T22:19:07Z GATE docker=29.8.2 aider-benchmark=present tg2-grader:m65-v1=present -> ok
+- 2026-12-04T22:19:14Z RUN router: MLX_VLM_CACHE_SESSION_MAX=1 MLX_SERVE_CONFIG=$STACK_WORKDIR/worktrees/m76-st4-x/main_models.yaml uv run --frozen --no-sync mlx-serve start (cwd=$STACK_WORKDIR/worktrees/m76-st4-x)
+- 2026-12-04T22:19:16Z router pid=99476 owns :8000; problems=none
+- 2026-12-04T22:19:16Z START chain predictor=mtp blocks=[('s1', 'Qwen3.8-27B-Fable-Distill-OptiQ-4.5bpw-mixed')]
+- 2026-12-04T22:19:16Z START STATE s1/Qwen3.8-27B-Fable-Distill-OptiQ-4.5bpw-mixed: {"watts": 140, "volts": 28.0, "batt": 80, "free_mem_mb": 19865, "busy": ["99473 uv run --frozen --no-sync mlx-serve start", "99476 $STACK_WORKDIR/worktrees/m76-st4-x/.venv/bin/python $STACK_WORKDIR/worktrees/m76-st4-x/.venv/bin/mlx-serve start"], "orphans_clean": true}
+- 2026-12-04T22:19:16Z GATE adapter=140W 28.0V batt=80% orphans=0 -> ok
+- 2026-12-04T22:19:16Z RUN load Qwen3.8-27B-Fable-Distill-OptiQ-4.5bpw-mixed
+- 2026-12-04T22:19:23Z worker pid=99500 cmdline: 99500 $STACK_WORKDIR/worktrees/m76-st4-x/.venv/bin/python $STACK_WORKDIR/worktrees/m76-st4-x/.venv/bin/mlx_vlm.server --model caslca/Qwen3.8-27B-Fable-Distill-OptiQ-4.5bpw-mixed --host 127.0.0.1 --port 8091 --max-kv-size 262144 --kv-prealloc-tokens 262144 --cache-session-shrink on --attention-policy fused_v1 --lazy-prompt-embeddings --mtp-verif
+- 2026-12-04T22:19:43Z RECEIPT x sha256=1dae4eb64788c2c2 credential keys={'router': 4, 'worker': 4, 'probe': 4}
+- 2026-12-04T22:19:43Z RUN A4 v2 gate (Qwen3.8-27B-Fable-Distill-OptiQ-4.5bpw-mixed) -> a4_s1_0_Qwen3.8-27B-Fable-Distill-OptiQ-4.5bpw-mixed.log
+- 2026-12-04T22:20:07Z A4 v2 rc=0 pass=True fresh=True run_id=a4-v2-fsa3dqeh
+- 2026-12-04T22:20:15Z GATE adapter=140W 28.0V batt=80% orphans=0 -> ok
+- 2026-12-04T22:20:15Z GATE docker=29.8.2 aider-benchmark=present tg2-grader:m65-v1=present -> ok
+- 2026-12-04T22:20:15Z START Qwen3.8-27B-Fable-Distill-OptiQ-4.5bpw-mixed.s1.opencode_rust attempt 1 (full, 1 items): --model Qwen3.8-27B-Fable-Distill-OptiQ-4.5bpw-mixed --items say --lang rust --seed-base 1001 --out $STACK_WORKDIR/m76/p426/rehearsal.tg2/st4/20261204a/tg2-m76-st4-x-rehearsal-r3.a1/s1/Qwen3.8-27B-Fable-Distill-OptiQ-4.5bpw-mixed.s1.opencode_rust.L0.full.a1.jsonl --scaffold opencode-v2-web-tg2 --expect-items rust/say --a4-v2-receipt $STACK_WORKDIR/m76/p426/rehearsal.tg2/st4/20261204a/tg2-m76-st4-x-rehearsal-r3.a1/a4/0.0.oc.json --sampling-profile deployed --cancel-file $STACK_WORKDIR/m76/p426/rehearsal.tg2/st4/20261204a/tg2-m76-st4-x-rehearsal-r3.a1/s1/Qwen3.8-27B-Fable-Distill-OptiQ-4.5bpw-mixed.s1.opencode_rust.L0.full.a1.CANCEL --manifest-ack $STACK_WORKDIR/m76/p426/rehearsal.tg2/st4/20261204a/tg2-m76-st4-x-rehearsal-r3.a1/s1/Qwen3.8-27B-Fable-Distill-OptiQ-4.5bpw-mixed.s1.opencode_rust.L0.full.a1.ACK --frozen-prompt-date Fri Dec 04 2026 --invocation-nonce a53af5031911de90a775483029d929d2b1ab35069390bd6552237511e7ffb4ad --attempt 1 --attempt-rerun-index 0 --evidence p426 --inject-stall-item rust/say --inject-stall-s 30
+- 2026-12-04T22:20:27Z generation_identity_sha256 pinned from first manifest beab3dbf83dc384c9970d028aa3aca3436399d51d94cad0a8c35f6eca61935b2
+- 2026-12-04T22:20:27Z arm Qwen3.8-27B-Fable-Distill-OptiQ-4.5bpw-mixed|mtp: arm_identity_sha256 frozen from first manifest b2aaaa4193e883c3a74ee4dde111e54a9e3526b8f25457f0d1ae4c58f4a6b193
+- 2026-12-04T22:20:27Z BARRIER ok Qwen3.8-27B-Fable-Distill-OptiQ-4.5bpw-mixed.s1.opencode_rust run_id=20261204T142022-25cd9c426da1: ack created
+- 2026-12-04T22:20:50Z END Qwen3.8-27B-Fable-Distill-OptiQ-4.5bpw-mixed.s1.opencode_rust attempt 1 rc=0 state=exited
+- 2026-12-04T22:20:51Z unload Qwen3.8-27B-Fable-Distill-OptiQ-4.5bpw-mixed ok
+- 2026-12-04T22:20:52Z ALL LEGS DONE
+- 2026-12-04T22:20:52Z stop_stack: signal SIGTERM -> own router pid 99476
+- 2026-12-04T22:20:52Z stop_stack: signal SIGTERM -> own router pid 99473
+- 2026-12-04T22:21:23Z stop_stack: signal SIGKILL -> own router pid 99473
+- 2026-12-04T22:21:33Z stop_stack: own router stopped; :8000 free=True

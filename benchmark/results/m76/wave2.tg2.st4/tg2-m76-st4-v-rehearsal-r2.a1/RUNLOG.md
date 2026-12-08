@@ -1,0 +1,28 @@
+- 2026-12-04T22:05:06Z campaign core 9615461e42014b5ec0d4dfb8084f359dd8f66fad (9615461e4201): probe and chain closures equal the current ones
+- 2026-12-04T22:05:06Z policy: scaffold_policy_sha256 2aa6be93b4519525a7431ac7ed6e6693eb039d674caec71c061de56cf9ab0ab1 derived from the probe's --print-identity
+- 2026-12-04T22:05:06Z GATE adapter=140W 28.0V batt=80% orphans=0 -> ok
+- 2026-12-04T22:05:06Z GATE docker=29.8.2 aider-benchmark=present tg2-grader:m65-v1=present -> ok
+- 2026-12-04T22:05:13Z RUN router: MLX_VLM_CACHE_SESSION_MAX=1 MLX_SERVE_CONFIG=$STACK_WORKDIR/worktrees/m76-st4-v/main_models.yaml uv run --frozen --no-sync mlx-serve start (cwd=$STACK_WORKDIR/worktrees/m76-st4-v)
+- 2026-12-04T22:05:16Z router pid=98537 owns :8000; problems=none
+- 2026-12-04T22:05:16Z START chain predictor=mtp blocks=[('s1', 'Qwen3.8-27B-Fable-Distill-OptiQ-4.5bpw-mixed')]
+- 2026-12-04T22:05:16Z START STATE s1/Qwen3.8-27B-Fable-Distill-OptiQ-4.5bpw-mixed: {"watts": 140, "volts": 28.0, "batt": 80, "free_mem_mb": 19988, "busy": ["98534 uv run --frozen --no-sync mlx-serve start", "98537 $STACK_WORKDIR/worktrees/m76-st4-v/.venv/bin/python $STACK_WORKDIR/worktrees/m76-st4-v/.venv/bin/mlx-serve start"], "orphans_clean": true}
+- 2026-12-04T22:05:16Z GATE adapter=140W 28.0V batt=80% orphans=0 -> ok
+- 2026-12-04T22:05:16Z RUN load Qwen3.8-27B-Fable-Distill-OptiQ-4.5bpw-mixed
+- 2026-12-04T22:05:22Z worker pid=98564 cmdline: 98564 $STACK_WORKDIR/worktrees/m76-st4-v/.venv/bin/python $STACK_WORKDIR/worktrees/m76-st4-v/.venv/bin/mlx_vlm.server --model caslca/Qwen3.8-27B-Fable-Distill-OptiQ-4.5bpw-mixed --host 127.0.0.1 --port 8091 --max-kv-size 262144 --kv-prealloc-tokens 262144 --cache-session-shrink on --attention-policy fused_v1 --lazy-prompt-embeddings --mtp-verif
+- 2026-12-04T22:05:38Z RECEIPT v sha256=22e018d9efb862b6 credential keys={'router': 4, 'worker': 4, 'probe': 4}
+- 2026-12-04T22:05:38Z RUN A4 v2 gate (Qwen3.8-27B-Fable-Distill-OptiQ-4.5bpw-mixed) -> a4_s1_0_Qwen3.8-27B-Fable-Distill-OptiQ-4.5bpw-mixed.log
+- 2026-12-04T22:06:02Z A4 v2 rc=0 pass=True fresh=True run_id=a4-v2-8hli7cv3
+- 2026-12-04T22:06:10Z GATE adapter=140W 28.0V batt=80% orphans=0 -> ok
+- 2026-12-04T22:06:10Z GATE docker=29.8.2 aider-benchmark=present tg2-grader:m65-v1=present -> ok
+- 2026-12-04T22:06:10Z START Qwen3.8-27B-Fable-Distill-OptiQ-4.5bpw-mixed.s1.opencode_rust attempt 1 (full, 1 items): --model Qwen3.8-27B-Fable-Distill-OptiQ-4.5bpw-mixed --items say --lang rust --seed-base 1001 --out $STACK_WORKDIR/m76/p426/rehearsal.tg2/st4/20261204a/tg2-m76-st4-v-rehearsal-r2.a1/s1/Qwen3.8-27B-Fable-Distill-OptiQ-4.5bpw-mixed.s1.opencode_rust.L0.full.a1.jsonl --scaffold opencode-v2-web-tg2 --expect-items rust/say --a4-v2-receipt $STACK_WORKDIR/m76/p426/rehearsal.tg2/st4/20261204a/tg2-m76-st4-v-rehearsal-r2.a1/a4/0.0.oc.json --sampling-profile deployed --cancel-file $STACK_WORKDIR/m76/p426/rehearsal.tg2/st4/20261204a/tg2-m76-st4-v-rehearsal-r2.a1/s1/Qwen3.8-27B-Fable-Distill-OptiQ-4.5bpw-mixed.s1.opencode_rust.L0.full.a1.CANCEL --manifest-ack $STACK_WORKDIR/m76/p426/rehearsal.tg2/st4/20261204a/tg2-m76-st4-v-rehearsal-r2.a1/s1/Qwen3.8-27B-Fable-Distill-OptiQ-4.5bpw-mixed.s1.opencode_rust.L0.full.a1.ACK --frozen-prompt-date Fri Dec 04 2026 --invocation-nonce dbfe7266a9cc23128f91baa081f3b1c1a1ac18630d479bf44f6b378e0509dce6 --attempt 1 --attempt-rerun-index 0 --evidence p426
+- 2026-12-04T22:06:22Z generation_identity_sha256 pinned from first manifest beab3dbf83dc384c9970d028aa3aca3436399d51d94cad0a8c35f6eca61935b2
+- 2026-12-04T22:06:22Z arm Qwen3.8-27B-Fable-Distill-OptiQ-4.5bpw-mixed|mtp: arm_identity_sha256 frozen from first manifest c9b0286cc021a52eb7f1b4f9ba967d3dc03114ab6f61c8ef72a40f6fa5100e20
+- 2026-12-04T22:06:22Z BARRIER ok Qwen3.8-27B-Fable-Distill-OptiQ-4.5bpw-mixed.s1.opencode_rust run_id=20261204T140617-4fc7d72e69b5: ack created
+- 2026-12-04T22:07:19Z INVALIDATE tg2-p426|oc|Qwen3.8-27B-Fable-Distill-OptiQ-4.5bpw-mixed|s1|rust|say at done: reconciliation mismatch (injected)
+- 2026-12-04T22:07:20Z END Qwen3.8-27B-Fable-Distill-OptiQ-4.5bpw-mixed.s1.opencode_rust attempt 1 rc=0 state=exited
+- 2026-12-04T22:07:21Z CHAIN ABORT: leg INVALID at tg2-p426|oc|Qwen3.8-27B-Fable-Distill-OptiQ-4.5bpw-mixed|s1|rust|say: reconciliation mismatch (injected)
+- 2026-12-04T22:07:21Z unload Qwen3.8-27B-Fable-Distill-OptiQ-4.5bpw-mixed ok
+- 2026-12-04T22:07:21Z stop_stack: signal SIGTERM -> own router pid 98537
+- 2026-12-04T22:07:21Z stop_stack: signal SIGTERM -> own router pid 98534
+- 2026-12-04T22:07:51Z stop_stack: signal SIGKILL -> own router pid 98534
+- 2026-12-04T22:08:02Z stop_stack: own router stopped; :8000 free=True

@@ -1,0 +1,26 @@
+"""Calculate the best discounted price for a basket of books.
+
+Each book costs 800 cents. A group of n different titles gets a discount
+of 0%, 5%, 10%, 20% or 25% for n = 1..5. Books are grouped to maximize
+the discount; note that two groups of four can beat a group of five plus
+a group of three.
+"""
+
+PRICE = 800
+DISCOUNT = {1: 0, 2: 5, 3: 10, 4: 20, 5: 25}
+
+
+def total(basket):
+    counts = [basket.count(title) for title in range(1, 6)]
+    total = 0
+    while max(counts) > 0:
+        counts.sort(reverse=True)
+        size = sum(1 for count in counts if count > 0)
+        # If the least common title is not as plentiful as the others,
+        # form a group of four so it can pair with a later group.
+        if size == 5 and counts[4] < counts[3]:
+            size = 4
+        total += size * PRICE * (100 - DISCOUNT[size]) // 100
+        for i in range(size):
+            counts[i] -= 1
+    return total
