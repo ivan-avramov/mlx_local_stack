@@ -136,8 +136,9 @@ _MODEL_OUTPUT_HOME_EXEMPT_RES = tuple(re.compile(r) for r in (
 def _panel_packet_re() -> re.Pattern:
     table = json.loads(Path(__file__).with_name("m76_panel_ns.json").read_text(encoding="utf-8"))
     alt = "|".join(re.escape(p) for p in sorted({f"benchmark/results/m76/{ns}" for ns in table.values()}))
+    aa = r"benchmark/results/m76/panel\.aa/(?:AA-A7-[xv]-s(?:1s2|2s3)|AA-A8-[xv]-s1s2)"   # S35-P9: the A/A panel's six members
     return re.compile(
-        rf"^(?:benchmark/results/p426/panel|(?:{alt})/A[0-9](?:-s[0-9])?)/[A-Za-z0-9:._-]+/batch[0-9]{{2,}}/p[0-9]{{4,}}\.md$")
+        rf"^(?:benchmark/results/p426/panel|(?:{alt})/A[0-9](?:-s[0-9])?|{aa})/[A-Za-z0-9:._-]+/batch[0-9]{{2,}}/p[0-9]{{4,}}\.md$")
 
 
 def _is_guest_os_home_exempt(path: str) -> bool:

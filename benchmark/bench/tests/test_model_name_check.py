@@ -506,3 +506,56 @@ def test_the_s34_carry_over_records_are_DATA_not_prose_S34_P18(path):
     found = MN.diff_violations(diff)
     assert sorted({v.path for v in found}) == ["benchmark/results/m76/carry-over-s34/README.md",
                                                "benchmark/results/m76/carry-over-s34/notes.json"]
+
+
+# ---- S35-P9 (Sol P28 of W1's verify): the A/A panel (`m76/panel.aa/<AA member>/…`, S34-P5) holds the same verbatim packets,
+# verdicts and generated records as the V − X panel; only the six pre-registered member ids, the writer's layout only.
+_AA = "benchmark/results/m76/panel.aa"
+
+
+@pytest.mark.parametrize("path", [
+    f"{_AA}/AA-A7-x-s1s2/claude-opus-5-5/batch00/p0000.md",
+    f"{_AA}/AA-A7-v-s2s3/cursor:gpt-5.6-sol-high/batch02/p0041.md",
+    f"{_AA}/AA-A8-x-s1s2/claude-opus-5-5/batch01/p0012.verdict.json",
+    f"{_AA}/AA-A8-v-s1s2/cursor:gpt-5.6-sol-high/batch00/p0003.failed.txt",
+    f"{_AA}/AA-A7-x-s2s3/FROZEN.json",
+    f"{_AA}/AA-A7-v-s1s2/manifest.jsonl",
+])
+def test_the_aa_panels_packets_verdicts_and_frozen_records_are_DATA_S35_P9(path):
+    """S35-P9: a packet quotes model answers verbatim (`low` in python/poker, `static` in cpp refused the A/A layout in Sol's
+    reproduction); verdicts and the generated FROZEN.json / manifest.jsonl are data too. README_JUDGE.md stays checked."""
+    diff = (f"+++ b/{path}\n@@ -0,0 +1 @@\n+x = low; static int opus; the quantized model\n"
+            f"+++ b/{_AA}/AA-A7-x-s1s2/README_JUDGE.md\n@@ -0,0 +1 @@\n+optiq regressed\n")  # allow-shorthand: the test names the banned forms
+    assert sorted({v.path for v in MN.diff_violations(diff)}) == [f"{_AA}/AA-A7-x-s1s2/README_JUDGE.md"]
+
+
+@pytest.mark.parametrize("path", [
+    f"{_AA}/AA-A7-x-s1s2/README_JUDGE.md",
+    f"{_AA}/AA-A7-x-s1s2/divergence.json",
+    f"{_AA}/AA-A9-x-s1s2/claude-opus-5-5/batch00/p0000.md",
+    f"{_AA}/AA-A7-n16-s1s2/claude-opus-5-5/batch00/p0000.md",
+    f"{_AA}/A7-s1/claude-opus-5-5/batch00/p0000.md",
+    f"{_AA}/AA-A7-x-s1s2/notes/extra/batch0/p0.md",
+    f"{_AA}/AA-A7-x-s1s2/claude-opus-5-5/batch00/summary.md",
+    "benchmark/results/m76/aa/AA.md",
+])
+def test_aa_panel_lookalikes_and_prose_stay_checked_S35_P9(path):
+    """S35-P9: only the six member ids' writer layout is data; the readout, README, divergence features and lookalikes stay checked."""
+    diff = f"+++ b/{path}\n@@ -0,0 +1 @@\n+average over the uniform distribution\n"
+    assert {v.path for v in MN.diff_violations(diff)} == {path}
+
+
+def test_the_aa_manifest_and_frozen_record_match_the_panel_matcher_itself_S35_P9():
+    """S35-P9 (Sol P3): `.jsonl` under results is exempt anyway; the panel matcher itself must take both generated records."""
+    frozen, packet = MN._panel_res()
+    for name in ("FROZEN.json", "manifest.jsonl"):
+        assert frozen.match(f"{_AA}/AA-A7-x-s1s2/{name}")
+    assert not frozen.match(f"{_AA}/AA-A7-x-s1s2/divergence.json")
+    assert packet.match(f"{_AA}/AA-A8-v-s1s2/claude-opus-5-5/batch00/p0000.md")
+
+
+def test_a_packet_name_with_non_ascii_digits_stays_checked_S35_P9():
+    """S35-P9 (Sol P2): the writer names batches and packets with ASCII digits only."""
+    path = f"{_AA}/AA-A7-x-s1s2/claude-opus-5-5/batch00/p٠٠٠٠.md"
+    diff = f"+++ b/{path}\n@@ -0,0 +1 @@\n+average over the uniform distribution\n"
+    assert {v.path for v in MN.diff_violations(diff)} == {path}

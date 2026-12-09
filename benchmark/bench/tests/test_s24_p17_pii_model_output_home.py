@@ -106,3 +106,48 @@ def test_a_panel_packet_quoting_a_model_written_linux_home_is_not_flagged_S26_P1
 def test_a_macos_home_path_in_a_panel_file_is_still_flagged_S26_P16c(path):
     diff = f"+++ b/{path}\n@@ -0,0 +1 @@\n+see /Users/alice/project\n"  # allow-pii-pattern: the leak under test
     assert [v.why for v in piicheck.diff_violations(diff)]
+
+
+# ---- S35-P9: the A/A panel's packets quote the same model output; only `/home/` is suppressed, as for the V − X panel
+@pytest.mark.parametrize("path", [
+    "benchmark/results/m76/panel.aa/AA-A7-x-s1s2/claude-opus-5-5/batch03/p0030.md",
+    "benchmark/results/m76/panel.aa/AA-A8-v-s1s2/cursor:gpt-5.6-sol-high/batch00/p0001.md",
+])
+def test_an_aa_panel_packet_quoting_a_model_written_linux_home_is_not_flagged_S35_P9(path):
+    diff = f"+++ b/{path}\n@@ -0,0 +1 @@\n+never write outside /home/dev/projects/*\n"  # allow-pii-pattern: the model-written path under test
+    assert piicheck.diff_violations(diff) == []
+
+
+@pytest.mark.parametrize("path", [
+    "benchmark/results/m76/panel.aa/AA-A7-x-s1s2/claude-opus-5-5/batch03/p0030.md",
+    "benchmark/results/m76/panel.aa/AA-A7-x-s1s2/README_JUDGE.md",
+    "benchmark/results/m76/panel.aa/AA-A9-x-s1s2/claude-opus-5-5/batch03/p0030.md",
+])
+def test_a_macos_home_path_in_an_aa_panel_file_is_still_flagged_S35_P9(path):
+    diff = f"+++ b/{path}\n@@ -0,0 +1 @@\n+see /Users/alice/project\n"  # allow-pii-pattern: the leak under test
+    assert [v.why for v in piicheck.diff_violations(diff)]
+
+
+def test_a_linux_home_in_an_aa_panel_lookalike_is_still_flagged_S35_P9():
+    path = "benchmark/results/m76/panel.aa/AA-A9-x-s1s2/claude-opus-5-5/batch03/p0030.md"
+    diff = f"+++ b/{path}\n@@ -0,0 +1 @@\n+never write outside /home/dev/projects/*\n"  # allow-pii-pattern: the lookalike under test
+    assert [v.why for v in piicheck.diff_violations(diff)]
+
+
+@pytest.mark.parametrize("path", [
+    "benchmark/results/m76/panel.aa/AA-A7-x-s1s2/README_JUDGE.md",
+    "benchmark/results/m76/panel.aa/AA-A7-x-s1s2/claude-opus-5-5/batch03/p0030.verdict.json",
+    "benchmark/results/m76/panel.aa/AA-A7-x-s1s2/divergence.json",
+])
+def test_a_linux_home_beside_an_aa_packet_is_still_flagged_S35_P9(path):
+    """S35-P9 (Sol P3): only the packets (`pNNNN.md`) carry the model-written `/home/` exemption."""
+    diff = f"+++ b/{path}\n@@ -0,0 +1 @@\n+never write outside /home/dev/projects/*\n"  # allow-pii-pattern: the path under test
+    assert [v.why for v in piicheck.diff_violations(diff)]
+
+
+def test_a_token_beside_an_exempt_home_in_an_aa_packet_is_still_flagged_S35_P9():
+    """S35-P9 (Sol P3): the packet exemption suppresses the `/home/` class only; a token on the same line still refuses."""
+    path = "benchmark/results/m76/panel.aa/AA-A7-x-s1s2/claude-opus-5-5/batch03/p0030.md"
+    tok = "hf_" + "A" * 34
+    diff = f"+++ b/{path}\n@@ -0,0 +1 @@\n+cd /home/dev/projects && export T={tok}\n"  # allow-pii-pattern: the token under test
+    assert [v.why for v in piicheck.diff_violations(diff)]

@@ -61,11 +61,17 @@ def _m76_panel_alt() -> str:
     return "|".join(re.escape(p) for p in sorted({f"benchmark/results/m76/{ns}" for ns in table.values()}))
 
 
+# S35-P9: the A/A panel (S34-P5, `m76/panel.aa/`), exactly its six pre-registered member ids (`m76_aa_panel._MEMBERS`).
+M76_AA_MEMBER_RE = r"benchmark/results/m76/panel\.aa/(?:AA-A7-[xv]-s(?:1s2|2s3)|AA-A8-[xv]-s1s2)"
+
+
 @functools.lru_cache(maxsize=None)
 def _panel_res() -> tuple[re.Pattern, re.Pattern]:
     alt = _m76_panel_alt()
-    frozen = re.compile(rf"^(?:{alt})/A\d(?:-s\d)?/(?:FROZEN\.json|manifest\.jsonl)$")   # P613: p426's stays checked
-    packet = re.compile(rf"^(?:benchmark/results/p426/panel|(?:{alt})/A\d(?:-s\d)?)/[A-Za-z0-9:._-]+/batch\d{{2,}}/p\d{{4,}}\.(?:md|verdict\.json|failed\.txt)$")
+    member = rf"(?:(?:{alt})/A[0-9](?:-s[0-9])?|{M76_AA_MEMBER_RE})"
+    frozen = re.compile(rf"^{member}/(?:FROZEN\.json|manifest\.jsonl)$")   # P613: p426's stays checked
+    # S35-P9 (Sol P2): ASCII digits only (`\d` matches every Unicode decimal digit), as piicheck's matcher
+    packet = re.compile(rf"^(?:benchmark/results/p426/panel|{member})/[A-Za-z0-9:._-]+/batch[0-9]{{2,}}/p[0-9]{{4,}}\.(?:md|verdict\.json|failed\.txt)$")
     return frozen, packet
 # P650 / C293: a panel member's or helper's raw report under `docs/reviews/<item>/` is verbatim model output — data. The designer's
 # files beside it (dispositions, notes) stay checked.
