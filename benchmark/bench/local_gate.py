@@ -870,19 +870,220 @@ def _gitlinks_at(repo_dir, sha):
     return links, out
 
 
+# ------------------------------------------------------------------ C425: the push level `archive` (spec s35-archive-push-level v1.2)
+ARCHIVE_PREFIX = "refs/archive/"
+PRE_SCRUB_ANCHOR = "c4291ea6630c2814d8765c5931af611e3fa3138f"  # the tip of archive/evidence-pre-scrub-20261202 (C420: never published)
+_ARCHIVE_CAMPAIGN = re.compile(r"[a-z0-9][a-z0-9.-]*")
+_ARCHIVE_BRANCH = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]*")
+_HEX40 = re.compile(r"[0-9a-f]{40}")
+
+
+def archive_name_ok(remote_ref):
+    """Scope 2: exactly `refs/archive/<campaign>/<branch>`."""
+    if not remote_ref.startswith(ARCHIVE_PREFIX):
+        return False
+    parts = remote_ref[len(ARCHIVE_PREFIX):].split("/")
+    if len(parts) != 2:
+        return False
+    campaign, branch = parts
+    if not (_ARCHIVE_CAMPAIGN.fullmatch(campaign) and _ARCHIVE_BRANCH.fullmatch(branch)):
+        return False
+    return all(".." not in p and not p.endswith((".lock", ".")) for p in parts)
+
+
+def canonical_stack_url(url):
+    """Scope 1: the push URL is exactly the canonical stack repository on host `github.com` (ssh or https)."""
+    path = CANONICAL["stack"]
+    forms = {f"git@github.com:{path}", f"ssh://git@github.com/{path}", f"https://github.com/{path}"}
+    return isinstance(url, str) and url in forms | {f"{u}.git" for u in forms}
+
+
+def _agit(cwd, *a):
+    """Archive checks: git with replacement objects disabled; (rc, stdout bytes, stderr text)."""
+    env = {**os.environ, "GIT_NO_REPLACE_OBJECTS": "1"}
+    r = subprocess.run(["git", "-C", str(cwd), *a], capture_output=True, env=env, stdin=subprocess.DEVNULL)
+    return r.returncode, r.stdout, r.stderr.decode("utf-8", "replace").strip()[:300]
+
+
+def _agit_text(cwd, *a):
+    """`_agit` that requires exit 0 and UTF-8 output; GateError otherwise."""
+    rc, out, err = _agit(cwd, *a)
+    if rc != 0:
+        raise GateError(f"git {' '.join(a)}: exit {rc}: {err}")
+    try:
+        return out.decode("utf-8")
+    except UnicodeDecodeError:
+        raise GateError(f"git {' '.join(a)}: output is not UTF-8") from None
+
+
+def _archive_gitlink_warnings(repo_dir, sha, forks):
+    """Scope 7: each gitlink of the pushed tip checked against its fork checkout's local `refs/remotes/origin/*`; warnings only."""
+    out = []
+    for path, fork_name in GITLINKS.items():
+        rc, raw, _err = _agit(repo_dir, "ls-tree", sha, path)
+        if rc != 0:
+            out.append(f"warning: {fork_name} gitlink at {path} could not be verified")
+            continue
+        row = raw.decode("utf-8", "replace").split()
+        if len(row) < 3 or row[1] != "commit":
+            continue  # an absent gitlink is not a pin
+        link = row[2]
+        fork = Path((forks or {}).get(path) or Path(repo_dir).parent / fork_name)
+        if not (fork / ".git").exists():
+            out.append(f"warning: {fork_name} gitlink {link[:8]} could not be verified")
+            continue
+        rc, raw, _err = _agit(fork, "for-each-ref", "--contains", link, "--format=%(refname)", "refs/remotes/origin")
+        if rc != 0:
+            out.append(f"warning: {fork_name} gitlink {link[:8]} could not be verified")
+        elif not raw.strip():
+            out.append(f"warning: {fork_name} gitlink {link[:8]} not on its public refs")
+    return out
+
+
+def _archive_checks(repo, repo_dir, remote, remote_url, local_sha, remote_ref, remote_sha, forks):
+    from bench import modelnames, piicheck
+
+    head = f"REFUSED: archive {remote_ref}"
+    if repo != "stack" or not canonical_stack_url(remote_url):
+        return [f"{head}: archive refs are pushed only to the canonical stack repository "
+                f"(github.com/{CANONICAL['stack']}, ssh or https)"], []
+    if not archive_name_ok(remote_ref):
+        return [f"{head}: not of the form refs/archive/<campaign>/<branch> (campaign [a-z0-9][a-z0-9.-]*, branch "
+                f"[A-Za-z0-9][A-Za-z0-9._-]*, no '..', no trailing '.lock' / '.')"], []
+    if local_sha == ZERO:
+        return [f"{head}: a deletion (archive refs are create-only)"], []
+    if remote_sha != ZERO:
+        return [f"{head}: the remote ref exists ({remote_sha[:8]}): archive refs are create-only, never moved"], []
+    if not _HEX40.fullmatch(local_sha):
+        return [f"{head}: local sha {local_sha!r} is not a full object id"], []
+    if _agit_text(repo_dir, "cat-file", "-t", local_sha).strip() != "commit":
+        return [f"{head} {local_sha[:8]}: not a commit object (archive refs point at commits)"], []
+    head = f"{head} {local_sha[:8]}"
+    if _agit_text(repo_dir, "rev-parse", "--is-shallow-repository").strip() != "false":
+        return [f"{head}: the repository is shallow (the object graph as sent cannot be proved)"], []
+    for name in ("info/grafts", "shallow"):
+        p = Path(_agit_text(repo_dir, "rev-parse", "--git-path", name).strip())
+        if (p if p.is_absolute() else Path(repo_dir) / p).exists():
+            return [f"{head}: the repository has {name} (the object graph as sent cannot be proved)"], []
+    main_ref = f"refs/remotes/{remote}/main"
+    rc, raw, err = _agit(repo_dir, "rev-parse", "--verify", "--quiet", f"{main_ref}^{{commit}}")
+    main_sha = raw.decode("utf-8", "replace").strip()
+    if rc != 0 or not _HEX40.fullmatch(main_sha):
+        return [f"{head}: {main_ref} is not a commit here (exit {rc}): cannot tell what the archive exposes"], []
+    rc, raw, err = _agit(repo_dir, "merge-base", local_sha, main_sha)
+    if rc == 1:
+        return [f"{head}: no history with {remote}/main"], []
+    if rc != 0 or not _HEX40.fullmatch(raw.decode("utf-8", "replace").strip()):
+        return [f"{head}: git merge-base with {remote}/main: exit {rc} ({err})"], []
+    rc, _raw, _err = _agit(repo_dir, "cat-file", "-e", f"{PRE_SCRUB_ANCHOR}^{{commit}}")
+    if rc != 0:
+        return [f"{head}: pre-scrub anchor absent: cannot prove disjointness ({PRE_SCRUB_ANCHOR[:12]})"], []
+    rc, _raw, err = _agit(repo_dir, "merge-base", local_sha, PRE_SCRUB_ANCHOR)
+    if rc == 0:
+        return [f"{head}: shares history with the pre-scrub lineage ({PRE_SCRUB_ANCHOR[:12]})"], []
+    if rc != 1:
+        return [f"{head}: git merge-base with the pre-scrub anchor: exit {rc} ({err})"], []
+    rc, raw, err = _agit(repo_dir, "log", main_sha, "--format=%ae%n%ce")
+    if rc != 0:
+        return [f"{head}: git log {remote}/main identities: exit {rc} ({err})"], []
+    identities = set(raw.splitlines())
+    problems, warnings = [], []
+    for c in _agit_text(repo_dir, "rev-list", local_sha, "--not", main_sha).split():
+        c8 = f"{head}: commit {c[:8]}"
+        if len(_agit_text(repo_dir, "rev-list", "--parents", "-n", "1", c).split()) > 2:
+            problems.append(f"{c8}: a merge commit (archive scans read plain patches only)")
+            continue
+        rc, raw, err = _agit(repo_dir, "show", "-s", "--format=%ae%n%ce", c)
+        if rc != 0:
+            raise GateError(f"git show -s {c[:8]}: exit {rc}: {err}")
+        if any(e not in identities for e in raw.split(b"\n")[:2]):
+            problems.append(f"{c8}: author or committer email not among the identities on {remote}/main's history")
+        stat = _agit(repo_dir, "diff-tree", "-r", "-z", "--root", "--no-commit-id", "--no-renames", "--no-ext-diff",
+                     "--no-textconv", "--numstat", "--diff-filter=d", c)
+        if stat[0] != 0:
+            raise GateError(f"git diff-tree --numstat {c[:8]}: exit {stat[0]}: {stat[2]}")
+        if any(e.startswith(b"-\t-\t") for e in stat[1].split(b"\0")):
+            problems.append(f"{c8}: adds or modifies a binary file (archive scans read text patches only)")
+        rc, raw_names, err = _agit(repo_dir, "diff-tree", "-r", "-z", "--root", "--no-commit-id", "--no-renames",
+                                   "--name-only", c)  # lossless; with --no-renames a rename is its delete + its add
+        if rc != 0:
+            raise GateError(f"git diff-tree -z --name-only {c[:8]}: exit {rc}: {err}")
+        if any(b <= 0x20 or b >= 0x7F for p in raw_names.split(b"\0") for b in p):
+            problems.append(f"{c8}: touches a path with whitespace, a control or a non-ASCII character (archive scans read "
+                            f"plain ASCII paths only)")
+        names = _agit_text(repo_dir, "-c", "core.quotePath=true", "diff-tree", "-r", "--root", "--no-commit-id",
+                           "--no-renames", "--name-only", c)
+        if any(n.startswith('"') for n in names.splitlines()):
+            problems.append(f"{c8}: touches a path git quotes (archive scans read unquoted paths only)")
+        patch = _agit_text(repo_dir, "-c", "core.quotePath=true", "show", "--format=", "--unified=0", "--root", "--no-color",
+                           "--no-ext-diff", "--no-textconv", "--no-renames", "--submodule=short", "--src-prefix=a/",
+                           "--dst-prefix=b/", c).strip()
+        msg = _agit_text(repo_dir, "show", "-s", "--format=%B", c).strip()
+        problems += [f"{c8} PII: {v}" for v in piicheck.diff_violations(patch)]
+        problems += [f"{c8} PII (message): {v}" for i, raw_line in enumerate(msg.splitlines(), start=1)
+                     for v in piicheck.commit_violations(raw_line, path="COMMIT_MSG", line=i)]
+        warnings += [f"warning: archive {remote_ref} {c[:8]} naming: {v}" for v in modelnames.diff_violations(patch)]
+        warnings += [f"warning: archive {remote_ref} {c[:8]} message: {v}" for v in modelnames.message_violations(msg)]
+    warnings += _archive_gitlink_warnings(repo_dir, local_sha, forks)
+    return problems, warnings
+
+
+def archive_problems(repo, repo_dir, remote, remote_url, local_sha, remote_ref, remote_sha, *, forks=None):
+    """C425 scope 1–7: (problems, warnings) for one hook line whose remote ref is under `refs/archive/`; raw shas (never peeled),
+    replacement objects disabled; any uncertain fact (a git error, unreadable output) refuses."""
+    try:
+        return _archive_checks(repo, repo_dir, remote, remote_url, local_sha, remote_ref, remote_sha, forks)
+    except Exception as exc:  # fail closed: a git error or an unexpected state refuses this ref
+        return [f"REFUSED: archive {remote_ref}: cannot check ({type(exc).__name__}: {exc})"[:600]], []
+
+
+def hook_lines(text):
+    """C425 (Sol P9): pre-push stdin rows. Rows are split on `\\n` only; a row naming `refs/archive/` is kept whole (parsed
+    literally by `check_lines`); any other row gets today's `str.splitlines()` handling unchanged."""
+    out = []
+    for row in text.split("\n"):
+        out += [row] if ARCHIVE_PREFIX in row else row.splitlines()
+    return out
+
+
+def _hook_stdin():
+    """The hook's stdin as text, decoded as `sys.stdin` decodes it but without newline translation."""
+    buf = getattr(sys.stdin, "buffer", None)
+    if buf is None:
+        return sys.stdin.read()
+    return buf.read().decode(sys.stdin.encoding or "utf-8", sys.stdin.errors or "strict")
+
+
 def check_lines(repo, repo_dir, remote, lines, *, gate_dir, digest_for, forks=None, levels=None, remote_url=None):
     """P541: every pushed ref (branch, or fork tag) passes a level (`push_level`, which also owns the P447 evidence orphan
     rule) and the per-commit scans; a stack TAG must be SemVer `vX.Y.Z` and carries the release rule (P448: PASS receipt for
     the tagged commit under the current policy + both gitlinks' receipts and reachability). `levels`, when a list, receives
-    one `level: …` line per ref that has no problem at all (level or scan)."""
+    one `level: …` line per ref that has no problem at all (level or scan). C425: a line whose remote ref is under
+    `refs/archive/` goes to `archive_problems` only (level `archive`; its `warning: …` lines follow in `levels`)."""
     if subprocess.run(["git", "-C", str(repo_dir), "fetch", "--quiet", "--prune", remote], capture_output=True).returncode:
         return [f"git fetch --prune {remote} failed: cannot tell what is new (refused)"]
     out = []
     for line in lines:
-        parts = line.split()
-        if len(parts) != 4:
+        if ARCHIVE_PREFIX in line:  # C425 (Sol P9): git's literal protocol, four fields split on single ASCII spaces
+            parts = line.split(" ")
+            if len(parts) != 4 or not all(parts):
+                out.append(f"REFUSED: archive {line[:200]!r}: a hook row naming {ARCHIVE_PREFIX} that is not exactly four "
+                           f"fields separated by single ASCII spaces")
+                continue
+        else:
+            parts = line.split()
+            if len(parts) != 4:
+                continue
+        local_ref, local_sha, remote_ref, remote_sha = parts
+        if remote_ref.startswith(ARCHIVE_PREFIX):  # C425: first, raw shas, the archive checks and nothing else
+            problems, warnings = archive_problems(repo, repo_dir, remote, remote_url, local_sha, remote_ref, remote_sha,
+                                                  forks=forks)
+            out += problems
+            if levels is not None:
+                if not problems:
+                    levels.append(f"level: archive {remote_ref} {local_sha[:8]}")
+                levels += warnings
             continue
-        local_ref, local_sha, remote_ref, _remote_sha = parts
         if local_sha == ZERO:
             continue
         sha = _git(repo_dir, "rev-parse", f"{local_sha}^{{commit}}")
@@ -1070,7 +1271,7 @@ def main(argv=None):
             return 0 if doc["verdict"] == "PASS" else 1
         repo = identity(_git(args.repo_dir, "remote", "get-url", "origin"))
         levels = []
-        problems = check_lines(repo, args.repo_dir, args.remote, sys.stdin.read().splitlines(), gate_dir=gate_dir,
+        problems = check_lines(repo, args.repo_dir, args.remote, hook_lines(_hook_stdin()), gate_dir=gate_dir,
                                digest_for=lambda rp, sha: digest_for(rp, sha, live[rp], _baselines()), levels=levels,
                                remote_url=args.url)
     except GateError as exc:

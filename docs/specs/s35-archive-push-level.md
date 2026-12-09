@@ -87,7 +87,7 @@ This box's hook installation (`bench.local_gate install-hooks`), the stack repos
   handling; the result is reported as level `archive` (mechanism free).
 - Success: `git push origin m76-st4-v:refs/archive/m76/m76-st4-v` — canonical URL, remote sha zero, a commit object, a common
   ancestor with `main`, none with the anchor, PII clean → `level: archive refs/archive/m76/m76-st4-v 9615461e`, exit 0.
-- Failure: the same ref pushed again after it exists → refused (create-only); `archive/evidence-pre-scrub-20261202:refs/archive/
+- Failure: the same ref pushed again with ANOTHER commit after it exists → refused (create-only; the same OID again is a no-op git never reports to the hook); `archive/evidence-pre-scrub-20261202:refs/archive/
   ev/x` → refused (no history with `main`; pre-scrub reachable); a tip whose new commit adds `/Users/<name>/` → refused (PII);
   `git push origin :refs/archive/m76/m76-st4-v` → refused (deletion); `refs/archive/M76/x` → refused (shape); a tag object
   `v1:refs/archive/m76/x` → refused (not a commit); a push to a mirror host → refused for archive refs; a local replacement ref
@@ -111,6 +111,10 @@ Fetching `refs/archive/*` locally; archiving fork-repository commits; changing a
 None for Go (C425 decides the rules). Checked at the push's read-back, not before: that GitHub advertises and serves the custom
 namespace (it already serves `refs/heads/archive/*` here). Editing `local_gate.py` changes the gate policy digest: the next
 `main` push needs a gate under the new digest (it needs a fresh gate anyway).
+
+## Change review (verify, fresh sessions) → fix round 1
+
+Adopted (fail-open closed, refusals only): Sol P9 (hook rows split on ASCII space only; a malformed row naming `refs/archive/` refuses, never skipped), P10 (an archive commit touching a path with whitespace, a control character or non-ASCII refuses — 0 among the 47 commits), P11 (the manifest emits no push command for an empty list; only `<remote>/*` refs count as published); P8's contradictory example corrected. Declined (residuals): P1 (on this box the push URL is the fetch URL and the refspec is git's default; the gate fetches first), P6 (`:443` URLs over-refuse), P7 (no third gitlink path exists), P12 (`log.showSignature` unset; over-refusal only), P5 (C426). GLM: every r1 finding resolved, NOTHING OF SUBSTANCE on the gate; its manifest-parsing hypothesis refuted (`git grep -z -o` prints `<rev>:<path>\0<match>\n`).
 
 ## Design review r1 (Sol P1–P8, GLM F1–F5; designer's dispositions; applied once, not re-reviewed)
 
