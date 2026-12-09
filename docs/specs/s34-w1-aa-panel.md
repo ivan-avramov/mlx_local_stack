@@ -73,6 +73,9 @@ changes no existing module's behaviour):
   member, an existing member directory, an unverifiable source → rc 2, `REFUSED: <reason>` on stderr, nothing written.
 - `python -m bench.m76_aa_panel cursor --out <member dir> --judge <label>` and `… seal --out <member dir> --judge <label>
   --client-version <v>`: as `p426_panel kv-cursor` / `kv-seal`, on an A/A member (verify `FROZEN.json` first; refuse otherwise).
+- (S35-P1) The Claude judge's sequence is `… stage --out <member dir> --judge <label>` (prints an opaque workspace under
+  `$STACK_WORKDIR/judge-ws/`; the blind-judge agent writes its verdicts beside those copies) → `… seal …`; `seal` admits only
+  verdicts written there (a bare verdict in the member directory refuses) and keeps the workspace until it succeeds.
 - `python -m bench.m76_aa_panel readout --panel <panel.aa> --vx-signals <m76/st4/SIGNALS.json> --out-json <AA.json> --out-md
   <AA.md>`: the readout below; refuses a member that is not complete (every packet × judge sealed) or does not verify.
 - Library: `aa_members()` → the table above; `aa_rule(axis, vx_shares, aa_shares)` → (lean, drift, excess, label).
