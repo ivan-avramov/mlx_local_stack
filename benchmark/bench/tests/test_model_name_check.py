@@ -487,3 +487,22 @@ def test_verbatim_review_outputs_are_DATA_not_prose_P650(path):
 def test_the_review_output_exemption_is_narrow_P650(path):
     diff = f"+++ b/{path}\n@@ -0,0 +1 @@\n+a static helper\n"
     assert [v.path for v in MN.diff_violations(diff)] == [path]
+
+
+@pytest.mark.parametrize("path", [
+    "benchmark/results/m76/carry-over-s34/requests.json",
+    "benchmark/results/m76/carry-over-s34/old.json",
+    "benchmark/results/m76/carry-over-s34/new.json",
+    "benchmark/results/m76/carry-over-s34/compare.txt",
+    "benchmark/results/m76/carry-over-s34/smoke.json",
+])
+def test_the_s34_carry_over_records_are_DATA_not_prose_S34_P18(path):
+    """S34-P18: the carry-over's frozen requests quote source code verbatim (mlx-vlm blobs: `opus`, `low`, `static`, `Gemma`
+    blocked the first commit) and its arm records / comparison hold model output — data, as the other verbatim records.
+    The README beside them stays checked; this rule adds no other exemption."""
+    diff = (f"+++ b/{path}\n@@ -0,0 +1 @@\n+\"content\": \"Here is some code: x = low; static int opus\"\n"
+            "+++ b/benchmark/results/m76/carry-over-s34/README.md\n@@ -0,0 +1 @@\n+optiq regressed\n"
+            "+++ b/benchmark/results/m76/carry-over-s34/notes.json\n@@ -0,0 +1 @@\n+\"optiq regressed\"\n")
+    found = MN.diff_violations(diff)
+    assert sorted({v.path for v in found}) == ["benchmark/results/m76/carry-over-s34/README.md",
+                                               "benchmark/results/m76/carry-over-s34/notes.json"]
