@@ -30,24 +30,36 @@ sees only major calls (picks / ship, pushes, scope). Every push needs its own wo
 
 ## NEXT (in order)
 
-1. Gate PASS → push `main` `dd2d78e78` (FAIL → the operator).
-2. **W1 (S34-P5, four-eyes light)** — candidate `$STACK_WORKDIR/fe-s34c/impl/benchmark/bench/m76_aa_panel.py` (fix round 1) +
-   tests `fe-s34c/tests/benchmark/bench/tests/s34_aa_panel/` (182 passed; delivery 6 added the `stage` path test — read its report
-   `fe-s34c/tests-out-6.json` first). Accept = apply to the tree, full-tree run, one real-tree export of `AA-A7-x-s1s2` (evidence ref,
-   polyglot root), commit; then judge the six members (Claude via `stage` + blind-judge, cursor GPT-5.6 Sol High) and the readout.
-3. **S34-P16 / C422 as amended by C424:** `cache_session_shrink` OFF for V (interim) — the carry-over instrument on the merged
-   stack, shrink ON vs OFF (outputs identical), + the capacity peak on this box recorded (not a 64 GB gate; thresholds revisited
-   after 4).
-4. **C423 as re-scoped by C424 — NEXT after 3:** the APC cache: lazy shrinking (compact an idle session only when another needs
-   the room) + incremental layer-by-layer restore; spec → four-eyes strict → capacity measurement; then revisit the memory
-   thresholds (the 64 GB target included).
-5. **C420:** archive refs for cited arm commits (inventory → scan → one push with the operator's word; never
+**Close in this session:**
+1. Serial gate PASS → push `main` `dd2d78e78` (C413 / C416; FAIL → the operator).
+2. **S34-P16 (C422 / C424):** `cache_session_shrink` OFF for V (interim) — carry-over instrument on the merged stack, ON vs OFF
+   identity + the capacity peak on this box recorded (no 64 GB gate). Registry + carriers in one commit, gate, push (its word).
+3. **W1 (S34-P5):** Accept (`$STACK_WORKDIR/fe-s34c`: candidate fix round 1, 182 tests; read `fe-s34c/tests-out-6.json`, the
+   `stage`-path test), full-tree run, one real-tree export, commit; judging (six members, Claude via `stage` + blind-judge, cursor
+   GPT-5.6 Sol High) and the readout run in the background beside the GPU work.
+4. Harvest the carry-over run logs (`$STACK_WORKDIR/m76/carry-over-s34/run-*`) to `evidence` with the post-harvest scan.
+5. **C420:** archive refs for cited arm commits (inventory → scan → one push, the operator's word; never
    `archive/evidence-pre-scrub-20261202`).
-6. **C418 + C421 (one four-eyes strict item):** evidence warn class; `allow-pii-pattern` not honoured on `evidence`; mDNS rule
-   case-insensitive, 1-char labels; the diff-path parsing weakness (S34-P18 Sol P1). Rescan first.
-7. **C419:** `.grades/` archives + no caches / executables in published evidence (harvest change, four-eyes).
-8. S33-P6's parallel gate candidate (`fe-s33c`) — retire unless origin's `stack_suite` misses an S33-P6 acceptance item (assess with
-   retained per-node outcomes). Then M86 W2 / W4 / P28.
+6. Retire S33-P6's parallel gate candidate (`fe-s33c`): check origin's `stack_suite` against S33-P6's acceptance items; gaps →
+   follow-ups. Clean worktrees / scratch (below).
+
+**Then PLAN M87 — retire the legacy session cache in favour of APC** (single user, many chats first; then many users). Stages:
+(0) spec + inventory (S34-P20 gaps: serial APC text-only, single declared tenant, MTP drafter cache; S34-P21 port list: chat-id
+semantics, C85 lifetime fixes, writable floor, DeltaNet / rotating snapshot ring + rewind, canonical assistant replay,
+cancellation / unload / clear, harness telemetry; caller inventory; chat / tenant model) → (1) lazy shrink + incremental
+layer-by-layer restore (C424) → (2) multi-chat single-user parity on serial APC → (3) certify V on APC (S34-P8 instrument + APC
+phase) + capacity; thresholds revisited (64 GB incl.) → (4) daily driver / bench routers / harness / AGENTS switch → (5) multi-user
+(per-request tenant from an authenticated principal; isolation tests) → (6) retire legacy (caller inventory, unreachable in every
+mode). Each stage spec → four-eyes strict → measurement.
+
+**Interleaved / deferred:**
+- M86 W2 (teacher-forced KL / entropy / acceptance + W3 kernel error) and P28 (MTP-head headroom, CPU) in GPU-idle windows of M87
+  stages 0–2. W4 (V gated to long context) after M87 (3) — it changes V's serving path. Part-2 panel: dropped (W1 calibrates).
+  Exec-latency logger: with the next A8 campaign.
+- One four-eyes strict PII item = C418 + C421 + S33-P17 (hosts before the user) + S34-P18 Sol P1 (diff-path parsing) + C357; before
+  the next large evidence harvest (after M87 (1)).
+- C419 (`.grades/` archives, no caches / executables): with the next tg1 / tg2 harvest.
+- M85 phase 6 rest (M68 / P503 / S29-P9 / Y10 flakes, vmmap bound, tg1 carrier audit, residuals): deferred, opportunistic.
 
 ## Rules learned (session 34)
 
