@@ -1,6 +1,6 @@
 # S34-P8 — one `main`: V (C412) and the APC integration line merged, V carried over to the new forks, pushed
 
-v1.1 (designer, 2026-12-07; v1.1 applies design review r1 (Sol P1–P9, GLM F1–F10) once, not re-reviewed; operator: "proceed as you recommend" on S34-P6 call A — (c) spec the merge, then (a)). Four-eyes
+v1.6 (designer, 2026-12-08; v1.6: the fork logs one shrink line per cache layer (`_shrink_cache_entries`; the committed fixture: two retires of 16 lines each), so a retire is a group of lines; v1.5: the restore's size is proven from the shrink log (A2 = A1), the runner's port check counts non-empty output; v1.4: the restore evidence is what the forks record — no INFO restore line exists at either pin (source checked); v1.3: change review r2 Sol P1–P11 adopted (fix round 3), not re-reviewed; v1.2: the instrument's test round — `run --phase`, the APC prefix rule, the roster guard; v1.1 applied design review r1 (Sol P1–P9, GLM F1–F10) once, not re-reviewed; operator: "proceed as you recommend" on S34-P6 call A — (c) spec the merge, then (a)). Four-eyes
 strict (the served stack and two qualified lines).
 
 ## Goal
@@ -36,9 +36,20 @@ shown to behave as the certified V, gated and pushed; every sha a record cites s
   - **Each arm, at entry and exit:** :8000 owned by that worktree's router (config path + sha256 = its `main_models.yaml`);
     worker cmdline `--model` / `--draft-kind` and V's structural flags (`tq4_attention m72_v1`, `attention_policy`,
     `mtp_verify_scan`, `lazy_prompt_embeddings`, `cache_session_shrink`) as the registry; the first manifest's runtime slice
-    equal on OLD and NEW for those keys; the APC opt-in variables cleared after `.env` is loaded and absent from the worker
-    environment; TQ4-route and MTP counters positive (the `m72_13_served_smoke` reader present on both arms, preflight);
+    equal on OLD and NEW for those keys; every APC variable (any `APC_*`, any `*SERIAL_TEXT_APC*`) cleared after `.env` is loaded
+    and absent from the router and worker environments (the router's checked before any request); TQ4-route and MTP counters positive (the `m72_13_served_smoke` reader present on both arms, preflight);
     `/health` 200 after the warm-up.
+  - **v1.3 (change review r2):** the roster is exact (every registered prompt id, `--prompts` cases per A5 length, each row in its
+    phase, no duplicates); `compare` reads digests of the raw response fields (the published copy alone is scrubbed); NEW is
+    the approved merge sha exactly; `PYTHONPATH` is refused and each worker's imported fork packages resolve inside its own arm;
+    the shrink is attributed to the continuation session, its turn 2 reports `cached_tokens > 0`, and turn 2's output is identical
+    OLD vs NEW; the restore's size is proven from the shrink log: the continuation retires twice; each retire logs one
+    `Session cache shrink-on-retire: <cls> offset=<n> … (A -> B MiB)` line per cache layer (a group: the lines attributed to that
+    retire); the second retire's per-layer A list (in log order, and its sum) equals the first's (the full floor re-reserved on
+    every layer) on each arm, and both equal OLD vs NEW; a group of zero lines refuses (the forks log no restore line; the floor is re-applied on write); the worker's effective session limit is checked; the `m72_v1` route counter itself must rise (fallback-only refuses); a stream without its terminal `[DONE]` is a
+    transport failure; each phase writes an explicit worker INFO log; lean phases stop only the processes they started (full
+    teardown only for the smoke stack); a port's listeners are counted from non-empty `lsof` output (never line endings); the smoke re-checks the APC rule on the launched router before any completion and
+    requires a valid assistant completion on cold load and reload.
   - **NEW only, after the comparison:** one bounded daily-path smoke through `runserver.sh` (APC off): both services ready,
     V cold-loads, unloads, reloads, one request; teardown verified (`stack_stop.sh`, :8000 free).
 - (designer) One parallel gate: origin's `bench/stack_suite.py` stays; S33-P6's candidate (`fe-s33c`) is retired unless origin's
@@ -58,13 +69,15 @@ shown to behave as the certified V, gated and pushed; every sha a record cites s
 - New `benchmark/bench/s34_carry_over.py` (may reuse `benchmark/spikes/m77_served_greedy.py` and `m72_13_served_smoke.py`):
   - `freeze --prompts-file <prompts.json> --corpus-root <dir> --corpus-commit <sha> --out <requests.json>`: every fixture's
     exact request body (messages, sampling, seed, session id, stream flag, turn order) and its sha256; refuses an existing out.
-  - `run --requests <requests.json> --arm-worktree <dir> --registry <main_models.yaml> --out <arm.json>`: verifies the arm at
+  - `run --requests <requests.json> --arm-worktree <dir> --registry <main_models.yaml> --phase max1|max2 --out <arm.json>` (one
+    router per session-max setting; phases accumulate in one arm file): verifies the arm at
     entry (the checks above; refusal rc 2, `REFUSED:`, nothing written), sends every request in order to `127.0.0.1:8000`,
     records per request the decoded text, completion-token count, finish reason, token ids when returned, timings and route
     counters, verifies the arm at exit; transport error → rc 1 (never a partial PASS).
   - `compare <old.json> <new.json> --requests <requests.json>`: rc 0 when every fixture is present on both and identical by the
-    rule; rc 3 with each differing fixture and its first-difference position; rc 2 on a roster / request-sha mismatch or an
-    empty set.
+    rule; rc 3 with each differing fixture and its first-difference position; rc 2 on a roster / request-sha mismatch, an
+    empty set, a roster missing any pre-registered fixture kind / length / session, or two arm files of the same stack (equal
+    head or fork gitlinks). Token ids returned by one arm only count as a difference (the forks at both pins return none).
 - `benchmark/results/m76/carry-over-s34/run_carry_over_s34.sh <old-worktree> <new-worktree>`: lean router per arm (APC opt-ins
   cleared after `.env`), `run`, verified stop, then `compare`; exits with `compare`'s status (never masked).
 
