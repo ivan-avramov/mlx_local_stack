@@ -1,78 +1,78 @@
-# Handoff — 2026-12-09 (session 34: merge of origin's APC line + V carry-over DONE and PUSHED; close-out list, then PLAN M87)
+# Handoff — 2026-12-09 (session 34 → 35: M76 stage 4 + the APC merge PUSHED; close-out list, then PLAN M87)
 
-THE one handoff. Read this, then `docs/PLAN.md` row **M86**, then `docs/open-questions.md` top entries (newest first: S34-P19 …
-S34-P1, C423 … C413, C412). Model names: FULL registry names only. Review rounds: 3 per artifact. Label points `S34-P<n>`.
-Decisions: session 33 ruled C411, C412; session 34 ruled C413–C424 (next **C425**). Standing authority C394 / C398 / C400 / C401 /
-C403 carries.
+THE one handoff. Read this, then `docs/PLAN.md` rows **M87** and **M86**, then `docs/open-questions.md` top entries (newest first:
+S34-P23 … S34-P1, C424 … C413). Model names: FULL registry names only. Review rounds: 3 per artifact. Label points `S35-P<n>`.
+Decisions: session 34 ruled C413–C424 (next **C425**). Standing authority C394 / C398 / C400 / C401 / C403 carries.
 
 Operator stance: bias for **practical** quality; the designer decides within its authority as recorded lead calls; the operator
-sees only major calls (picks / ship, pushes, scope). Every push needs its own word (C413 / C416 cover the pending `main` push).
+sees only major calls (picks / ship, pushes, scope). Every push needs its own word. Explain jargon plainly when bringing a call.
 
 ## State
 
-- **V shipped (C412)** — `Qwen3.8-27B-Fable-Distill-OptiQ-4.5bpw-mixed` serves TQ4 KV + `tq4_attention: m72_v1`.
-- **`origin/main` had diverged (S34-P6):** 11 commits of the APC integration line (forks mlx-vlm `2e374e05` → `d6ed7843`, mlx-serve
-  `0555b2fe` → `1c3a69f5`, `runserver.sh`, its own parallel stack gate `bench/stack_suite.py`). Resolved per C416: merge commit
-  `64a60315e` (no rebase / force), then local `main` merged in (`60544a191`), registry note (`dd2d78e78`). **Local `main` =
-  `dd2d78e78`**, fast-forwarded; submodules on the new pins; `.venv` synced (mlx-vlm 0.8.1); the forks' local `main` fast-forwarded
-  to the pins. The daily driver here now runs V on the new forks, APC off (origin's `runserver.sh` unsets it for the shared router).
-- **V carried to the new forks (S34-P8, PASS):** `benchmark/results/m76/carry-over-s34/` — 36 / 36 frozen fixtures output-identical
-  OLD `8caecb90e` vs NEW `64a60315e`, repeat controls identical, restore floor A2 = A1 = 4924 MiB per retire (15 × 260 + 1 × 1024)
-  on both arms, `m72_v1` route counters equal, APC off, imports in-arm, NEW `runserver.sh` smoke pass. Instrument
-  `bench/s34_carry_over.py` (four-eyes strict, accepted S34-P17; 144 hermetic tests).
-- **Pushed this session:** `evidence` `d8e25a592..ac1e46a3b` (C417) and **`main` `7a153a991..c9cf030dd`** (C413 / C416; serial gate
-  PASS `gate/stack-c9cf030dd…-aa9faef0a496.json`, 3 h 08 min, after two failed gates fixed test-only: S34-P22 the S31 frozen
-  exemption suite, S34-P23 a Gradle-download network flake). mlx-vlm pairing gate PASS (`gate/mlx-vlm-d6ed7843…-0f48905bede8.json`).
-  Local commits after `c9cf030dd` (docs) wait for the next gate.
+- **Pushed:** `main` `7a153a991..c9cf030dd` (serial gate PASS `gate/stack-c9cf030dd…-aa9faef0a496.json`), `evidence`
+  `d8e25a592..ac1e46a3b`. Local `main` is ahead only by docs (this handoff); they go with the next gate.
+- **V** (`Qwen3.8-27B-Fable-Distill-OptiQ-4.5bpw-mixed`, TQ4 KV + `tq4_attention: m72_v1`, MTP ON; C412) is the shipped pick.
+- **The APC line is merged** (C416): `origin/main` had 11 commits from another checkout (APC integration; forks mlx-vlm
+  `2e374e05` → `d6ed7843`, mlx-serve `0555b2fe` → `1c3a69f5`; `runserver.sh`; origin's parallel gate `bench/stack_suite.py`, now
+  THE gate code — receipts made before the merge are stale). Merge commit `64a60315e`. **V carried to the new forks (S34-P8 PASS):**
+  `benchmark/results/m76/carry-over-s34/` — 36 / 36 output-identical, restore floor 4924 MiB per retire (15 × 260 + 1 × 1024) on
+  both arms, `m72_v1` route counters equal, APC off. The daily driver here runs V on the new forks, APC off (origin's `runserver.sh`
+  unsets it for the shared router). Forks' local `main` = the pins.
+- **This box has 128 GB.** V's session floor is ≈ 4.8 GB (measured), not C108's ≈ 2.5 GB.
+- Gate how-to: `m76/p426/s30-gate/run_gate_serial.sh <sha>` (serial, `MLX_STACK_GATE_WORKERS=1`) launched detached with
+  `python3 -c 'os.setsid(); os.execv(…)'` as in `launch_detached.sh`; keep the launch command free of busy strings (the launcher
+  script name, `mlx_vlm.server` …) or the gate refuses on your own shell. Fork gate: `run_gate_vlm.sh <vlm sha> <serve sha>`.
 
 ## NEXT (in order)
 
-**Close in this session:**
-1. ~~Push `main`~~ — DONE (`c9cf030dd`).
-2. **S34-P16 (C422 / C424):** `cache_session_shrink` OFF for V (interim) — carry-over instrument on the merged stack, ON vs OFF
-   identity + the capacity peak on this box recorded (no 64 GB gate). Registry + carriers in one commit, gate, push (its word).
-3. **W1 (S34-P5):** Accept (`$STACK_WORKDIR/fe-s34c`: candidate fix round 1, 182 tests; read `fe-s34c/tests-out-6.json`, the
-   `stage`-path test), full-tree run, one real-tree export, commit; judging (six members, Claude via `stage` + blind-judge, cursor
-   GPT-5.6 Sol High) and the readout run in the background beside the GPU work.
-4. Harvest the carry-over run logs (`$STACK_WORKDIR/m76/carry-over-s34/run-*`) to `evidence` with the post-harvest scan.
-5. **C420:** archive refs for cited arm commits (inventory → scan → one push, the operator's word; never
-   `archive/evidence-pre-scrub-20261202`).
-6. Retire S33-P6's parallel gate candidate (`fe-s33c`): check origin's `stack_suite` against S33-P6's acceptance items; gaps →
-   follow-ups. Clean worktrees / scratch (below).
+**Close-out (from session 34):**
+1. **W1 (S34-P5, four-eyes light) — Accept:** candidate `$STACK_WORKDIR/fe-s34c/impl/benchmark/bench/m76_aa_panel.py` (fix
+   round 1) + tests `fe-s34c/tests/benchmark/bench/tests/s34_aa_panel/` (182 passed; delivery 6 added the `stage`-path test —
+   read `fe-s34c/tests-out-6.json` first; its verdict decides whether a fix is needed). Apply to the tree, full-tree run, one
+   real-tree export of `AA-A7-x-s1s2` (evidence ref, polyglot root), commit. Then judging (six members; Claude via `stage` +
+   blind-judge, cursor GPT-5.6 Sol High) and the readout — background, no GPU. Spec `docs/specs/s34-w1-aa-panel.md` v1.3.
+2. **S34-P16 (C422 / C424): `cache_session_shrink` OFF for V, interim.** First a small instrument change (test-first, one cold
+   read): the max2 phase must read the registry — shrink off → require NO shrink lines, `cached_tokens > 0`, outputs identical;
+   the runner takes OLD / NEW shas as arguments (today `run_carry_over_s34.sh` hard-binds `8caecb90e` / `64a60315e`). Then the GPU
+   run: OLD = `main` (shrink ON) vs NEW = the registry change (shrink OFF), + the capacity peak on this box recorded (no 64 GB
+   gate). Registry only (`cache_session_shrink` is not a sampling field). Gate, push (its word).
+3. Harvest the carry-over run logs (`$STACK_WORKDIR/m76/carry-over-s34/run-20261209T024204Z-77666/`; the `…63499` dir is the
+   refused first launch) to `evidence` with the post-harvest scan; push with its word.
+4. **C420:** archive refs for cited arm commits — inventory (every sha under `benchmark/results/` not reachable from
+   `main` / `origin/*` → its branch; ≈ 30 tips: `m76-st4-*`, `m76-f45-*`, `archive/p475-u4-*`, `archive/m72-13-arm-*` …), push-level
+   scan, one push to `refs/archive/<campaign>/<branch>` with the operator's word. NEVER `archive/evidence-pre-scrub-20261202`.
+5. Retire S33-P6's parallel gate candidate (`fe-s33c`): check origin's `stack_suite` against S33-P6's acceptance items; gaps →
+   follow-ups; remove `fe-s33c`, `fe-s33a/b/d/e`, `fe-s32*`, `fe-s31e`, `worktrees/m76-g*`, `m76-q-*`, `m76-w2-*` worktrees
+   (keep their branches — C420).
 
-**Then PLAN M87 — retire the legacy session cache in favour of APC** (single user, many chats first; then many users). Stages:
-(0) spec + inventory (S34-P20 gaps: serial APC text-only, single declared tenant, MTP drafter cache; S34-P21 port list: chat-id
-semantics, C85 lifetime fixes, writable floor, DeltaNet / rotating snapshot ring + rewind, canonical assistant replay,
-cancellation / unload / clear, harness telemetry; caller inventory; chat / tenant model) → (1) lazy shrink + incremental
-layer-by-layer restore (C424) → (2) multi-chat single-user parity on serial APC → (3) certify V on APC (S34-P8 instrument + APC
-phase) + capacity; thresholds revisited (64 GB incl.) → (4) daily driver / bench routers / harness / AGENTS switch → (5) multi-user
-(per-request tenant from an authenticated principal; isolation tests) → (6) retire legacy (caller inventory, unreachable in every
-mode). Each stage spec → four-eyes strict → measurement.
+**Then PLAN M87 — retire the legacy session cache in favour of APC** (operator: single user with many chats first, then many
+users). (0) spec + inventory (S34-P20 gaps: the serial APC path is text-only, needs one declared tenant, never treats the MTP
+drafter cache; S34-P21 port list: chat-id semantics incl. same-ID / missing-ID / edited history, C85 lifetime fixes, writable
+floor, DeltaNet / rotating snapshot ring + rewind, canonical assistant replay, cancellation / unload / clear, the telemetry the
+harness reads; caller inventory; chat / tenant model; open question for Go: where multi-user identity comes from) → (1) APC lazy
+shrink + incremental layer-by-layer restore (C424) → (2) multi-chat single-user parity → (3) certify V on APC (the S34-P8
+instrument + an APC phase) + capacity, memory thresholds revisited (64 GB target incl.) → (4) switch daily driver / bench routers /
+harness / AGENTS → (5) multi-user (per-request tenant, isolation tests) → (6) retire legacy. Each stage spec → four-eyes strict →
+measurement.
 
-**Interleaved / deferred:**
-- M86 W2 (teacher-forced KL / entropy / acceptance + W3 kernel error) and P28 (MTP-head headroom, CPU) in GPU-idle windows of M87
-  stages 0–2. W4 (V gated to long context) after M87 (3) — it changes V's serving path. Part-2 panel: dropped (W1 calibrates).
-  Exec-latency logger: with the next A8 campaign.
-- One four-eyes strict PII item = C418 + C421 + S33-P17 (hosts before the user) + S34-P18 Sol P1 (diff-path parsing) + C357; before
-  the next large evidence harvest (after M87 (1)).
-- C419 (`.grades/` archives, no caches / executables): with the next tg1 / tg2 harvest.
-- M85 phase 6 rest (M68 / P503 / S29-P9 / Y10 flakes, vmmap bound, tg1 carrier audit, residuals): deferred, opportunistic.
+**Interleaved / deferred:** M86 W2 (teacher-forced KL / entropy / acceptance + kernel error) and P28 (MTP headroom, CPU) in
+GPU-idle windows of M87 (0)–(2); W4 after M87 (3); part-2 panel dropped. One four-eyes strict PII item (C418 + C421 + S33-P17 +
+S34-P18 Sol P1 + C357) before the next large evidence harvest. C419 (`.grades/` archives) with the next tg1 / tg2 harvest. M85
+phase 6 rest + S34-P23's residual (seed the java test's Gradle home offline): opportunistic.
 
 ## Rules learned (session 34)
 
-- Gate `main`'s own head, not only side commits: since C′ (12-04) `main` was never fully gated, so stale test premises piled up.
-- Check the remote before a push: `origin/main` can move from another checkout (S34-P6). Merge, never rebase records' shas.
+- Gate `main`'s own head, not only side commits; before accepting a guard change, grep every test that imports the guard.
+- Check the remote before a push: `origin/main` can move from another checkout. Merge, never rebase records' shas.
 - Check runtime assumptions against the fork source before GPU time (no restore log line; one shrink line per cache layer).
-- Implementer briefs allow running the hermetic frozen tests; a candidate that never ran its own entry point hid a crash twice.
-- Permission patterns for helpers: allow `cd` and the venv pytest as separate commands (compound patterns are denied).
-- `.env` is optional on this box (the permission rules deny reading `.env` paths; tooling must not require one).
+- Implementer briefs allow the hermetic frozen tests; helper permission patterns: `cd` and the venv pytest as separate entries.
+- Export new / untracked files with `git diff --no-index /dev/null <file>` (sparse copies refuse `git add -N` on excluded paths).
+- `.env` is optional on this box, and the permission rules deny reading `.env` paths: tooling must not require one.
+- A network-dependent test needs every network-failure shape in its skip (S34-P23).
 
 ## Worktrees and scratch (each: resolution)
 
-- `worktrees/s34-co-old` (OLD arm @ `8caecb90e`), `worktrees/s34-merge-apc` (branch `s34/merge-apc`, merged into `main`): remove
-  after the push. `worktrees/m76-st4-{n16,x,v}`, `m76-f45-*`, `m76-g*`, `m76-q-*`, `m76-w2-*`: keep the branches (C420: cited arm
-  commits are archived, never deleted); worktrees may go after the C420 push.
-- `fe-s34a` … `fe-s34h`: cold-read / four-eyes material — remove after the push, except `fe-s34c` (W1, until Accept).
-- `fe-s33c` (parallel gate candidate): until step 8. `fe-s33a/b/d/e`, `fe-s32*`, `fe-s31e`: remove after the push.
-- `s34-evstage` (evidence stage, committed as `ac1e46a3b`): remove.
+- `fe-s34c/{impl,tests}`: W1 — until Accept (NEXT 1).
+- `m76/carry-over-s34/run-*`: carry-over logs — harvest (NEXT 3), then remove.
+- `fe-s33c` and older `fe-*`, `worktrees/m76-*`: NEXT 5 (branches kept, C420).
 - `logs/vx-panel/index.html`: the examples page source (published artifact, private) — keep.
