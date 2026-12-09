@@ -1,4 +1,4 @@
-# Handoff — 2026-12-09 (session 34, in progress: merge of origin's APC line done locally, V carried over; serial gate running)
+# Handoff — 2026-12-09 (session 34: merge of origin's APC line + V carry-over DONE and PUSHED; close-out list, then PLAN M87)
 
 THE one handoff. Read this, then `docs/PLAN.md` row **M86**, then `docs/open-questions.md` top entries (newest first: S34-P19 …
 S34-P1, C423 … C413, C412). Model names: FULL registry names only. Review rounds: 3 per artifact. Label points `S34-P<n>`.
@@ -20,18 +20,15 @@ sees only major calls (picks / ship, pushes, scope). Every push needs its own wo
   OLD `8caecb90e` vs NEW `64a60315e`, repeat controls identical, restore floor A2 = A1 = 4924 MiB per retire (15 × 260 + 1 × 1024)
   on both arms, `m72_v1` route counters equal, APC off, imports in-arm, NEW `runserver.sh` smoke pass. Instrument
   `bench/s34_carry_over.py` (four-eyes strict, accepted S34-P17; 144 hermetic tests).
-- **Pushed this session:** `evidence` `d8e25a592..ac1e46a3b` (C417, after the S34-P7 PII exemption `439b957f9`). **`main` not
-  pushed yet** (`origin/main` = `7a153a991`).
-- **Gates:** mlx-vlm pairing gate PASS (`gate/mlx-vlm-d6ed7843…-0f48905bede8.json`, paired mlx-serve `1c3a69f5`). **Serial stack
-  gate on `dd2d78e78` RUNNING** (launched 2026-12-09 ≈ 04:35Z, PID 385, `MLX_STACK_GATE_WORKERS=1`,
-  `m76/p426/s30-gate/run_gate_serial.sh`, log `s30-gate/gate-dd2d78e78.log`). On PASS: push exactly `dd2d78e78` to `main`
-  (a fast-forward of `origin/main`; C413 / C416). The gate code is now origin's `stack_suite` (policy digest changed by the merge:
-  any receipt made before the merge is stale).
+- **Pushed this session:** `evidence` `d8e25a592..ac1e46a3b` (C417) and **`main` `7a153a991..c9cf030dd`** (C413 / C416; serial gate
+  PASS `gate/stack-c9cf030dd…-aa9faef0a496.json`, 3 h 08 min, after two failed gates fixed test-only: S34-P22 the S31 frozen
+  exemption suite, S34-P23 a Gradle-download network flake). mlx-vlm pairing gate PASS (`gate/mlx-vlm-d6ed7843…-0f48905bede8.json`).
+  Local commits after `c9cf030dd` (docs) wait for the next gate.
 
 ## NEXT (in order)
 
 **Close in this session:**
-1. Serial gate PASS → push `main` `dd2d78e78` (C413 / C416; FAIL → the operator).
+1. ~~Push `main`~~ — DONE (`c9cf030dd`).
 2. **S34-P16 (C422 / C424):** `cache_session_shrink` OFF for V (interim) — carry-over instrument on the merged stack, ON vs OFF
    identity + the capacity peak on this box recorded (no 64 GB gate). Registry + carriers in one commit, gate, push (its word).
 3. **W1 (S34-P5):** Accept (`$STACK_WORKDIR/fe-s34c`: candidate fix round 1, 182 tests; read `fe-s34c/tests-out-6.json`, the
