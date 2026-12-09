@@ -78,7 +78,7 @@ pin_ok "$OLD_WT" ${OLD_FORKS[1]} ${OLD_FORKS[2]} || die 10 "OLD fork pins / chec
 pin_ok "$NEW_WT" ${NEW_FORKS[1]} ${NEW_FORKS[2]} || die 10 "NEW fork pins / checkouts are not ${NEW_FORKS[*]}"
 clean_ok "$OLD_WT" || die 10 "OLD worktree has tracked changes"
 clean_ok "$NEW_WT" || die 10 "NEW worktree has tracked changes"
-for w in "$OLD_WT" "$NEW_WT"; do [[ -f $w/.env || -f $R/.env ]] || die 10 "no .env for $w"; done
+# S34-P19: `.env` is optional (runserver.sh warns, the arm builder links it only when present); loaded when it exists.
 for w in "$OLD_WT" "$NEW_WT"; do
   [[ -f $w/benchmark/spikes/m72_13_served_smoke.py ]] || die 10 "$w:t lacks the TQ4 counter reader (benchmark/spikes/m72_13_served_smoke.py)"
 done
@@ -92,9 +92,9 @@ quiet_ok() { [[ -z "$(pgrep -f '[o]pencode run' 2>/dev/null)" && -z "$(pgrep -f 
 start_lean() {  # <worktree> <session-max> <log> <worker-log> <pid-file>: lean router in a subshell; .env loaded THEN the APC
   # opt-ins cleared; the worker's INFO log forced to this phase's fresh file; the launched pid written to <pid-file>
   local w=$1 n=$2 lg=$3 wl=$4 pf=$5 envf
-  envf=$w/.env; [[ -f $envf ]] || envf=$R/.env
+  envf=$w/.env; [[ -f $envf ]] || envf=$R/.env; [[ -f $envf ]] || envf=
   ( cd "$w" || exit 1
-    set -a; . "$envf"; set +a
+    if [[ -n $envf ]]; then set -a; . "$envf" || exit 1; set +a; fi   # S34-P19 (Sol P1): a .env that fails to load aborts
     clear_apc; unset MLX_BENCH_APC
     export MLX_VLM_CACHE_SESSION_MAX=$n MLX_SERVE_CONFIG=$w/main_models.yaml MLX_VLM_LOG_FILE=$wl MLX_VLM_LOG_LEVEL=INFO
     nohup uv run mlx-serve start >"$lg" 2>&1 </dev/null &
@@ -164,7 +164,7 @@ run_arm() {  # <label> <worktree>
     pf=$SCRATCH/$lb.$ph.launch.pid
     [[ ! -e $wl ]] || die 10 "$lb/$ph: worker log $wl exists (each phase needs a fresh one)"
     log "$lb/$ph: start lean router (MLX_VLM_CACHE_SESSION_MAX=$n, worker log ${wl:t})"
-    start_lean "$w" $n "$SCRATCH/$lb.$ph.router.log" "$wl" "$pf"
+    start_lean "$w" $n "$SCRATCH/$lb.$ph.router.log" "$wl" "$pf" || die 12 "$lb/$ph: lean router launch failed (.env did not load)"
     lpid=$(<"$pf") || die 12 "$lb/$ph: launcher pid not recorded"
     local i=0
     while port_free 8000; do

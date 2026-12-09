@@ -286,3 +286,24 @@ def test_runner_clears_every_apc_variable_after_env_is_loaded_P_APC(tree):
     assert cp.returncode == 0, cp.stdout[-800:]
     seen = [ln.strip() for ln in (tree["tmp"] / "apc.log").read_text().splitlines()]
     assert len(seen) == 4 and all(ln == "" for ln in seen), f"APC variables reached a router: {seen}"
+
+
+def test_runner_runs_without_any_env_file_S34_P19(tree):
+    """[S34-P19] `.env` is optional, as for `runserver.sh` (a warning) and the arm builder (`p475_kv.py`, linked only when present):
+    with no `.env` in the repository or either worktree the runner still runs every phase, compare and the smoke, and exits 0."""
+    for p in (tree["R"] / ".env",):
+        p.unlink()
+    cp = _go(tree)
+    assert cp.returncode == 0, f"rc {cp.returncode}\n{cp.stdout[-1500:]}\n{cp.stderr[-800:]}"
+    assert [c[0] for c in _calls(tree)][-2:] == ["compare", "smoke"]
+
+
+def test_a_env_file_that_fails_to_load_launches_no_router_S34_P19(tree):
+    """[S34-P19, cold read Sol P1] only OLD has a `.env` and loading it fails (its last command returns nonzero): the runner stops
+    with rc 12 before that arm's router starts; no `mlx-serve start` ran."""
+    (tree["R"] / ".env").unlink()
+    (__import__("pathlib").Path(tree["wts"]["old"]) / ".env").write_text("HF_TOKEN=x\nfalse\n")
+    cp = _go(tree)
+    assert cp.returncode == 12, f"rc {cp.returncode}\n{cp.stdout[-1500:]}\n{cp.stderr[-800:]}"
+    shim = (tree["tmp"] / "shim.log").read_text() if (tree["tmp"] / "shim.log").exists() else ""
+    assert "mlx-serve start" not in shim, "a router started from an environment that failed to load"
