@@ -48,7 +48,9 @@ _M76_WAVE2 = re.compile(r"^benchmark/results/m76/wave2(\.[a-z0-9][a-z0-9.-]*)?/(
 # same verbatim, sha-bound records, and the sealed record itself (`positives.json`); anything else there (prose, scripts) stays checked.
 # S34-P18: the S34-P8 carry-over's frozen requests (verbatim source code) and its arm / comparison / smoke records (model output)
 # are data. This rule adds no other exemption (the tree-wide result-row rules still apply; the README stays checked).
-_M76_CARRY_OVER_S34 = re.compile(r"^benchmark/results/m76/carry-over-s34/(requests|old|new|smoke)\.json$|^benchmark/results/m76/carry-over-s34/compare\.txt$")
+_M76_CARRY_OVER_S34 = re.compile(r"^benchmark/results/m76/carry-over-s34/(requests|old|new|smoke)\.json$|^benchmark/results/m76/carry-over-s34/compare\.txt$"
+                                 r"|^benchmark/results/m76/shrink-off-s35/(capacity|old|new|proof|capacity-result|smoke)\.json$"   # S35-P14: the S35-P2 record, same data
+                                 r"|^benchmark/results/m76/shrink-off-s35/compare\.txt$")
 _M76_TG2_POSITIVES = re.compile(r"^benchmark/results/m76/tg2/positives-\d{8}(-[a-z0-9][a-z0-9.-]*)?/(positives\.json|run/[a-z0-9_+-]+/[^/]+\.jsonl?)$")
 # S26-P16b: a frozen panel packet (the verbatim answers a judge sees) and a judge verdict are data; README_JUDGE.md / FROZEN.json stay checked.
 # S26-P16c: a panel member's generated, sha-bound FROZEN.json (it embeds each item's task prompt verbatim) is data too.

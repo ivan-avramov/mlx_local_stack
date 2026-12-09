@@ -559,3 +559,40 @@ def test_a_packet_name_with_non_ascii_digits_stays_checked_S35_P9():
     path = f"{_AA}/AA-A7-x-s1s2/claude-opus-5-5/batch00/p٠٠٠٠.md"
     diff = f"+++ b/{path}\n@@ -0,0 +1 @@\n+average over the uniform distribution\n"
     assert {v.path for v in MN.diff_violations(diff)} == {path}
+
+
+# ---- S35-P14: the shrink-off carry-over record (S35-P2) holds the same generated data as S34's (frozen requests quoting source
+# code verbatim, arm records / comparison / capacity results holding model output); the README and the runner stay checked.
+@pytest.mark.parametrize("path", [
+    "benchmark/results/m76/shrink-off-s35/capacity.json",
+    "benchmark/results/m76/shrink-off-s35/old.json",
+    "benchmark/results/m76/shrink-off-s35/new.json",
+    "benchmark/results/m76/shrink-off-s35/proof.json",
+    "benchmark/results/m76/shrink-off-s35/compare.txt",
+    "benchmark/results/m76/shrink-off-s35/capacity-result.json",
+    "benchmark/results/m76/shrink-off-s35/smoke.json",
+])
+def test_the_s35_shrink_off_records_are_DATA_not_prose_S35_P14(path):
+    diff = (f"+++ b/{path}\n@@ -0,0 +1 @@\n+\"content\": \"Here is some code: x = low; static int opus; the 9B gemma\"\n"
+            "+++ b/benchmark/results/m76/shrink-off-s35/README.md\n@@ -0,0 +1 @@\n+optiq regressed\n"
+            "+++ b/benchmark/results/m76/shrink-off-s35/notes.json\n@@ -0,0 +1 @@\n+\"optiq regressed\"\n")  # allow-shorthand: the test names the banned forms
+    assert sorted({v.path for v in MN.diff_violations(diff)}) == ["benchmark/results/m76/shrink-off-s35/README.md",
+                                                                  "benchmark/results/m76/shrink-off-s35/notes.json"]
+
+
+def test_the_s35_runner_script_stays_checked_S35_P14():
+    path = "benchmark/results/m76/shrink-off-s35/run_shrink_off_s35.sh"
+    diff = f"+++ b/{path}\n@@ -0,0 +1 @@\n+# optiq regressed\n"  # allow-shorthand: the test names the banned form
+    assert {v.path for v in MN.diff_violations(diff)} == {path}
+
+
+@pytest.mark.parametrize("path", [
+    "benchmark/results/m76/shrink-off-s35-notes/compare.txt",
+    "benchmark/results/m76/shrink-off-s35-notes/capacity.json",
+    "benchmark/results/m76/other/shrink-off-s35/compare.txt",
+    "benchmark/results/m76/shrink-off-s35/sub/capacity.json",
+])
+def test_the_s35_record_names_stay_checked_outside_their_directory_S35_P14(path):
+    """S35-P14 (Sol P1 cold read): the exemption is the exact directory + file names, never the names anywhere."""
+    diff = f"+++ b/{path}\n@@ -0,0 +1 @@\n+optiq regressed\n"  # allow-shorthand: the test names the banned form
+    assert {v.path for v in MN.diff_violations(diff)} == {path}

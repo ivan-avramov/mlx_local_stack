@@ -24,6 +24,22 @@ attempt is set aside as `<out>.<phase>.failed.json`, never a partial PASS). comp
 and identical by the rule, repeat controls identical; 3 any difference (each differing fixture with its first-difference
 position); 2 roster / request-sha mismatch, an empty set, a missing phase, a failed arm check or unequal runtime slices.
 smoke: 0 pass, 2 refused / failed check, 1 transport.
+
+S35-P2 (spec `docs/specs/s35-shrink-off-carry-over.md` v1.2): the same instrument certifies a ONE-FIELD registry arm pair
+(OLD = `main`, shrink ON; NEW = its single child changing only V's `cache_session_shrink` true -> false) on S34's exact
+fixtures. Everything below is opt-in; without `--profile shrink-off-s35` every S34 invocation behaves as before.
+
+  prove-arms      --old-worktree <dir> --new-worktree <dir> --out <proof.json>      (git facts only, before any router)
+  run     ... --profile shrink-off-s35 --requests-sha256 <pinned> [--layer-lines-from <S34 arm.json>]  (the latter: shrink-ON max2)
+  compare ... --profile shrink-off-s35 --requests-sha256 <pinned> --proof <proof.json>
+  freeze-capacity --corpus-root <git dir> --out <capacity.json> [--requests <S34 requests.json>] [--tokenizer-factory mod:attr]
+  capacity        --capacity <capacity.json> --arm-worktree <dir> --registry <dir>/main_models.yaml --worker-log <log>
+                  --out <capacity-result.json>                                      (NEW only, router at session max 2)
+
+Exit codes. prove-arms: 0 proof written, 2 refused. freeze-capacity: 0 written, 2 refused. capacity: 0 pass (high-water
+recorded); 4 inconclusive (record written with its reason, never a number: any failure once the warm-up is sent — HTTP
+error / OOM, interrupted response, any exception — and any failed check); 2 refused before the warm-up or by the entry arm
+check after it (nothing written).
 """
 from __future__ import annotations
 
@@ -80,6 +96,37 @@ SHRINK_RE = re.compile(r"Session cache shrink-on-retire: (\S+) offset=(\d+) redu
 RESTORE_RE = re.compile(r"(?i)\brestor\w*")                # a restore line, should a fork log one (neither pin does)
 SESSION_RE = re.compile(r"\bsession=(\S+)")
 LOG_LEVEL_OK = ("INFO", "DEBUG")
+
+# ---- S35-P2 (shrink-OFF carry-over + capacity); used only under --profile shrink-off-s35 and the new subcommands
+PROFILE_S34, PROFILE_S35 = "s34", "shrink-off-s35"
+SCHEMA_PROOF = "s35-one-field-proof/1"
+SCHEMA_CAPACITY = "s35-capacity-requests/1"
+SCHEMA_CAPACITY_RESULT = "s35-capacity-result/1"
+CHANGED_KEY = "cache_session_shrink"                        # the one tested registry field (C424)
+CHANGED_VALUES = (True, False)                             # OLD -> NEW in the registry
+CHANGED_SLICE = ("on", "off")                              # OLD -> NEW in the runtime slice / worker flag
+REUSE_MIN_FRAC = 0.99                                      # turn 2 cached_tokens >= 99 % of turn 1 prompt_tokens
+RESTORE_FLOOR_NA = {"not_applicable": "cache_session_shrink off: no shrink-on-retire, no restore floor"}
+S34_RECORD_PARTS = ("benchmark", "results", "m76", "carry-over-s34")   # never written by the S35 profile
+S34_REQUESTS = Path(__file__).resolve().parent.parent / "results" / "m76" / "carry-over-s34" / "requests.json"
+V_TOKENIZER = f"caslca/{MODEL}"
+CAP_TARGET_TOKENS = 255_000                                # per turn-1 prompt, chat template applied
+CAP_TOLERANCE_TOKENS = 1_275                               # 0.5 %: the sized prompt lies in [target - tol, target]
+CAP_FROZEN_T1_RANGE = (250_000, 255_000)                   # `capacity` replays only near-cap frozen turn-1 counts
+CAP_KV_CAP = 262_144                                       # V's max_kv_cache_size
+CAP_WINDOW_CHARS = 2_000_000                               # the corpus window a prompt is sized in (one per half)
+CAP_SEEDS = {"A": 3501, "B": 3502}
+CAP_SERVED_TOL_FRAC = 0.02                                 # served turn-1 prompt_tokens within 2 % of the frozen count
+CAP_IDLE_S = 10
+CAP_ENABLE_THINKING = True                                 # as deployed (registry generation_defaults; AGENTS: always ON)
+CAP_PREFIX = "Here is some code:\n\n"
+CAP_SUFFIX = "\n\nExplain what this code does and identify any bugs."
+CAP_ECHO = "I have read the code above and explained what it does."
+CAP_T2_USER = "Now name the three most important functions or classes in that code and say in one sentence each what they do."
+CAP_LABEL = "process high-water incl. model load"
+CAP_LIMIT = ("S35-P3: mx.get_peak_memory is a monotone process high-water mark (never reset): a transient below an earlier "
+             "high-water is not observable")
+CAP_NOTE = "capacity is recorded, never gated (C424): an inconclusive attempt leaves the identity verdict (compare) as it stands"
 
 
 class Refused(Exception):
@@ -341,10 +388,15 @@ def cmd_freeze(a) -> int:
 
 def load_requests(path) -> tuple[dict, str]:
     """The frozen set, re-verified: every body hashes to its key, every entry to its request_sha256, the roster to its sha."""
+    return load_frozen(path, SCHEMA_REQUESTS)
+
+
+def load_frozen(path, schema: str) -> tuple[dict, str]:
+    """`load_requests` for any frozen request file of `schema` (S34 requests, S35 capacity)."""
     raw = Path(path).read_bytes()
     doc = json.loads(raw)
-    if doc.get("schema") != SCHEMA_REQUESTS:
-        raise Refused(f"{path}: schema {doc.get('schema')!r} is not {SCHEMA_REQUESTS!r}")
+    if doc.get("schema") != schema:
+        raise Refused(f"{path}: schema {doc.get('schema')!r} is not {schema!r}")
     reqs = doc.get("requests") or []
     if not reqs:
         raise Refused(f"{path}: empty request set")
@@ -726,7 +778,7 @@ def _check_router(prov, *, registry: Path, wt: Path, phase: str, entry_block=Non
 
 
 def _check_arm(prov, *, reader, registry: Path, wt: Path, phase: str, worker_log: Path, entry_block=None,
-               worker_entry=None) -> dict:
+               worker_entry=None, explicit_shrink=False) -> dict:
     rt = _check_router(prov, registry=registry, wt=wt, phase=phase, entry_block=entry_block)
     blk, renv = rt["block"], rt["renv"]
     doc, e = registry_entry(registry)
@@ -759,6 +811,9 @@ def _check_arm(prov, *, reader, registry: Path, wt: Path, phase: str, worker_log
     want_shrink = "on" if e.get("cache_session_shrink") else "off"
     if (shrink or "off") != want_shrink:
         problems.append(f"worker --cache-session-shrink {shrink!r} != registry {want_shrink!r}")
+    if explicit_shrink and shrink not in ("on", "off"):      # S35-P2: an omitted flag takes the fork's env default
+        problems.append(f"worker argv carries no explicit --cache-session-shrink on|off (got {shrink!r}; the fork's CLI "
+                        f"default would come from MLX_VLM_SESSION_SHRINK_ON_RETIRE)")
     state = prov.assert_serving_state(MODEL, str(registry))       # attention_policy / lazy / scan / tq4, worker wins
     runtime = prov._runtime_block(None, model=MODEL, registry_path=str(registry))
     for k in ("attention_policy", "lazy_prompt_embeddings", "mtp_verify_scan", "tq4_attention"):
@@ -805,9 +860,10 @@ def counts_or_transport(reader) -> dict:
         raise Transport(f"worker /health unreadable mid-phase: {type(e).__name__}: {e}") from e
 
 
-def default_private_dir() -> Path:
+def default_private_dir(record: str = "carry-over-s34") -> Path:
     wd = os.environ.get("STACK_WORKDIR")
-    base = Path(wd) / "m76" / "carry-over-s34" if wd else Path(os.environ.get("TMPDIR", "/tmp")) / "s34-carry-over"
+    tmp_name = "s34-carry-over" if record == "carry-over-s34" else record
+    base = Path(wd) / "m76" / record if wd else Path(os.environ.get("TMPDIR", "/tmp")) / tmp_name
     return base / "private"
 
 
@@ -824,6 +880,34 @@ def log_window(p: Path | None, start, end) -> str:
     with open(p, "rb") as f:
         f.seek(start)
         return f.read(max(0, end - start)).decode("utf-8", errors="replace")
+
+
+def shrink_off_scan(p: Path | None, reqs: list) -> tuple[list, list]:
+    """S35-P2, shrink OFF: (problems, shrink lines) over the phase's COMPLETE worker log. A "no shrink line" finding counts
+    only when the log is readable and holds a `Request completed` line with the request's session for every request of
+    the phase (per session: at least as many completion lines as requests); otherwise `problems` names the gap."""
+    try:
+        text = Path(p).read_bytes().decode("utf-8", errors="replace") if p else None
+    except OSError as e:
+        text, err = None, f"{type(e).__name__}"
+    else:
+        err = "no path"
+    if text is None:
+        return [f"worker log {portable(p) if p else None} unreadable ({err}): the absence of shrink lines is unobservable"], []
+    done: dict = {}
+    for ln in text.splitlines():
+        if "Request completed" in ln:
+            m = SESSION_RE.search(ln[ln.index("Request completed"):])
+            if m:
+                done[m.group(1)] = done.get(m.group(1), 0) + 1
+    want: dict = {}
+    for r in reqs:
+        sid = (r.get("headers") or {}).get(SESSION_HEADER)
+        want[sid] = want.get(sid, 0) + 1
+    gaps = [f"{sid} ({done.get(sid, 0)}/{n})" for sid, n in want.items() if done.get(sid, 0) < n]
+    problems = ([f"worker log {portable(p)} lacks a `Request completed` line for request(s) of session(s) {gaps[:6]}: "
+                 f"the log does not cover the phase, the absence of shrink lines is unobservable"] if gaps else [])
+    return problems, [ln[-300:] for ln in text.splitlines() if SHRINK_MARK in ln]
 
 
 class Watch(threading.Thread):
@@ -857,21 +941,70 @@ def _tool_replay_call(doc: dict, phase_reqs: list, role: str) -> dict:
     return {"name": fn["name"], "arguments": json.loads(fn["arguments"])}
 
 
-def max2_problems(doc: dict, reqs: list, by_id: dict, floors: dict | None = None) -> list:
+def reuse_problems(label: str, t1: dict, t2: dict, min_frac: float) -> list:
+    """S35-P2: turn 2 reuses its session — cached_tokens >= `min_frac` of turn 1's served prompt_tokens."""
+    pt, ct = t1.get("prompt_tokens"), t2.get("cached_tokens")
+    if not (isinstance(pt, int) and not isinstance(pt, bool) and pt > 0):
+        return [f"{label}: turn 1 prompt_tokens {pt!r} (session reuse unmeasurable)"]
+    if not (isinstance(ct, int) and not isinstance(ct, bool) and ct >= min_frac * pt):
+        return [f"{label}: turn 2 cached_tokens {ct!r} < {min_frac:.0%} of turn 1 prompt_tokens {pt} (session not reused)"]
+    return []
+
+
+def tool_turn_problems(doc: dict, reqs: list, by_id: dict, role: str) -> list:
+    """The tool turn: its first call is the fixed replay's call, and the replay yields an assistant answer."""
+    problems = []
+    tool1, tool2 = by_id[f"max2/session-tool/{role}/t1"], by_id[f"max2/session-tool/{role}/t2"]
+    want = _tool_replay_call(doc, reqs, role)
+    calls = tool1["tool_calls"] or []
+    got = None
+    if calls:
+        fn = calls[0].get("function") or {}
+        try:
+            got = {"name": fn.get("name"), "arguments": json.loads(fn.get("arguments") or "null")}
+        except ValueError:
+            got = {"name": fn.get("name"), "arguments": fn.get("arguments")}
+    if tool1["finish_reason"] != "tool_calls" or got != want:
+        problems.append(f"tool {role}: the streamed turn's first call {got!r} (finish {tool1['finish_reason']!r}) is not "
+                        f"the fixed replay's {want!r}")
+    if tool2["finish_reason"] != "stop" or not tool2["content_chars"] or tool2["tool_calls"]:
+        problems.append(f"tool {role}: the replay gave no assistant answer (finish {tool2['finish_reason']!r}, "
+                        f"content chars {tool2['content_chars']}, tool calls {len(tool2['tool_calls'] or [])})")
+    return problems
+
+
+def max2_problems_off(doc: dict, reqs: list, by_id: dict) -> list:
+    """S35-P2, shrink OFF arm: the continuation's turn 2 reuses its session (>= 99 %); the tool-turn checks unchanged. The
+    absence of every shrink line is checked on the phase's complete worker log by `run`; no restore floor exists."""
+    problems = []
+    for role in ("first", "repeat"):
+        t1, t2 = by_id[f"max2/session-continuation/{role}/t1"], by_id[f"max2/session-continuation/{role}/t2"]
+        problems += reuse_problems(f"continuation {role}", t1, t2, REUSE_MIN_FRAC)
+        problems += tool_turn_problems(doc, reqs, by_id, role)
+    return problems
+
+
+def max2_problems(doc: dict, reqs: list, by_id: dict, floors: dict | None = None, *, reuse_min: float | None = None,
+                  ref_lines: dict | None = None) -> list:
     """Session reuse after a shrink attributed to the continuation session (cached_tokens > 0 on turn 2; turn 2's output
     identity is `compare`'s); the restore's size from the shrink log (the forks log no restore line, the floor is re-applied
     on write): the continuation retires twice (two groups of per-layer shrink lines), once before its turn 2 and once from
     turn 2 on, and the second group's per-layer A list (the owned buffers after the restore) and its sum equal the first's
     (the full floor) — both groups go into `floors[role]`; and the
-    tool turn: its first call is the fixed replay's call, and the replay yields an assistant answer."""
+    tool turn: its first call is the fixed replay's call, and the replay yields an assistant answer.
+    S35-P2 (shrink ON arm): `reuse_min` replaces `> 0` by cached_tokens >= reuse_min x turn 1 prompt_tokens, and
+    `ref_lines[role]` (S34's per-group line counts) must equal each retire group's line count."""
     problems = []
     for role in ("first", "repeat"):
         sa = f"s34-continuation-{role}"
         t1, t2 = by_id[f"max2/session-continuation/{role}/t1"], by_id[f"max2/session-continuation/{role}/t2"]
-        tool1, tool2 = by_id[f"max2/session-tool/{role}/t1"], by_id[f"max2/session-tool/{role}/t2"]
-        if not (t2["cached_tokens"] or 0) > 0:
+        tool1 = by_id[f"max2/session-tool/{role}/t1"]
+        if reuse_min is not None:
+            problems += reuse_problems(f"continuation {role}", t1, t2, reuse_min)
+        elif not (t2["cached_tokens"] or 0) > 0:
             problems.append(f"continuation {role}: no session reuse (cached_tokens {t2['cached_tokens']!r})")
         before_t2 = {t1["id"], tool1["id"]}
+        tool2 = by_id[f"max2/session-tool/{role}/t2"]
         shr = [e for x in (t1, tool1, t2, tool2) for e in x["log"]["events"] if e["session"] == sa and e["kind"] == "shrink"]
         if not any(e["window"] in before_t2 for e in shr):
             problems.append(f"continuation {role}: no shrink line attributed to session {sa} before its turn 2")
@@ -898,22 +1031,62 @@ def max2_problems(doc: dict, reqs: list, by_id: dict, floors: dict | None = None
             elif l2 != l1 or a2 != a1:
                 problems.append(f"continuation {role}: the restore did not re-reserve the full floor on every layer (second "
                                 f"retire's A {a2} MiB over {len(l2)} layer line(s) != first's {a1} MiB over {len(l1)})")
-        want = _tool_replay_call(doc, reqs, role)
-        calls = tool1["tool_calls"] or []
-        got = None
-        if calls:
-            fn = calls[0].get("function") or {}
-            try:
-                got = {"name": fn.get("name"), "arguments": json.loads(fn.get("arguments") or "null")}
-            except ValueError:
-                got = {"name": fn.get("name"), "arguments": fn.get("arguments")}
-        if tool1["finish_reason"] != "tool_calls" or got != want:
-            problems.append(f"tool {role}: the streamed turn's first call {got!r} (finish {tool1['finish_reason']!r}) is not "
-                            f"the fixed replay's {want!r}")
-        if tool2["finish_reason"] != "stop" or not tool2["content_chars"] or tool2["tool_calls"]:
-            problems.append(f"tool {role}: the replay gave no assistant answer (finish {tool2['finish_reason']!r}, "
-                            f"content chars {tool2['content_chars']}, tool calls {len(tool2['tool_calls'] or [])})")
+            if ref_lines is not None and [len(g1), len(g2)] != list(ref_lines.get(role) or []):
+                problems.append(f"continuation {role}: retire groups hold {[len(g1), len(g2)]} per-layer shrink line(s), "
+                                f"S34's record holds {ref_lines.get(role)!r} for this model")
+        problems += tool_turn_problems(doc, reqs, by_id, role)
     return problems
+
+
+# ------------------------------------------------------------------------------------------------ S35-P2 helpers
+def pinned_problems(req_sha: str, pinned) -> None:
+    """S35-P2 scope 2: both arms run S34's committed requests.json, its sha256 pinned by the caller (no re-freeze)."""
+    if not pinned:
+        raise Refused(f"--profile {PROFILE_S35} needs --requests-sha256 (the pinned sha256 of S34's requests.json)")
+    if req_sha != pinned:
+        raise Refused(f"requests file sha256 {req_sha} is not the pinned {pinned} (S34's exact fixtures only)")
+
+
+def refuse_s34_record(path) -> None:
+    """The S34 record directory and its files are never written by the S35 profile."""
+    rp = Path(path).resolve()
+    for anc in (rp, *rp.parents):
+        if anc.parts[-len(S34_RECORD_PARTS):] == S34_RECORD_PARTS:
+            raise Refused(f"{portable(rp)} lies in the S34 record directory (never written by S35)")
+
+
+def registry_shrink(registry: Path) -> str:
+    """The arm's own shrink fact: V's `cache_session_shrink`, set explicitly as a boolean ('on' / 'off')."""
+    _, e = registry_entry(registry)
+    v = e.get(CHANGED_KEY)
+    if not isinstance(v, bool):
+        raise Refused(f"{portable(registry)}: {MODEL} {CHANGED_KEY} is {v!r}; the S35 profile needs an explicit boolean "
+                      f"(mlx-serve passes the worker flag only when the registry sets the key)")
+    return "on" if v else "off"
+
+
+def layer_lines_reference(path, req_sha: str) -> dict:
+    """S34's per-retire-group line counts for this model (its max2 `restore_floor_mib[role].lines`), from an S34 arm record
+    of the same request set: {path, sha256, lines: {role: [n1, n2]}}."""
+    if not path:
+        raise Refused("a shrink-ON arm under the S35 profile needs --layer-lines-from <S34 arm record> (per-group line counts)")
+    p = Path(path)
+    try:
+        rec = json.loads(p.read_text())
+    except (OSError, ValueError) as e:
+        raise Refused(f"--layer-lines-from {portable(p)} unreadable: {type(e).__name__}") from e
+    if rec.get("schema") != SCHEMA_ARM or rec.get("model") != MODEL or rec.get("requests_sha256") != req_sha:
+        raise Refused(f"--layer-lines-from {portable(p)} is not an S34 arm record of {MODEL} on this request set")
+    floors = ((rec.get("phases") or {}).get("max2") or {}).get("restore_floor_mib") or {}
+    lines = {}
+    for role in ("first", "repeat"):
+        ln = (floors.get(role) or {}).get("lines")
+        if not (isinstance(ln, list) and len(ln) == 2 and all(isinstance(x, int) and not isinstance(x, bool) and x > 0
+                                                              for x in ln)):
+            raise Refused(f"--layer-lines-from {portable(p)}: max2 restore floor {role} records no per-group line counts "
+                          f"({ln!r})")
+        lines[role] = ln
+    return {"path": portable(p.resolve()), "sha256": sha256_file(p), "lines": lines}
 
 
 def cmd_run(a) -> int:
@@ -926,10 +1099,21 @@ def cmd_run(a) -> int:
         wt, registry = Path(a.arm_worktree).resolve(), Path(a.registry).resolve()
         if registry != (wt / "main_models.yaml").resolve():
             raise Refused(f"--registry must be the arm worktree's main_models.yaml, got {portable(registry)}")
+        profile = getattr(a, "profile", PROFILE_S34)
+        s35 = profile == PROFILE_S35
+        arm_shrink, ref = None, None
+        if s35:      # S35-P2: S34's exact fixtures (pinned sha), the arm's shrink fact from its registry, never S34's record
+            pinned_problems(req_sha, a.requests_sha256)
+            refuse_s34_record(out)
+            arm_shrink = registry_shrink(registry)
+            if arm_shrink == "on" and phase == "max2":      # only OLD's max2 consumes the per-group line counts
+                ref = layer_lines_reference(a.layer_lines_from, req_sha)
         prior = json.loads(out.read_text()) if out.exists() else None
         if prior is not None:
             if prior.get("schema") != SCHEMA_ARM or prior.get("requests_sha256") != req_sha:
                 raise Refused(f"{out} holds another schema / request set")
+            if prior.get("profile", PROFILE_S34) != profile:
+                raise Refused(f"{out} was recorded under profile {prior.get('profile', PROFILE_S34)!r}, not {profile!r}")
             if phase in (prior.get("phases") or {}):
                 raise Refused(f"{out} already holds phase {phase}")
             if prior.get("arm_worktree") != portable(wt):
@@ -952,10 +1136,13 @@ def cmd_run(a) -> int:
         if not a.worker_log:
             raise Refused("--worker-log is required: the fresh file this phase's worker logs to (its MLX_VLM_LOG_FILE)")
         wlog = Path(a.worker_log).resolve()
-        private = Path(a.private_dir).resolve() if a.private_dir else default_private_dir().resolve()
+        private = (Path(a.private_dir).resolve() if a.private_dir
+                   else default_private_dir("shrink-off-s35" if s35 else "carry-over-s34").resolve())
         for pub in (out.resolve().parent, wt):
             if private == pub or str(private).startswith(str(pub) + os.sep):
                 raise Refused(f"--private-dir {portable(private)} lies inside {portable(pub)} (raw answers are never published)")
+        if s35:
+            refuse_s34_record(private)      # the S34 record tree is never written by S35, raw answers included
         if wlog.exists() and "Request completed" in wlog.read_text(errors="replace"):
             raise Refused(f"worker log {portable(wlog)} already records traffic (each phase needs a fresh log)")
         private.mkdir(parents=True, exist_ok=True)
@@ -984,7 +1171,8 @@ def cmd_run(a) -> int:
         wres = send(warm, doc["bodies"][warm["body_sha256"]], a.timeout)
         rows.append({"id": warm["id"], "request_sha256": warm["request_sha256"], **wres})
         try:
-            entry = check_arm(prov, reader, registry=registry, wt=wt, phase=phase, worker_log=wlog, entry_block=entry_router)
+            entry = check_arm(prov, reader, registry=registry, wt=wt, phase=phase, worker_log=wlog, entry_block=entry_router,
+                              **({"explicit_shrink": True} if s35 else {}))
             active = {k: v for k, v in entry["tq4_route_counts"].items() if not k.startswith("fallback:")}
             if sum(active.values()) <= 0:
                 raise Refused(f"no active TQ4 route counter positive after the warm-up (fallback-only or zero): "
@@ -1021,7 +1209,7 @@ def cmd_run(a) -> int:
                 f"wall {res['wall_s']} s")
         try:
             exit_ = check_arm(prov, reader, registry=registry, wt=wt, phase=phase, worker_log=wlog, entry_block=entry_router,
-                              worker_entry=entry["worker"])
+                              worker_entry=entry["worker"], **({"explicit_shrink": True} if s35 else {}))
             problems = []
             fx = rows[1:]
             if [x["id"] for x in rows] != [r["id"] for r in reqs]:
@@ -1035,9 +1223,27 @@ def cmd_run(a) -> int:
                 bad = answer_problems(x)
                 if bad:
                     problems.append(f"{x['id']}: {bad}")
-            if phase == "max2":
+            if phase == "max2" and not s35:
                 attempt["restore_floor_mib"] = floors = {}
                 problems += max2_problems(doc, reqs, {x["id"]: x for x in fx}, floors)
+            elif phase == "max2" and arm_shrink == "on":
+                attempt["restore_floor_mib"] = floors = {}
+                problems += max2_problems(doc, reqs, {x["id"]: x for x in fx}, floors, reuse_min=REUSE_MIN_FRAC,
+                                          ref_lines=ref["lines"])
+            elif phase == "max2":
+                attempt["restore_floor_mib"] = dict(RESTORE_FLOOR_NA)
+                problems += max2_problems_off(doc, reqs, {x["id"]: x for x in fx})
+            if s35:
+                if exit_["runtime_slice"].get(CHANGED_KEY) != arm_shrink:
+                    problems.append(f"runtime slice {CHANGED_KEY}={exit_['runtime_slice'].get(CHANGED_KEY)!r}, the arm's "
+                                    f"registry says {arm_shrink!r}")
+                if arm_shrink == "off":      # the phase's complete worker log (warm-up to exit), not only the request windows
+                    cover, lines = shrink_off_scan(wlog, reqs)
+                    problems += cover      # missing coverage refuses: "no shrink line" would be unobserved, not observed
+                    attempt["shrink_lines_in_worker_log"] = len(lines) if not cover else None
+                    if lines:
+                        problems.append(f"shrink OFF arm: {len(lines)} {SHRINK_MARK} line(s) in the phase's worker log "
+                                        f"(first: {lines[0]!r})")
             if problems:
                 raise Refused("; ".join(problems))
         except Refused as e:
@@ -1066,6 +1272,10 @@ def cmd_run(a) -> int:
                     "requests_sha256": req_sha, "roster_sha256": doc["roster_sha256"], "arm_worktree": portable(wt),
                     "registry": portable(registry), "registry_sha256": sha256_file(registry), "pins": pins,
                     "instrument_sha256": sha256_file(__file__), "phases": {}}
+    if s35 and prior is None:
+        rec.update({"profile": PROFILE_S35, "requests_pinned_sha256": a.requests_sha256, CHANGED_KEY: arm_shrink})
+    if ref is not None:      # recorded with the phase that consumed it (OLD max2)
+        attempt["layer_lines_reference"] = ref
     if rec["registry_sha256"] != sha256_file(registry):
         print("REFUSED: arm registry content changed since the earlier phase", file=sys.stderr)
         return 2
@@ -1080,7 +1290,11 @@ def first_diff(x, y) -> int:
     return next((i for i, (p, q) in enumerate(zip(x, y)) if p != q), min(len(x), len(y)))
 
 
-def diff_rows(ra: dict, rb: dict, raw_a: dict | None = None, raw_b: dict | None = None) -> dict | None:
+RAW_FIELDS = ("reasoning", "content", "tool_calls")         # S35-P2: per-field raw digests, each compared on its own
+
+
+def diff_rows(ra: dict, rb: dict, raw_a: dict | None = None, raw_b: dict | None = None, *,
+              per_field: bool = False) -> dict | None:
     """None when identical by the rule, else {field: detail}. Decoded text is decided on the digest of the RAW text (the
     published copy is scrubbed); the first-difference position comes from the private raw rows when available, else from
     the published copy (labelled). Token ids are compared when both sides return them; ids on one side only are a
@@ -1095,6 +1309,10 @@ def diff_rows(ra: dict, rb: dict, raw_a: dict | None = None, raw_b: dict | None 
         k = first_diff(ta, tb)
         d["text"] = {"first_difference_char": k, "position_from": src,
                      "a": scrub(ta[k:k + 60]), "b": scrub(tb[k:k + 60])}
+    if per_field:      # S35-P2: the joined text alone can hide a reasoning / content boundary shift
+        fd = [f for f in RAW_FIELDS if ra["raw_sha256"].get(f) != rb["raw_sha256"].get(f)]
+        if fd:
+            d["raw_fields"] = fd
     if ra["completion_tokens"] != rb["completion_tokens"]:
         d["completion_tokens"] = [ra["completion_tokens"], rb["completion_tokens"]]
     if ra["finish_reason"] != rb["finish_reason"]:
@@ -1154,10 +1372,68 @@ def private_rows(phase_rec: dict) -> dict | None:
         return None
 
 
+def proof_problems(proof: dict, A: dict, B: dict) -> list:
+    """S35-P2: the recorded one-field proof names exactly these two arm records (heads, registries, fork gitlinks), NEW is
+    OLD's single-parent child, and the gitlinks are equal on both arms."""
+    p = []
+    if proof.get("schema") != SCHEMA_PROOF or proof.get("status") != "ok":
+        return [f"proof: schema {proof.get('schema')!r} / status {proof.get('status')!r} (need {SCHEMA_PROOF!r} / 'ok')"]
+    pa, pb = A.get("pins") or {}, B.get("pins") or {}
+    for name, rec, pins in (("old", A, pa), ("new", B, pb)):
+        side = proof.get(name) or {}
+        if side.get("head") != pins.get("head"):
+            p.append(f"proof {name} head {str(side.get('head'))[:12]} != {name} arm head {str(pins.get('head'))[:12]}")
+        if side.get("registry_sha256") != rec.get("registry_sha256"):
+            p.append(f"proof {name} registry sha256 != the {name} arm's recorded registry")
+    if not proof.get("main") or proof.get("main") != pa.get("head"):
+        p.append(f"proof main {str(proof.get('main'))[:12]} != old arm head {str(pa.get('head'))[:12]} (OLD must be main)")
+    if pb.get("parents") != [pa.get("head")]:
+        p.append(f"new arm's parents {pb.get('parents')!r} are not exactly [old head]")
+    ga = {k: (v or {}).get("gitlink") for k, v in (pa.get("submodules") or {}).items()}
+    gb = {k: (v or {}).get("gitlink") for k, v in (pb.get("submodules") or {}).items()}
+    if not ga or not all(ga.values()) or ga != gb or ga != proof.get("gitlinks"):
+        p.append(f"fork gitlinks not equal on both arms and the proof (old {ga}, new {gb}, proof {proof.get('gitlinks')})")
+    want = {"model": MODEL, "key": CHANGED_KEY, "old": CHANGED_VALUES[0], "new": CHANGED_VALUES[1]}
+    if proof.get("changed") != want:
+        p.append(f"proof changed field {proof.get('changed')!r} is not {want!r}")
+    return p
+
+
+def slice_problems_s35(A: dict, B: dict) -> list:
+    """S35-P2 scope 3: in both phases, entry and exit, every runtime-slice key present (non-null) and equal on both arms,
+    except `cache_session_shrink`, which must be exactly 'on' (OLD) -> 'off' (NEW)."""
+    p = []
+    for ph in PHASES:
+        for side in ("entry", "exit"):
+            sa = ((A["phases"][ph].get(side) or {}).get("runtime_slice"))
+            sb = ((B["phases"][ph].get(side) or {}).get("runtime_slice"))
+            if not isinstance(sa, dict) or not isinstance(sb, dict):
+                p.append(f"phase {ph} {side}: a runtime slice is missing")
+                continue
+            for k in sorted(set(RUNTIME_SLICE_KEYS) | set(sa) | set(sb)):
+                va, vb = sa.get(k), sb.get(k)
+                if va is None or vb is None:
+                    p.append(f"phase {ph} {side}: runtime slice key {k} missing (old {va!r}, new {vb!r})")
+                elif k == CHANGED_KEY:
+                    if (va, vb) != CHANGED_SLICE:
+                        p.append(f"phase {ph} {side}: {k} old {va!r} -> new {vb!r}, only "
+                                 f"{CHANGED_SLICE[0]!r} -> {CHANGED_SLICE[1]!r} is admitted")
+                elif va != vb:
+                    p.append(f"phase {ph} {side}: runtime slice {k} differs old {va!r} new {vb!r}")
+    return p
+
+
 def cmd_compare(a) -> int:
+    s35 = getattr(a, "profile", PROFILE_S34) == PROFILE_S35
+    proof = None
     try:
         doc, req_sha = load_requests(a.requests)
         A, B = json.loads(Path(a.old).read_text()), json.loads(Path(a.new).read_text())
+        if s35:
+            pinned_problems(req_sha, a.requests_sha256)
+            if not a.proof:
+                raise Refused(f"--profile {PROFILE_S35} needs --proof <proof.json> (prove-arms)")
+            proof = json.loads(Path(a.proof).read_text())
     except (Refused, OSError, ValueError) as e:
         print(json.dumps({"error": f"REFUSED: {e}"}))
         return 2
@@ -1176,8 +1452,14 @@ def cmd_compare(a) -> int:
     pa, pb = A.get("pins"), B.get("pins")
     if not isinstance(pa, dict) or not isinstance(pb, dict):
         errors.append("an arm file records no pins")
-    else:
+    elif not s35:
         errors += [f"old and new are the same stack: {w}" for w in same_stack(pa, pb)]
+    else:      # S35-P2: equal fork gitlinks are required (one-field arm); equal heads still refuse
+        errors += [f"old and new are the same stack: {w}" for w in same_stack(pa, pb) if w.startswith("equal pins.head")]
+        errors += proof_problems(proof if isinstance(proof, dict) else {}, A, B)
+        for name, X, want in (("old", A, CHANGED_SLICE[0]), ("new", B, CHANGED_SLICE[1])):
+            if X.get("profile") != PROFILE_S35 or X.get(CHANGED_KEY) != want:
+                errors.append(f"{name}: not recorded under profile {PROFILE_S35} with {CHANGED_KEY}={want!r}")
     if errors:
         print(json.dumps({"error": "REFUSED", "problems": errors}))
         return 2
@@ -1202,16 +1484,23 @@ def cmd_compare(a) -> int:
                     errors.append(f"{name}: {r['id']} request sha differs from the frozen set")
                 elif not isinstance(g.get("raw_sha256"), dict) or not isinstance(g["raw_sha256"].get("text"), str):
                     errors.append(f"{name}: {r['id']} carries no digest of its raw response")
+                elif s35 and not all(isinstance(g["raw_sha256"].get(f), str) and g["raw_sha256"][f] for f in RAW_FIELDS):
+                    errors.append(f"{name}: {r['id']} lacks a per-field raw digest ({', '.join(RAW_FIELDS)} all needed)")
                 else:
                     got[r["id"]] = g
             raw.update(private_rows(X["phases"][ph]) or {})
         rows[name], raws[name] = got, raw
-    for ph in PHASES:      # the first manifest's runtime slice: equal on OLD and NEW for the structural keys
+    if s35:
+        errors += slice_problems_s35(A, B)
+    for ph in PHASES if not s35 else ():      # the first manifest's runtime slice: equal on OLD and NEW for the structural keys
         sa, sb = A["phases"][ph]["entry"]["runtime_slice"], B["phases"][ph]["entry"]["runtime_slice"]
         if sa != sb:
             errors.append(f"phase {ph}: runtime slices differ old {sa} new {sb}")
     floors = {}
-    for name, X in (("old", A), ("new", B)):     # the restore's size (spec v1.5): both A values, per continuation role
+    if s35 and B["phases"]["max2"].get("restore_floor_mib") != RESTORE_FLOOR_NA:
+        errors.append(f"new: max2 restore floor is {B['phases']['max2'].get('restore_floor_mib')!r}, the shrink OFF arm "
+                      f"records the not-applicable marker")
+    for name, X in ((("old", A), ("new", B)) if not s35 else (("old", A),)):     # the restore's size (spec v1.5)
         f = X["phases"]["max2"].get("restore_floor_mib") or {}
         got = {role: (f.get(role) or {}) for role in ("first", "repeat")}
 
@@ -1232,7 +1521,9 @@ def cmd_compare(a) -> int:
         ra, rb = rows["old"][r["id"]], rows["new"][r["id"]]
         has = (isinstance(ra.get("token_ids"), list), isinstance(rb.get("token_ids"), list))
         token_ids["compared" if all(has) else "one_side_only" if any(has) else "neither"] += 1
-        d = diff_rows(ra, rb, raws["old"].get(r["id"]), raws["new"].get(r["id"]))
+        d = diff_rows(ra, rb, raws["old"].get(r["id"]), raws["new"].get(r["id"]), per_field=s35)
+        if s35 and ra.get("cached_tokens") != rb.get("cached_tokens"):      # S35-P2: equal session reuse per request
+            d = {**(d or {}), "cached_tokens": [ra.get("cached_tokens"), rb.get("cached_tokens")]}
         if d:
             differ.append({"id": r["id"], **d})
             print(f"{r['id']}: DIFFER {json.dumps(d, ensure_ascii=False)}")
@@ -1241,12 +1532,17 @@ def cmd_compare(a) -> int:
             if r["role"] != "first":
                 continue
             rep = r["id"].replace("/first/", "/repeat/")
-            d = diff_rows(rows[name][r["id"]], rows[name][rep], raws[name].get(r["id"]), raws[name].get(rep))
+            d = diff_rows(rows[name][r["id"]], rows[name][rep], raws[name].get(r["id"]), raws[name].get(rep),
+                          per_field=s35)
             if d:
                 repeat_bad.append({"arm": name, "id": r["id"], **d})
                 print(f"{name} repeat control {r['id']}: DIFFER {json.dumps(d, ensure_ascii=False)}")
-    floor_bad = [{"role": role, "old": floors["old"][role], "new": floors["new"][role]}
-                 for role in ("first", "repeat") if floors["old"][role] != floors["new"][role]]
+    if s35:      # the NEW arm has no restore floor (marker): never compared across arms
+        floors["new"] = dict(RESTORE_FLOOR_NA)
+        floor_bad = []
+    else:
+        floor_bad = [{"role": role, "old": floors["old"][role], "new": floors["new"][role]}
+                     for role in ("first", "repeat") if floors["old"][role] != floors["new"][role]]
     for fb in floor_bad:
         o, n = fb["old"], fb["new"]
         print(f"restore floor {fb['role']}: DIFFER old A1/A2 {[o['a1_mib'], o['a2_mib']]} MiB over "
@@ -1262,6 +1558,18 @@ def cmd_compare(a) -> int:
                "restore_floor_mib": floors, "restore_floor_equal": not floor_bad,
                "verdict": ("CARRIES (output-identical)" if not differ and not repeat_bad and not floor_bad
                            else "STOP (differences to the operator)")}
+    if s35:
+        summary.update({"profile": PROFILE_S35,
+                        "decided_on": "sha256 of the raw response fields: joined text AND each of "
+                                      f"{', '.join(RAW_FIELDS)} (all required)",
+                        "restore_floor_equal": "not compared (shrink OFF arm: not applicable)",
+                        "changed_field": {"model": MODEL, "name": CHANGED_KEY, "old": CHANGED_SLICE[0],
+                                          "new": CHANGED_SLICE[1]},
+                        "changed_field_text": f"{CHANGED_KEY} {CHANGED_SLICE[0]} → {CHANGED_SLICE[1]}",
+                        "cached_tokens_compared": "per request, old vs new",
+                        "runtime_slice_new": B["phases"]["max1"]["entry"]["runtime_slice"],
+                        "proof": {k: proof.get(k) for k in ("main", "old", "new", "gitlinks", "changed")}})
+        print(f"changed field: {CHANGED_KEY} {CHANGED_SLICE[0]} → {CHANGED_SLICE[1]} ({MODEL})")
     print(json.dumps(summary, ensure_ascii=False))
     return 0 if not differ and not repeat_bad and not floor_bad else 3
 
@@ -1372,6 +1680,495 @@ def cmd_smoke(a) -> int:
     return 0
 
 
+# ------------------------------------------------------------------------------------------------ S35-P2 prove-arms
+def _blob(wt: Path, rev: str, path: str) -> bytes:
+    r = subprocess.run(["git", "cat-file", "blob", f"{rev}:{path}"], cwd=str(wt), capture_output=True, timeout=120)
+    if r.returncode != 0:
+        raise Refused(f"git cat-file blob {rev[:12]}:{path} failed: {r.stderr.decode(errors='replace')[:200]}")
+    return r.stdout
+
+
+def _ydiff(x, y, path="", out=None) -> list:
+    """Paths where two parsed YAML documents differ (first 10)."""
+    out = [] if out is None else out
+    if len(out) >= 10:
+        return out
+    if isinstance(x, dict) and isinstance(y, dict):
+        for k in sorted(set(x) | set(y), key=str):
+            if k not in x or k not in y:
+                out.append(f"{path}/{k} ({'added' if k not in x else 'removed'})")
+            else:
+                _ydiff(x[k], y[k], f"{path}/{k}", out)
+    elif isinstance(x, list) and isinstance(y, list) and len(x) == len(y):
+        for i, (p, q) in enumerate(zip(x, y)):
+            name = p.get("name") if isinstance(p, dict) and isinstance(p.get("name"), str) else i
+            _ydiff(p, q, f"{path}[{name}]", out)
+    elif type(x) is not type(y) or x != y:
+        out.append(f"{path or '/'}: {x!r:.60} -> {y!r:.60}")
+    return out
+
+
+def one_field_proof(old_wt: Path, new_wt: Path, main_sha: str) -> dict:
+    """S35-P2 scope 1, from git facts only: OLD's HEAD is `main_sha` (the stack repository's `main`, resolved once by the
+    runner); NEW's HEAD is a single-parent child of OLD's HEAD; the unfiltered tree diff OLD -> NEW is exactly
+    `main_models.yaml` (mode unchanged); parsed, the two committed blobs differ only in V's `cache_session_shrink`
+    true -> false; both fork gitlinks equal and checked out as pinned; both worktrees clean."""
+    import yaml      # lazy
+    if not (isinstance(main_sha, str) and re.fullmatch(r"[0-9a-f]{40}", main_sha)):
+        raise Refused(f"--main-sha {main_sha!r}: need the full 40-hex sha of the stack repository's main")
+    po, pn = arm_pins(old_wt), arm_pins(new_wt)          # clean worktree + fork checkouts == gitlinks (refuses otherwise)
+    oh, nh = po["head"], pn["head"]
+    if oh != main_sha:
+        raise Refused(f"OLD HEAD {oh[:12]} is not main {main_sha[:12]} (OLD must be the current main)")
+    if oh == nh:
+        raise Refused(f"OLD and NEW worktrees are at the same commit {oh[:12]}")
+    if pn["parents"] != [oh]:
+        raise Refused(f"NEW HEAD {nh[:12]} is not a single-parent child of OLD HEAD {oh[:12]} (parents "
+                      f"{[p[:12] for p in pn['parents']]})")
+    go = {k: v["gitlink"] for k, v in po["submodules"].items()}
+    gn = {k: v["gitlink"] for k, v in pn["submodules"].items()}
+    if go != gn:
+        raise Refused(f"fork gitlinks differ: OLD {go} NEW {gn} (a one-field arm keeps both forks)")
+    raw = git(["diff-tree", "-r", "-z", "--raw", "--no-renames", "--ignore-submodules=none", oh, nh], new_wt)
+    parts = raw.split("\0")
+    entries = []
+    for meta, path in zip(parts[0::2], parts[1::2]):
+        if meta.startswith(":"):
+            m = meta[1:].split()
+            entries.append({"path": path, "mode_old": m[0], "mode_new": m[1], "status": m[4] if len(m) > 4 else None})
+    if [e["path"] for e in entries] != ["main_models.yaml"]:
+        raise Refused(f"the tree diff OLD -> NEW is {[e['path'] for e in entries][:10]}, not exactly ['main_models.yaml']")
+    if entries[0]["status"] != "M" or entries[0]["mode_old"] != entries[0]["mode_new"]:
+        raise Refused(f"main_models.yaml change is {entries[0]} (needs a content-only modification, mode unchanged)")
+    bo, bn = _blob(new_wt, oh, "main_models.yaml"), _blob(new_wt, nh, "main_models.yaml")
+    for name, wt, b in (("OLD", old_wt, bo), ("NEW", new_wt, bn)):
+        if sha256_file(wt / "main_models.yaml") != sha256_bytes(b):
+            raise Refused(f"{name} worktree main_models.yaml differs from its committed blob")
+    try:
+        do, dn = yaml.safe_load(bo), yaml.safe_load(bn)
+    except yaml.YAMLError as e:
+        raise Refused(f"a committed main_models.yaml does not parse: {type(e).__name__}") from e
+
+    def v_of(d, name):
+        vs = [e for e in ((d or {}).get("models") or []) if isinstance(e, dict) and e.get("name") == MODEL]
+        if len(vs) != 1:
+            raise Refused(f"{name} main_models.yaml holds {len(vs)} entries named {MODEL} (need exactly one)")
+        return vs[0]
+    vo, vn = v_of(do, "OLD"), v_of(dn, "NEW")
+    if vo.get(CHANGED_KEY) is not CHANGED_VALUES[0] or vn.get(CHANGED_KEY) is not CHANGED_VALUES[1]:
+        raise Refused(f"{MODEL} {CHANGED_KEY}: OLD {vo.get(CHANGED_KEY)!r} -> NEW {vn.get(CHANGED_KEY)!r} (need "
+                      f"{CHANGED_VALUES[0]!r} -> {CHANGED_VALUES[1]!r})")
+    vo.pop(CHANGED_KEY)
+    vn.pop(CHANGED_KEY)
+    rest = _ydiff(do, dn)
+    if rest or do != dn:
+        raise Refused(f"main_models.yaml differs beyond {MODEL} {CHANGED_KEY}: {rest[:5]}")
+    return {"schema": SCHEMA_PROOF, "status": "ok", "at": now(), "model": MODEL, "main": main_sha,
+            "changed": {"model": MODEL, "key": CHANGED_KEY, "old": CHANGED_VALUES[0], "new": CHANGED_VALUES[1]},
+            "old": {"head": oh, "worktree": portable(old_wt), "registry_sha256": sha256_bytes(bo)},
+            "new": {"head": nh, "parents": pn["parents"], "worktree": portable(new_wt), "registry_sha256": sha256_bytes(bn)},
+            "tree_diff": entries, "gitlinks": go, "pins": {"old": po, "new": pn}}
+
+
+def cmd_prove_arms(a) -> int:
+    out = Path(a.out)
+    try:
+        if out.exists():
+            raise Refused(f"{out} exists (a proof is never overwritten)")
+        refuse_s34_record(out)
+        proof = one_field_proof(Path(a.old_worktree).resolve(), Path(a.new_worktree).resolve(), a.main_sha)
+    except (Refused, OSError, ValueError) as e:
+        print(f"REFUSED: {e}", file=sys.stderr)
+        return 2
+    out.parent.mkdir(parents=True, exist_ok=True)
+    with open(out, "x") as f:
+        f.write(json.dumps(proof, indent=1, ensure_ascii=False) + "\n")
+    print(json.dumps({"out": str(out), "old": proof["old"]["head"], "new": proof["new"]["head"],
+                      "changed": f"{CHANGED_KEY} {CHANGED_VALUES[0]} -> {CHANGED_VALUES[1]}"}))
+    return 0
+
+
+# ------------------------------------------------------------------------------------------- S35-P2 freeze-capacity
+def load_tokenizer(name: str, factory: str | None = None, revision: str | None = None):
+    """V's tokenizer (lazy). `factory` = 'module:callable', called with the name (the test seam: no real tokenizer)."""
+    if factory:
+        import importlib
+        mod, _, attr = factory.partition(":")
+        if not mod or not attr:
+            raise Refused(f"--tokenizer-factory {factory!r}: need module:callable")
+        return getattr(importlib.import_module(mod), attr)(name)
+    from transformers import AutoTokenizer  # noqa: E402  lazy: heavy
+    return AutoTokenizer.from_pretrained(name, **({"revision": revision} if revision else {}))
+
+
+def chat_tokens(tok, messages: list) -> int:
+    """Input tokens of `messages` with V's chat template, generation prompt added, thinking as deployed."""
+    ids = tok.apply_chat_template(messages, tokenize=True, add_generation_prompt=True, enable_thinking=CAP_ENABLE_THINKING)
+    if hasattr(ids, "keys"):
+        ids = ids["input_ids"]
+    if ids and isinstance(ids[0], (list, tuple)):
+        ids = ids[0]
+    return len(ids)
+
+
+def snapshot_revision(tok) -> tuple[str | None, str | None]:
+    """The tokenizer's resolved local snapshot revision, when available: (revision, where it was read). A local HF-cache
+    path `.../snapshots/<rev>/...` first, then the commit hash transformers records on load; else (None, None)."""
+    nop = getattr(tok, "name_or_path", None)
+    if isinstance(nop, str) and nop:
+        parts = Path(nop).parts
+        if "snapshots" in parts[:-1]:
+            rev = parts[parts.index("snapshots") + 1]
+            if re.fullmatch(r"[0-9a-f]{40}", rev):
+                return rev, "name_or_path snapshots/<rev>"
+    ch = (getattr(tok, "init_kwargs", None) or {}).get("_commit_hash")
+    if isinstance(ch, str) and re.fullmatch(r"[0-9a-f]{40}", ch):
+        return ch, "init_kwargs._commit_hash"
+    return None, None
+
+
+def tokenizer_facts(tok, name: str) -> dict:
+    tmpl = getattr(tok, "chat_template", None)
+    try:
+        vocab = len(tok)
+    except TypeError:
+        vocab = None
+    rev, rev_src = snapshot_revision(tok)
+    return {"name": name, "name_or_path": portable(getattr(tok, "name_or_path", None) or name),
+            "snapshot_revision": rev, "snapshot_revision_source": rev_src,
+            "commit": (getattr(tok, "init_kwargs", None) or {}).get("_commit_hash"),
+            "chat_template_sha256": sha256_bytes(tmpl.encode("utf-8")) if isinstance(tmpl, str) else None,
+            "vocab": vocab, "enable_thinking": CAP_ENABLE_THINKING, "add_generation_prompt": True}
+
+
+def cap_messages(code: str) -> list:
+    return [{"role": "user", "content": CAP_PREFIX + code + CAP_SUFFIX}]
+
+
+def cap_turn2(t1: list) -> list:
+    return t1 + [{"role": "assistant", "content": CAP_ECHO}, {"role": "user", "content": CAP_T2_USER}]
+
+
+def size_prompt(tok, window: str, target: int, tol: int) -> tuple[int, int]:
+    """The largest prefix of `window` (chars) whose turn-1 messages count <= target tokens; refuses below target - tol."""
+    def count(n):
+        return chat_tokens(tok, cap_messages(window[:n]))
+    if count(len(window)) <= target:
+        raise Refused(f"a {len(window)}-char corpus window holds <= {target} tokens: cannot size the prompt")
+    lo, hi = 1, len(window)
+    if count(lo) > target:
+        raise Refused(f"the prompt frame alone exceeds {target} tokens")
+    while lo < hi:
+        mid = (lo + hi + 1) // 2
+        if count(mid) <= target:
+            lo = mid
+        else:
+            hi = mid - 1
+    c = count(lo)
+    if not target - tol <= c <= target:
+        raise Refused(f"sized prompt holds {c} tokens, outside [{target - tol}, {target}]")
+    return lo, c
+
+
+def capacity_layout() -> list:
+    """The capacity roster in send order: warm-up; A t1, B t1; a 10 s idle; A t2, B t2."""
+    rows = [dict(phase="capacity", fixture="warmup", kind="warmup", role="warmup", turn=1, session="s35-capacity-warmup",
+                 idle_before_s=0)]
+    for turn, idle in ((1, 0), (2, CAP_IDLE_S)):
+        for i, s in enumerate(CAP_SEEDS):
+            rows.append(dict(phase="capacity", fixture=f"session-{s}", kind="capacity", role="first", turn=turn,
+                             session=f"s35-capacity-{s}", idle_before_s=idle if i == 0 else 0))
+    return rows
+
+
+def capacity_roster_problems(doc: dict) -> list:
+    reqs, want = doc.get("requests") or [], capacity_layout()
+    if [r.get("id") for r in reqs] != [request_id(w) for w in want]:
+        return [f"capacity roster {[r.get('id') for r in reqs]} is not the registered layout"]
+    p = []
+    for i, (r, w) in enumerate(zip(reqs, want)):
+        bad = [k for k in ("phase", "fixture", "kind", "role", "turn", "idle_before_s") if r.get(k) != w[k]]
+        if r.get("order") != i:
+            bad.append("order")
+        if r.get("headers") != {SESSION_HEADER: w["session"]}:
+            bad.append("session")
+        if r.get("stream") is not False:
+            bad.append("stream")
+        if w["kind"] == "capacity" and not (isinstance(r.get("frozen_prompt_tokens"), int) and r["frozen_prompt_tokens"] > 0):
+            bad.append("frozen_prompt_tokens")
+        if bad:
+            p.append(f"{r.get('id')}: {bad} differ from the registered capacity layout")
+    return p
+
+
+def cmd_freeze_capacity(a, tokenizer=None) -> int:
+    out = Path(a.out)
+    if out.exists():
+        print(f"REFUSED: {out} exists (a frozen request set is never overwritten)", file=sys.stderr)
+        return 2
+    try:
+        import random
+        refuse_s34_record(out)
+        src_doc, src_sha = load_requests(a.requests)
+        corpus = src_doc.get("corpus") or {}
+        text, got = corpus_text(Path(a.corpus_root), corpus.get("commit") or "")
+        if got["commit"] != corpus.get("commit") or got["sha256"] != corpus.get("sha256"):
+            raise Refused(f"corpus at {portable(a.corpus_root)} is not S34's corpus (commit / sha256 differ from "
+                          f"{portable(a.requests)})")
+        target, window = a.target_tokens, a.window_chars
+        tol = max(1, round(target * 0.005))
+        if len(text) < 2 * window + 2:
+            raise Refused(f"corpus ({len(text)} chars) is shorter than two {window}-char windows")
+        tok = tokenizer if tokenizer is not None else load_tokenizer(a.tokenizer, a.tokenizer_factory, a.tokenizer_revision)
+        half = len(text) // 2
+        sized, bodies, rows = {}, {}, []
+        for i, (s, seed) in enumerate(CAP_SEEDS.items()):      # one window per corpus half: distinct by construction
+            off = random.Random(seed).randint(i * half, i * half + half - window - 1)
+            n, c1 = size_prompt(tok, text[off: off + window], target, tol)
+            t1 = cap_messages(text[off: off + n])
+            t2 = cap_turn2(t1)
+            c2 = chat_tokens(tok, t2)
+            if c2 + MAX_TOKENS > CAP_KV_CAP:
+                raise Refused(f"session {s}: turn 2 ({c2} tokens) + max_tokens {MAX_TOKENS} exceeds the {CAP_KV_CAP} cap")
+            sized[s] = {"seed": seed, "offset": off, "chars": n, "t1_tokens": c1, "t2_tokens": c2}
+            bodies[(f"session-{s}", 1)], bodies[(f"session-{s}", 2)] = body(t1), body(t2)
+        if bodies[("session-A", 1)] == bodies[("session-B", 1)]:
+            raise Refused("the two capacity prompts are identical")
+        warm = [{"role": "user", "content": "Say OK."}]
+        bodies[("warmup", 1)] = body(warm, max_tokens=32)
+        tokens = {("warmup", 1): chat_tokens(tok, warm)}
+        for s, z in sized.items():
+            tokens[(f"session-{s}", 1)], tokens[(f"session-{s}", 2)] = z["t1_tokens"], z["t2_tokens"]
+        tfacts = tokenizer_facts(tok, a.tokenizer)
+    except (Refused, OSError, ValueError) as e:
+        print(f"REFUSED: {e}", file=sys.stderr)
+        return 2
+    store, requests = {}, []
+    for order, w in enumerate(capacity_layout()):
+        b = bodies[(w["fixture"], w["turn"])]
+        bsha = sha256_bytes(canon(b))
+        store[bsha] = b
+        entry = {"id": request_id(w), "order": order, "phase": w["phase"], "fixture": w["fixture"], "kind": w["kind"],
+                 "role": w["role"], "turn": w["turn"], "headers": {SESSION_HEADER: w["session"]}, "stream": False,
+                 "idle_before_s": w["idle_before_s"], "body_sha256": bsha,
+                 "frozen_prompt_tokens": tokens[(w["fixture"], w["turn"])]}
+        entry["request_sha256"] = sha256_bytes(canon(entry))
+        requests.append(entry)
+    doc = {"schema": SCHEMA_CAPACITY, "model": MODEL, "created": now(), "router": ROUTER,
+           "params": {"session_max": 2, "max_tokens": MAX_TOKENS, "temperature": 0.0, "seed": 0, "target_tokens": target,
+                      "tolerance_tokens": tol, "window_chars": window, "kv_cap": CAP_KV_CAP, "idle_s": CAP_IDLE_S,
+                      "served_tolerance_frac": CAP_SERVED_TOL_FRAC, "reuse_min_frac": REUSE_MIN_FRAC,
+                      "session_header": SESSION_HEADER},
+           "source_requests": {"path": portable(Path(a.requests).resolve()), "sha256": src_sha},
+           "corpus": {"root": portable(Path(a.corpus_root).resolve()), **got}, "tokenizer": tfacts, "sized": sized,
+           "requests": requests, "roster_sha256": sha256_bytes(canon([r["request_sha256"] for r in requests])),
+           "bodies": store}
+    bad = capacity_roster_problems(doc)
+    if bad:
+        print(f"REFUSED: the built capacity roster is not the registered layout: {bad[:5]}", file=sys.stderr)
+        return 2
+    out.parent.mkdir(parents=True, exist_ok=True)
+    with open(out, "x") as f:
+        f.write(json.dumps(doc, indent=1, ensure_ascii=False) + "\n")
+    print(json.dumps({"out": str(out), "requests": len(requests), "roster_sha256": doc["roster_sha256"],
+                      "sized": {s: {k: z[k] for k in ("chars", "t1_tokens", "t2_tokens")} for s, z in sized.items()}}))
+    return 0
+
+
+# ------------------------------------------------------------------------------------------------- S35-P2 capacity
+def _num(v) -> bool:
+    return isinstance(v, (int, float)) and not isinstance(v, bool)
+
+
+def capacity_problems(doc: dict, rows: list, entry_pid: int) -> list:
+    """The capacity checks on the recorded rows: served turn-1 prompt_tokens within 2 % of the frozen count; each turn 2
+    reuses its session (>= 99 % of its turn 1's served prompt); one worker pid throughout; a valid answer per request; the
+    peak telemetry present on every row and never falling within one worker pid."""
+    by_id, p = {r["id"]: r for r in rows}, []
+    for req in doc["requests"]:
+        x = by_id.get(req["id"])
+        if x is None:
+            p.append(f"{req['id']}: not sent")
+            continue
+        if not _num((x.get("timings") or {}).get("peak_memory")):
+            p.append(f"{req['id']}: no timings.peak_memory (missing telemetry)")
+        if x.get("worker_pid") != entry_pid:
+            p.append(f"{req['id']}: worker pid {x.get('worker_pid')!r} != {entry_pid} (a reload / crash: sessions lost)")
+        if req["kind"] == "warmup":
+            continue
+        bad = answer_problems(x)
+        if bad:
+            p.append(f"{req['id']}: {bad}")
+        if req["turn"] == 1:
+            pt, fz = x.get("prompt_tokens"), req["frozen_prompt_tokens"]
+            if not (isinstance(pt, int) and abs(pt - fz) <= CAP_SERVED_TOL_FRAC * fz):
+                p.append(f"{req['id']}: served prompt_tokens {pt!r} not within {CAP_SERVED_TOL_FRAC:.0%} of the frozen {fz} "
+                         f"(truncation?)")
+        else:
+            t1 = by_id.get(req["id"].replace("/t2", "/t1"))
+            if t1 is not None:
+                p += reuse_problems(f"{req['fixture']}", t1, x, REUSE_MIN_FRAC)
+    last: dict = {}      # mx.get_peak_memory is monotone within one process: a fall is a telemetry anomaly
+    for x in rows:
+        pk, pid = (x.get("timings") or {}).get("peak_memory"), x.get("worker_pid")
+        if not _num(pk):
+            continue
+        if pid in last and pk < last[pid][1]:
+            p.append(f"{x.get('id')}: timings.peak_memory {pk} GB fell below {last[pid][1]} GB of {last[pid][0]} within "
+                     f"worker pid {pid!r} (a monotone high-water cannot fall: telemetry anomaly)")
+        if pid not in last or pk >= last[pid][1]:
+            last[pid] = (x.get("id"), pk)
+    return p
+
+
+def capacity_artifact_problems(doc: dict, entry: dict) -> list:
+    """S35-P2: the frozen capacity file is the registered near-cap workload: every turn-1 frozen count within
+    `CAP_FROZEN_T1_RANGE`, sized with V's own tokenizer (the registry `hf_path`)."""
+    p = []
+    lo, hi = CAP_FROZEN_T1_RANGE
+    for r in doc.get("requests") or []:
+        if r.get("kind") == "capacity" and r.get("turn") == 1:
+            n = r.get("frozen_prompt_tokens")
+            if not (isinstance(n, int) and not isinstance(n, bool) and lo <= n <= hi):
+                p.append(f"{r.get('id')}: frozen turn-1 prompt tokens {n!r} outside [{lo}, {hi}]")
+    src, want = (doc.get("tokenizer") or {}).get("name"), entry.get("hf_path")
+    if not want or src != want:
+        p.append(f"tokenizer {src!r} is not V's registry hf_path {want!r}")
+    return p
+
+
+def cmd_capacity(a) -> int:
+    """S35-P2 scope 6: the shipped (shrink OFF) arm's mx.get_peak_memory high-water with two retained ~255K sessions."""
+    out = Path(a.out)
+    try:
+        if out.exists():
+            raise Refused(f"{out} exists (a capacity record is never overwritten)")
+        refuse_s34_record(out)
+        doc, cap_sha = load_frozen(a.capacity, SCHEMA_CAPACITY)
+        bad = capacity_roster_problems(doc)
+        if bad:
+            raise Refused(f"the frozen capacity roster is not the registered layout: {'; '.join(bad[:5])}")
+        wt, registry = Path(a.arm_worktree).resolve(), Path(a.registry).resolve()
+        if registry != (wt / "main_models.yaml").resolve():
+            raise Refused(f"--registry must be the arm worktree's main_models.yaml, got {portable(registry)}")
+        if registry_shrink(registry) != "off":
+            raise Refused(f"capacity runs on the shipped shrink OFF arm only ({CHANGED_KEY} is on in {portable(registry)})")
+        rdoc, rentry = registry_entry(registry)
+        bad = capacity_artifact_problems(doc, rentry)      # before any request (router checks included)
+        if bad:
+            raise Refused(f"capacity.json is not the registered near-cap workload: {'; '.join(bad[:5])}")
+        if not (wt / TQ4_READER).is_file():
+            raise Refused(f"arm worktree {portable(wt)} lacks {TQ4_READER} (the TQ4 route-counter reader)")
+        pins = arm_pins(wt)
+        pw = power_state()
+        if pw["wattage_w"] != 140 or not pw["on_ac"] or (pw["battery_pct"] or 0) <= 20:
+            raise Refused(f"power state {pw} (need 140 W AC, battery > 20 %)")
+        prov, reader = _prov(), _reader()
+        entry_router = check_router(prov, registry=registry, wt=wt, phase="max2")["block"]
+        if not a.worker_log:
+            raise Refused("--worker-log is required: the fresh file this run's worker logs to (its MLX_VLM_LOG_FILE)")
+        wlog = Path(a.worker_log).resolve()
+        if wlog.exists() and "Request completed" in wlog.read_text(errors="replace"):
+            raise Refused(f"worker log {portable(wlog)} already records traffic (the capacity run needs a fresh log)")
+    except (Refused, OSError, ValueError) as e:
+        print(f"REFUSED: {e}", file=sys.stderr)
+        return 2
+    reqs, rows, reasons = doc["requests"], [], []
+    rec = {"schema": SCHEMA_CAPACITY_RESULT, "model": MODEL, "started": now(), "capacity": portable(Path(a.capacity).resolve()),
+           "capacity_sha256": cap_sha, "roster_sha256": doc["roster_sha256"], "arm_worktree": portable(wt),
+           "registry": portable(registry), "registry_sha256": sha256_file(registry), CHANGED_KEY: "off", "pins": pins,
+           "instrument_sha256": sha256_file(__file__), "worker_log": portable(wlog), "label": CAP_LABEL, "unit": "GB",
+           "source": "timings.peak_memory (mx.get_peak_memory()/1e9, as served)", "limit": CAP_LIMIT, "note": CAP_NOTE,
+           "frozen_prompt_tokens": {r["id"]: r["frozen_prompt_tokens"] for r in reqs}, "rows": rows}
+
+    def finish(status: str) -> int:
+        rec["status"], rec["finished"] = status, now()
+        if status == "pass":
+            peaks = [x["timings"]["peak_memory"] for x in rows]
+            rec["baseline_gb"] = peaks[0]
+            rec["high_water_gb"] = max(peaks)
+        else:
+            rec["reasons"] = reasons
+            rec.pop("baseline_gb", None)
+            rec["high_water_gb"] = None      # never a number on an inconclusive attempt; rows stay as diagnostics
+            rec["rows_note"] = "diagnostic telemetry of an inconclusive attempt, not a capacity reading"
+        atomic_write(out, scrub(rec))
+        say(f"capacity {status} -> {out}" + (f": high-water {rec['high_water_gb']} GB ({CAP_LABEL})" if status == "pass"
+                                              else f": {reasons[:3]}"))
+        return 0 if status == "pass" else 4
+
+    def worker_pid():
+        try:
+            return _as_refused(prov, lambda prov: worker_facts(prov, rdoc))["pid"]
+        except Refused as err:
+            reasons.append(f"worker unobservable: {err}")
+            return None
+
+    watch = Watch(len(reqs), f"{wt.name}/capacity")
+    watch.start()
+    try:      # the attempt has started: from here every failure but an arm-check refusal is an inconclusive record
+        warm = reqs[0]
+        try:
+            wres = send(warm, doc["bodies"][warm["body_sha256"]], a.timeout)
+        except Exception as e:  # noqa: BLE001 — HTTP error / OOM on load, interrupted response (IncompleteRead), any
+            watch.errors += 1
+            rec["transport_error"] = f"{type(e).__name__}: {e}"
+            reasons.append(f"{warm['id']}: warm-up failed (OOM on load / transport / interrupted response?): "
+                           f"{type(e).__name__}: {e}")
+            print(f"TRANSPORT: warm-up: {type(e).__name__}: {e}", file=sys.stderr)
+            return finish("inconclusive")
+        try:
+            entry = check_arm(prov, reader, registry=registry, wt=wt, phase="max2", worker_log=wlog,
+                              entry_block=entry_router, explicit_shrink=True)
+            if entry["runtime_slice"].get(CHANGED_KEY) != "off":
+                raise Refused(f"worker {CHANGED_KEY} {entry['runtime_slice'].get(CHANGED_KEY)!r} (the shipped state is off)")
+            if answer_problems(wres):
+                raise Refused(f"warm-up answer invalid: {answer_problems(wres)}")
+            if f"session={warm['headers'][SESSION_HEADER]}" not in log_window(wlog, 0, log_size(wlog)):
+                raise Refused(f"worker log {portable(wlog)} does not record the warm-up session (not the worker's INFO log)")
+        except Refused as e:
+            print(f"REFUSED: entry check: {e}", file=sys.stderr)
+            return 2
+        rec["entry"] = {k: v for k, v in entry.items()}
+        rec["entry"]["worker"] = {k: v for k, v in entry["worker"].items() if k != "argv_raw"}
+        epid = entry["worker"]["pid"]
+        rows.append({"id": warm["id"], "request_sha256": warm["request_sha256"], **wres, "worker_pid": epid})
+        say(f"capacity entry ok: worker pid {epid}; baseline peak {(wres.get('timings') or {}).get('peak_memory')} GB")
+        for r in reqs[1:]:
+            if r["idle_before_s"]:
+                time.sleep(r["idle_before_s"])
+            try:
+                res = send(r, doc["bodies"][r["body_sha256"]], a.timeout)
+            except Exception as e:  # noqa: BLE001 — an OOM / worker crash / interrupted response: recorded, never a number
+                watch.errors += 1
+                reasons.append(f"{r['id']}: transport / interrupted response (OOM / crash?): {type(e).__name__}: {e}")
+                break
+            res.pop("usage", None)
+            rows.append({"id": r["id"], "request_sha256": r["request_sha256"], **res, "worker_pid": worker_pid()})
+            watch.rows.append(res)
+            say(f"{r['id']}: prompt {res['prompt_tokens']} cached {res['cached_tokens']} peak "
+                f"{(res.get('timings') or {}).get('peak_memory')} GB finish {res['finish_reason']} wall {res['wall_s']} s")
+        try:
+            exit_ = check_arm(prov, reader, registry=registry, wt=wt, phase="max2", worker_log=wlog,
+                              entry_block=entry_router, worker_entry=entry["worker"], explicit_shrink=True)
+            rec["exit"] = {k: v for k, v in exit_.items()}
+            rec["exit"]["worker"] = {k: v for k, v in exit_["worker"].items() if k != "argv_raw"}
+        except Refused as e:
+            reasons.append(f"exit check: {e}")
+        reasons += capacity_problems(doc, rows, epid)
+        cover, lines = shrink_off_scan(wlog, reqs)
+        reasons += cover      # missing log coverage: the attempt is inconclusive
+        rec["shrink_lines_in_worker_log"] = len(lines) if not cover else None
+        if lines:
+            reasons.append(f"{len(lines)} {SHRINK_MARK} line(s) in the worker log of the shrink OFF arm (first: {lines[0]!r})")
+        return finish("inconclusive" if reasons else "pass")
+    except Exception as e:  # noqa: BLE001 — any other failure of a started attempt: inconclusive, never a number
+        reasons.append(f"attempt failed: {type(e).__name__}: {e}")
+        return finish("inconclusive")
+    finally:
+        watch.stop.set()
+
+
 def main(argv=None) -> int:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     sp = ap.add_subparsers(dest="cmd", required=True)
@@ -1391,17 +2188,46 @@ def main(argv=None) -> int:
     r.add_argument("--private-dir", help="where the unscrubbed answers go (never inside the published record or the arm)")
     # 131K-token prefill + 1024 tokens at a 2 tok/s floor, plus headroom (retries = 0)
     r.add_argument("--timeout", type=float, default=1800)
+    r.add_argument("--profile", choices=(PROFILE_S34, PROFILE_S35), default=PROFILE_S34)
+    r.add_argument("--requests-sha256", help=f"{PROFILE_S35}: the pinned sha256 of S34's requests.json")
+    r.add_argument("--layer-lines-from", help=f"{PROFILE_S35}, shrink-ON arm: an S34 arm record (per-group line counts)")
     c = sp.add_parser("compare")
     c.add_argument("old")
     c.add_argument("new")
     c.add_argument("--requests", required=True)
+    c.add_argument("--profile", choices=(PROFILE_S34, PROFILE_S35), default=PROFILE_S34)
+    c.add_argument("--requests-sha256", help=f"{PROFILE_S35}: the pinned sha256 of S34's requests.json")
+    c.add_argument("--proof", help=f"{PROFILE_S35}: the prove-arms record")
     s = sp.add_parser("smoke")
     s.add_argument("--worktree", required=True)
     s.add_argument("--out", required=True)
     s.add_argument("--timeout", type=float, default=900)
     s.add_argument("--ready-timeout", type=float, default=1800)
+    pa = sp.add_parser("prove-arms")
+    pa.add_argument("--old-worktree", required=True)
+    pa.add_argument("--new-worktree", required=True)
+    pa.add_argument("--out", required=True)
+    pa.add_argument("--main-sha", required=True, help="the stack repository's main sha (resolved once by the runner)")
+    fc = sp.add_parser("freeze-capacity")
+    fc.add_argument("--requests", default=str(S34_REQUESTS), help="S34's frozen requests.json (corpus commit + sha)")
+    fc.add_argument("--corpus-root", required=True, help="a git checkout holding the S34 corpus commit")
+    fc.add_argument("--out", required=True)
+    fc.add_argument("--tokenizer", default=V_TOKENIZER)
+    fc.add_argument("--tokenizer-revision")
+    fc.add_argument("--tokenizer-factory", help="module:callable returning a tokenizer for the name (test seam)")
+    fc.add_argument("--target-tokens", type=int, default=CAP_TARGET_TOKENS)
+    fc.add_argument("--window-chars", type=int, default=CAP_WINDOW_CHARS)
+    ca = sp.add_parser("capacity")
+    ca.add_argument("--capacity", required=True)
+    ca.add_argument("--arm-worktree", required=True)
+    ca.add_argument("--registry", required=True)
+    ca.add_argument("--worker-log")
+    ca.add_argument("--out", required=True)
+    # 255K-token prefill (twice resident) + 1024 tokens at a 2 tok/s floor, plus headroom (retries = 0)
+    ca.add_argument("--timeout", type=float, default=3600)
     a = ap.parse_args(argv)
-    return {"freeze": cmd_freeze, "run": cmd_run, "compare": cmd_compare, "smoke": cmd_smoke}[a.cmd](a)
+    return {"freeze": cmd_freeze, "run": cmd_run, "compare": cmd_compare, "smoke": cmd_smoke, "prove-arms": cmd_prove_arms,
+            "freeze-capacity": cmd_freeze_capacity, "capacity": cmd_capacity}[a.cmd](a)
 
 
 if __name__ == "__main__":
