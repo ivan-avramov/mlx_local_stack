@@ -49,8 +49,8 @@ case("FIX-user-at", "user@" + N, [])
 case("FIX-comma-space", N + ", x", [])
 case("FIX-semicolon", N + ";", [])
 case("FIX-tab", "ls\t" + N + "\t", [])
-case("FIX-zero-width-space-right", N + "​", [])
-case("FIX-zero-width-joiner-left", "‍" + N, [])
+case("FIX-zero-width-space-right", N + "​", [f(MD, N)])          # S34-P7 r2: a format character withholds the exemption
+case("FIX-zero-width-joiner-left", "‍" + N, [f(MD, N)])          # S34-P7 r2
 case("FIX-nbsp-left", " " + N, [])
 case("FIX-twice", N + " " + N, [])
 case("FIX-thrice-commas", N + "," + N + "," + N, [])

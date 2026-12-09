@@ -79,9 +79,9 @@ def test_inv_marker_and_removed_lines_behave_as_before():
 
 
 def test_new_the_exempt_name_is_one_frozenset_constant():
-    """[NEW] spec: one named constant, a frozenset of exactly that one name, next to `PLACEHOLDER_USERS` (its identifier is the
-    implementer's: found by value). The baseline has none."""
-    def holders(mod):
-        return [n for n in dir(mod) if isinstance(getattr(mod, n), frozenset) and getattr(mod, n) == frozenset({S.NAME})]
-    assert holders(S.baseline()) == []
-    assert len(holders(S.candidate())) == 1, holders(S.candidate())
+    """[NEW] spec: one named constant, a frozenset of the exempt names, next to `PLACEHOLDER_USERS` (its identifier is the
+    implementer's: found by value). The baseline has none. S34-P7 (C417) adds the second name; the constant stays one frozenset."""
+    def holders(mod, names):
+        return [n for n in dir(mod) if isinstance(getattr(mod, n), frozenset) and getattr(mod, n) == names]
+    assert holders(S.baseline(), frozenset({S.NAME})) == [] and holders(S.baseline(), S.NAMES) == []   # still pre-exemption
+    assert len(holders(S.candidate(), S.NAMES)) == 1, holders(S.candidate(), S.NAMES)

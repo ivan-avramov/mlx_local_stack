@@ -100,16 +100,20 @@ def baseline() -> types.ModuleType:
 
 # The spec's rule, restated: a character that makes the name part of a LONGER hostname (or word).
 _JOINERS = ".-_"
+# S34-P7 (C417, spec s34-pii-self-local v1.2): the exempt names, and the neighbours that also withhold the exemption (a backslash,
+# `%`, the IDNA full stops, the dot look-alikes U+2024 / U+FE52, any Unicode format character). Test-only update (S34-P20).
+NAMES = frozenset({NAME, mdns("self")})
+_BREAKERS = "\\%\u3002\uff0e\uff61\u2024\ufe52"
 
 
 def _joins(ch: str) -> bool:
     cat = unicodedata.category(ch)
-    return ch in _JOINERS or cat[0] in "LM" or cat == "Nd"
+    return ch in _JOINERS or cat[0] in "LM" or cat == "Nd" or ch in _BREAKERS or cat == "Cf"
 
 
 def rule_exempts(scanned: str, start: int, end: int, why: str) -> bool:
     """The specification's rule on a match `scanned[start:end]` of class `why`."""
-    if why != WHY_MDNS or scanned[start:end] != NAME:
+    if why != WHY_MDNS or scanned[start:end] not in NAMES:
         return False
     before = scanned[start - 1] if start > 0 else ""
     after = scanned[end] if end < len(scanned) else ""
@@ -131,7 +135,7 @@ def _patch_oracle(mod: types.ModuleType) -> None:
         finally:
             mod.violations = saved
     mod.diff_violations = diff_violations
-    mod.EXEMPT_MDNS_NAMES = frozenset({NAME})
+    mod.EXEMPT_MDNS_NAMES = NAMES
 
 
 def oracle() -> types.ModuleType:
