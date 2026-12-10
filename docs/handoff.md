@@ -2,7 +2,7 @@
 
 THE one handoff. Read this, then `docs/PLAN.md` rows **M87** / **M86**, then `docs/open-questions.md` top entries (newest
 first: S36-P40 … S36-P6, C431 … C428). Model names: FULL registry names. Review rounds: 3 per artifact. In chat use bare `P<n>`
-(records keep `S37-P<n>`). Decisions: next **C432**. Standing authority C394 / C398 / C400 / C401 / C403 carries.
+(records keep `S37-P<n>`). Decisions: next **C433**. Standing authority C394 / C398 / C400 / C401 / C403 carries.
 
 Operator stance: practical quality; the designer decides within its authority as recorded lead calls; the operator sees major
 calls and every DECLINED blocker / major of a review (as a table, in the reply). Every push needs its own word. End every reply
@@ -10,16 +10,16 @@ with the status block (`~/.config/AGENTS.md`). Keep the GPU busy with useful wor
 
 ## In flight
 
-- **Fork gate on `3b604471`** (mlx-vlm, started S36): PID in `$STACK_WORKDIR/m76/p426/s30-gate/gate-vlm-3b6044711.pid`, log beside it,
-  receipt under `$STACK_WORKDIR/gate/mlx-vlm-3b604471…json`. Verify it has exited before anything heavy. No router up.
+Nothing. No gate, leg or spike running; no router up.
 
 ## State (pushed in S36)
 
-- `origin/main` `efe896de4` (gate PASS `44ac1cf73`, receipt `$STACK_WORKDIR/gate/stack-44ac1cf73…-eac80d490f1c.json`; then
-  docs-only / data-only steps). `origin/evidence` `e8b3f9189` (S34-P8 + S35-P2 logs). 24 C420 archive refs published and read
-  back anonymously (S36-P44).
-- **Not pushed:** fork `../mlx-vlm` branch `fix/unload-clears-session-caches` `4b0c4c4f` (S36-P29: unload drops the legacy
-  session caches; test-first, 1 891 tests, cold read) — not in the stack submodule yet.
+- `origin/main` `ef9dd4116` (gate PASS, receipt `$STACK_WORKDIR/gate/stack-ef9dd4116…-eac80d490f1c.json`): includes the
+  `src/mlx-vlm` bump `d6ed7843` → `3b604471` (S36-P29: unload drops the legacy session caches; fork branch
+  `fix/unload-clears-session-caches` pushed, fork gate PASS). Local `main` is ahead by one docs-only commit (C432 + this handoff):
+  push it with the next push. `origin/evidence` `e8b3f9189`. 25 archive refs published and read back (C420 24 + `s35/
+  s35-shrink-off-attempt1`).
+- **Restart the daily driver** to pick up the fork fix (it runs the old worker until then).
 - Daily driver: V (`cache_session_shrink: false`, C424). OWUI stock `:latest` 0.14. Web search still empty upstream (S35-P25;
   operator: wait and retest, C428).
 - Box: swap ≈ 1.0 GB, pressure normal, `fseventsd` ≈ 14 MB; the host security agent holds ≈ 9.8 GB (company-managed; the operator
@@ -28,24 +28,22 @@ with the status block (`~/.config/AGENTS.md`). Keep the GPU busy with useful wor
 
 ## NEXT (in order)
 
-1. **Publish the fork fix** (operator's word given, S36-P49): the fork's `main` carries an unadopted upstream 0.8.4 merge
-   ("for evaluation", 93 commits since 2026-12-07), so the stack pins the fix branch itself — `3b604471` = today's pin
-   `d6ed7843` + the fix `4b0c4c4f` + the fork-marker re-pin (the first fork gate FAILED its marker audit: a content-pinned
-   `.fork-marker-allowlist` entry for `test_server.py` goes stale on any edit, S36-P52) — never the fork's `main`. Fork gate on
-   `3b604471` (`gate-vlm-3b6044711.log`, started S36) → PASS → push the fork branch → bump `src/mlx-vlm` to `3b604471` → stack serial gate (Docker up) → push `main` (word). The merge of the fix
-   into the fork's `main` (`917eb959`, scratch worktree `$STACK_WORKDIR/scratch-fork-merge`, tests pass on the 0.8.4 base) needs
-   the same re-pin and its own fork gate before its push; then remove that worktree.
-2. **M87 stage 1 spec** → four-eyes strict: APC lazy compaction (hot → warm only when a new cache needs room) + incremental
+1. **Fork `main` merge** of the fix (`917eb959` in `$STACK_WORKDIR/scratch-fork-merge`, on the unadopted upstream 0.8.4 merge):
+   re-pin `test_server.py` in `.fork-marker-allowlist` there, run the four `dev/check_*` audits, fork gate, push (word); then
+   remove that worktree. The stack pins the fix branch, not the fork's `main`.
+2. **Gate parallel lane (C432), first:** spec `docs/specs/s37-gate-parallel-widen.md` v0.1 → design review → four-eyes strict →
+   validation (1 serial + 3 parallel runs, identical outcomes, ≤ 45 min). Every later item goes through gates.
+3. **M87 stage 1 spec** → four-eyes strict: APC lazy compaction (hot → warm only when a new cache needs room) + incremental
    layer-by-layer restore + capacity telemetry (per-request peak reset / sampled active memory, S35-P3); C429 vocabulary
    (hot / warm / cold), C430 configurable `max_hot` (default 2) and warm budget under the 45 GB total.
-3. **M86 W4 spec** (priority raised by W1 and W2): V gated to long context — exact verify below a context threshold (≈ 64K–128K),
+4. **M86 W4 spec** (priority raised by W1 and W2): V gated to long context — exact verify below a context threshold (≈ 64K–128K),
    bit-identical to X across the agentic range; a fork change + reduced certification. W2's readout
    (`benchmark/results/m86/w2/W2.md`): same-state KL(V‖X) 2.2–4.7e-4 nats on 18 prompts, flat-ish with length, ≈ 7 % of TQ4's own
    drift, rare-row effect — size the threshold with that.
-4. **M86 (4) P28 follow-up (GPU):** per-position drafter acceptance on teacher-forced traces (headroom ceiling +17–23 %,
+5. **M86 (4) P28 follow-up (GPU):** per-position drafter acceptance on teacher-forced traces (headroom ceiling +17–23 %,
    acceptance falls along a session, S36-P24); only then decide on a head fine-tune.
-5. **S35-P25** web search: retest with the OWUI e2e gate's SearXNG self-test.
-6. Residuals: the smoke instrument's `IndexError` when the worker vanishes; W2 instrument residuals (in `W2.md`); the fork cold
+6. **S35-P25** web search: retest with the OWUI e2e gate's SearXNG self-test.
+7. Residuals: the smoke instrument's `IndexError` when the worker vanishes; W2 instrument residuals (in `W2.md`); the fork cold
    read's P1 / P3 legacy-path races → M87 stage 2 parity suite.
 
 ## Rules learned (session 36)
