@@ -1,0 +1,46 @@
+authenticated to http://localhost:3000
+
+=== system-model config (/api/v1/system_model/config) ===
+  SYSTEM_MODEL                   = 'mlx-community/Qwen2.5-1.5B-Instruct-4bit'
+  SYSTEM_MODEL_EXTERNAL          = 'mlx-community/Qwen2.5-1.5B-Instruct-4bit'
+  TITLE_GENERATION_MODEL         = ''
+  FOLLOW_UP_GENERATION_MODEL     = ''
+  TAGS_GENERATION_MODEL          = ''
+  QUERY_GENERATION_MODEL         = ''
+  AUTOCOMPLETE_GENERATION_MODEL  = ''
+  ENABLE_TITLE_GENERATION = True
+  ENABLE_TAGS_GENERATION = True
+  ENABLE_FOLLOW_UP_GENERATION = True
+  ENABLE_AUTOCOMPLETE_GENERATION = True
+  AUTOCOMPLETE_GENERATION_INPUT_MAX_LENGTH = 1000
+
+=== models / connection_type (the gate) ===
+  'Qwen3.8-27B-Fable-Distill-OptiQ-4.5bpw-mixed'               connection_type='local' owned_by='openai'
+  'Qwen3.8-27B-mlx-uniform-4bit'                               connection_type='local' owned_by='openai'
+  'Ornith-1.0-35B-mlx-uniform-4bit'                            connection_type='local' owned_by='openai'
+  'NVIDIA-Nemotron-3.5-Lightning-30B-A3B-4bit'                 connection_type='local' owned_by='openai'
+  'mlx-community/Qwen2.5-1.5B-Instruct-4bit'                   connection_type='local' owned_by='openai'
+
+  chat model under test : Qwen3.8-27B-Fable-Distill-OptiQ-4.5bpw-mixed
+  its connection_type   : 'local'
+  => get_system_model_id predicts for title     : mlx-community/Qwen2.5-1.5B-Instruct-4bit  (TASK MODEL)
+  => get_system_model_id predicts for tags      : mlx-community/Qwen2.5-1.5B-Instruct-4bit  (TASK MODEL)
+  => get_system_model_id predicts for follow_up : mlx-community/Qwen2.5-1.5B-Instruct-4bit  (TASK MODEL)
+  => get_system_model_id predicts for q:search  : mlx-community/Qwen2.5-1.5B-Instruct-4bit  (TASK MODEL)
+  => get_system_model_id predicts for q:retrieve: mlx-community/Qwen2.5-1.5B-Instruct-4bit  (TASK MODEL)
+  => get_system_model_id predicts for auto      : mlx-community/Qwen2.5-1.5B-Instruct-4bit  (TASK MODEL)
+
+=== observed routing ===
+kind         http  task:8092  main:8000   elapsed  verdict
+title         200          1          0     0.13s  TASK MODEL (:8092)
+tags          200          1          0     0.20s  TASK MODEL (:8092)
+follow_up     200          1          0     0.48s  TASK MODEL (:8092)
+q:search      200          1          0     0.17s  TASK MODEL (:8092)
+q:retrieve    200          1          0     0.22s  TASK MODEL (:8092)
+auto          200          1          0     0.18s  TASK MODEL (:8092)
+
+Note: mlx-serve routes :8000 to a worker, so a misrouted call also shows up in
+~/.mlx-serve/logs and loads/holds the big model. Cross-check elapsed time: the
+1.5B answers these in ~0.6-1.3s, a thinking 27B/35B in tens of seconds.
+
+Task route probe passed: all 6 task calls completed on the task server only.

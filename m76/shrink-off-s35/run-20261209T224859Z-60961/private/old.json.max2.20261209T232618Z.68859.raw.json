@@ -1,0 +1,2914 @@
+{
+ "phase": "max2",
+ "started": "2026-12-09T23:26:18Z",
+ "rows": [
+  {
+   "id": "max2/warmup/warmup/t1",
+   "request_sha256": "07e01fd5007ddd5a94d8a0496b1b629f1663cc94e2e9c42b8837e142ffc357ae",
+   "text": "The user is asking me to say \"OK.\" This is a simple request.␞OK.␞",
+   "raw_sha256": {
+    "text": "ac1e72e81a73b8215061d0cb8a7e628a42c81a549cfdb5d47d9481a13ab9ffb9",
+    "reasoning": "52962f1b749ea55500a18cbfd00e2c00885b3385a3c6e773e31034ae95b2cc7e",
+    "content": "b814aabdde112d89d45105c3205482949a86d7bbc33040034db21f7a85c84c4a",
+    "tool_calls": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945"
+   },
+   "role": "assistant",
+   "reasoning_chars": 60,
+   "content_chars": 3,
+   "tool_calls": [],
+   "tool_call_ids": [],
+   "finish_reason": "stop",
+   "completion_tokens": 22,
+   "prompt_tokens": 13,
+   "cached_tokens": 0,
+   "usage": {
+    "prompt_tokens": 13,
+    "completion_tokens": 22,
+    "total_tokens": 35,
+    "prompt_tokens_details": {
+     "cached_tokens": 0
+    }
+   },
+   "timings": {
+    "prompt_n": 13,
+    "cache_n": 0,
+    "predicted_n": 22,
+    "prompt_ms": 510.09400002658367,
+    "prompt_per_token_ms": 39.2380000020449,
+    "prompt_per_second": 25.485498749882378,
+    "predicted_ms": 802.7219882323628,
+    "predicted_per_token_ms": 36.48736310147104,
+    "predicted_per_second": 27.40674893987293,
+    "peak_memory": 25.774078138,
+    "draft_kind": "mtp",
+    "draft_rounds": 10,
+    "draft_n": 20,
+    "draft_n_accepted": 11,
+    "sdpa_forced": 0,
+    "sdpa_auto": 19,
+    "verify_blocks_joint_v1": 10,
+    "verify_blocks_per_query": 0,
+    "verify_blocks_straddle": 0,
+    "verify_blocks_len1": 0,
+    "verify_blocks_straddle_len2": 0,
+    "verify_fallback_reasons": {}
+   },
+   "draft": {
+    "draft_kind": "mtp",
+    "draft_rounds": 10,
+    "draft_n": 20,
+    "draft_n_accepted": 11
+   },
+   "token_ids": null,
+   "token_ids_source": null,
+   "wall_s": 7.418,
+   "first_chunk_s": null
+  },
+  {
+   "id": "max2/session-continuation/first/t1",
+   "request_sha256": "63a8b5e6dbf0a36d5787c2b2fa7eea04ce4c6f488c168108b223ecbeff9f2715",
+   "text": "The user wants me to explain what this code does and identify any bugs. Let me carefully analyze the code.\n\nThis is a multimodal language model implementation using MLX (Apple's machine learning framework). It appears to be a \"Gemma 4 Unified\" model that combines text, vision, and audio modalities. Let me break down the components:\n\n1. **Helper functions**: `logit_softcap`, `_complete_square`, `geglu` - compiled MLX functions for various operations.\n\n2. **MLP class**: Standard feed-forward network with GeGLU activation (GELU-gated linear unit). Supports \"double wide\" MLPs for KV-shared layers.\n\n3. **Router class**: Expert router for Mixture of Experts (MoE). Normalizes input, projects to expert scores, selects top-k experts, and renormalizes weights.\n\n4. **GeGLU class**: Module wrapper for the GeGLU activation.\n\n5. **Experts class**: Sparse MoE using SwitchGLU with gather_mm.\n\n6. **Attention class**: Multi-head attention with:\n   - Support for full and sliding attention\n   - KV sharing between layers\n   - Q/K/V normalization\n   - RoPE (Rotary Position Embeddings)\n   - Optional k_eq_v (keys equal values)\n\n7. **DecoderLayer class**: Transformer decoder layer with:\n   - Pre-norm attention\n   - Optional MoE block (dual feedforward: dense MLP + sparse MoE)\n   - Per-layer input gating\n   - Layer scalar\n\n8. **Gemma4TextModel class**: The main text model with:\n   - Token embeddings\n   - Multiple decoder layers\n   - KV sharing mechanism\n   - Per-layer input embeddings\n   - Logits trimming for efficiency\n\n9. **LanguageModel class**: Wraps the text model with:\n   - LM head (or tied embeddings)\n   - Logit softcapping\n   - Weight sanitization for loading\n   - Cache management\n\n10. **VisionEmbedder class**: Encoder-free vision embedder that processes patches.\n\n11. **Model class**: The full multimodal model (cut off in the code).\n\n12. **Config classes**: Dataclasses for audio, vision, text, and overall model configuration.\n\nNow let me identify bugs:\n\n**Bug 1: In `Attention.__call__`, the `offset` variable is used before assignment in some paths.**\n\n```python\ndef __call__(self, x, mask=None, cache=None, shared_kv=None, offset=None):\n    B, L, _ = x.shape\n    queries = self.q_proj(x).reshape(B, L, self.n_heads, self.head_dim)\n    queries = self.q_norm(queries)\n\n    if shared_kv is not None:\n        keys, values = shared_kv\n    elif not self.has_kv:\n        raise ValueError(...)\n    else:\n        keys = self.k_proj(x).reshape(B, L, self.n_kv_heads, self.head_dim)\n        values = keys\n        if not self.use_k_eq_v:\n            values = self.v_proj(x).reshape(B, L, self.n_kv_heads, self.head_dim)\n\n        offset = mx.array(cache.offset) if cache is not None else 0  # <-- offset is set here\n\n        keys = self.k_norm(keys)\n        keys = keys.transpose(0, 2, 1, 3)\n        keys = self.rope(keys, offset=offset)\n\n        values = self.v_norm(values)\n        values = values.transpose(0, 2, 1, 3)\n\n    queries = queries.transpose(0, 2, 1, 3)\n    queries = self.rope(queries, offset=offset)  # <-- BUG: if shared_kv is not None, offset is still None\n```\n\nWhen␞## What This Code Does\n\nThis is a **multimodal language model** (text + vision + audio) built on Apple's **MLX** framework, following a \"Gemma 4 Unified\" architecture. The key architectural features are:\n\n- **Hybrid attention**: Layers alternate between *sliding-window* and *full* attention (controlled by `sliding_window_pattern`).\n- **KV sharing**: The last `num_kv_shared_layers` layers don't have their own K/V projections — they reuse the K/V cache from a corresponding earlier layer (matched by attention type).\n- **Sparse MoE**: An optional Mixture-of-Experts block (Router + SwitchGLU experts) runs in parallel with a dense MLP, with the two outputs summed.\n- **Per-layer input embeddings**: Each layer can receive an additional gated embedding derived from the input tokens.\n- **Encoder-free vision**: A lightweight patch-embedding network (LayerNorm → Linear → LayerNorm +␞",
+   "raw_sha256": {
+    "text": "3b31166e15d27b4c4dadbd3286ab071d2e9ef24e2759ebd696e94126ab2246f9",
+    "reasoning": "692621047215c6e3dc3dbd5456f61a5dbcb15954b07f1980fd6db8ebaac91716",
+    "content": "feb7571f1d965e70008200ab99cd1b18e68b3cf56729ed7414a31d5d49e6aabf",
+    "tool_calls": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945"
+   },
+   "role": "assistant",
+   "reasoning_chars": 3088,
+   "content_chars": 883,
+   "tool_calls": [],
+   "tool_call_ids": [],
+   "finish_reason": "length",
+   "completion_tokens": 1024,
+   "prompt_tokens": 7549,
+   "cached_tokens": 0,
+   "usage": {
+    "prompt_tokens": 7549,
+    "completion_tokens": 1024,
+    "total_tokens": 8573,
+    "prompt_tokens_details": {
+     "cached_tokens": 0
+    }
+   },
+   "timings": {
+    "prompt_n": 7549,
+    "cache_n": 0,
+    "predicted_n": 1024,
+    "prompt_ms": 10579.158082604408,
+    "prompt_per_token_ms": 1.4013986067829391,
+    "prompt_per_second": 713.5728515497866,
+    "predicted_ms": 25307.128909978932,
+    "predicted_per_token_ms": 24.7139930761513,
+    "predicted_per_second": 40.46290686084993,
+    "peak_memory": 27.174181802,
+    "draft_kind": "mtp",
+    "draft_rounds": 423,
+    "draft_n": 846,
+    "draft_n_accepted": 598,
+    "sdpa_forced": 16,
+    "sdpa_auto": 18,
+    "verify_blocks_joint_v1": 422,
+    "verify_blocks_per_query": 0,
+    "verify_blocks_straddle": 1,
+    "verify_blocks_len1": 48,
+    "verify_blocks_straddle_len2": 0,
+    "verify_fallback_reasons": {}
+   },
+   "draft": {
+    "draft_kind": "mtp",
+    "draft_rounds": 423,
+    "draft_n": 846,
+    "draft_n_accepted": 598
+   },
+   "token_ids": null,
+   "token_ids_source": null,
+   "wall_s": 36.506,
+   "first_chunk_s": null,
+   "route_counts_delta": {
+    "d2": 75,
+    "mma": 6345,
+    "native:decode": 5,
+    "native:prefill": 32,
+    "native:verify": 423,
+    "p2s": 240
+   },
+   "log": {
+    "offsets": [
+     7346,
+     11975
+    ],
+    "events": [
+     {
+      "kind": "shrink",
+      "window": "max2/session-continuation/first/t1",
+      "group": "max2/session-continuation/first/t1#0",
+      "session": "s34-continuation-first",
+      "line": "2026-12-09 15:27:10,795 - mlx_vlm.generate - INFO - Session cache shrink-on-retire: TurboQuantKVCache offset=7754 reduced owned buffers by 252.13 MiB (260.00 -> 7.87 MiB)",
+      "shrink": {
+       "cls": "TurboQuantKVCache",
+       "offset": 7754,
+       "reduced_mib": 252.13,
+       "a_mib": 260.0,
+       "b_mib": 7.87
+      }
+     },
+     {
+      "kind": "shrink",
+      "window": "max2/session-continuation/first/t1",
+      "group": "max2/session-continuation/first/t1#0",
+      "session": "s34-continuation-first",
+      "line": "2026-12-09 15:27:10,795 - mlx_vlm.generate - INFO - Session cache shrink-on-retire: TurboQuantKVCache offset=7754 reduced owned buffers by 252.13 MiB (260.00 -> 7.87 MiB)",
+      "shrink": {
+       "cls": "TurboQuantKVCache",
+       "offset": 7754,
+       "reduced_mib": 252.13,
+       "a_mib": 260.0,
+       "b_mib": 7.87
+      }
+     },
+     {
+      "kind": "shrink",
+      "window": "max2/session-continuation/first/t1",
+      "group": "max2/session-continuation/first/t1#0",
+      "session": "s34-continuation-first",
+      "line": "2026-12-09 15:27:10,795 - mlx_vlm.generate - INFO - Session cache shrink-on-retire: TurboQuantKVCache offset=7754 reduced owned buffers by 252.13 MiB (260.00 -> 7.87 MiB)",
+      "shrink": {
+       "cls": "TurboQuantKVCache",
+       "offset": 7754,
+       "reduced_mib": 252.13,
+       "a_mib": 260.0,
+       "b_mib": 7.87
+      }
+     },
+     {
+      "kind": "shrink",
+      "window": "max2/session-continuation/first/t1",
+      "group": "max2/session-continuation/first/t1#0",
+      "session": "s34-continuation-first",
+      "line": "2026-12-09 15:27:10,796 - mlx_vlm.generate - INFO - Session cache shrink-on-retire: TurboQuantKVCache offset=7754 reduced owned buffers by 252.13 MiB (260.00 -> 7.87 MiB)",
+      "shrink": {
+       "cls": "TurboQuantKVCache",
+       "offset": 7754,
+       "reduced_mib": 252.13,
+       "a_mib": 260.0,
+       "b_mib": 7.87
+      }
+     },
+     {
+      "kind": "shrink",
+      "window": "max2/session-continuation/first/t1",
+      "group": "max2/session-continuation/first/t1#0",
+      "session": "s34-continuation-first",
+      "line": "2026-12-09 15:27:10,796 - mlx_vlm.generate - INFO - Session cache shrink-on-retire: TurboQuantKVCache offset=7754 reduced owned buffers by 252.13 MiB (260.00 -> 7.87 MiB)",
+      "shrink": {
+       "cls": "TurboQuantKVCache",
+       "offset": 7754,
+       "reduced_mib": 252.13,
+       "a_mib": 260.0,
+       "b_mib": 7.87
+      }
+     },
+     {
+      "kind": "shrink",
+      "window": "max2/session-continuation/first/t1",
+      "group": "max2/session-continuation/first/t1#0",
+      "session": "s34-continuation-first",
+      "line": "2026-12-09 15:27:10,797 - mlx_vlm.generate - INFO - Session cache shrink-on-retire: TurboQuantKVCache offset=7754 reduced owned buffers by 252.13 MiB (260.00 -> 7.87 MiB)",
+      "shrink": {
+       "cls": "TurboQuantKVCache",
+       "offset": 7754,
+       "reduced_mib": 252.13,
+       "a_mib": 260.0,
+       "b_mib": 7.87
+      }
+     },
+     {
+      "kind": "shrink",
+      "window": "max2/session-continuation/first/t1",
+      "group": "max2/session-continuation/first/t1#0",
+      "session": "s34-continuation-first",
+      "line": "2026-12-09 15:27:10,797 - mlx_vlm.generate - INFO - Session cache shrink-on-retire: TurboQuantKVCache offset=7754 reduced owned buffers by 252.13 MiB (260.00 -> 7.87 MiB)",
+      "shrink": {
+       "cls": "TurboQuantKVCache",
+       "offset": 7754,
+       "reduced_mib": 252.13,
+       "a_mib": 260.0,
+       "b_mib": 7.87
+      }
+     },
+     {
+      "kind": "shrink",
+      "window": "max2/session-continuation/first/t1",
+      "group": "max2/session-continuation/first/t1#0",
+      "session": "s34-continuation-first",
+      "line": "2026-12-09 15:27:10,797 - mlx_vlm.generate - INFO - Session cache shrink-on-retire: TurboQuantKVCache offset=7754 reduced owned buffers by 252.13 MiB (260.00 -> 7.87 MiB)",
+      "shrink": {
+       "cls": "TurboQuantKVCache",
+       "offset": 7754,
+       "reduced_mib": 252.13,
+       "a_mib": 260.0,
+       "b_mib": 7.87
+      }
+     },
+     {
+      "kind": "shrink",
+      "window": "max2/session-continuation/first/t1",
+      "group": "max2/session-continuation/first/t1#0",
+      "session": "s34-continuation-first",
+      "line": "2026-12-09 15:27:10,798 - mlx_vlm.generate - INFO - Session cache shrink-on-retire: TurboQuantKVCache offset=7754 reduced owned buffers by 252.13 MiB (260.00 -> 7.87 MiB)",
+      "shrink": {
+       "cls": "TurboQuantKVCache",
+       "offset": 7754,
+       "reduced_mib": 252.13,
+       "a_mib": 260.0,
+       "b_mib": 7.87
+      }
+     },
+     {
+      "kind": "shrink",
+      "window": "max2/session-continuation/first/t1",
+      "group": "max2/session-continuation/first/t1#0",
+      "session": "s34-continuation-first",
+      "line": "2026-12-09 15:27:10,798 - mlx_vlm.generate - INFO - Session cache shrink-on-retire: TurboQuantKVCache offset=7754 reduced owned buffers by 252.13 MiB (260.00 -> 7.87 MiB)",
+      "shrink": {
+       "cls": "TurboQuantKVCache",
+       "offset": 7754,
+       "reduced_mib": 252.13,
+       "a_mib": 260.0,
+       "b_mib": 7.87
+      }
+     },
+     {
+      "kind": "shrink",
+      "window": "max2/session-continuation/first/t1",
+      "group": "max2/session-continuation/first/t1#0",
+      "session": "s34-continuation-first",
+      "line": "2026-12-09 15:27:10,799 - mlx_vlm.generate - INFO - Session cache shrink-on-retire: TurboQuantKVCache offset=7754 reduced owned buffers by 252.13 MiB (260.00 -> 7.87 MiB)",
+      "shrink": {
+       "cls": "TurboQuantKVCache",
+       "offset": 7754,
+       "reduced_mib": 252.13,
+       "a_mib": 260.0,
+       "b_mib": 7.87
+      }
+     },
+     {
+      "kind": "shrink",
+      "window": "max2/session-continuation/first/t1",
+      "group": "max2/session-continuation/first/t1#0",
+      "session": "s34-continuation-first",
+      "line": "2026-12-09 15:27:10,799 - mlx_vlm.generate - INFO - Session cache shrink-on-retire: TurboQuantKVCache offset=7754 reduced owned buffers by 252.13 MiB (260.00 -> 7.87 MiB)",
+      "shrink": {
+       "cls": "TurboQuantKVCache",
+       "offset": 7754,
+       "reduced_mib": 252.13,
+       "a_mib": 260.0,
+       "b_mib": 7.87
+      }
+     },
+     {
+      "kind": "shrink",
+      "window": "max2/session-continuation/first/t1",
+      "group": "max2/session-continuation/first/t1#0",
+      "session": "s34-continuation-first",
+      "line": "2026-12-09 15:27:10,800 - mlx_vlm.generate - INFO - Session cache shrink-on-retire: TurboQuantKVCache offset=7754 reduced owned buffers by 252.13 MiB (260.00 -> 7.87 MiB)",
+      "shrink": {
+       "cls": "TurboQuantKVCache",
+       "offset": 7754,
+       "reduced_mib": 252.13,
+       "a_mib": 260.0,
+       "b_mib": 7.87
+      }
+     },
+     {
+      "kind": "shrink",
+      "window": "max2/session-continuation/first/t1",
+      "group": "max2/session-continuation/first/t1#0",
+      "session": "s34-continuation-first",
+      "line": "2026-12-09 15:27:10,800 - mlx_vlm.generate - INFO - Session cache shrink-on-retire: TurboQuantKVCache offset=7754 reduced owned buffers by 252.13 MiB (260.00 -> 7.87 MiB)",
+      "shrink": {
+       "cls": "TurboQuantKVCache",
+       "offset": 7754,
+       "reduced_mib": 252.13,
+       "a_mib": 260.0,
+       "b_mib": 7.87
+      }
+     },
+     {
+      "kind": "shrink",
+      "window": "max2/session-continuation/first/t1",
+      "group": "max2/session-continuation/first/t1#0",
+      "session": "s34-continuation-first",
+      "line": "2026-12-09 15:27:10,800 - mlx_vlm.generate - INFO - Session cache shrink-on-retire: TurboQuantKVCache offset=7754 reduced owned buffers by 252.13 MiB (260.00 -> 7.87 MiB)",
+      "shrink": {
+       "cls": "TurboQuantKVCache",
+       "offset": 7754,
+       "reduced_mib": 252.13,
+       "a_mib": 260.0,
+       "b_mib": 7.87
+      }
+     },
+     {
+      "kind": "shrink",
+      "window": "max2/session-continuation/first/t1",
+      "group": "max2/session-continuation/first/t1#0",
+      "session": "s34-continuation-first",
+      "line": "2026-12-09 15:27:10,801 - mlx_vlm.generate - INFO - Session cache shrink-on-retire: PreallocKVCache offset=7754 reduced owned buffers by 993.00 MiB (1024.00 -> 31.00 MiB)",
+      "shrink": {
+       "cls": "PreallocKVCache",
+       "offset": 7754,
+       "reduced_mib": 993.0,
+       "a_mib": 1024.0,
+       "b_mib": 31.0
+      }
+     }
+    ],
+    "request_completed": [
+     "Request completed: endpoint=/chat/completions model=caslca/Qwen3.8-27B-Fable-Distill-OptiQ-4.5bpw-mixed stream=False backend=cached_session session=s34-continuation-first cached_tokens=0 prompt_tokens=7549 generated_tokens=1024 elapsed=36.495s prefill=713.6 tok/s decode=40.5 tok/s finish_reason=length in_flight=0 sdpa_forced=16 sdpa_auto=18 draft_kind=mtp draft_n=846 draft_n_accepted=598 draft_rou"
+    ]
+   }
+  },
+  {
+   "id": "max2/session-tool/first/t1",
+   "request_sha256": "334c98047f370d45b594d83c673dbcaa30748218c593f4a484df1e2d49e4fce0",
+   "text": "The user wants the current weather in Paris. I should call the get_weather tool with city \"Paris\".\n␞␞[{\"name\": \"get_weather\", \"arguments\": \"{\\\"city\\\": \\\"Paris\\\"}\"}]",
+   "raw_sha256": {
+    "text": "2cc3e2c80e30062d1d244766830949f09a534d80df6ee264a8e9f45a1688d6a3",
+    "reasoning": "480f874d9a30220e308d759f4f4ef176c90ce8c27606de7ec05c3f01bbd885d9",
+    "content": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+    "tool_calls": "a0d224640b6a6e5b084c0721c5a619f9532d26ec45bedc68fd377c6535daa0c2"
+   },
+   "role": "assistant",
+   "reasoning_chars": 99,
+   "content_chars": 0,
+   "tool_calls": [
+    {
+     "id": "9fe0e5c8-f18a-46d4-8406-c87b188de843",
+     "type": "function",
+     "function": {
+      "name": "get_weather",
+      "arguments": "{\"city\": \"Paris\"}"
+     }
+    }
+   ],
+   "tool_call_ids": [
+    "9fe0e5c8-f18a-46d4-8406-c87b188de843"
+   ],
+   "finish_reason": "tool_calls",
+   "completion_tokens": 50,
+   "prompt_tokens": 289,
+   "cached_tokens": 0,
+   "usage": {
+    "prompt_tokens": 289,
+    "completion_tokens": 50,
+    "total_tokens": 339,
+    "prompt_tokens_details": {
+     "cached_tokens": 0
+    }
+   },
+   "timings": {
+    "prompt_n": 289,
+    "cache_n": 0,
+    "predicted_n": 50,
+    "prompt_ms": 771.9189170747995,
+    "prompt_per_token_ms": 2.67099971306159,
+    "prompt_per_second": 374.3916538477521,
+    "predicted_ms": 1157.5433677442525,
+    "predicted_per_token_ms": 23.15086735488505,
+    "predicted_per_second": 43.19492590367206,
+    "peak_memory": 27.209773116,
+    "draft_kind": "mtp",
+    "draft_rounds": 19,
+    "draft_n": 38,
+    "draft_n_accepted": 30,
+    "sdpa_forced": 16,
+    "sdpa_auto": 2,
+    "verify_blocks_joint_v1": 19,
+    "verify_blocks_per_query": 0,
+    "verify_blocks_straddle": 0,
+    "verify_blocks_len1": 0,
+    "verify_blocks_straddle_len2": 0,
+    "verify_fallback_reasons": {}
+   },
+   "draft": {
+    "draft_kind": "mtp",
+    "draft_rounds": 19,
+    "draft_n": 38,
+    "draft_n_accepted": 30
+   },
+   "token_ids": null,
+   "token_ids_source": null,
+   "wall_s": 1.927,
+   "first_chunk_s": 0.794,
+   "route_counts_delta": {
+    "mma": 285,
+    "native:decode": 1,
+    "native:prefill": 17,
+    "native:verify": 19,
+    "p2s": 15,
+    "single_pass": 15
+   },
+   "log": {
+    "offsets": [
+     11975,
+     16249
+    ],
+    "events": [
+     {
+      "kind": "shrink",
+      "window": "max2/session-tool/first/t1",
+      "group": "max2/session-tool/first/t1#0",
+      "session": "s34-tool-first",
+      "line": "2026-12-09 15:27:12,754 - mlx_vlm.generate - INFO - Session cache shrink-on-retire: TurboQuantKVCache offset=288 reduced owned buffers by 259.49 MiB (260.00 -> 0.51 MiB)",
+      "shrink": {
+       "cls": "TurboQuantKVCache",
+       "offset": 288,
+       "reduced_mib": 259.49,
+       "a_mib": 260.0,
+       "b_mib": 0.51
+      }
+     },
+     {
+      "kind": "shrink",
+      "window": "max2/session-tool/first/t1",
+      "group": "max2/session-tool/first/t1#0",
+      "session": "s34-tool-first",
+      "line": "2026-12-09 15:27:12,754 - mlx_vlm.generate - INFO - Session cache shrink-on-retire: TurboQuantKVCache offset=288 reduced owned buffers by 259.49 MiB (260.00 -> 0.51 MiB)",
+      "shrink": {
+       "cls": "TurboQuantKVCache",
+       "offset": 288,
+       "reduced_mib": 259.49,
+       "a_mib": 260.0,
+       "b_mib": 0.51
+      }
+     },
+     {
+      "kind": "shrink",
+      "window": "max2/session-tool/first/t1",
+      "group": "max2/session-tool/first/t1#0",
+      "session": "s34-tool-first",
+      "line": "2026-12-09 15:27:12,754 - mlx_vlm.generate - INFO - Session cache shrink-on-retire: TurboQuantKVCache offset=288 reduced owned buffers by 259.49 MiB (260.00 -> 0.51 MiB)",
+      "shrink": {
+       "cls": "TurboQuantKVCache",
+       "offset": 288,
+       "reduced_mib": 259.49,
+       "a_mib": 260.0,
+       "b_mib": 0.51
+      }
+     },
+     {
+      "kind": "shrink",
+      "window": "max2/session-tool/first/t1",
+      "group": "max2/session-tool/first/t1#0",
+      "session": "s34-tool-first",
+      "line": "2026-12-09 15:27:12,754 - mlx_vlm.generate - INFO - Session cache shrink-on-retire: TurboQuantKVCache offset=288 reduced owned buffers by 259.49 MiB (260.00 -> 0.51 MiB)",
+      "shrink": {
+       "cls": "TurboQuantKVCache",
+       "offset": 288,
+       "reduced_mib": 259.49,
+       "a_mib": 260.0,
+       "b_mib": 0.51
+      }
+     },
+     {
+      "kind": "shrink",
+      "window": "max2/session-tool/first/t1",
+      "group": "max2/session-tool/first/t1#0",
+      "session": "s34-tool-first",
+      "line": "2026-12-09 15:27:12,755 - mlx_vlm.generate - INFO - Session cache shrink-on-retire: TurboQuantKVCache offset=288 reduced owned buffers by 259.49 MiB (260.00 -> 0.51 MiB)",
+      "shrink": {
+       "cls": "TurboQuantKVCache",
+       "offset": 288,
+       "reduced_mib": 259.49,
+       "a_mib": 260.0,
+       "b_mib": 0.51
+      }
+     },
+     {
+      "kind": "shrink",
+      "window": "max2/session-tool/first/t1",
+      "group": "max2/session-tool/first/t1#0",
+      "session": "s34-tool-first",
+      "line": "2026-12-09 15:27:12,755 - mlx_vlm.generate - INFO - Session cache shrink-on-retire: TurboQuantKVCache offset=288 reduced owned buffers by 259.49 MiB (260.00 -> 0.51 MiB)",
+      "shrink": {
+       "cls": "TurboQuantKVCache",
+       "offset": 288,
+       "reduced_mib": 259.49,
+       "a_mib": 260.0,
+       "b_mib": 0.51
+      }
+     },
+     {
+      "kind": "shrink",
+      "window": "max2/session-tool/first/t1",
+      "group": "max2/session-tool/first/t1#0",
+      "session": "s34-tool-first",
+      "line": "2026-12-09 15:27:12,755 - mlx_vlm.generate - INFO - Session cache shrink-on-retire: TurboQuantKVCache offset=288 reduced owned buffers by 259.49 MiB (260.00 -> 0.51 MiB)",
+      "shrink": {
+       "cls": "TurboQuantKVCache",
+       "offset": 288,
+       "reduced_mib": 259.49,
+       "a_mib": 260.0,
+       "b_mib": 0.51
+      }
+     },
+     {
+      "kind": "shrink",
+      "window": "max2/session-tool/first/t1",
+      "group": "max2/session-tool/first/t1#0",
+      "session": "s34-tool-first",
+      "line": "2026-12-09 15:27:12,755 - mlx_vlm.generate - INFO - Session cache shrink-on-retire: TurboQuantKVCache offset=288 reduced owned buffers by 259.49 MiB (260.00 -> 0.51 MiB)",
+      "shrink": {
+       "cls": "TurboQuantKVCache",
+       "offset": 288,
+       "reduced_mib": 259.49,
+       "a_mib": 260.0,
+       "b_mib": 0.51
+      }
+     },
+     {
+      "kind": "shrink",
+      "window": "max2/session-tool/first/t1",
+      "group": "max2/session-tool/first/t1#0",
+      "session": "s34-tool-first",
+      "line": "2026-12-09 15:27:12,756 - mlx_vlm.generate - INFO - Session cache shrink-on-retire: TurboQuantKVCache offset=288 reduced owned buffers by 259.49 MiB (260.00 -> 0.51 MiB)",
+      "shrink": {
+       "cls": "TurboQuantKVCache",
+       "offset": 288,
+       "reduced_mib": 259.49,
+       "a_mib": 260.0,
+       "b_mib": 0.51
+      }
+     },
+     {
+      "kind": "shrink",
+      "window": "max2/session-tool/first/t1",
+      "group": "max2/session-tool/first/t1#0",
+      "session": "s34-tool-first",
+      "line": "2026-12-09 15:27:12,756 - mlx_vlm.generate - INFO - Session cache shrink-on-retire: TurboQuantKVCache offset=288 reduced owned buffers by 259.49 MiB (260.00 -> 0.51 MiB)",
+      "shrink": {
+       "cls": "TurboQuantKVCache",
+       "offset": 288,
+       "reduced_mib": 259.49,
+       "a_mib": 260.0,
+       "b_mib": 0.51
+      }
+     },
+     {
+      "kind": "shrink",
+      "window": "max2/session-tool/first/t1",
+      "group": "max2/session-tool/first/t1#0",
+      "session": "s34-tool-first",
+      "line": "2026-12-09 15:27:12,756 - mlx_vlm.generate - INFO - Session cache shrink-on-retire: TurboQuantKVCache offset=288 reduced owned buffers by 259.49 MiB (260.00 -> 0.51 MiB)",
+      "shrink": {
+       "cls": "TurboQuantKVCache",
+       "offset": 288,
+       "reduced_mib": 259.49,
+       "a_mib": 260.0,
+       "b_mib": 0.51
+      }
+     },
+     {
+      "kind": "shrink",
+      "window": "max2/session-tool/first/t1",
+      "group": "max2/session-tool/first/t1#0",
+      "session": "s34-tool-first",
+      "line": "2026-12-09 15:27:12,756 - mlx_vlm.generate - INFO - Session cache shrink-on-retire: TurboQuantKVCache offset=288 reduced owned buffers by 259.49 MiB (260.00 -> 0.51 MiB)",
+      "shrink": {
+       "cls": "TurboQuantKVCache",
+       "offset": 288,
+       "reduced_mib": 259.49,
+       "a_mib": 260.0,
+       "b_mib": 0.51
+      }
+     },
+     {
+      "kind": "shrink",
+      "window": "max2/session-tool/first/t1",
+      "group": "max2/session-tool/first/t1#0",
+      "session": "s34-tool-first",
+      "line": "2026-12-09 15:27:12,757 - mlx_vlm.generate - INFO - Session cache shrink-on-retire: TurboQuantKVCache offset=288 reduced owned buffers by 259.49 MiB (260.00 -> 0.51 MiB)",
+      "shrink": {
+       "cls": "TurboQuantKVCache",
+       "offset": 288,
+       "reduced_mib": 259.49,
+       "a_mib": 260.0,
+       "b_mib": 0.51
+      }
+     },
+     {
+      "kind": "shrink",
+      "window": "max2/session-tool/first/t1",
+      "group": "max2/session-tool/first/t1#0",
+      "session": "s34-tool-first",
+      "line": "2026-12-09 15:27:12,757 - mlx_vlm.generate - INFO - Session cache shrink-on-retire: TurboQuantKVCache offset=288 reduced owned buffers by 259.49 MiB (260.00 -> 0.51 MiB)",
+      "shrink": {
+       "cls": "TurboQuantKVCache",
+       "offset": 288,
+       "reduced_mib": 259.49,
+       "a_mib": 260.0,
+       "b_mib": 0.51
+      }
+     },
+     {
+      "kind": "shrink",
+      "window": "max2/session-tool/first/t1",
+      "group": "max2/session-tool/first/t1#0",
+      "session": "s34-tool-first",
+      "line": "2026-12-09 15:27:12,757 - mlx_vlm.generate - INFO - Session cache shrink-on-retire: TurboQuantKVCache offset=288 reduced owned buffers by 259.49 MiB (260.00 -> 0.51 MiB)",
+      "shrink": {
+       "cls": "TurboQuantKVCache",
+       "offset": 288,
+       "reduced_mib": 259.49,
+       "a_mib": 260.0,
+       "b_mib": 0.51
+      }
+     },
+     {
+      "kind": "shrink",
+      "window": "max2/session-tool/first/t1",
+      "group": "max2/session-tool/first/t1#0",
+      "session": "s34-tool-first",
+      "line": "2026-12-09 15:27:12,757 - mlx_vlm.generate - INFO - Session cache shrink-on-retire: PreallocKVCache offset=288 reduced owned buffers by 1022.00 MiB (1024.00 -> 2.00 MiB)",
+      "shrink": {
+       "cls": "PreallocKVCache",
+       "offset": 288,
+       "reduced_mib": 1022.0,
+       "a_mib": 1024.0,
+       "b_mib": 2.0
+      }
+     }
+    ],
+    "request_completed": [
+     "Request completed: endpoint=/chat/completions model=caslca/Qwen3.8-27B-Fable-Distill-OptiQ-4.5bpw-mixed stream=True backend=cached_session session=s34-tool-first cached_tokens=0 prompt_tokens=289 generated_tokens=50 elapsed=1.918s prefill=374.4 tok/s decode=44.6 tok/s finish_reason=tool_calls in_flight=0 sdpa_forced=16 sdpa_auto=2 draft_kind=mtp draft_n=38 draft_n_accepted=30 draft_rounds=19 verif"
+    ]
+   }
+  },
+  {
+   "id": "max2/session-continuation/first/t2",
+   "request_sha256": "10cb29d2905cc9e18ea2aecd8df8942ffe3d4d9464bd22f72f7645818dfb1fce",
+   "text": "The user wants me to name the three most important functions or classes in the code and describe each in one sentence. Let me identify the most important ones.\n\nThe code is a multimodal language model implementation (Gemma 4 unified) using MLX. The most important components are:\n\n1. **`Gemma4TextModel`** - The main text model that orchestrates all decoder layers, handles embeddings, per-layer inputs, KV caching, and produces the final normalized hidden states.\n\n2. **`DecoderLayer`** - A single transformer layer that combines attention, MLP (or MoE), layer norms, and optional per-layer input gating.\n\n3. **`LanguageModel`** - The top-level model that wraps the text model, adds the LM head, applies logit softcapping, and handles weight sanitization for loading.\n\nThese three form the core architecture. Let me write concise one-sentence descriptions.␞1. **`Gemma4TextModel`** — The main text backbone that embeds tokens, runs them through all decoder layers (managing KV caches, sliding/full attention masks, and per-layer inputs), and returns the final normalized hidden states.\n\n2. **`DecoderLayer`** — A single transformer block that applies pre-norm attention, then either a dense MLP or a mixture-of-experts (router + sparse experts) feed-forward, with residual connections and optional per-layer input gating.\n\n3. **`LanguageModel`** — The top-level wrapper that calls the text model, projects hidden states to vocabulary logits (via tied embeddings or a separate LM head), applies optional logit softcapping, and provides weight sanitization logic for loading pretrained checkpoints.␞",
+   "raw_sha256": {
+    "text": "126ace590cb056cd522b4faf573024d7968ff7b32714c8695cbb710cbe6a6de0",
+    "reasoning": "3b6734452fb1315e0bb5e09993b7aa7da57612676597c2dac03d71b471815b50",
+    "content": "8fc5c85befc11a2d0fdcdcc9bdb1fa44368de2267bbcd27aa3cc9b702bfca189",
+    "tool_calls": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945"
+   },
+   "role": "assistant",
+   "reasoning_chars": 857,
+   "content_chars": 739,
+   "tool_calls": [],
+   "tool_call_ids": [],
+   "finish_reason": "stop",
+   "completion_tokens": 352,
+   "prompt_tokens": 7597,
+   "cached_tokens": 7548,
+   "usage": {
+    "prompt_tokens": 7597,
+    "completion_tokens": 352,
+    "total_tokens": 7949,
+    "prompt_tokens_details": {
+     "cached_tokens": 7548
+    }
+   },
+   "timings": {
+    "prompt_n": 49,
+    "cache_n": 7548,
+    "predicted_n": 352,
+    "prompt_ms": 742.1302916482091,
+    "prompt_per_token_ms": 15.1455161560859,
+    "prompt_per_second": 66.0261419745785,
+    "predicted_ms": 9325.042431765472,
+    "predicted_per_token_ms": 26.491597817515547,
+    "predicted_per_second": 37.74781751136303,
+    "peak_memory": 27.209773116,
+    "draft_kind": "mtp",
+    "draft_rounds": 151,
+    "draft_n": 302,
+    "draft_n_accepted": 200,
+    "sdpa_forced": 1,
+    "sdpa_auto": 4,
+    "verify_blocks_joint_v1": 151,
+    "verify_blocks_per_query": 0,
+    "verify_blocks_straddle": 0,
+    "verify_blocks_len1": 16,
+    "verify_blocks_straddle_len2": 0,
+    "verify_fallback_reasons": {}
+   },
+   "draft": {
+    "draft_kind": "mtp",
+    "draft_rounds": 151,
+    "draft_n": 302,
+    "draft_n_accepted": 200
+   },
+   "token_ids": null,
+   "token_ids_source": null,
+   "wall_s": 10.154,
+   "first_chunk_s": null,
+   "route_counts_delta": {
+    "d2": 45,
+    "mma": 2265,
+    "native:decode": 3,
+    "native:prefill": 3,
+    "native:verify": 151,
+    "p2s": 45
+   },
+   "log": {
+    "offsets": [
+     16249,
+     20670
+    ],
+    "events": [
+     {
+      "kind": "restore",
+      "window": "max2/session-continuation/first/t2",
+      "group": "max2/session-continuation/first/t2#0",
+      "session": "s34-continuation-first",
+      "line": "2026-12-09 15:27:22,841 - mlx_vlm.generate - INFO - DeltaNet snapshot rewind: restored from offset 7548"
+     },
+     {
+      "kind": "shrink",
+      "window": "max2/session-continuation/first/t2",
+      "group": "max2/session-continuation/first/t2#0",
+      "session": "s34-continuation-first",
+      "line": "2026-12-09 15:27:32,880 - mlx_vlm.generate - INFO - Session cache shrink-on-retire: TurboQuantKVCache offset=7758 reduced owned buffers by 252.13 MiB (260.00 -> 7.87 MiB)",
+      "shrink": {
+       "cls": "TurboQuantKVCache",
+       "offset": 7758,
+       "reduced_mib": 252.13,
+       "a_mib": 260.0,
+       "b_mib": 7.87
+      }
+     },
+     {
+      "kind": "shrink",
+      "window": "max2/session-continuation/first/t2",
+      "group": "max2/session-continuation/first/t2#0",
+      "session": "s34-continuation-first",
+      "line": "2026-12-09 15:27:32,880 - mlx_vlm.generate - INFO - Session cache shrink-on-retire: TurboQuantKVCache offset=7758 reduced owned buffers by 252.13 MiB (260.00 -> 7.87 MiB)",
+      "shrink": {
+       "cls": "TurboQuantKVCache",
+       "offset": 7758,
+       "reduced_mib": 252.13,
+       "a_mib": 260.0,
+       "b_mib": 7.87
+      }
+     },
+     {
+      "kind": "shrink",
+      "window": "max2/session-continuation/first/t2",
+      "group": "max2/session-continuation/first/t2#0",
+      "session": "s34-continuation-first",
+      "line": "2026-12-09 15:27:32,880 - mlx_vlm.generate - INFO - Session cache shrink-on-retire: TurboQuantKVCache offset=7758 reduced owned buffers by 252.13 MiB (260.00 -> 7.87 MiB)",
+      "shrink": {
+       "cls": "TurboQuantKVCache",
+       "offset": 7758,
+       "reduced_mib": 252.13,
+       "a_mib": 260.0,
+       "b_mib": 7.87
+      }
+     },
+     {
+      "kind": "shrink",
+      "window": "max2/session-continuation/first/t2",
+      "group": "max2/session-continuation/first/t2#0",
+      "session": "s34-continuation-first",
+      "line": "2026-12-09 15:27:32,881 - mlx_vlm.generate - INFO - Session cache shrink-on-retire: TurboQuantKVCache offset=7758 reduced owned buffers by 252.13 MiB (260.00 -> 7.87 MiB)",
+      "shrink": {
+       "cls": "TurboQuantKVCache",
+       "offset": 7758,
+       "reduced_mib": 252.13,
+       "a_mib": 260.0,
+       "b_mib": 7.87
+      }
+     },
+     {
+      "kind": "shrink",
+      "window": "max2/session-continuation/first/t2",
+      "group": "max2/session-continuation/first/t2#0",
+      "session": "s34-continuation-first",
+      "line": "2026-12-09 15:27:32,881 - mlx_vlm.generate - INFO - Session cache shrink-on-retire: TurboQuantKVCache offset=7758 reduced owned buffers by 252.13 MiB (260.00 -> 7.87 MiB)",
+      "shrink": {
+       "cls": "TurboQuantKVCache",
+       "offset": 7758,
+       "reduced_mib": 252.13,
+       "a_mib": 260.0,
+       "b_mib": 7.87
+      }
+     },
+     {
+      "kind": "shrink",
+      "window": "max2/session-continuation/first/t2",
+      "group": "max2/session-continuation/first/t2#0",
+      "session": "s34-continuation-first",
+      "line": "2026-12-09 15:27:32,882 - mlx_vlm.generate - INFO - Session cache shrink-on-retire: TurboQuantKVCache offset=7758 reduced owned buffers by 252.13 MiB (260.00 -> 7.87 MiB)",
+      "shrink": {
+       "cls": "TurboQuantKVCache",
+       "offset": 7758,
+       "reduced_mib": 252.13,
+       "a_mib": 260.0,
+       "b_mib": 7.87
+      }
+     },
+     {
+      "kind": "shrink",
+      "window": "max2/session-continuation/first/t2",
+      "group": "max2/session-continuation/first/t2#0",
+      "session": "s34-continuation-first",
+      "line": "2026-12-09 15:27:32,882 - mlx_vlm.generate - INFO - Session cache shrink-on-retire: TurboQuantKVCache offset=7758 reduced owned buffers by 252.13 MiB (260.00 -> 7.87 MiB)",
+      "shrink": {
+       "cls": "TurboQuantKVCache",
+       "offset": 7758,
+       "reduced_mib": 252.13,
+       "a_mib": 260.0,
+       "b_mib": 7.87
+      }
+     },
+     {
+      "kind": "shrink",
+      "window": "max2/session-continuation/first/t2",
+      "group": "max2/session-continuation/first/t2#0",
+      "session": "s34-continuation-first",
+      "line": "2026-12-09 15:27:32,883 - mlx_vlm.generate - INFO - Session cache shrink-on-retire: TurboQuantKVCache offset=7758 reduced owned buffers by 252.13 MiB (260.00 -> 7.87 MiB)",
+      "shrink": {
+       "cls": "TurboQuantKVCache",
+       "offset": 7758,
+       "reduced_mib": 252.13,
+       "a_mib": 260.0,
+       "b_mib": 7.87
+      }
+     },
+     {
+      "kind": "shrink",
+      "window": "max2/session-continuation/first/t2",
+      "group": "max2/session-continuation/first/t2#0",
+      "session": "s34-continuation-first",
+      "line": "2026-12-09 15:27:32,883 - mlx_vlm.generate - INFO - Session cache shrink-on-retire: TurboQuantKVCache offset=7758 reduced owned buffers by 252.13 MiB (260.00 -> 7.87 MiB)",
+      "shrink": {
+       "cls": "TurboQuantKVCache",
+       "offset": 7758,
+       "reduced_mib": 252.13,
+       "a_mib": 260.0,
+       "b_mib": 7.87
+      }
+     },
+     {
+      "kind": "shrink",
+      "window": "max2/session-continuation/first/t2",
+      "group": "max2/session-continuation/first/t2#0",
+      "session": "s34-continuation-first",
+      "line": "2026-12-09 15:27:32,883 - mlx_vlm.generate - INFO - Session cache shrink-on-retire: TurboQuantKVCache offset=7758 reduced owned buffers by 252.13 MiB (260.00 -> 7.87 MiB)",
+      "shrink": {
+       "cls": "TurboQuantKVCache",
+       "offset": 7758,
+       "reduced_mib": 252.13,
+       "a_mib": 260.0,
+       "b_mib": 7.87
+      }
+     },
+     {
+      "kind": "shrink",
+      "window": "max2/session-continuation/first/t2",
+      "group": "max2/session-continuation/first/t2#0",
+      "session": "s34-continuation-first",
+      "line": "2026-12-09 15:27:32,884 - mlx_vlm.generate - INFO - Session cache shrink-on-retire: TurboQuantKVCache offset=7758 reduced owned buffers by 252.13 MiB (260.00 -> 7.87 MiB)",
+      "shrink": {
+       "cls": "TurboQuantKVCache",
+       "offset": 7758,
+       "reduced_mib": 252.13,
+       "a_mib": 260.0,
+       "b_mib": 7.87
+      }
+     },
+     {
+      "kind": "shrink",
+      "window": "max2/session-continuation/first/t2",
+      "group": "max2/session-continuation/first/t2#0",
+      "session": "s34-continuation-first",
+      "line": "2026-12-09 15:27:32,884 - mlx_vlm.generate - INFO - Session cache shrink-on-retire: TurboQuantKVCache offset=7758 reduced owned buffers by 252.13 MiB (260.00 -> 7.87 MiB)",
+      "shrink": {
+       "cls": "TurboQuantKVCache",
+       "offset": 7758,
+       "reduced_mib": 252.13,
+       "a_mib": 260.0,
+       "b_mib": 7.87
+      }
+     },
+     {
+      "kind": "shrink",
+      "window": "max2/session-continuation/first/t2",
+      "group": "max2/session-continuation/first/t2#0",
+      "session": "s34-continuation-first",
+      "line": "2026-12-09 15:27:32,885 - mlx_vlm.generate - INFO - Session cache shrink-on-retire: TurboQuantKVCache offset=7758 reduced owned buffers by 252.13 MiB (260.00 -> 7.87 MiB)",
+      "shrink": {
+       "cls": "TurboQuantKVCache",
+       "offset": 7758,
+       "reduced_mib": 252.13,
+       "a_mib": 260.0,
+       "b_mib": 7.87
+      }
+     },
+     {
+      "kind": "shrink",
+      "window": "max2/session-continuation/first/t2",
+      "group": "max2/session-continuation/first/t2#0",
+      "session": "s34-continuation-first",
+      "line": "2026-12-09 15:27:32,885 - mlx_vlm.generate - INFO - Session cache shrink-on-retire: TurboQuantKVCache offset=7758 reduced owned buffers by 252.13 MiB (260.00 -> 7.87 MiB)",
+      "shrink": {
+       "cls": "TurboQuantKVCache",
+       "offset": 7758,
+       "reduced_mib": 252.13,
+       "a_mib": 260.0,
+       "b_mib": 7.87
+      }
+     },
+     {
+      "kind": "shrink",
+      "window": "max2/session-continuation/first/t2",
+      "group": "max2/session-continuation/first/t2#0",
+      "session": "s34-continuation-first",
+      "line": "2026-12-09 15:27:32,885 - mlx_vlm.generate - INFO - Session cache shrink-on-retire: TurboQuantKVCache offset=7758 reduced owned buffers by 252.13 MiB (260.00 -> 7.87 MiB)",
+      "shrink": {
+       "cls": "TurboQuantKVCache",
+       "offset": 7758,
+       "reduced_mib": 252.13,
+       "a_mib": 260.0,
+       "b_mib": 7.87
+      }
+     },
+     {
+      "kind": "shrink",
+      "window": "max2/session-continuation/first/t2",
+      "group": "max2/session-continuation/first/t2#0",
+      "session": "s34-continuation-first",
+      "line": "2026-12-09 15:27:32,886 - mlx_vlm.generate - INFO - Session cache shrink-on-retire: PreallocKVCache offset=7758 reduced owned buffers by 993.00 MiB (1024.00 -> 31.00 MiB)",
+      "shrink": {
+       "cls": "PreallocKVCache",
+       "offset": 7758,
+       "reduced_mib": 993.0,
+       "a_mib": 1024.0,
+       "b_mib": 31.0
+      }
+     }
+    ],
+    "request_completed": [
+     "Request completed: endpoint=/chat/completions model=caslca/Qwen3.8-27B-Fable-Distill-OptiQ-4.5bpw-mixed stream=False backend=cached_session session=s34-continuation-first cached_tokens=7548 prompt_tokens=7597 generated_tokens=352 elapsed=10.131s prefill=10236.7 tok/s decode=39.8 tok/s finish_reason=stop in_flight=0 sdpa_forced=1 sdpa_auto=4 draft_kind=mtp draft_n=302 draft_n_accepted=200 draft_rou"
+    ]
+   }
+  },
+  {
+   "id": "max2/session-tool/first/t2",
+   "request_sha256": "73201c6fd01ff2ac0b3a3cf22f9b325044abfafb86129f43fba2ba5e353e838a",
+   "text": "The tool returned the weather for Paris.\n␞It's currently **18°C and cloudy** in Paris.␞",
+   "raw_sha256": {
+    "text": "2b527b7650dd817e350d79dfbd52ce90d8d8241cc65c635953e92988f45412ed",
+    "reasoning": "d430bfce414793942db93be2c8b8b29d3f68d1be0d4dbe1b1d0d4bfc288b60bd",
+    "content": "73f5f3f07f9390990fec3a9be59d8ceaed3b29f51ecc6b7e860fc16cae6cf913",
+    "tool_calls": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945"
+   },
+   "role": "assistant",
+   "reasoning_chars": 41,
+   "content_chars": 44,
+   "tool_calls": [],
+   "tool_call_ids": [],
+   "finish_reason": "stop",
+   "completion_tokens": 25,
+   "prompt_tokens": 353,
+   "cached_tokens": 288,
+   "usage": {
+    "prompt_tokens": 353,
+    "completion_tokens": 25,
+    "total_tokens": 378,
+    "prompt_tokens_details": {
+     "cached_tokens": 288
+    }
+   },
+   "timings": {
+    "prompt_n": 65,
+    "cache_n": 288,
+    "predicted_n": 25,
+    "prompt_ms": 348.39729173108935,
+    "prompt_per_token_ms": 5.3599583343244515,
+    "prompt_per_second": 186.56861446032792,
+    "predicted_ms": 837.3120658992168,
+    "predicted_per_token_ms": 33.49248263596867,
+    "predicted_per_second": 29.85744624753697,
+    "peak_memory": 27.31052674,
+    "draft_kind": "mtp",
+    "draft_rounds": 11,
+    "draft_n": 22,
+    "draft_n_accepted": 13,
+    "sdpa_forced": 0,
+    "sdpa_auto": 5,
+    "verify_blocks_joint_v1": 11,
+    "verify_blocks_per_query": 0,
+    "verify_blocks_straddle": 0,
+    "verify_blocks_len1": 0,
+    "verify_blocks_straddle_len2": 0,
+    "verify_fallback_reasons": {}
+   },
+   "draft": {
+    "draft_kind": "mtp",
+    "draft_rounds": 11,
+    "draft_n": 22,
+    "draft_n_accepted": 13
+   },
+   "token_ids": null,
+   "token_ids_source": null,
+   "wall_s": 1.173,
+   "first_chunk_s": 0.37,
+   "route_counts_delta": {
+    "mma": 165,
+    "native:decode": 2,
+    "native:prefill": 3,
+    "native:verify": 11,
+    "p2s": 45,
+    "single_pass": 30
+   },
+   "log": {
+    "offsets": [
+     20670,
+     24942
+    ],
+    "events": [
+     {
+      "kind": "shrink",
+      "window": "max2/session-tool/first/t2",
+      "group": "max2/session-tool/first/t2#0",
+      "session": "s34-tool-first",
+      "line": "2026-12-09 15:27:34,090 - mlx_vlm.generate - INFO - Session cache shrink-on-retire: TurboQuantKVCache offset=370 reduced owned buffers by 259.49 MiB (260.00 -> 0.51 MiB)",
+      "shrink": {
+       "cls": "TurboQuantKVCache",
+       "offset": 370,
+       "reduced_mib": 259.49,
+       "a_mib": 260.0,
+       "b_mib": 0.51
+      }
+     },
+     {
+      "kind": "shrink",
+      "window": "max2/session-tool/first/t2",
+      "group": "max2/session-tool/first/t2#0",
+      "session": "s34-tool-first",
+      "line": "2026-12-09 15:27:34,091 - mlx_vlm.generate - INFO - Session cache shrink-on-retire: TurboQuantKVCache offset=370 reduced owned buffers by 259.49 MiB (260.00 -> 0.51 MiB)",
+      "shrink": {
+       "cls": "TurboQuantKVCache",
+       "offset": 370,
+       "reduced_mib": 259.49,
+       "a_mib": 260.0,
+       "b_mib": 0.51
+      }
+     },
+     {
+      "kind": "shrink",
+      "window": "max2/session-tool/first/t2",
+      "group": "max2/session-tool/first/t2#0",
+      "session": "s34-tool-first",
+      "line": "2026-12-09 15:27:34,091 - mlx_vlm.generate - INFO - Session cache shrink-on-retire: TurboQuantKVCache offset=370 reduced owned buffers by 259.49 MiB (260.00 -> 0.51 MiB)",
+      "shrink": {
+       "cls": "TurboQuantKVCache",
+       "offset": 370,
+       "reduced_mib": 259.49,
+       "a_mib": 260.0,
+       "b_mib": 0.51
+      }
+     },
+     {
+      "kind": "shrink",
+      "window": "max2/session-tool/first/t2",
+      "group": "max2/session-tool/first/t2#0",
+      "session": "s34-tool-first",
+      "line": "2026-12-09 15:27:34,091 - mlx_vlm.generate - INFO - Session cache shrink-on-retire: TurboQuantKVCache offset=370 reduced owned buffers by 259.49 MiB (260.00 -> 0.51 MiB)",
+      "shrink": {
+       "cls": "TurboQuantKVCache",
+       "offset": 370,
+       "reduced_mib": 259.49,
+       "a_mib": 260.0,
+       "b_mib": 0.51
+      }
+     },
+     {
+      "kind": "shrink",
+      "window": "max2/session-tool/first/t2",
+      "group": "max2/session-tool/first/t2#0",
+      "session": "s34-tool-first",
+      "line": "2026-12-09 15:27:34,091 - mlx_vlm.generate - INFO - Session cache shrink-on-retire: TurboQuantKVCache offset=370 reduced owned buffers by 259.49 MiB (260.00 -> 0.51 MiB)",
+      "shrink": {
+       "cls": "TurboQuantKVCache",
+       "offset": 370,
+       "reduced_mib": 259.49,
+       "a_mib": 260.0,
+       "b_mib": 0.51
+      }
+     },
+     {
+      "kind": "shrink",
+      "window": "max2/session-tool/first/t2",
+      "group": "max2/session-tool/first/t2#0",
+      "session": "s34-tool-first",
+      "line": "2026-12-09 15:27:34,092 - mlx_vlm.generate - INFO - Session cache shrink-on-retire: TurboQuantKVCache offset=370 reduced owned buffers by 259.49 MiB (260.00 -> 0.51 MiB)",
+      "shrink": {
+       "cls": "TurboQuantKVCache",
+       "offset": 370,
+       "reduced_mib": 259.49,
+       "a_mib": 260.0,
+       "b_mib": 0.51
+      }
+     },
+     {
+      "kind": "shrink",
+      "window": "max2/session-tool/first/t2",
+      "group": "max2/session-tool/first/t2#0",
+      "session": "s34-tool-first",
+      "line": "2026-12-09 15:27:34,092 - mlx_vlm.generate - INFO - Session cache shrink-on-retire: TurboQuantKVCache offset=370 reduced owned buffers by 259.49 MiB (260.00 -> 0.51 MiB)",
+      "shrink": {
+       "cls": "TurboQuantKVCache",
+       "offset": 370,
+       "reduced_mib": 259.49,
+       "a_mib": 260.0,
+       "b_mib": 0.51
+      }
+     },
+     {
+      "kind": "shrink",
+      "window": "max2/session-tool/first/t2",
+      "group": "max2/session-tool/first/t2#0",
+      "session": "s34-tool-first",
+      "line": "2026-12-09 15:27:34,092 - mlx_vlm.generate - INFO - Session cache shrink-on-retire: TurboQuantKVCache offset=370 reduced owned buffers by 259.49 MiB (260.00 -> 0.51 MiB)",
+      "shrink": {
+       "cls": "TurboQuantKVCache",
+       "offset": 370,
+       "reduced_mib": 259.49,
+       "a_mib": 260.0,
+       "b_mib": 0.51
+      }
+     },
+     {
+      "kind": "shrink",
+      "window": "max2/session-tool/first/t2",
+      "group": "max2/session-tool/first/t2#0",
+      "session": "s34-tool-first",
+      "line": "2026-12-09 15:27:34,092 - mlx_vlm.generate - INFO - Session cache shrink-on-retire: TurboQuantKVCache offset=370 reduced owned buffers by 259.49 MiB (260.00 -> 0.51 MiB)",
+      "shrink": {
+       "cls": "TurboQuantKVCache",
+       "offset": 370,
+       "reduced_mib": 259.49,
+       "a_mib": 260.0,
+       "b_mib": 0.51
+      }
+     },
+     {
+      "kind": "shrink",
+      "window": "max2/session-tool/first/t2",
+      "group": "max2/session-tool/first/t2#0",
+      "session": "s34-tool-first",
+      "line": "2026-12-09 15:27:34,093 - mlx_vlm.generate - INFO - Session cache shrink-on-retire: TurboQuantKVCache offset=370 reduced owned buffers by 259.49 MiB (260.00 -> 0.51 MiB)",
+      "shrink": {
+       "cls": "TurboQuantKVCache",
+       "offset": 370,
+       "reduced_mib": 259.49,
+       "a_mib": 260.0,
+       "b_mib": 0.51
+      }
+     },
+     {
+      "kind": "shrink",
+      "window": "max2/session-tool/first/t2",
+      "group": "max2/session-tool/first/t2#0",
+      "session": "s34-tool-first",
+      "line": "2026-12-09 15:27:34,093 - mlx_vlm.generate - INFO - Session cache shrink-on-retire: TurboQuantKVCache offset=370 reduced owned buffers by 259.49 MiB (260.00 -> 0.51 MiB)",
+      "shrink": {
+       "cls": "TurboQuantKVCache",
+       "offset": 370,
+       "reduced_mib": 259.49,
+       "a_mib": 260.0,
+       "b_mib": 0.51
+      }
+     },
+     {
+      "kind": "shrink",
+      "window": "max2/session-tool/first/t2",
+      "group": "max2/session-tool/first/t2#0",
+      "session": "s34-tool-first",
+      "line": "2026-12-09 15:27:34,093 - mlx_vlm.generate - INFO - Session cache shrink-on-retire: TurboQuantKVCache offset=370 reduced owned buffers by 259.49 MiB (260.00 -> 0.51 MiB)",
+      "shrink": {
+       "cls": "TurboQuantKVCache",
+       "offset": 370,
+       "reduced_mib": 259.49,
+       "a_mib": 260.0,
+       "b_mib": 0.51
+      }
+     },
+     {
+      "kind": "shrink",
+      "window": "max2/session-tool/first/t2",
+      "group": "max2/session-tool/first/t2#0",
+      "session": "s34-tool-first",
+      "line": "2026-12-09 15:27:34,093 - mlx_vlm.generate - INFO - Session cache shrink-on-retire: TurboQuantKVCache offset=370 reduced owned buffers by 259.49 MiB (260.00 -> 0.51 MiB)",
+      "shrink": {
+       "cls": "TurboQuantKVCache",
+       "offset": 370,
+       "reduced_mib": 259.49,
+       "a_mib": 260.0,
+       "b_mib": 0.51
+      }
+     },
+     {
+      "kind": "shrink",
+      "window": "max2/session-tool/first/t2",
+      "group": "max2/session-tool/first/t2#0",
+      "session": "s34-tool-first",
+      "line": "2026-12-09 15:27:34,094 - mlx_vlm.generate - INFO - Session cache shrink-on-retire: TurboQuantKVCache offset=370 reduced owned buffers by 259.49 MiB (260.00 -> 0.51 MiB)",
+      "shrink": {
+       "cls": "TurboQuantKVCache",
+       "offset": 370,
+       "reduced_mib": 259.49,
+       "a_mib": 260.0,
+       "b_mib": 0.51
+      }
+     },
+     {
+      "kind": "shrink",
+      "window": "max2/session-tool/first/t2",
+      "group": "max2/session-tool/first/t2#0",
+      "session": "s34-tool-first",
+      "line": "2026-12-09 15:27:34,094 - mlx_vlm.generate - INFO - Session cache shrink-on-retire: TurboQuantKVCache offset=370 reduced owned buffers by 259.49 MiB (260.00 -> 0.51 MiB)",
+      "shrink": {
+       "cls": "TurboQuantKVCache",
+       "offset": 370,
+       "reduced_mib": 259.49,
+       "a_mib": 260.0,
+       "b_mib": 0.51
+      }
+     },
+     {
+      "kind": "shrink",
+      "window": "max2/session-tool/first/t2",
+      "group": "max2/session-tool/first/t2#0",
+      "session": "s34-tool-first",
+      "line": "2026-12-09 15:27:34,094 - mlx_vlm.generate - INFO - Session cache shrink-on-retire: PreallocKVCache offset=370 reduced owned buffers by 1022.00 MiB (1024.00 -> 2.00 MiB)",
+      "shrink": {
+       "cls": "PreallocKVCache",
+       "offset": 370,
+       "reduced_mib": 1022.0,
+       "a_mib": 1024.0,
+       "b_mib": 2.0
+      }
+     }
+    ],
+    "request_completed": [
+     "Request completed: endpoint=/chat/completions model=caslca/Qwen3.8-27B-Fable-Distill-OptiQ-4.5bpw-mixed stream=True backend=cached_session session=s34-tool-first cached_tokens=288 prompt_tokens=353 generated_tokens=25 elapsed=1.164s prefill=1013.2 tok/s decode=40.3 tok/s finish_reason=stop in_flight=0 sdpa_forced=0 sdpa_auto=5 draft_kind=mtp draft_n=22 draft_n_accepted=13 draft_rounds=11 verify_bl"
+    ]
+   }
+  },
+  {
+   "id": "max2/session-continuation/repeat/t1",
+   "request_sha256": "7449226fe94c261a68e424342cd0d9dbe06de77588321a09ee04036a5f6d7aad",
+   "text": "The user wants me to explain what this code does and identify any bugs. Let me carefully analyze the code.\n\nThis is a multimodal language model implementation using MLX (Apple's machine learning framework). It appears to be a \"Gemma 4 Unified\" model that combines text, vision, and audio modalities. Let me break down the components:\n\n1. **Helper functions**: `logit_softcap`, `_complete_square`, `geglu` - compiled MLX functions for various operations.\n\n2. **MLP class**: Standard feed-forward network with GeGLU activation (GELU-gated linear unit). Supports \"double wide\" MLPs for KV-shared layers.\n\n3. **Router class**: Expert router for Mixture of Experts (MoE). Normalizes input, projects to expert scores, selects top-k experts, and renormalizes weights.\n\n4. **GeGLU class**: Module wrapper for the GeGLU activation.\n\n5. **Experts class**: Sparse MoE using SwitchGLU with gather_mm.\n\n6. **Attention class**: Multi-head attention with:\n   - Support for full and sliding attention\n   - KV sharing between layers\n   - Q/K/V normalization\n   - RoPE (Rotary Position Embeddings)\n   - Optional k_eq_v (keys equal values)\n\n7. **DecoderLayer class**: Transformer decoder layer with:\n   - Pre-norm attention\n   - Optional MoE block (dual feedforward: dense MLP + sparse MoE)\n   - Per-layer input gating\n   - Layer scalar\n\n8. **Gemma4TextModel class**: The main text model with:\n   - Token embeddings\n   - Multiple decoder layers\n   - KV sharing mechanism\n   - Per-layer input embeddings\n   - Logits trimming for efficiency\n\n9. **LanguageModel class**: Wraps the text model with:\n   - LM head (or tied embeddings)\n   - Logit softcapping\n   - Weight sanitization for loading\n   - Cache management\n\n10. **VisionEmbedder class**: Encoder-free vision embedder that processes patches.\n\n11. **Model class**: The full multimodal model (cut off in the code).\n\n12. **Config classes**: Dataclasses for audio, vision, text, and overall model configuration.\n\nNow let me identify bugs:\n\n**Bug 1: In `Attention.__call__`, the `offset` variable is used before assignment in some paths.**\n\n```python\ndef __call__(self, x, mask=None, cache=None, shared_kv=None, offset=None):\n    B, L, _ = x.shape\n    queries = self.q_proj(x).reshape(B, L, self.n_heads, self.head_dim)\n    queries = self.q_norm(queries)\n\n    if shared_kv is not None:\n        keys, values = shared_kv\n    elif not self.has_kv:\n        raise ValueError(...)\n    else:\n        keys = self.k_proj(x).reshape(B, L, self.n_kv_heads, self.head_dim)\n        values = keys\n        if not self.use_k_eq_v:\n            values = self.v_proj(x).reshape(B, L, self.n_kv_heads, self.head_dim)\n\n        offset = mx.array(cache.offset) if cache is not None else 0  # <-- offset is set here\n\n        keys = self.k_norm(keys)\n        keys = keys.transpose(0, 2, 1, 3)\n        keys = self.rope(keys, offset=offset)\n\n        values = self.v_norm(values)\n        values = values.transpose(0, 2, 1, 3)\n\n    queries = queries.transpose(0, 2, 1, 3)\n    queries = self.rope(queries, offset=offset)  # <-- BUG: if shared_kv is not None, offset is still None\n```\n\nWhen␞## What This Code Does\n\nThis is a **multimodal language model** (text + vision + audio) built on Apple's **MLX** framework, following a \"Gemma 4 Unified\" architecture. The key architectural features are:\n\n- **Hybrid attention**: Layers alternate between *sliding-window* and *full* attention (controlled by `sliding_window_pattern`).\n- **KV sharing**: The last `num_kv_shared_layers` layers don't have their own K/V projections — they reuse the K/V cache from a corresponding earlier layer (matched by attention type).\n- **Sparse MoE**: An optional Mixture-of-Experts block (Router + SwitchGLU experts) runs in parallel with a dense MLP, with the two outputs summed.\n- **Per-layer input embeddings**: Each layer can receive an additional gated embedding derived from the input tokens.\n- **Encoder-free vision**: A lightweight patch-embedding network (LayerNorm → Linear → LayerNorm +␞",
+   "raw_sha256": {
+    "text": "3b31166e15d27b4c4dadbd3286ab071d2e9ef24e2759ebd696e94126ab2246f9",
+    "reasoning": "692621047215c6e3dc3dbd5456f61a5dbcb15954b07f1980fd6db8ebaac91716",
+    "content": "feb7571f1d965e70008200ab99cd1b18e68b3cf56729ed7414a31d5d49e6aabf",
+    "tool_calls": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945"
+   },
+   "role": "assistant",
+   "reasoning_chars": 3088,
+   "content_chars": 883,
+   "tool_calls": [],
+   "tool_call_ids": [],
+   "finish_reason": "length",
+   "completion_tokens": 1024,
+   "prompt_tokens": 7549,
+   "cached_tokens": 0,
+   "usage": {
+    "prompt_tokens": 7549,
+    "completion_tokens": 1024,
+    "total_tokens": 8573,
+    "prompt_tokens_details": {
+     "cached_tokens": 0
+    }
+   },
+   "timings": {
+    "prompt_n": 7549,
+    "cache_n": 0,
+    "predicted_n": 1024,
+    "prompt_ms": 10169.655208010226,
+    "prompt_per_token_ms": 1.347152630548447,
+    "prompt_per_second": 742.3063855747988,
+    "predicted_ms": 25022.09997736464,
+    "predicted_per_token_ms": 24.435644509145156,
+    "predicted_per_second": 40.92382337718759,
+    "peak_memory": 27.336289718,
+    "draft_kind": "mtp",
+    "draft_rounds": 423,
+    "draft_n": 846,
+    "draft_n_accepted": 598,
+    "sdpa_forced": 16,
+    "sdpa_auto": 18,
+    "verify_blocks_joint_v1": 422,
+    "verify_blocks_per_query": 0,
+    "verify_blocks_straddle": 1,
+    "verify_blocks_len1": 48,
+    "verify_blocks_straddle_len2": 0,
+    "verify_fallback_reasons": {}
+   },
+   "draft": {
+    "draft_kind": "mtp",
+    "draft_rounds": 423,
+    "draft_n": 846,
+    "draft_n_accepted": 598
+   },
+   "token_ids": null,
+   "token_ids_source": null,
+   "wall_s": 35.735,
+   "first_chunk_s": null,
+   "route_counts_delta": {
+    "d2": 75,
+    "mma": 6345,
+    "native:decode": 5,
+    "native:prefill": 32,
+    "native:verify": 423,
+    "p2s": 240
+   },
+   "log": {
+    "offsets": [
+     24942,
+     29572
+    ],
+    "events": [
+     {
+      "kind": "shrink",
+      "window": "max2/session-continuation/repeat/t1",
+      "group": "max2/session-continuation/repeat/t1#0",
+      "session": "s34-continuation-repeat",
+      "line": "2026-12-09 15:28:09,793 - mlx_vlm.generate - INFO - Session cache shrink-on-retire: TurboQuantKVCache offset=7754 reduced owned buffers by 252.13 MiB (260.00 -> 7.87 MiB)",
+      "shrink": {
+       "cls": "TurboQuantKVCache",
+       "offset": 7754,
+       "reduced_mib": 252.13,
+       "a_mib": 260.0,
+       "b_mib": 7.87
+      }
+     },
+     {
+      "kind": "shrink",
+      "window": "max2/session-continuation/repeat/t1",
+      "group": "max2/session-continuation/repeat/t1#0",
+      "session": "s34-continuation-repeat",
+      "line": "2026-12-09 15:28:09,794 - mlx_vlm.generate - INFO - Session cache shrink-on-retire: TurboQuantKVCache offset=7754 reduced owned buffers by 252.13 MiB (260.00 -> 7.87 MiB)",
+      "shrink": {
+       "cls": "TurboQuantKVCache",
+       "offset": 7754,
+       "reduced_mib": 252.13,
+       "a_mib": 260.0,
+       "b_mib": 7.87
+      }
+     },
+     {
+      "kind": "shrink",
+      "window": "max2/session-continuation/repeat/t1",
+      "group": "max2/session-continuation/repeat/t1#0",
+      "session": "s34-continuation-repeat",
+      "line": "2026-12-09 15:28:09,794 - mlx_vlm.generate - INFO - Session cache shrink-on-retire: TurboQuantKVCache offset=7754 reduced owned buffers by 252.13 MiB (260.00 -> 7.87 MiB)",
+      "shrink": {
+       "cls": "TurboQuantKVCache",
+       "offset": 7754,
+       "reduced_mib": 252.13,
+       "a_mib": 260.0,
+       "b_mib": 7.87
+      }
+     },
+     {
+      "kind": "shrink",
+      "window": "max2/session-continuation/repeat/t1",
+      "group": "max2/session-continuation/repeat/t1#0",
+      "session": "s34-continuation-repeat",
+      "line": "2026-12-09 15:28:09,795 - mlx_vlm.generate - INFO - Session cache shrink-on-retire: TurboQuantKVCache offset=7754 reduced owned buffers by 252.13 MiB (260.00 -> 7.87 MiB)",
+      "shrink": {
+       "cls": "TurboQuantKVCache",
+       "offset": 7754,
+       "reduced_mib": 252.13,
+       "a_mib": 260.0,
+       "b_mib": 7.87
+      }
+     },
+     {
+      "kind": "shrink",
+      "window": "max2/session-continuation/repeat/t1",
+      "group": "max2/session-continuation/repeat/t1#0",
+      "session": "s34-continuation-repeat",
+      "line": "2026-12-09 15:28:09,795 - mlx_vlm.generate - INFO - Session cache shrink-on-retire: TurboQuantKVCache offset=7754 reduced owned buffers by 252.13 MiB (260.00 -> 7.87 MiB)",
+      "shrink": {
+       "cls": "TurboQuantKVCache",
+       "offset": 7754,
+       "reduced_mib": 252.13,
+       "a_mib": 260.0,
+       "b_mib": 7.87
+      }
+     },
+     {
+      "kind": "shrink",
+      "window": "max2/session-continuation/repeat/t1",
+      "group": "max2/session-continuation/repeat/t1#0",
+      "session": "s34-continuation-repeat",
+      "line": "2026-12-09 15:28:09,795 - mlx_vlm.generate - INFO - Session cache shrink-on-retire: TurboQuantKVCache offset=7754 reduced owned buffers by 252.13 MiB (260.00 -> 7.87 MiB)",
+      "shrink": {
+       "cls": "TurboQuantKVCache",
+       "offset": 7754,
+       "reduced_mib": 252.13,
+       "a_mib": 260.0,
+       "b_mib": 7.87
+      }
+     },
+     {
+      "kind": "shrink",
+      "window": "max2/session-continuation/repeat/t1",
+      "group": "max2/session-continuation/repeat/t1#0",
+      "session": "s34-continuation-repeat",
+      "line": "2026-12-09 15:28:09,796 - mlx_vlm.generate - INFO - Session cache shrink-on-retire: TurboQuantKVCache offset=7754 reduced owned buffers by 252.13 MiB (260.00 -> 7.87 MiB)",
+      "shrink": {
+       "cls": "TurboQuantKVCache",
+       "offset": 7754,
+       "reduced_mib": 252.13,
+       "a_mib": 260.0,
+       "b_mib": 7.87
+      }
+     },
+     {
+      "kind": "shrink",
+      "window": "max2/session-continuation/repeat/t1",
+      "group": "max2/session-continuation/repeat/t1#0",
+      "session": "s34-continuation-repeat",
+      "line": "2026-12-09 15:28:09,796 - mlx_vlm.generate - INFO - Session cache shrink-on-retire: TurboQuantKVCache offset=7754 reduced owned buffers by 252.13 MiB (260.00 -> 7.87 MiB)",
+      "shrink": {
+       "cls": "TurboQuantKVCache",
+       "offset": 7754,
+       "reduced_mib": 252.13,
+       "a_mib": 260.0,
+       "b_mib": 7.87
+      }
+     },
+     {
+      "kind": "shrink",
+      "window": "max2/session-continuation/repeat/t1",
+      "group": "max2/session-continuation/repeat/t1#0",
+      "session": "s34-continuation-repeat",
+      "line": "2026-12-09 15:28:09,797 - mlx_vlm.generate - INFO - Session cache shrink-on-retire: TurboQuantKVCache offset=7754 reduced owned buffers by 252.13 MiB (260.00 -> 7.87 MiB)",
+      "shrink": {
+       "cls": "TurboQuantKVCache",
+       "offset": 7754,
+       "reduced_mib": 252.13,
+       "a_mib": 260.0,
+       "b_mib": 7.87
+      }
+     },
+     {
+      "kind": "shrink",
+      "window": "max2/session-continuation/repeat/t1",
+      "group": "max2/session-continuation/repeat/t1#0",
+      "session": "s34-continuation-repeat",
+      "line": "2026-12-09 15:28:09,797 - mlx_vlm.generate - INFO - Session cache shrink-on-retire: TurboQuantKVCache offset=7754 reduced owned buffers by 252.13 MiB (260.00 -> 7.87 MiB)",
+      "shrink": {
+       "cls": "TurboQuantKVCache",
+       "offset": 7754,
+       "reduced_mib": 252.13,
+       "a_mib": 260.0,
+       "b_mib": 7.87
+      }
+     },
+     {
+      "kind": "shrink",
+      "window": "max2/session-continuation/repeat/t1",
+      "group": "max2/session-continuation/repeat/t1#0",
+      "session": "s34-continuation-repeat",
+      "line": "2026-12-09 15:28:09,797 - mlx_vlm.generate - INFO - Session cache shrink-on-retire: TurboQuantKVCache offset=7754 reduced owned buffers by 252.13 MiB (260.00 -> 7.87 MiB)",
+      "shrink": {
+       "cls": "TurboQuantKVCache",
+       "offset": 7754,
+       "reduced_mib": 252.13,
+       "a_mib": 260.0,
+       "b_mib": 7.87
+      }
+     },
+     {
+      "kind": "shrink",
+      "window": "max2/session-continuation/repeat/t1",
+      "group": "max2/session-continuation/repeat/t1#0",
+      "session": "s34-continuation-repeat",
+      "line": "2026-12-09 15:28:09,798 - mlx_vlm.generate - INFO - Session cache shrink-on-retire: TurboQuantKVCache offset=7754 reduced owned buffers by 252.13 MiB (260.00 -> 7.87 MiB)",
+      "shrink": {
+       "cls": "TurboQuantKVCache",
+       "offset": 7754,
+       "reduced_mib": 252.13,
+       "a_mib": 260.0,
+       "b_mib": 7.87
+      }
+     },
+     {
+      "kind": "shrink",
+      "window": "max2/session-continuation/repeat/t1",
+      "group": "max2/session-continuation/repeat/t1#0",
+      "session": "s34-continuation-repeat",
+      "line": "2026-12-09 15:28:09,798 - mlx_vlm.generate - INFO - Session cache shrink-on-retire: TurboQuantKVCache offset=7754 reduced owned buffers by 252.13 MiB (260.00 -> 7.87 MiB)",
+      "shrink": {
+       "cls": "TurboQuantKVCache",
+       "offset": 7754,
+       "reduced_mib": 252.13,
+       "a_mib": 260.0,
+       "b_mib": 7.87
+      }
+     },
+     {
+      "kind": "shrink",
+      "window": "max2/session-continuation/repeat/t1",
+      "group": "max2/session-continuation/repeat/t1#0",
+      "session": "s34-continuation-repeat",
+      "line": "2026-12-09 15:28:09,799 - mlx_vlm.generate - INFO - Session cache shrink-on-retire: TurboQuantKVCache offset=7754 reduced owned buffers by 252.13 MiB (260.00 -> 7.87 MiB)",
+      "shrink": {
+       "cls": "TurboQuantKVCache",
+       "offset": 7754,
+       "reduced_mib": 252.13,
+       "a_mib": 260.0,
+       "b_mib": 7.87
+      }
+     },
+     {
+      "kind": "shrink",
+      "window": "max2/session-continuation/repeat/t1",
+      "group": "max2/session-continuation/repeat/t1#0",
+      "session": "s34-continuation-repeat",
+      "line": "2026-12-09 15:28:09,799 - mlx_vlm.generate - INFO - Session cache shrink-on-retire: TurboQuantKVCache offset=7754 reduced owned buffers by 252.13 MiB (260.00 -> 7.87 MiB)",
+      "shrink": {
+       "cls": "TurboQuantKVCache",
+       "offset": 7754,
+       "reduced_mib": 252.13,
+       "a_mib": 260.0,
+       "b_mib": 7.87
+      }
+     },
+     {
+      "kind": "shrink",
+      "window": "max2/session-continuation/repeat/t1",
+      "group": "max2/session-continuation/repeat/t1#0",
+      "session": "s34-continuation-repeat",
+      "line": "2026-12-09 15:28:09,800 - mlx_vlm.generate - INFO - Session cache shrink-on-retire: PreallocKVCache offset=7754 reduced owned buffers by 993.00 MiB (1024.00 -> 31.00 MiB)",
+      "shrink": {
+       "cls": "PreallocKVCache",
+       "offset": 7754,
+       "reduced_mib": 993.0,
+       "a_mib": 1024.0,
+       "b_mib": 31.0
+      }
+     }
+    ],
+    "request_completed": [
+     "Request completed: endpoint=/chat/completions model=caslca/Qwen3.8-27B-Fable-Distill-OptiQ-4.5bpw-mixed stream=False backend=cached_session session=s34-continuation-repeat cached_tokens=0 prompt_tokens=7549 generated_tokens=1024 elapsed=35.724s prefill=742.3 tok/s decode=41.0 tok/s finish_reason=length in_flight=0 sdpa_forced=16 sdpa_auto=18 draft_kind=mtp draft_n=846 draft_n_accepted=598 draft_ro"
+    ]
+   }
+  },
+  {
+   "id": "max2/session-tool/repeat/t1",
+   "request_sha256": "0cf9bb4cacdda3e9e8da7abde7f9168a8a8407edd35309fc977cd8c63f99b4e2",
+   "text": "The user wants the current weather in Paris. I should call the get_weather tool with city \"Paris\".\n␞␞[{\"name\": \"get_weather\", \"arguments\": \"{\\\"city\\\": \\\"Paris\\\"}\"}]",
+   "raw_sha256": {
+    "text": "2cc3e2c80e30062d1d244766830949f09a534d80df6ee264a8e9f45a1688d6a3",
+    "reasoning": "480f874d9a30220e308d759f4f4ef176c90ce8c27606de7ec05c3f01bbd885d9",
+    "content": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+    "tool_calls": "a0d224640b6a6e5b084c0721c5a619f9532d26ec45bedc68fd377c6535daa0c2"
+   },
+   "role": "assistant",
+   "reasoning_chars": 99,
+   "content_chars": 0,
+   "tool_calls": [
+    {
+     "id": "f50d20d5-4772-4eaf-92ae-4b1570007add",
+     "type": "function",
+     "function": {
+      "name": "get_weather",
+      "arguments": "{\"city\": \"Paris\"}"
+     }
+    }
+   ],
+   "tool_call_ids": [
+    "f50d20d5-4772-4eaf-92ae-4b1570007add"
+   ],
+   "finish_reason": "tool_calls",
+   "completion_tokens": 50,
+   "prompt_tokens": 289,
+   "cached_tokens": 0,
+   "usage": {
+    "prompt_tokens": 289,
+    "completion_tokens": 50,
+    "total_tokens": 339,
+    "prompt_tokens_details": {
+     "cached_tokens": 0
+    }
+   },
+   "timings": {
+    "prompt_n": 289,
+    "cache_n": 0,
+    "predicted_n": 50,
+    "prompt_ms": 690.440374892205,
+    "prompt_per_token_ms": 2.3890670411494983,
+    "prompt_per_second": 418.5734358960687,
+    "predicted_ms": 1125.6747019040035,
+    "predicted_per_token_ms": 22.513494038080072,
+    "predicted_per_second": 44.417805530699354,
+    "peak_memory": 27.368727612,
+    "draft_kind": "mtp",
+    "draft_rounds": 19,
+    "draft_n": 38,
+    "draft_n_accepted": 30,
+    "sdpa_forced": 16,
+    "sdpa_auto": 2,
+    "verify_blocks_joint_v1": 19,
+    "verify_blocks_per_query": 0,
+    "verify_blocks_straddle": 0,
+    "verify_blocks_len1": 0,
+    "verify_blocks_straddle_len2": 0,
+    "verify_fallback_reasons": {}
+   },
+   "draft": {
+    "draft_kind": "mtp",
+    "draft_rounds": 19,
+    "draft_n": 38,
+    "draft_n_accepted": 30
+   },
+   "token_ids": null,
+   "token_ids_source": null,
+   "wall_s": 1.814,
+   "first_chunk_s": 0.711,
+   "route_counts_delta": {
+    "mma": 285,
+    "native:decode": 1,
+    "native:prefill": 17,
+    "native:verify": 19,
+    "p2s": 15,
+    "single_pass": 15
+   },
+   "log": {
+    "offsets": [
+     29572,
+     33847
+    ],
+    "events": [
+     {
+      "kind": "shrink",
+      "window": "max2/session-tool/repeat/t1",
+      "group": "max2/session-tool/repeat/t1#0",
+      "session": "s34-tool-repeat",
+      "line": "2026-12-09 15:28:11,641 - mlx_vlm.generate - INFO - Session cache shrink-on-retire: TurboQuantKVCache offset=288 reduced owned buffers by 259.49 MiB (260.00 -> 0.51 MiB)",
+      "shrink": {
+       "cls": "TurboQuantKVCache",
+       "offset": 288,
+       "reduced_mib": 259.49,
+       "a_mib": 260.0,
+       "b_mib": 0.51
+      }
+     },
+     {
+      "kind": "shrink",
+      "window": "max2/session-tool/repeat/t1",
+      "group": "max2/session-tool/repeat/t1#0",
+      "session": "s34-tool-repeat",
+      "line": "2026-12-09 15:28:11,641 - mlx_vlm.generate - INFO - Session cache shrink-on-retire: TurboQuantKVCache offset=288 reduced owned buffers by 259.49 MiB (260.00 -> 0.51 MiB)",
+      "shrink": {
+       "cls": "TurboQuantKVCache",
+       "offset": 288,
+       "reduced_mib": 259.49,
+       "a_mib": 260.0,
+       "b_mib": 0.51
+      }
+     },
+     {
+      "kind": "shrink",
+      "window": "max2/session-tool/repeat/t1",
+      "group": "max2/session-tool/repeat/t1#0",
+      "session": "s34-tool-repeat",
+      "line": "2026-12-09 15:28:11,641 - mlx_vlm.generate - INFO - Session cache shrink-on-retire: TurboQuantKVCache offset=288 reduced owned buffers by 259.49 MiB (260.00 -> 0.51 MiB)",
+      "shrink": {
+       "cls": "TurboQuantKVCache",
+       "offset": 288,
+       "reduced_mib": 259.49,
+       "a_mib": 260.0,
+       "b_mib": 0.51
+      }
+     },
+     {
+      "kind": "shrink",
+      "window": "max2/session-tool/repeat/t1",
+      "group": "max2/session-tool/repeat/t1#0",
+      "session": "s34-tool-repeat",
+      "line": "2026-12-09 15:28:11,642 - mlx_vlm.generate - INFO - Session cache shrink-on-retire: TurboQuantKVCache offset=288 reduced owned buffers by 259.49 MiB (260.00 -> 0.51 MiB)",
+      "shrink": {
+       "cls": "TurboQuantKVCache",
+       "offset": 288,
+       "reduced_mib": 259.49,
+       "a_mib": 260.0,
+       "b_mib": 0.51
+      }
+     },
+     {
+      "kind": "shrink",
+      "window": "max2/session-tool/repeat/t1",
+      "group": "max2/session-tool/repeat/t1#0",
+      "session": "s34-tool-repeat",
+      "line": "2026-12-09 15:28:11,642 - mlx_vlm.generate - INFO - Session cache shrink-on-retire: TurboQuantKVCache offset=288 reduced owned buffers by 259.49 MiB (260.00 -> 0.51 MiB)",
+      "shrink": {
+       "cls": "TurboQuantKVCache",
+       "offset": 288,
+       "reduced_mib": 259.49,
+       "a_mib": 260.0,
+       "b_mib": 0.51
+      }
+     },
+     {
+      "kind": "shrink",
+      "window": "max2/session-tool/repeat/t1",
+      "group": "max2/session-tool/repeat/t1#0",
+      "session": "s34-tool-repeat",
+      "line": "2026-12-09 15:28:11,642 - mlx_vlm.generate - INFO - Session cache shrink-on-retire: TurboQuantKVCache offset=288 reduced owned buffers by 259.49 MiB (260.00 -> 0.51 MiB)",
+      "shrink": {
+       "cls": "TurboQuantKVCache",
+       "offset": 288,
+       "reduced_mib": 259.49,
+       "a_mib": 260.0,
+       "b_mib": 0.51
+      }
+     },
+     {
+      "kind": "shrink",
+      "window": "max2/session-tool/repeat/t1",
+      "group": "max2/session-tool/repeat/t1#0",
+      "session": "s34-tool-repeat",
+      "line": "2026-12-09 15:28:11,643 - mlx_vlm.generate - INFO - Session cache shrink-on-retire: TurboQuantKVCache offset=288 reduced owned buffers by 259.49 MiB (260.00 -> 0.51 MiB)",
+      "shrink": {
+       "cls": "TurboQuantKVCache",
+       "offset": 288,
+       "reduced_mib": 259.49,
+       "a_mib": 260.0,
+       "b_mib": 0.51
+      }
+     },
+     {
+      "kind": "shrink",
+      "window": "max2/session-tool/repeat/t1",
+      "group": "max2/session-tool/repeat/t1#0",
+      "session": "s34-tool-repeat",
+      "line": "2026-12-09 15:28:11,643 - mlx_vlm.generate - INFO - Session cache shrink-on-retire: TurboQuantKVCache offset=288 reduced owned buffers by 259.49 MiB (260.00 -> 0.51 MiB)",
+      "shrink": {
+       "cls": "TurboQuantKVCache",
+       "offset": 288,
+       "reduced_mib": 259.49,
+       "a_mib": 260.0,
+       "b_mib": 0.51
+      }
+     },
+     {
+      "kind": "shrink",
+      "window": "max2/session-tool/repeat/t1",
+      "group": "max2/session-tool/repeat/t1#0",
+      "session": "s34-tool-repeat",
+      "line": "2026-12-09 15:28:11,643 - mlx_vlm.generate - INFO - Session cache shrink-on-retire: TurboQuantKVCache offset=288 reduced owned buffers by 259.49 MiB (260.00 -> 0.51 MiB)",
+      "shrink": {
+       "cls": "TurboQuantKVCache",
+       "offset": 288,
+       "reduced_mib": 259.49,
+       "a_mib": 260.0,
+       "b_mib": 0.51
+      }
+     },
+     {
+      "kind": "shrink",
+      "window": "max2/session-tool/repeat/t1",
+      "group": "max2/session-tool/repeat/t1#0",
+      "session": "s34-tool-repeat",
+      "line": "2026-12-09 15:28:11,643 - mlx_vlm.generate - INFO - Session cache shrink-on-retire: TurboQuantKVCache offset=288 reduced owned buffers by 259.49 MiB (260.00 -> 0.51 MiB)",
+      "shrink": {
+       "cls": "TurboQuantKVCache",
+       "offset": 288,
+       "reduced_mib": 259.49,
+       "a_mib": 260.0,
+       "b_mib": 0.51
+      }
+     },
+     {
+      "kind": "shrink",
+      "window": "max2/session-tool/repeat/t1",
+      "group": "max2/session-tool/repeat/t1#0",
+      "session": "s34-tool-repeat",
+      "line": "2026-12-09 15:28:11,644 - mlx_vlm.generate - INFO - Session cache shrink-on-retire: TurboQuantKVCache offset=288 reduced owned buffers by 259.49 MiB (260.00 -> 0.51 MiB)",
+      "shrink": {
+       "cls": "TurboQuantKVCache",
+       "offset": 288,
+       "reduced_mib": 259.49,
+       "a_mib": 260.0,
+       "b_mib": 0.51
+      }
+     },
+     {
+      "kind": "shrink",
+      "window": "max2/session-tool/repeat/t1",
+      "group": "max2/session-tool/repeat/t1#0",
+      "session": "s34-tool-repeat",
+      "line": "2026-12-09 15:28:11,644 - mlx_vlm.generate - INFO - Session cache shrink-on-retire: TurboQuantKVCache offset=288 reduced owned buffers by 259.49 MiB (260.00 -> 0.51 MiB)",
+      "shrink": {
+       "cls": "TurboQuantKVCache",
+       "offset": 288,
+       "reduced_mib": 259.49,
+       "a_mib": 260.0,
+       "b_mib": 0.51
+      }
+     },
+     {
+      "kind": "shrink",
+      "window": "max2/session-tool/repeat/t1",
+      "group": "max2/session-tool/repeat/t1#0",
+      "session": "s34-tool-repeat",
+      "line": "2026-12-09 15:28:11,644 - mlx_vlm.generate - INFO - Session cache shrink-on-retire: TurboQuantKVCache offset=288 reduced owned buffers by 259.49 MiB (260.00 -> 0.51 MiB)",
+      "shrink": {
+       "cls": "TurboQuantKVCache",
+       "offset": 288,
+       "reduced_mib": 259.49,
+       "a_mib": 260.0,
+       "b_mib": 0.51
+      }
+     },
+     {
+      "kind": "shrink",
+      "window": "max2/session-tool/repeat/t1",
+      "group": "max2/session-tool/repeat/t1#0",
+      "session": "s34-tool-repeat",
+      "line": "2026-12-09 15:28:11,644 - mlx_vlm.generate - INFO - Session cache shrink-on-retire: TurboQuantKVCache offset=288 reduced owned buffers by 259.49 MiB (260.00 -> 0.51 MiB)",
+      "shrink": {
+       "cls": "TurboQuantKVCache",
+       "offset": 288,
+       "reduced_mib": 259.49,
+       "a_mib": 260.0,
+       "b_mib": 0.51
+      }
+     },
+     {
+      "kind": "shrink",
+      "window": "max2/session-tool/repeat/t1",
+      "group": "max2/session-tool/repeat/t1#0",
+      "session": "s34-tool-repeat",
+      "line": "2026-12-09 15:28:11,645 - mlx_vlm.generate - INFO - Session cache shrink-on-retire: TurboQuantKVCache offset=288 reduced owned buffers by 259.49 MiB (260.00 -> 0.51 MiB)",
+      "shrink": {
+       "cls": "TurboQuantKVCache",
+       "offset": 288,
+       "reduced_mib": 259.49,
+       "a_mib": 260.0,
+       "b_mib": 0.51
+      }
+     },
+     {
+      "kind": "shrink",
+      "window": "max2/session-tool/repeat/t1",
+      "group": "max2/session-tool/repeat/t1#0",
+      "session": "s34-tool-repeat",
+      "line": "2026-12-09 15:28:11,645 - mlx_vlm.generate - INFO - Session cache shrink-on-retire: PreallocKVCache offset=288 reduced owned buffers by 1022.00 MiB (1024.00 -> 2.00 MiB)",
+      "shrink": {
+       "cls": "PreallocKVCache",
+       "offset": 288,
+       "reduced_mib": 1022.0,
+       "a_mib": 1024.0,
+       "b_mib": 2.0
+      }
+     }
+    ],
+    "request_completed": [
+     "Request completed: endpoint=/chat/completions model=caslca/Qwen3.8-27B-Fable-Distill-OptiQ-4.5bpw-mixed stream=True backend=cached_session session=s34-tool-repeat cached_tokens=0 prompt_tokens=289 generated_tokens=50 elapsed=1.805s prefill=418.6 tok/s decode=45.9 tok/s finish_reason=tool_calls in_flight=0 sdpa_forced=16 sdpa_auto=2 draft_kind=mtp draft_n=38 draft_n_accepted=30 draft_rounds=19 veri"
+    ]
+   }
+  },
+  {
+   "id": "max2/session-continuation/repeat/t2",
+   "request_sha256": "1686228197d83b70b86b60c948e781c31d8b7faafe93d4f394073a1d59e114fe",
+   "text": "The user wants me to name the three most important functions or classes in the code and describe each in one sentence. Let me identify the most important ones.\n\nThe code is a multimodal language model implementation (Gemma 4 unified) using MLX. The most important components are:\n\n1. **`Gemma4TextModel`** - The main text model that orchestrates all decoder layers, handles embeddings, per-layer inputs, KV caching, and produces the final normalized hidden states.\n\n2. **`DecoderLayer`** - A single transformer layer that combines attention, MLP (or MoE), layer norms, and optional per-layer input gating.\n\n3. **`LanguageModel`** - The top-level model that wraps the text model, adds the LM head, applies logit softcapping, and handles weight sanitization for loading.\n\nThese three form the core architecture. Let me write concise one-sentence descriptions.␞1. **`Gemma4TextModel`** — The main text backbone that embeds tokens, runs them through all decoder layers (managing KV caches, sliding/full attention masks, and per-layer inputs), and returns the final normalized hidden states.\n\n2. **`DecoderLayer`** — A single transformer block that applies pre-norm attention, then either a dense MLP or a mixture-of-experts (router + sparse experts) feed-forward, with residual connections and optional per-layer input gating.\n\n3. **`LanguageModel`** — The top-level wrapper that calls the text model, projects hidden states to vocabulary logits (via tied embeddings or a separate LM head), applies optional logit softcapping, and provides weight sanitization logic for loading pretrained checkpoints.␞",
+   "raw_sha256": {
+    "text": "126ace590cb056cd522b4faf573024d7968ff7b32714c8695cbb710cbe6a6de0",
+    "reasoning": "3b6734452fb1315e0bb5e09993b7aa7da57612676597c2dac03d71b471815b50",
+    "content": "8fc5c85befc11a2d0fdcdcc9bdb1fa44368de2267bbcd27aa3cc9b702bfca189",
+    "tool_calls": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945"
+   },
+   "role": "assistant",
+   "reasoning_chars": 857,
+   "content_chars": 739,
+   "tool_calls": [],
+   "tool_call_ids": [],
+   "finish_reason": "stop",
+   "completion_tokens": 352,
+   "prompt_tokens": 7597,
+   "cached_tokens": 7548,
+   "usage": {
+    "prompt_tokens": 7597,
+    "completion_tokens": 352,
+    "total_tokens": 7949,
+    "prompt_tokens_details": {
+     "cached_tokens": 7548
+    }
+   },
+   "timings": {
+    "prompt_n": 49,
+    "cache_n": 7548,
+    "predicted_n": 352,
+    "prompt_ms": 735.113250091672,
+    "prompt_per_token_ms": 15.002311226360652,
+    "prompt_per_second": 66.65639613201024,
+    "predicted_ms": 9294.511988674132,
+    "predicted_per_token_ms": 26.404863604187877,
+    "predicted_per_second": 37.87181085235363,
+    "peak_memory": 27.368727612,
+    "draft_kind": "mtp",
+    "draft_rounds": 151,
+    "draft_n": 302,
+    "draft_n_accepted": 200,
+    "sdpa_forced": 1,
+    "sdpa_auto": 4,
+    "verify_blocks_joint_v1": 151,
+    "verify_blocks_per_query": 0,
+    "verify_blocks_straddle": 0,
+    "verify_blocks_len1": 16,
+    "verify_blocks_straddle_len2": 0,
+    "verify_fallback_reasons": {}
+   },
+   "draft": {
+    "draft_kind": "mtp",
+    "draft_rounds": 151,
+    "draft_n": 302,
+    "draft_n_accepted": 200
+   },
+   "token_ids": null,
+   "token_ids_source": null,
+   "wall_s": 10.104,
+   "first_chunk_s": null,
+   "route_counts_delta": {
+    "d2": 45,
+    "mma": 2265,
+    "native:decode": 3,
+    "native:prefill": 3,
+    "native:verify": 151,
+    "p2s": 45
+   },
+   "log": {
+    "offsets": [
+     33847,
+     38269
+    ],
+    "events": [
+     {
+      "kind": "restore",
+      "window": "max2/session-continuation/repeat/t2",
+      "group": "max2/session-continuation/repeat/t2#0",
+      "session": "s34-continuation-repeat",
+      "line": "2026-12-09 15:28:21,728 - mlx_vlm.generate - INFO - DeltaNet snapshot rewind: restored from offset 7548"
+     },
+     {
+      "kind": "shrink",
+      "window": "max2/session-continuation/repeat/t2",
+      "group": "max2/session-continuation/repeat/t2#0",
+      "session": "s34-continuation-repeat",
+      "line": "2026-12-09 15:28:31,720 - mlx_vlm.generate - INFO - Session cache shrink-on-retire: TurboQuantKVCache offset=7758 reduced owned buffers by 252.13 MiB (260.00 -> 7.87 MiB)",
+      "shrink": {
+       "cls": "TurboQuantKVCache",
+       "offset": 7758,
+       "reduced_mib": 252.13,
+       "a_mib": 260.0,
+       "b_mib": 7.87
+      }
+     },
+     {
+      "kind": "shrink",
+      "window": "max2/session-continuation/repeat/t2",
+      "group": "max2/session-continuation/repeat/t2#0",
+      "session": "s34-continuation-repeat",
+      "line": "2026-12-09 15:28:31,721 - mlx_vlm.generate - INFO - Session cache shrink-on-retire: TurboQuantKVCache offset=7758 reduced owned buffers by 252.13 MiB (260.00 -> 7.87 MiB)",
+      "shrink": {
+       "cls": "TurboQuantKVCache",
+       "offset": 7758,
+       "reduced_mib": 252.13,
+       "a_mib": 260.0,
+       "b_mib": 7.87
+      }
+     },
+     {
+      "kind": "shrink",
+      "window": "max2/session-continuation/repeat/t2",
+      "group": "max2/session-continuation/repeat/t2#0",
+      "session": "s34-continuation-repeat",
+      "line": "2026-12-09 15:28:31,721 - mlx_vlm.generate - INFO - Session cache shrink-on-retire: TurboQuantKVCache offset=7758 reduced owned buffers by 252.13 MiB (260.00 -> 7.87 MiB)",
+      "shrink": {
+       "cls": "TurboQuantKVCache",
+       "offset": 7758,
+       "reduced_mib": 252.13,
+       "a_mib": 260.0,
+       "b_mib": 7.87
+      }
+     },
+     {
+      "kind": "shrink",
+      "window": "max2/session-continuation/repeat/t2",
+      "group": "max2/session-continuation/repeat/t2#0",
+      "session": "s34-continuation-repeat",
+      "line": "2026-12-09 15:28:31,722 - mlx_vlm.generate - INFO - Session cache shrink-on-retire: TurboQuantKVCache offset=7758 reduced owned buffers by 252.13 MiB (260.00 -> 7.87 MiB)",
+      "shrink": {
+       "cls": "TurboQuantKVCache",
+       "offset": 7758,
+       "reduced_mib": 252.13,
+       "a_mib": 260.0,
+       "b_mib": 7.87
+      }
+     },
+     {
+      "kind": "shrink",
+      "window": "max2/session-continuation/repeat/t2",
+      "group": "max2/session-continuation/repeat/t2#0",
+      "session": "s34-continuation-repeat",
+      "line": "2026-12-09 15:28:31,722 - mlx_vlm.generate - INFO - Session cache shrink-on-retire: TurboQuantKVCache offset=7758 reduced owned buffers by 252.13 MiB (260.00 -> 7.87 MiB)",
+      "shrink": {
+       "cls": "TurboQuantKVCache",
+       "offset": 7758,
+       "reduced_mib": 252.13,
+       "a_mib": 260.0,
+       "b_mib": 7.87
+      }
+     },
+     {
+      "kind": "shrink",
+      "window": "max2/session-continuation/repeat/t2",
+      "group": "max2/session-continuation/repeat/t2#0",
+      "session": "s34-continuation-repeat",
+      "line": "2026-12-09 15:28:31,723 - mlx_vlm.generate - INFO - Session cache shrink-on-retire: TurboQuantKVCache offset=7758 reduced owned buffers by 252.13 MiB (260.00 -> 7.87 MiB)",
+      "shrink": {
+       "cls": "TurboQuantKVCache",
+       "offset": 7758,
+       "reduced_mib": 252.13,
+       "a_mib": 260.0,
+       "b_mib": 7.87
+      }
+     },
+     {
+      "kind": "shrink",
+      "window": "max2/session-continuation/repeat/t2",
+      "group": "max2/session-continuation/repeat/t2#0",
+      "session": "s34-continuation-repeat",
+      "line": "2026-12-09 15:28:31,723 - mlx_vlm.generate - INFO - Session cache shrink-on-retire: TurboQuantKVCache offset=7758 reduced owned buffers by 252.13 MiB (260.00 -> 7.87 MiB)",
+      "shrink": {
+       "cls": "TurboQuantKVCache",
+       "offset": 7758,
+       "reduced_mib": 252.13,
+       "a_mib": 260.0,
+       "b_mib": 7.87
+      }
+     },
+     {
+      "kind": "shrink",
+      "window": "max2/session-continuation/repeat/t2",
+      "group": "max2/session-continuation/repeat/t2#0",
+      "session": "s34-continuation-repeat",
+      "line": "2026-12-09 15:28:31,723 - mlx_vlm.generate - INFO - Session cache shrink-on-retire: TurboQuantKVCache offset=7758 reduced owned buffers by 252.13 MiB (260.00 -> 7.87 MiB)",
+      "shrink": {
+       "cls": "TurboQuantKVCache",
+       "offset": 7758,
+       "reduced_mib": 252.13,
+       "a_mib": 260.0,
+       "b_mib": 7.87
+      }
+     },
+     {
+      "kind": "shrink",
+      "window": "max2/session-continuation/repeat/t2",
+      "group": "max2/session-continuation/repeat/t2#0",
+      "session": "s34-continuation-repeat",
+      "line": "2026-12-09 15:28:31,724 - mlx_vlm.generate - INFO - Session cache shrink-on-retire: TurboQuantKVCache offset=7758 reduced owned buffers by 252.13 MiB (260.00 -> 7.87 MiB)",
+      "shrink": {
+       "cls": "TurboQuantKVCache",
+       "offset": 7758,
+       "reduced_mib": 252.13,
+       "a_mib": 260.0,
+       "b_mib": 7.87
+      }
+     },
+     {
+      "kind": "shrink",
+      "window": "max2/session-continuation/repeat/t2",
+      "group": "max2/session-continuation/repeat/t2#0",
+      "session": "s34-continuation-repeat",
+      "line": "2026-12-09 15:28:31,724 - mlx_vlm.generate - INFO - Session cache shrink-on-retire: TurboQuantKVCache offset=7758 reduced owned buffers by 252.13 MiB (260.00 -> 7.87 MiB)",
+      "shrink": {
+       "cls": "TurboQuantKVCache",
+       "offset": 7758,
+       "reduced_mib": 252.13,
+       "a_mib": 260.0,
+       "b_mib": 7.87
+      }
+     },
+     {
+      "kind": "shrink",
+      "window": "max2/session-continuation/repeat/t2",
+      "group": "max2/session-continuation/repeat/t2#0",
+      "session": "s34-continuation-repeat",
+      "line": "2026-12-09 15:28:31,725 - mlx_vlm.generate - INFO - Session cache shrink-on-retire: TurboQuantKVCache offset=7758 reduced owned buffers by 252.13 MiB (260.00 -> 7.87 MiB)",
+      "shrink": {
+       "cls": "TurboQuantKVCache",
+       "offset": 7758,
+       "reduced_mib": 252.13,
+       "a_mib": 260.0,
+       "b_mib": 7.87
+      }
+     },
+     {
+      "kind": "shrink",
+      "window": "max2/session-continuation/repeat/t2",
+      "group": "max2/session-continuation/repeat/t2#0",
+      "session": "s34-continuation-repeat",
+      "line": "2026-12-09 15:28:31,725 - mlx_vlm.generate - INFO - Session cache shrink-on-retire: TurboQuantKVCache offset=7758 reduced owned buffers by 252.13 MiB (260.00 -> 7.87 MiB)",
+      "shrink": {
+       "cls": "TurboQuantKVCache",
+       "offset": 7758,
+       "reduced_mib": 252.13,
+       "a_mib": 260.0,
+       "b_mib": 7.87
+      }
+     },
+     {
+      "kind": "shrink",
+      "window": "max2/session-continuation/repeat/t2",
+      "group": "max2/session-continuation/repeat/t2#0",
+      "session": "s34-continuation-repeat",
+      "line": "2026-12-09 15:28:31,725 - mlx_vlm.generate - INFO - Session cache shrink-on-retire: TurboQuantKVCache offset=7758 reduced owned buffers by 252.13 MiB (260.00 -> 7.87 MiB)",
+      "shrink": {
+       "cls": "TurboQuantKVCache",
+       "offset": 7758,
+       "reduced_mib": 252.13,
+       "a_mib": 260.0,
+       "b_mib": 7.87
+      }
+     },
+     {
+      "kind": "shrink",
+      "window": "max2/session-continuation/repeat/t2",
+      "group": "max2/session-continuation/repeat/t2#0",
+      "session": "s34-continuation-repeat",
+      "line": "2026-12-09 15:28:31,726 - mlx_vlm.generate - INFO - Session cache shrink-on-retire: TurboQuantKVCache offset=7758 reduced owned buffers by 252.13 MiB (260.00 -> 7.87 MiB)",
+      "shrink": {
+       "cls": "TurboQuantKVCache",
+       "offset": 7758,
+       "reduced_mib": 252.13,
+       "a_mib": 260.0,
+       "b_mib": 7.87
+      }
+     },
+     {
+      "kind": "shrink",
+      "window": "max2/session-continuation/repeat/t2",
+      "group": "max2/session-continuation/repeat/t2#0",
+      "session": "s34-continuation-repeat",
+      "line": "2026-12-09 15:28:31,726 - mlx_vlm.generate - INFO - Session cache shrink-on-retire: TurboQuantKVCache offset=7758 reduced owned buffers by 252.13 MiB (260.00 -> 7.87 MiB)",
+      "shrink": {
+       "cls": "TurboQuantKVCache",
+       "offset": 7758,
+       "reduced_mib": 252.13,
+       "a_mib": 260.0,
+       "b_mib": 7.87
+      }
+     },
+     {
+      "kind": "shrink",
+      "window": "max2/session-continuation/repeat/t2",
+      "group": "max2/session-continuation/repeat/t2#0",
+      "session": "s34-continuation-repeat",
+      "line": "2026-12-09 15:28:31,727 - mlx_vlm.generate - INFO - Session cache shrink-on-retire: PreallocKVCache offset=7758 reduced owned buffers by 993.00 MiB (1024.00 -> 31.00 MiB)",
+      "shrink": {
+       "cls": "PreallocKVCache",
+       "offset": 7758,
+       "reduced_mib": 993.0,
+       "a_mib": 1024.0,
+       "b_mib": 31.0
+      }
+     }
+    ],
+    "request_completed": [
+     "Request completed: endpoint=/chat/completions model=caslca/Qwen3.8-27B-Fable-Distill-OptiQ-4.5bpw-mixed stream=False backend=cached_session session=s34-continuation-repeat cached_tokens=7548 prompt_tokens=7597 generated_tokens=352 elapsed=10.081s prefill=10334.5 tok/s decode=39.9 tok/s finish_reason=stop in_flight=0 sdpa_forced=1 sdpa_auto=4 draft_kind=mtp draft_n=302 draft_n_accepted=200 draft_ro"
+    ]
+   }
+  },
+  {
+   "id": "max2/session-tool/repeat/t2",
+   "request_sha256": "c1e9f664d8f96fd20f252ff9c4957e87b153bbd78ec4531fa034ba3df7dfe47a",
+   "text": "The tool returned the weather for Paris.\n␞It's currently **18°C and cloudy** in Paris.␞",
+   "raw_sha256": {
+    "text": "2b527b7650dd817e350d79dfbd52ce90d8d8241cc65c635953e92988f45412ed",
+    "reasoning": "d430bfce414793942db93be2c8b8b29d3f68d1be0d4dbe1b1d0d4bfc288b60bd",
+    "content": "73f5f3f07f9390990fec3a9be59d8ceaed3b29f51ecc6b7e860fc16cae6cf913",
+    "tool_calls": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945"
+   },
+   "role": "assistant",
+   "reasoning_chars": 41,
+   "content_chars": 44,
+   "tool_calls": [],
+   "tool_call_ids": [],
+   "finish_reason": "stop",
+   "completion_tokens": 25,
+   "prompt_tokens": 353,
+   "cached_tokens": 288,
+   "usage": {
+    "prompt_tokens": 353,
+    "completion_tokens": 25,
+    "total_tokens": 378,
+    "prompt_tokens_details": {
+     "cached_tokens": 288
+    }
+   },
+   "timings": {
+    "prompt_n": 65,
+    "cache_n": 288,
+    "predicted_n": 25,
+    "prompt_ms": 368.3652919717133,
+    "prompt_per_token_ms": 5.667158338026359,
+    "prompt_per_second": 176.45527799886025,
+    "predicted_ms": 849.7819445134761,
+    "predicted_per_token_ms": 33.99127778053904,
+    "predicted_per_second": 29.419311814530488,
+    "peak_memory": 27.368727612,
+    "draft_kind": "mtp",
+    "draft_rounds": 11,
+    "draft_n": 22,
+    "draft_n_accepted": 13,
+    "sdpa_forced": 0,
+    "sdpa_auto": 5,
+    "verify_blocks_joint_v1": 11,
+    "verify_blocks_per_query": 0,
+    "verify_blocks_straddle": 0,
+    "verify_blocks_len1": 0,
+    "verify_blocks_straddle_len2": 0,
+    "verify_fallback_reasons": {}
+   },
+   "draft": {
+    "draft_kind": "mtp",
+    "draft_rounds": 11,
+    "draft_n": 22,
+    "draft_n_accepted": 13
+   },
+   "token_ids": null,
+   "token_ids_source": null,
+   "wall_s": 1.205,
+   "first_chunk_s": 0.389,
+   "route_counts_delta": {
+    "mma": 165,
+    "native:decode": 2,
+    "native:prefill": 3,
+    "native:verify": 11,
+    "p2s": 45,
+    "single_pass": 30
+   },
+   "log": {
+    "offsets": [
+     38269,
+     42541
+    ],
+    "events": [
+     {
+      "kind": "shrink",
+      "window": "max2/session-tool/repeat/t2",
+      "group": "max2/session-tool/repeat/t2#0",
+      "session": "s34-tool-repeat",
+      "line": "2026-12-09 15:28:32,955 - mlx_vlm.generate - INFO - Session cache shrink-on-retire: TurboQuantKVCache offset=370 reduced owned buffers by 259.49 MiB (260.00 -> 0.51 MiB)",
+      "shrink": {
+       "cls": "TurboQuantKVCache",
+       "offset": 370,
+       "reduced_mib": 259.49,
+       "a_mib": 260.0,
+       "b_mib": 0.51
+      }
+     },
+     {
+      "kind": "shrink",
+      "window": "max2/session-tool/repeat/t2",
+      "group": "max2/session-tool/repeat/t2#0",
+      "session": "s34-tool-repeat",
+      "line": "2026-12-09 15:28:32,955 - mlx_vlm.generate - INFO - Session cache shrink-on-retire: TurboQuantKVCache offset=370 reduced owned buffers by 259.49 MiB (260.00 -> 0.51 MiB)",
+      "shrink": {
+       "cls": "TurboQuantKVCache",
+       "offset": 370,
+       "reduced_mib": 259.49,
+       "a_mib": 260.0,
+       "b_mib": 0.51
+      }
+     },
+     {
+      "kind": "shrink",
+      "window": "max2/session-tool/repeat/t2",
+      "group": "max2/session-tool/repeat/t2#0",
+      "session": "s34-tool-repeat",
+      "line": "2026-12-09 15:28:32,955 - mlx_vlm.generate - INFO - Session cache shrink-on-retire: TurboQuantKVCache offset=370 reduced owned buffers by 259.49 MiB (260.00 -> 0.51 MiB)",
+      "shrink": {
+       "cls": "TurboQuantKVCache",
+       "offset": 370,
+       "reduced_mib": 259.49,
+       "a_mib": 260.0,
+       "b_mib": 0.51
+      }
+     },
+     {
+      "kind": "shrink",
+      "window": "max2/session-tool/repeat/t2",
+      "group": "max2/session-tool/repeat/t2#0",
+      "session": "s34-tool-repeat",
+      "line": "2026-12-09 15:28:32,956 - mlx_vlm.generate - INFO - Session cache shrink-on-retire: TurboQuantKVCache offset=370 reduced owned buffers by 259.49 MiB (260.00 -> 0.51 MiB)",
+      "shrink": {
+       "cls": "TurboQuantKVCache",
+       "offset": 370,
+       "reduced_mib": 259.49,
+       "a_mib": 260.0,
+       "b_mib": 0.51
+      }
+     },
+     {
+      "kind": "shrink",
+      "window": "max2/session-tool/repeat/t2",
+      "group": "max2/session-tool/repeat/t2#0",
+      "session": "s34-tool-repeat",
+      "line": "2026-12-09 15:28:32,956 - mlx_vlm.generate - INFO - Session cache shrink-on-retire: TurboQuantKVCache offset=370 reduced owned buffers by 259.49 MiB (260.00 -> 0.51 MiB)",
+      "shrink": {
+       "cls": "TurboQuantKVCache",
+       "offset": 370,
+       "reduced_mib": 259.49,
+       "a_mib": 260.0,
+       "b_mib": 0.51
+      }
+     },
+     {
+      "kind": "shrink",
+      "window": "max2/session-tool/repeat/t2",
+      "group": "max2/session-tool/repeat/t2#0",
+      "session": "s34-tool-repeat",
+      "line": "2026-12-09 15:28:32,956 - mlx_vlm.generate - INFO - Session cache shrink-on-retire: TurboQuantKVCache offset=370 reduced owned buffers by 259.49 MiB (260.00 -> 0.51 MiB)",
+      "shrink": {
+       "cls": "TurboQuantKVCache",
+       "offset": 370,
+       "reduced_mib": 259.49,
+       "a_mib": 260.0,
+       "b_mib": 0.51
+      }
+     },
+     {
+      "kind": "shrink",
+      "window": "max2/session-tool/repeat/t2",
+      "group": "max2/session-tool/repeat/t2#0",
+      "session": "s34-tool-repeat",
+      "line": "2026-12-09 15:28:32,956 - mlx_vlm.generate - INFO - Session cache shrink-on-retire: TurboQuantKVCache offset=370 reduced owned buffers by 259.49 MiB (260.00 -> 0.51 MiB)",
+      "shrink": {
+       "cls": "TurboQuantKVCache",
+       "offset": 370,
+       "reduced_mib": 259.49,
+       "a_mib": 260.0,
+       "b_mib": 0.51
+      }
+     },
+     {
+      "kind": "shrink",
+      "window": "max2/session-tool/repeat/t2",
+      "group": "max2/session-tool/repeat/t2#0",
+      "session": "s34-tool-repeat",
+      "line": "2026-12-09 15:28:32,957 - mlx_vlm.generate - INFO - Session cache shrink-on-retire: TurboQuantKVCache offset=370 reduced owned buffers by 259.49 MiB (260.00 -> 0.51 MiB)",
+      "shrink": {
+       "cls": "TurboQuantKVCache",
+       "offset": 370,
+       "reduced_mib": 259.49,
+       "a_mib": 260.0,
+       "b_mib": 0.51
+      }
+     },
+     {
+      "kind": "shrink",
+      "window": "max2/session-tool/repeat/t2",
+      "group": "max2/session-tool/repeat/t2#0",
+      "session": "s34-tool-repeat",
+      "line": "2026-12-09 15:28:32,957 - mlx_vlm.generate - INFO - Session cache shrink-on-retire: TurboQuantKVCache offset=370 reduced owned buffers by 259.49 MiB (260.00 -> 0.51 MiB)",
+      "shrink": {
+       "cls": "TurboQuantKVCache",
+       "offset": 370,
+       "reduced_mib": 259.49,
+       "a_mib": 260.0,
+       "b_mib": 0.51
+      }
+     },
+     {
+      "kind": "shrink",
+      "window": "max2/session-tool/repeat/t2",
+      "group": "max2/session-tool/repeat/t2#0",
+      "session": "s34-tool-repeat",
+      "line": "2026-12-09 15:28:32,957 - mlx_vlm.generate - INFO - Session cache shrink-on-retire: TurboQuantKVCache offset=370 reduced owned buffers by 259.49 MiB (260.00 -> 0.51 MiB)",
+      "shrink": {
+       "cls": "TurboQuantKVCache",
+       "offset": 370,
+       "reduced_mib": 259.49,
+       "a_mib": 260.0,
+       "b_mib": 0.51
+      }
+     },
+     {
+      "kind": "shrink",
+      "window": "max2/session-tool/repeat/t2",
+      "group": "max2/session-tool/repeat/t2#0",
+      "session": "s34-tool-repeat",
+      "line": "2026-12-09 15:28:32,957 - mlx_vlm.generate - INFO - Session cache shrink-on-retire: TurboQuantKVCache offset=370 reduced owned buffers by 259.49 MiB (260.00 -> 0.51 MiB)",
+      "shrink": {
+       "cls": "TurboQuantKVCache",
+       "offset": 370,
+       "reduced_mib": 259.49,
+       "a_mib": 260.0,
+       "b_mib": 0.51
+      }
+     },
+     {
+      "kind": "shrink",
+      "window": "max2/session-tool/repeat/t2",
+      "group": "max2/session-tool/repeat/t2#0",
+      "session": "s34-tool-repeat",
+      "line": "2026-12-09 15:28:32,958 - mlx_vlm.generate - INFO - Session cache shrink-on-retire: TurboQuantKVCache offset=370 reduced owned buffers by 259.49 MiB (260.00 -> 0.51 MiB)",
+      "shrink": {
+       "cls": "TurboQuantKVCache",
+       "offset": 370,
+       "reduced_mib": 259.49,
+       "a_mib": 260.0,
+       "b_mib": 0.51
+      }
+     },
+     {
+      "kind": "shrink",
+      "window": "max2/session-tool/repeat/t2",
+      "group": "max2/session-tool/repeat/t2#0",
+      "session": "s34-tool-repeat",
+      "line": "2026-12-09 15:28:32,958 - mlx_vlm.generate - INFO - Session cache shrink-on-retire: TurboQuantKVCache offset=370 reduced owned buffers by 259.49 MiB (260.00 -> 0.51 MiB)",
+      "shrink": {
+       "cls": "TurboQuantKVCache",
+       "offset": 370,
+       "reduced_mib": 259.49,
+       "a_mib": 260.0,
+       "b_mib": 0.51
+      }
+     },
+     {
+      "kind": "shrink",
+      "window": "max2/session-tool/repeat/t2",
+      "group": "max2/session-tool/repeat/t2#0",
+      "session": "s34-tool-repeat",
+      "line": "2026-12-09 15:28:32,958 - mlx_vlm.generate - INFO - Session cache shrink-on-retire: TurboQuantKVCache offset=370 reduced owned buffers by 259.49 MiB (260.00 -> 0.51 MiB)",
+      "shrink": {
+       "cls": "TurboQuantKVCache",
+       "offset": 370,
+       "reduced_mib": 259.49,
+       "a_mib": 260.0,
+       "b_mib": 0.51
+      }
+     },
+     {
+      "kind": "shrink",
+      "window": "max2/session-tool/repeat/t2",
+      "group": "max2/session-tool/repeat/t2#0",
+      "session": "s34-tool-repeat",
+      "line": "2026-12-09 15:28:32,958 - mlx_vlm.generate - INFO - Session cache shrink-on-retire: TurboQuantKVCache offset=370 reduced owned buffers by 259.49 MiB (260.00 -> 0.51 MiB)",
+      "shrink": {
+       "cls": "TurboQuantKVCache",
+       "offset": 370,
+       "reduced_mib": 259.49,
+       "a_mib": 260.0,
+       "b_mib": 0.51
+      }
+     },
+     {
+      "kind": "shrink",
+      "window": "max2/session-tool/repeat/t2",
+      "group": "max2/session-tool/repeat/t2#0",
+      "session": "s34-tool-repeat",
+      "line": "2026-12-09 15:28:32,958 - mlx_vlm.generate - INFO - Session cache shrink-on-retire: PreallocKVCache offset=370 reduced owned buffers by 1022.00 MiB (1024.00 -> 2.00 MiB)",
+      "shrink": {
+       "cls": "PreallocKVCache",
+       "offset": 370,
+       "reduced_mib": 1022.0,
+       "a_mib": 1024.0,
+       "b_mib": 2.0
+      }
+     }
+    ],
+    "request_completed": [
+     "Request completed: endpoint=/chat/completions model=caslca/Qwen3.8-27B-Fable-Distill-OptiQ-4.5bpw-mixed stream=True backend=cached_session session=s34-tool-repeat cached_tokens=288 prompt_tokens=353 generated_tokens=25 elapsed=1.196s prefill=958.3 tok/s decode=40.1 tok/s finish_reason=stop in_flight=0 sdpa_forced=0 sdpa_auto=5 draft_kind=mtp draft_n=22 draft_n_accepted=13 draft_rounds=11 verify_bl"
+    ]
+   }
+  }
+ ],
+ "worker_log": "$HOME/ws/mlx_local_stack_workdir/m76/shrink-off-s35/run-20261209T224859Z-60961/old.max2.worker.log",
+ "entry": {
+  "router": {
+   "pid": 68833,
+   "config": "$HOME/ws/mlx_local_stack_workdir/worktrees/s35-old/main_models.yaml",
+   "config_raw": "$HOME/ws/mlx_local_stack_workdir/worktrees/s35-old/main_models.yaml",
+   "port": 8000,
+   "cmdline": "$HOME/ws/mlx_local_stack_workdir/worktrees/s35-old/.venv/bin/python $HOME/ws/mlx_local_stack_workdir/worktrees/s35-old/.venv/bin/mlx-serve start",
+   "config_sha256": "16a5cd769b9ce9814a061ff951abc901513e91b121db27216f226a02ef733ac9",
+   "verified_at": "exit"
+  },
+  "router_cwd": "$HOME/ws/mlx_local_stack_workdir/worktrees/s35-old",
+  "router_env": {
+   "MLX_VLM_CACHE_SESSION_MAX": "2",
+   "apc_vars_present": []
+  },
+  "worker": {
+   "pid": 68876,
+   "argv": [
+    "$HOME/ws/mlx_local_stack_workdir/worktrees/s35-old/.venv/bin/python",
+    "$HOME/ws/mlx_local_stack_workdir/worktrees/s35-old/.venv/bin/mlx_vlm.server",
+    "--model",
+    "caslca/Qwen3.8-27B-Fable-Distill-OptiQ-4.5bpw-mixed",
+    "--host",
+    "127.0.0.1",
+    "--port",
+    "8091",
+    "--max-kv-size",
+    "262144",
+    "--kv-prealloc-tokens",
+    "262144",
+    "--cache-session-shrink",
+    "on",
+    "--attention-policy",
+    "fused_v1",
+    "--lazy-prompt-embeddings",
+    "--mtp-verify-scan",
+    "joint_v1",
+    "--tq4-attention",
+    "m72_v1",
+    "--kv-bits",
+    "4",
+    "--kv-quant-scheme",
+    "turboquant",
+    "--prefill-step-size",
+    "512",
+    "--generation-defaults",
+    "{\"temperature\": 0.5, \"top_p\": 0.95, \"top_k\": 20, \"min_p\": 0.0, \"presence_penalty\": 0.0, \"max_tokens\": 102400, \"thinking_budget\": 81920, \"enable_thinking\": true, \"reasoning_effort\": \"medium\"}",
+    "--draft-kind",
+    "mtp",
+    "--draft-model",
+    "caslca/Qwen3.8-27B-Fable-Distill-OptiQ-4.5bpw-mixed-mtp-drafter",
+    "--quantized-kv-start",
+    "0",
+    "--memory-limit-frac",
+    "0.85"
+   ],
+   "cwd": "$HOME/ws/mlx_local_stack_workdir/worktrees/s35-old",
+   "env": {
+    "MLX_VLM_CACHE_SESSION_MAX": "2",
+    "MLX_VLM_LOG_FILE": "$HOME/ws/mlx_local_stack_workdir/m76/shrink-off-s35/run-20261209T224859Z-60961/old.max2.worker.log",
+    "MLX_VLM_LOG_LEVEL": "INFO",
+    "apc_vars_present": []
+   }
+  },
+  "imports": {
+   "router": {
+    "mlx_vlm": "$HOME/ws/mlx_local_stack_workdir/worktrees/s35-old/src/mlx-vlm/mlx_vlm/__init__.py",
+    "mlx_serve": "$HOME/ws/mlx_local_stack_workdir/worktrees/s35-old/src/mlx-serve/src/mlx_serve/__init__.py"
+   },
+   "worker": {
+    "mlx_vlm": "$HOME/ws/mlx_local_stack_workdir/worktrees/s35-old/src/mlx-vlm/mlx_vlm/__init__.py",
+    "mlx_serve": "$HOME/ws/mlx_local_stack_workdir/worktrees/s35-old/src/mlx-serve/src/mlx_serve/__init__.py"
+   }
+  },
+  "serving_state": {
+   "attention_policy": "fused_v1",
+   "attention_policy_source": "worker",
+   "lazy_prompt_embeddings": true,
+   "lazy_prompt_embeddings_source": "worker",
+   "mtp_verify_scan": "joint_v1",
+   "mtp_verify_scan_source": "worker",
+   "tq4_attention": "m72_v1",
+   "tq4_attention_source": "worker"
+  },
+  "runtime_slice": {
+   "draft_kind": "mtp",
+   "tq4_attention": "m72_v1",
+   "attention_policy": "fused_v1",
+   "mtp_verify_scan": "joint_v1",
+   "lazy_prompt_embeddings": true,
+   "cache_session_shrink": "on",
+   "apc_enabled": "0"
+  },
+  "runtime_block": {
+   "apc_enabled": "0",
+   "apc_source": "process",
+   "draft_kind": "mtp",
+   "draft_block_size": null,
+   "suffix_min_match": null,
+   "draft_source": "registry+worker",
+   "session_retain_prompt_end": "on",
+   "session_retain_source": "fork-default",
+   "attention_policy": "fused_v1",
+   "attention_policy_source": "worker",
+   "lazy_prompt_embeddings": true,
+   "lazy_prompt_embeddings_source": "worker",
+   "mtp_verify_scan": "joint_v1",
+   "mtp_verify_scan_source": "worker",
+   "tq4_attention": "m72_v1",
+   "tq4_attention_source": "worker",
+   "cache_session_shrink": "on"
+  },
+  "tq4_mode": "m72_v1",
+  "tq4_route_counts": {
+   "native:prefill": 17,
+   "single_pass": 30,
+   "native:decode": 2,
+   "mma": 150,
+   "native:verify": 10,
+   "p2s": 15
+  },
+  "router_health": 200,
+  "power": {
+   "wattage_w": 140,
+   "voltage_mv": 28000,
+   "battery_pct": 100,
+   "on_ac": true
+  },
+  "at": "2026-12-09T23:26:34Z"
+ },
+ "restore_floor_mib": {
+  "first": {
+   "a1_mib": 4924.0,
+   "a2_mib": 4924.0,
+   "a1_layers_mib": [
+    260.0,
+    260.0,
+    260.0,
+    260.0,
+    260.0,
+    260.0,
+    260.0,
+    260.0,
+    260.0,
+    260.0,
+    260.0,
+    260.0,
+    260.0,
+    260.0,
+    260.0,
+    1024.0
+   ],
+   "a2_layers_mib": [
+    260.0,
+    260.0,
+    260.0,
+    260.0,
+    260.0,
+    260.0,
+    260.0,
+    260.0,
+    260.0,
+    260.0,
+    260.0,
+    260.0,
+    260.0,
+    260.0,
+    260.0,
+    1024.0
+   ],
+   "lines": [
+    16,
+    16
+   ],
+   "groups": [
+    "max2/session-continuation/first/t1#0",
+    "max2/session-continuation/first/t2#0"
+   ],
+   "windows": [
+    "max2/session-continuation/first/t1",
+    "max2/session-continuation/first/t2"
+   ]
+  },
+  "repeat": {
+   "a1_mib": 4924.0,
+   "a2_mib": 4924.0,
+   "a1_layers_mib": [
+    260.0,
+    260.0,
+    260.0,
+    260.0,
+    260.0,
+    260.0,
+    260.0,
+    260.0,
+    260.0,
+    260.0,
+    260.0,
+    260.0,
+    260.0,
+    260.0,
+    260.0,
+    1024.0
+   ],
+   "a2_layers_mib": [
+    260.0,
+    260.0,
+    260.0,
+    260.0,
+    260.0,
+    260.0,
+    260.0,
+    260.0,
+    260.0,
+    260.0,
+    260.0,
+    260.0,
+    260.0,
+    260.0,
+    260.0,
+    1024.0
+   ],
+   "lines": [
+    16,
+    16
+   ],
+   "groups": [
+    "max2/session-continuation/repeat/t1#0",
+    "max2/session-continuation/repeat/t2#0"
+   ],
+   "windows": [
+    "max2/session-continuation/repeat/t1",
+    "max2/session-continuation/repeat/t2"
+   ]
+  }
+ },
+ "exit": {
+  "router": {
+   "pid": 68833,
+   "config": "$HOME/ws/mlx_local_stack_workdir/worktrees/s35-old/main_models.yaml",
+   "config_raw": "$HOME/ws/mlx_local_stack_workdir/worktrees/s35-old/main_models.yaml",
+   "port": 8000,
+   "cmdline": "$HOME/ws/mlx_local_stack_workdir/worktrees/s35-old/.venv/bin/python $HOME/ws/mlx_local_stack_workdir/worktrees/s35-old/.venv/bin/mlx-serve start",
+   "config_sha256": "16a5cd769b9ce9814a061ff951abc901513e91b121db27216f226a02ef733ac9",
+   "verified_at": "exit"
+  },
+  "router_cwd": "$HOME/ws/mlx_local_stack_workdir/worktrees/s35-old",
+  "router_env": {
+   "MLX_VLM_CACHE_SESSION_MAX": "2",
+   "apc_vars_present": []
+  },
+  "worker": {
+   "pid": 68876,
+   "argv": [
+    "$HOME/ws/mlx_local_stack_workdir/worktrees/s35-old/.venv/bin/python",
+    "$HOME/ws/mlx_local_stack_workdir/worktrees/s35-old/.venv/bin/mlx_vlm.server",
+    "--model",
+    "caslca/Qwen3.8-27B-Fable-Distill-OptiQ-4.5bpw-mixed",
+    "--host",
+    "127.0.0.1",
+    "--port",
+    "8091",
+    "--max-kv-size",
+    "262144",
+    "--kv-prealloc-tokens",
+    "262144",
+    "--cache-session-shrink",
+    "on",
+    "--attention-policy",
+    "fused_v1",
+    "--lazy-prompt-embeddings",
+    "--mtp-verify-scan",
+    "joint_v1",
+    "--tq4-attention",
+    "m72_v1",
+    "--kv-bits",
+    "4",
+    "--kv-quant-scheme",
+    "turboquant",
+    "--prefill-step-size",
+    "512",
+    "--generation-defaults",
+    "{\"temperature\": 0.5, \"top_p\": 0.95, \"top_k\": 20, \"min_p\": 0.0, \"presence_penalty\": 0.0, \"max_tokens\": 102400, \"thinking_budget\": 81920, \"enable_thinking\": true, \"reasoning_effort\": \"medium\"}",
+    "--draft-kind",
+    "mtp",
+    "--draft-model",
+    "caslca/Qwen3.8-27B-Fable-Distill-OptiQ-4.5bpw-mixed-mtp-drafter",
+    "--quantized-kv-start",
+    "0",
+    "--memory-limit-frac",
+    "0.85"
+   ],
+   "cwd": "$HOME/ws/mlx_local_stack_workdir/worktrees/s35-old",
+   "env": {
+    "MLX_VLM_CACHE_SESSION_MAX": "2",
+    "MLX_VLM_LOG_FILE": "$HOME/ws/mlx_local_stack_workdir/m76/shrink-off-s35/run-20261209T224859Z-60961/old.max2.worker.log",
+    "MLX_VLM_LOG_LEVEL": "INFO",
+    "apc_vars_present": []
+   }
+  },
+  "imports": {
+   "router": {
+    "mlx_vlm": "$HOME/ws/mlx_local_stack_workdir/worktrees/s35-old/src/mlx-vlm/mlx_vlm/__init__.py",
+    "mlx_serve": "$HOME/ws/mlx_local_stack_workdir/worktrees/s35-old/src/mlx-serve/src/mlx_serve/__init__.py"
+   },
+   "worker": {
+    "mlx_vlm": "$HOME/ws/mlx_local_stack_workdir/worktrees/s35-old/src/mlx-vlm/mlx_vlm/__init__.py",
+    "mlx_serve": "$HOME/ws/mlx_local_stack_workdir/worktrees/s35-old/src/mlx-serve/src/mlx_serve/__init__.py"
+   }
+  },
+  "serving_state": {
+   "attention_policy": "fused_v1",
+   "attention_policy_source": "worker",
+   "lazy_prompt_embeddings": true,
+   "lazy_prompt_embeddings_source": "worker",
+   "mtp_verify_scan": "joint_v1",
+   "mtp_verify_scan_source": "worker",
+   "tq4_attention": "m72_v1",
+   "tq4_attention_source": "worker"
+  },
+  "runtime_slice": {
+   "draft_kind": "mtp",
+   "tq4_attention": "m72_v1",
+   "attention_policy": "fused_v1",
+   "mtp_verify_scan": "joint_v1",
+   "lazy_prompt_embeddings": true,
+   "cache_session_shrink": "on",
+   "apc_enabled": "0"
+  },
+  "runtime_block": {
+   "apc_enabled": "0",
+   "apc_source": "process",
+   "draft_kind": "mtp",
+   "draft_block_size": null,
+   "suffix_min_match": null,
+   "draft_source": "registry+worker",
+   "session_retain_prompt_end": "on",
+   "session_retain_source": "fork-default",
+   "attention_policy": "fused_v1",
+   "attention_policy_source": "worker",
+   "lazy_prompt_embeddings": true,
+   "lazy_prompt_embeddings_source": "worker",
+   "mtp_verify_scan": "joint_v1",
+   "mtp_verify_scan_source": "worker",
+   "tq4_attention": "m72_v1",
+   "tq4_attention_source": "worker",
+   "cache_session_shrink": "on"
+  },
+  "tq4_mode": "m72_v1",
+  "tq4_route_counts": {
+   "native:prefill": 127,
+   "single_pass": 120,
+   "native:decode": 24,
+   "mma": 18270,
+   "native:verify": 1218,
+   "p2s": 705,
+   "d2": 240
+  },
+  "router_health": 200,
+  "power": {
+   "wattage_w": 140,
+   "voltage_mv": 28000,
+   "battery_pct": 100,
+   "on_ac": true
+  },
+  "at": "2026-12-09T23:28:36Z"
+ },
+ "finished": "2026-12-09T23:28:36Z",
+ "status": "pass"
+}
