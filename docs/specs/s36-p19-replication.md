@@ -1,5 +1,7 @@
 # S35-P19 — replicate stage 4 part 2 (tg1) and the A8 block (tg2) on a clean box
 
+**SUPERSEDED 2026-12-10 (S36-P39): not built.** A regrade bound closes S35-P19 — the blocks' only wall-clock DNFs are stalls (tg1 1 + 1, A8 0 + 3), and flipping every reference-arm stall to a pass leaves both labels unchanged. v0.2's verify round (2 of 3) found blockers in running the harness from a separate root (Wave 1 records live in the workdir, the gate refuses a clone); kept as the record of the attempt.
+
 Version 0.2 (2026-12-10, designer, S36; four-eyes light; v0.1 → cold review round 1 of 3, ledger
 `$STACK_WORKDIR/reviews/s36/p19-r1/ledger.md`). v0.2 replaces v0.1's new-identity design: every reviewer showed that the
 harness binds identity by record fields, Wave 1 records, constraint-14 baselines and suite receipts that a new identity row
