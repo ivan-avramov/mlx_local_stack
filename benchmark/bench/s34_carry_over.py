@@ -90,6 +90,11 @@ TOOLS = [{"type": "function", "function": {
 TOOL_CALL_ID = "call_s34_weather_0"
 V_ROUTE = "mma"            # the m72_v1 route counter itself (bench.p475_kv.ROUTE_RULES: > 0 on V, == 0 on X / m72_exact)
 SHRINK_MARK = "shrink-on-retire"
+# S35-P15: the worker's startup banner (`server/cli.py`: "Per-chat cache: … shrink-on-retire disabled|enabled …") is the one line
+# naming the mark that is not a shrink; every other line with the mark counts on the shrink-OFF arm (a malformed one included)
+STARTUP_BANNER_RE = re.compile(r" - INFO - Per-chat cache: explicit-chat-id (?:enabled|disabled), anonymous hash-chain matching "
+                               r"(?:enabled|disabled), shrink-on-retire (?:enabled|disabled), headroom-eviction "
+                               r"(?:disabled|enabled \(\d+\.\d{2}\))$")   # the whole message, nothing after it (S35-P15 r2)
 # the fork's line (mlx_vlm/generate/common.py at both pins); A = owned buffers before the shrink, B = after
 SHRINK_RE = re.compile(r"Session cache shrink-on-retire: (\S+) offset=(\d+) reduced owned buffers by "
                        r"(\d+(?:\.\d+)?) MiB \((\d+(?:\.\d+)?) -> (\d+(?:\.\d+)?) MiB\)")
@@ -907,7 +912,7 @@ def shrink_off_scan(p: Path | None, reqs: list) -> tuple[list, list]:
     gaps = [f"{sid} ({done.get(sid, 0)}/{n})" for sid, n in want.items() if done.get(sid, 0) < n]
     problems = ([f"worker log {portable(p)} lacks a `Request completed` line for request(s) of session(s) {gaps[:6]}: "
                  f"the log does not cover the phase, the absence of shrink lines is unobservable"] if gaps else [])
-    return problems, [ln[-300:] for ln in text.splitlines() if SHRINK_MARK in ln]
+    return problems, [ln[-300:] for ln in text.splitlines() if SHRINK_MARK in ln and not STARTUP_BANNER_RE.search(ln)]
 
 
 class Watch(threading.Thread):
