@@ -38,7 +38,8 @@ routes it, and every other block exactly as `m72_v1` (V) does. Consequences, and
    65 536 is the adoption value written in the registry. The environment variable is always written by the CLI (a neutral value
    when absent) so a stale export cannot gate a worker. Refusals at the registry **and** in the worker: bool, float, string,
    non-positive; the key with `m72_exact`, with `tq4_attention` absent, with MTP off, with `mtp_verify_ab`, or with T ≥ the entry's
-   `max_kv_cache_size`. mlx-serve checks at startup that the worker's reported T equals the registry's.
+   `max_kv_cache_size`. Forwarding is proven by an mlx-serve unit test (registry key → worker argv) and live by A1; run manifests
+   record T from the worker's runtime report (no new runtime cross-check in mlx-serve; designer, after review round 1).
 3. **Records:** the worker's runtime report (where `tq4_attention` is reported today) carries T, so run manifests distinguish V_T
    from V. New counter names appear only with the key set.
 4. **Persistence:** a policy change (key added, removed, T changed) is a registry change and a worker restart, which drops every
@@ -59,7 +60,7 @@ Unit / harness (the W2 instrument drives the verify path):
 - I6 no shared mutable scratch between the exact and inexact kernels: a straddle block after a partial-accept rollback.
 
 Served (the stack as it ships, one router, registry-loaded worker):
-- A1 the gate is live: startup T check passes; a request at ≈ 8K shows only X's routes, a request with prompt ≥ T only `mma`.
+- A1 the gate is live: the worker's runtime report shows the registry's T; a request at ≈ 8K shows only X's routes, a request with prompt ≥ T only `mma`.
 - A2 trajectory identity below T: seeded served generations at 8K / 32K / T − 8K, MTP ON as shipped (real acceptance incl. partial
   and zero accepts): V_T token streams identical to X's.
 - A3 trajectory identity above T: the same at prompts T + 4K and 128K: V_T identical to V.
