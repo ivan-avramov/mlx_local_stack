@@ -45,7 +45,8 @@ routes it, and every other block exactly as `m72_v1` (V) does. Consequences, and
 4. **Persistence:** a policy change (key added, removed, T changed) is a registry change and a worker restart, which drops every
    in-memory cache; the implementer confirms that no verify-derived state persists across a restart, or namespaces it by policy.
 5. **Threshold:** chosen by S1 — the lowest grid point where V / X decode ≥ 1.05 by the pre-set noise rule; 65 536 if no point
-   below it qualifies.
+   below it qualifies. If V / X is not ≥ 1.05 at every grid point above the chosen T, no single-threshold policy ships: the
+   numbers go to the operator (step-back research, Sol P6).
 
 ## Acceptance (four-eyes strict; failing tests first)
 
