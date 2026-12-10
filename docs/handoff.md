@@ -1,12 +1,34 @@
 # Handoff — 2026-12-10 (session 36 → 37: gate fixed + all pushes done, W2 FAIL → W4, S35-P19 closed by regrade, M87 ruled)
 
-THE one handoff. Read this, then `docs/PLAN.md` rows **M87** / **M86**, then `docs/open-questions.md` top entries (newest
+THE one handoff. Read this (start with the problem review below), then `docs/PLAN.md` rows **M87** / **M86**, then `docs/open-questions.md` top entries (newest
 first: S36-P40 … S36-P6, C431 … C428). Model names: FULL registry names. Review rounds: 3 per artifact. In chat use bare `P<n>`
 (records keep `S37-P<n>`). Decisions: next **C433**. Standing authority C394 / C398 / C400 / C401 / C403 carries.
 
 Operator stance: practical quality; the designer decides within its authority as recorded lead calls; the operator sees major
 calls and every DECLINED blocker / major of a review (as a table, in the reply). Every push needs its own word. End every reply
 with the status block (`~/.config/AGENTS.md`). Keep the GPU busy with useful work where a certified instrument exists.
+
+## Start here: review the problems we are solving (before any build)
+
+First act of session 37, in chat with the operator: restate each problem below in two or three plain sentences (what hurts,
+for whom, the evidence, what "solved" looks like), say whether it is still the right problem and still worth its queue slot,
+and get the operator's confirmation or re-ordering. Challenge the framing, not only the plan.
+
+1. **The push gate takes ≈ 3 h serial** and sits on the critical path of every change (S36: three gates). Solved = identical
+   outcomes in ≤ 45 min (C432). Check: is the gate the bottleneck, or the review rounds around it?
+2. **One user with several chats, then several users, on one cache design** (M87). Today: the legacy per-chat session cache,
+   two full 256K floors, shrink off (C424). Solved = APC serves every chat case with hot / warm / cold under a 45 GB total
+   (C429, C430), then per-user isolation (C428). Check: which user-visible pain comes first — switch latency, memory, or users?
+3. **V's MTP verify kernel is lossy** (shipped, certified C412). W1: an agentic-code panel lean toward X above same-arm drift;
+   W2: same-state KL 2.2–4.7e-4 nats (gate 1e-4 FAIL), ≈ 7 % of TQ4's own drift, no entropy offset. The proposed fix is W4: exact
+   verify below a context threshold. Check: is a 7 %-of-TQ4 drift worth a fork change and a recertification, or is W4 insurance?
+4. **Decode speed headroom from the MTP drafter is moderate** (P28: ceiling +17–23 % tokens per round; acceptance falls along a
+   session). Check: is long-agentic-context acceptance the real lever?
+5. **Web search in the daily driver returns nothing** (S35-P25; upstream engines refuse the corporate egress; operator: wait).
+6. **Housekeeping risks:** the fork's `main` holds an unadopted upstream 0.8.4 merge (adoption would be its own certification);
+   box memory (host security agent ≈ 9.8 GB, swap ≈ 1 GB); OrbStack must stay up for gates.
+
+Then work the NEXT list in the order the review settles.
 
 ## In flight
 
