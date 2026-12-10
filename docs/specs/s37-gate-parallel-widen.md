@@ -1,74 +1,94 @@
 # C432 — widen the stack gate's parallel lane (push gate ≤ 45 min, outcomes identical to serial)
 
-Version 0.2 (2026-12-10, designer, S37; v0.1 S36 + the S37 problem-review amendments 3 and 6; for design review round 1 of 3; four-eyes STRICT — it changes the push gate). Authority: C432
-(operator: "yes, lets do the widening"), S35-P5 (the follow-up: widen by S33-P6's method when gate wall time blocks work —
-S36 ran three ≈ 3 h serial gates on the critical path), S33-P6 (acceptance 1 identical outcomes, acceptance 2 ≤ 45 min),
-S34-P8 (Sol P7: the push gate runs serial today, `MLX_STACK_GATE_WORKERS=1`).
+Version 0.3 (2026-12-10, designer, S37; design review round 1 of 3 applied — Sol / GLM / Sonnet, ledger
+`$STACK_WORKDIR/reviews/s37/gate-widen-r1/ledger.md`; four-eyes STRICT — it changes the push gate). Authority: C432 (operator: "yes,
+lets do the widening"), S35-P5, S33-P6 (acceptance 1 identical outcomes, acceptance 2 ≤ 45 min), S34-P8 (Sol P7: the push gate runs
+serial today).
 
 ## Goal
 
-The push gate gives the same verdict, test by test, as today's serial run, in ≤ 45 min wall on this box instead of ≈ 3 h, and
-never runs two tests concurrently that share host state.
+The push gate gives the same verdict, test by test, as today's serial run, in ≤ 45 min wall on this box instead of ≈ 3.3 h, and never
+runs a test concurrently with another that shares host state.
 
 ## Today (measured)
 
-- `bench/stack_suite.py`: a parallel lane only for six allowlisted CPU-bound files (`CPU_FILES`), `MAX_WORKERS = 4`, default 2;
-  the push gate forces 1 (serial). The serial suite is ≈ 10 800–11 700 s of test time (JUnit of gates `d2cdae8bb`, `7b06ea415`:
-  682–708 modules, 21 657–22 260 tests); the PASS gates keep no JUnit.
-- Shape: a long tail — the top 25 modules hold 40 % of the time; the largest single module 735 s
-  (`s32_arm_refresh/test_refresh_freeze`), then 375 s, 378 s, ≈ 280 s ×3. Docker-grader modules (`test_tg2_grade*`,
-  `s26_frozen/test_s26_gradle_home`, `s29c_frozen/test_s29c_t1_docker`, …) ≈ 1 500–2 000 s, serial by necessity (the grader
-  guard is daemon-wide).
-- Ceiling estimate: serial lane ≈ 2 000 s + the rest ≈ 9 000 s over N workers; at N = 8 ≈ 1 100 s + 2 000 s ≈ 52 min if the two
-  lanes run one after the other, ≈ 35 min if the serial lane runs beside the parallel workers (it must then share no state with
-  them either). The largest module (735 s) bounds per-module distribution; per-test distribution (`--dist load`) or splitting
-  that module removes the bound.
+- `bench/stack_suite.py`: a parallel lane only for six allowlisted files (`CPU_FILES`), `MAX_WORKERS = 4`, single-digit override,
+  default 2 when `MLX_STACK_GATE_WORKERS` is unset; the gate's pytest step does not set it (the count is inherited from the caller's
+  environment). Worker budget from `hw.perflevel0.physicalcpu` only (6 "Super" cores; the box has 6 Super + 12 Performance, no
+  efficiency cluster, 128 GB).
+- Serial suite ≈ 11 700 s of test time over ≈ 700 modules / 22 000 tests (JUnit of the failed gate `7b06ea415`); top 25 modules
+  ≈ 40 %; largest 735 s. **The Docker-lane cost is not measured:** in that JUnit the daemon had stopped and the Docker modules failed
+  fast. PASS gates keep no JUnit.
+- The policy digest hashes `local_gate.py` for every repository (a stack-only change to it invalidates both forks' receipts); the
+  failure artifacts keep worker manifests `gw0`–`gw3` only; a failing parallel lane aborts before the serial lane runs; the forwarded
+  reports are compared without the skip reason.
 
-## Design (intent; mechanisms left to the implementer unless a consumer depends on them)
+## Step 0 — measure before building (no code change to the gate)
 
-1. **Invert the lane:** every test module runs in the parallel lane unless it is classified serial. Serial classes, each with
-   its reason recorded where the module declares it: (a) Docker (daemon-wide grader guard, containers, images); (b) host
-   process scans / `real_process_scan`, PID-ownership checks of real processes; (c) fixed host ports (e.g. fake routers on
-   127.0.0.1:8000) unless the module takes a per-worker port; (d) shared host state — `$STACK_WORKDIR` outside the pytest temp
-   tree, the gate lock / `RUNNING`, global git config, the HF cache in write mode, launchd / OrbStack; (e) wall-clock
-   assertions sensitive to CPU contention.
-2. **Fail closed:** a module with no classification is serial; a source scan (imports of the Docker client / `subprocess`
-   calls to `docker`, `ps`, `lsof`, `pgrep`; literal ports; writes under `STACK_WORKDIR`) flags candidates, and a flagged module
-   cannot be parallel without an explicit, reasoned exemption. The classification is data the receipt records.
-3. **Workers:** today's budget reads only `hw.perflevel0.physicalcpu` (6 on this box: the "Super" cluster) and caps at
-   `MAX_WORKERS = 4` with a single-digit override; the box has 6 Super + 12 Performance cores and no efficiency cluster. The
-   budget counts every non-efficiency core (the levels' `hw.perflevelN.name`), capped by memory (each worker's peak RSS measured
-   in the validation runs); the worker count is chosen from a measured sweep (e.g. N = 8 / 12 / 16 on one commit, wall time and
-   peak RSS each), never derived from one cluster; the push gate sets its count explicitly and records it.
-4. **Lanes:** the serial lane runs alone (before or after the parallel lane) unless validation shows it shares nothing with the
-   parallel lane; then beside it. Never two serial-lane modules at once.
-5. **Receipt:** worker count, lane membership (sha of the classification), and per-lane wall time go into the receipt; the
-   policy digest changes, so old receipts do not certify the new gate.
-6. **Host prerequisites recorded (S36-P28):** the Docker daemon's reachability is checked and recorded at the gate's start, at
-   the start of the Docker lane and at the gate's end. Unreachable at start refuses the gate (nothing runs); lost during the run
-   keeps the verdict FAIL and names the cause in the receipt ("Docker lost between t1 and t2"), so an environmental loss reads as
-   one line instead of dozens of test failures. Never a PASS, never a retry.
+One serial run of the full suite at a fixed stack commit, Docker up, quiet box, in a clone like the gate's, keeping the JUnit (per
+test times) and the serial manifest. From it: per-module and per-test seconds incl. the Docker modules, the gate's own overhead
+(clone, venv, collection), and the candidate classification table. Budget: `overhead + serial-lane seconds + slowest worker`, with the
+parallel lane at N workers and the largest unsplit module as the per-worker floor. **If the measured floor exceeds 45 min with lanes
+that never overlap, the designer brings the number and the options to the operator before implementation.** This run is also AC1's
+serial reference.
+
+## Design (intent; mechanisms are the implementer's unless a consumer depends on them)
+
+1. **Lanes:** two lanes, run one after the other, never overlapping: the parallel lane (xdist, `--dist=loadfile`, a module never
+   split unless it is explicitly marked splittable and binds the measured schedule) and the serial lane (one process, today's order).
+   Both always run to completion; test failures are outcomes, not aborts.
+2. **Membership by approval:** a module enters the parallel lane only by an explicit, current approval; everything else is serial
+   (unclassified = serial, C432). An approval is bound to a content hash of the module and its transitive in-repo imports (test
+   helpers, fixtures, `bench.*` modules, scripts it runs); a changed hash makes the approval stale → serial, reported. The six
+   `CPU_FILES` seed the approvals. A source scan (Docker client / `docker` / `ps` / `lsof` / `pgrep` / `launchctl` / `git config
+   --global` / `os.kill` / `psutil`, literal ports, `STACK_WORKDIR` / `HOME` / `XDG_*` / HF-cache paths, real-time elapsed
+   assertions) proposes candidates; it never approves.
+3. **Serial classes** (each serial module records its reason): (a) Docker (daemon-wide grader guard); (b) a *test* that scans or
+   signals host processes (the conftest's session-end orphan sweep is not a test and is excluded by name); (c) fixed host ports unless
+   the module takes a per-worker port by a recorded allocation; (d) any access, read or write, to shared host paths — `$STACK_WORKDIR`
+   outside the test's temp tree, the gate lock / `RUNNING`, global git config, the HF cache, launchd / OrbStack; (e) assertions on real
+   elapsed time (not on `FrozenClock` / fake clocks); (f) a module found order- or process-state-dependent in qualification (item 7)
+   until fixed.
+4. **Fences (run-time isolation, inherited by children):** parallel workers run with a private per-worker `STACK_WORKDIR` under their
+   basetemp, `DOCKER_HOST` pointing at a socket that refuses, a PATH shim that refuses `docker` / `ps` / `lsof` / `pgrep` with a
+   recognisable error, and an in-process guard that fails a bind / connect to a fixed host port. Serial modules are excluded before
+   worker import. A fence hit fails the test; it is the evidence that an approval was wrong.
+5. **Workers:** the count is chosen from a measured sweep (two or three counts on one commit: wall time, box memory pressure and
+   swap, not per-worker RSS alone), then fixed in configuration; the gate's step sets it explicitly; never inherited.
+6. **Outcome verification:** per node: setup / call / teardown outcome, xfail, normalised skip reason (file:line prefix stripped).
+   Crashes, collection errors, missing or duplicate reports = an incomplete-run FAIL, distinct from test failures. Diagnostics are kept
+   for every worker id and every lane.
+7. **Processes:** the gate runs pytest in its own process group / session; before releasing the lock it sweeps every surviving
+   descendant and records it in the receipt.
+8. **Receipt and policy:** the receipt records the executed runner's hash (the clone's), observed worker count, the classification
+   hash (module → lane + reason), per-lane wall time, serial-lane seconds with a warning above a configured threshold (never a refusal),
+   and the fence configuration. A widened PASS requires that evidence; a serial run remains a valid reference. Stack-only policy inputs
+   stay out of the fork digests where the code allows; if `local_gate.py` itself must change, both forks are re-gated once at their
+   current pins and the receipts recorded.
+9. **Docker continuity (S36-P28):** the daemon (the grader's endpoint) is probed at the gate's start (unreachable → refuse), before and
+   after each Docker-lane module, and at the end; outage windows go into the receipt; a failure is attributed to an outage only when
+   the probes bracket it, else "unknown". Never a PASS, never a retry.
 
 ## Acceptance (four-eyes strict)
 
-- AC1 identical outcomes: on one stack commit, serial and parallel runs produce the same node-id set, the same outcome per node
-  (pass / fail / skip with the same skip reason), and the same verdict — three parallel runs, each identical to the serial run.
-- AC2 wall time ≤ 45 min for the push gate on this box (recorded from `ps -o etime`), Docker up.
-- AC3 zero flakes: the three parallel runs are identical to each other; any variance is root-caused, never retried away.
-- AC4 isolation proven: an instrumented run shows no two serial-class tests overlapping in time and no parallel-lane test
-  touching a serial-class resource (Docker socket, fixed ports, `$STACK_WORKDIR`); a planted violation (a parallel-marked module
-  that opens the Docker socket) is caught.
-- AC5 a known positive: a deliberately failing test in a parallel module fails the gate exactly as in serial (no lost failure on a
-  worker crash: `--max-worker-restart=0` and worker / collection errors block, as today).
-- AC6 Docker loss: a planted daemon-unreachable condition at start refuses; one injected mid-run reads FAIL with the named cause.
-- AC7 timing validity: the AC2 runs run on a quiet box (no leg, spike or other suite beside them; start state logged).
+- AC1 identical outcomes: serial reference (Step 0) vs three parallel runs at the fixed N on the same commit and inputs: same node-id
+  set, same per-node outcome (setup / call / teardown, xfail, normalised skip reason), same verdict.
+- AC2 wall ≤ 45 min for the push gate (`ps -o etime`), Docker up, or the Step 0 floor escalated to the operator.
+- AC3 zero flakes: the three runs identical to each other; plus one order-perturbed run (module order shuffled, seed recorded) and one
+  oversubscribed run (≈ 1.5 × N) identical in outcomes; any variance root-caused and fixed, never retried away.
+- AC4 isolation: each fence trips on a planted violation in a parallel module (Docker socket, `ps` via a subprocess child, fixed-port
+  bind, a write and a read under the real `$STACK_WORKDIR`); a stale approval (helper changed) runs serial.
+- AC5 red-run parity: planted failures in both lanes and a planted skip-reason change are all reported, exactly as the serial run
+  reports them; a killed worker gives an incomplete-run FAIL with its diagnostics kept and its children swept.
+- AC6 Docker: unreachable at start refuses; an outage injected mid-run and recovered before the end is recorded with its window.
+- AC7 timing validity: AC2 runs on a quiet box (no leg, spike or other suite beside), start state logged.
 
 ## Cost and order
 
-Measure (from the next failing or instrumented run: per-test times, peak RSS per worker) and classify ≈ ½ day CPU; implement +
-tests via four-eyes strict ≈ ½ day; validation: one serial + three parallel runs ≈ 3 h + 3 × ≤ 45 min. No GPU. Session 37,
-first, before the M87 stage 1 spec (every later item goes through gates). Never beside a leg.
+Step 0 ≈ 3.5 h CPU (no build; next quiet slot). Classification + build + tests (four-eyes strict) ≈ 1 day CPU. Validation: sweep
+2–3 runs + 3 + 2 runs at ≤ 45 min each. No GPU. Never beside a leg.
 
 ## Non-goals
 
-Changing what the suite tests; parallelising Docker-grader tests; the fork repositories' gates (a follow-up once this lands).
+Changing what the suite tests; parallelising Docker-grader tests; the fork repositories' gates; overlapping the two lanes (a later
+step only if Step 0 shows it necessary and the operator agrees).
