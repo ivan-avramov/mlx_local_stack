@@ -4,7 +4,20 @@ import sys
 import json
 
 from _splicer import inline_family_defaults
-from reconcile_models import API, authenticate, load_desired, reconcile
+from reconcile_models import (
+    API,
+    SYSTEM_MODEL_CONFIG_ROUTE,
+    SYSTEM_MODEL_FIELDS,
+    SYSTEM_MODEL_UPDATE_ROUTE,
+    authenticate,
+    desired_system_model_config,
+    load_desired,
+    per_task_model_fields,
+    reconcile,
+    rejected_form_fields,
+    require_system_model_fields,
+    system_model_problems,
+)
 
 MODELS, MODEL_SETTINGS = load_desired()
 TASK_MODEL = MODEL_SETTINGS["task_model_id"]
@@ -14,6 +27,14 @@ if os.environ.get("TASK_MODEL", TASK_MODEL) != TASK_MODEL:
 BASE_URL = os.environ['OWUI_URL']
 ADMIN_EMAIL = os.environ['OWUI_ADMIN_EMAIL']
 ADMIN_PASSWORD = os.environ['OWUI_ADMIN_PASSWORD']
+
+# Autocomplete settings init owns, under their OWUI 0.14 system-model names
+# (unchanged from the old task config; see apply_task_model_config for why the
+# input is bounded).
+AUTOCOMPLETE_SETTINGS = {
+    "ENABLE_AUTOCOMPLETE_GENERATION": True,
+    "AUTOCOMPLETE_GENERATION_INPUT_MAX_LENGTH": 1000,
+}
 
 def remove_function(headers, func_id):
     """Delete a function if present (idempotent). Used to retire functions we
@@ -69,36 +90,62 @@ def apply_model_configs(headers):
               f"http://host.docker.internal:{os.environ.get('TASK_MODEL_PORT', '8092')}/v1",
               apply=True)
 
+def _json_or_refuse(response, method, route):
+    try:
+        return response.json()
+    except ValueError as exc:
+        raise RuntimeError(f"{method} {route}: expected JSON; API route may have changed") from exc
+
+
 def apply_task_model_config(headers):
-    # Grab the model from the environment, fallback to a safe default if missing
+    """Route every OWUI background task (title, follow-up, tags, queries,
+    autocomplete) to the registry's task model through OWUI 0.14's system-model
+    config (routers/system_model.py), which replaced /api/v1/tasks/config."""
     target_model = TASK_MODEL
 
     # OpenWebUI splits read and write operations across different paths
-    read_url = f"{BASE_URL}/api/v1/tasks/config"
-    write_url = f"{BASE_URL}/api/v1/tasks/config/update"
+    read_url = f"{BASE_URL}{SYSTEM_MODEL_CONFIG_ROUTE}"
+    write_url = f"{BASE_URL}{SYSTEM_MODEL_UPDATE_ROUTE}"
 
-    # Fetch the current task configuration
     r_get = requests.get(read_url, headers=headers)
     if r_get.status_code != 200:
-        raise RuntimeError(f"Failed to fetch task model config: HTTP {r_get.status_code}")
-
-    config = r_get.json()
+        raise RuntimeError(
+            f"Failed to fetch system-model config: GET {SYSTEM_MODEL_CONFIG_ROUTE} HTTP {r_get.status_code}"
+        )
+    config = _json_or_refuse(r_get, "GET", SYSTEM_MODEL_CONFIG_ROUTE)
+    require_system_model_fields(config, SYSTEM_MODEL_CONFIG_ROUTE, extra=tuple(AUTOCOMPLETE_SETTINGS))
 
     # Autocomplete: on, with a bounded input. OWUI's autocomplete payload
-    # (routers/tasks.py) carries NO max_tokens of its own and goes through the
-    # normal chat path, so the only thing capping its output is the task model's
-    # OWUI params -- which configgen now emits from main_models.yaml
-    # (generation_defaults.max_tokens). The input side is this key: OWUI's own UI
-    # describes it as "-1 for no limit, or a positive integer for a specific
-    # limit", and the backend never reads it (grep of routers/tasks.py: it is
-    # only mapped and exposed), so it is enforced client-side. 1000 is
-    # conservative whether the unit is characters or tokens; -1 would re-prefill
-    # an arbitrarily long draft on every autocomplete trigger.
+    # (routers/system_model.py generate_autocompletion) carries NO max_tokens of
+    # its own and goes through the normal chat path, so the only thing capping
+    # its output is the task model's OWUI params -- which configgen now emits
+    # from main_models.yaml (generation_defaults.max_tokens). The input side is
+    # AUTOCOMPLETE_GENERATION_INPUT_MAX_LENGTH, in CHARACTERS, and the server
+    # enforces it: generate_autocompletion returns HTTP 400 when len(prompt)
+    # exceeds a positive limit (-1 / 0 = no limit), so a direct API caller hits
+    # the 1000-character cap too, not only the UI. -1 would re-prefill an
+    # arbitrarily long draft on every autocomplete trigger.
+    #
+    # Model fields: BOTH SYSTEM_MODEL and SYSTEM_MODEL_EXTERNAL, because
+    # utils/task.py:get_system_model_id picks one of them based on the CHAT
+    # model's connection_type and silently falls back to the chat model itself
+    # when the chosen one is empty or not in the model list:
+    #
+    #   if models[chat_model]['connection_type'] == 'local': use SYSTEM_MODEL
+    #   else:                                                use SYSTEM_MODEL_EXTERNAL
+    #   neither usable -> return the chat model
+    #   a non-empty per-task *_GENERATION_MODEL overrides either, for that task
+    #
+    # Setting only the local field is what once sent every title/tags/follow-up
+    # call to the 27B/35B/31B with thinking enabled: routers/openai.py defaults a
+    # connection with no api_config entry to 'external'. The shared reconciler
+    # marks the main connection 'local' as well, so this is belt-and-braces:
+    # whichever branch get_system_model_id takes, it lands on the task model. A
+    # per-task override is left alone when it is '' or the task model and is
+    # reconciled to '' when it points anywhere else.
     desired = {
-        "TASK_MODEL": target_model,
-        "TASK_MODEL_EXTERNAL": target_model,
-        "ENABLE_AUTOCOMPLETE_GENERATION": True,
-        "AUTOCOMPLETE_GENERATION_INPUT_MAX_LENGTH": 1000,
+        **desired_system_model_config(config, target_model),
+        **AUTOCOMPLETE_SETTINGS,
     }
 
     # Avoid unnecessary writes if the state already matches. Compares EVERY key
@@ -106,35 +153,29 @@ def apply_task_model_config(headers):
     # alone would silently skip the autocomplete settings forever once the model
     # was right.
     if all(config.get(k) == v for k, v in desired.items()):
-        print(f"Task config already correct (task model {target_model}, autocomplete on). Skipping update.")
+        print(f"System-model config already correct (task model {target_model}, autocomplete on). Skipping update.")
         return
 
-    # BOTH keys, because utils/task.py:get_task_model_id picks one of them based
-    # on the CHAT model's connection_type and silently falls back to the chat
-    # model itself when the chosen one is empty:
-    #
-    #   if models[chat_model]['connection_type'] == 'local': use TASK_MODEL
-    #   else:                                                use TASK_MODEL_EXTERNAL
-    #   neither set -> return the chat model
-    #
-    # Setting only TASK_MODEL is what sent every title/tags/follow-up call to
-    # the 27B/35B/31B with thinking enabled: routers/openai.py defaults a
-    # connection with no api_config entry to 'external', so the else-branch ran
-    # and TASK_MODEL_EXTERNAL was ''. The shared reconciler marks
-    # the main connection 'local' as well, so this is belt-and-braces: whichever
-    # branch get_task_model_id takes, it lands on the task model.
+    # SystemModelConfigForm requires the enable flags and prompt templates, so
+    # the full read-back config goes out with the managed keys merged in.
     config.update(desired)
 
-    # Push the mutated state to the dedicated update endpoint
     r_post = requests.post(write_url, headers=headers, json=config)
-    if r_post.status_code == 200:
-        applied = r_post.json()
-        print(f"Successfully reconciled task model config to: {target_model}: {applied}")
-        for k, v in desired.items():
-            if applied.get(k) != v:
-                raise RuntimeError(f"Task config verification failed: {k}")
-    else:
-        raise RuntimeError(f"Failed to update task model config: HTTP {r_post.status_code}")
+    if r_post.status_code != 200:
+        detail = rejected_form_fields(r_post) if 400 <= r_post.status_code < 500 else ""
+        raise RuntimeError(
+            f"Failed to update system-model config: POST {SYSTEM_MODEL_UPDATE_ROUTE} "
+            f"HTTP {r_post.status_code}{detail}"
+        )
+    applied = _json_or_refuse(r_post, "POST", SYSTEM_MODEL_UPDATE_ROUTE)
+    require_system_model_fields(applied, SYSTEM_MODEL_UPDATE_ROUTE, extra=tuple(AUTOCOMPLETE_SETTINGS))
+    drift = [k for k, v in desired.items() if applied.get(k) != v]
+    if drift:
+        raise RuntimeError(
+            f"System-model config verification failed ({SYSTEM_MODEL_UPDATE_ROUTE}): "
+            + ", ".join(f"{k}={applied.get(k)!r} (wanted {desired[k]!r})" for k in drift)
+        )
+    print(f"Successfully reconciled system-model config to: {target_model}: {applied}")
 
 
 # Web-search provider. The default is the SearXNG sidecar, which pools three
@@ -350,67 +391,110 @@ def assert_task_model_routing(headers):
     """Fail the init container if OWUI would route task calls to a chat model.
 
     Everything above is a declarative push; this is the check that it LANDED.
-    It reimplements utils/task.py:get_task_model_id against the LIVE config and
-    the LIVE model list, for every non-task model, and exits nonzero if any of
-    them resolves to something other than the task model.
+    Against the LIVE system-model config (OWUI 0.14 routers/system_model.py) and
+    the LIVE model list it refuses (exit 1) unless SYSTEM_MODEL and
+    SYSTEM_MODEL_EXTERNAL both equal the task model, the task model is listed in
+    /api/models, and no per-task *_GENERATION_MODEL override points elsewhere;
+    it then reimplements utils/task.py:get_system_model_id for every non-task
+    model and every task, and refuses if any resolves to another model.
 
     Why an assertion and not a comment: this misroute is silent by construction.
     OWUI keeps working, titles/tags/follow-ups keep appearing, and the only
     symptom is that each one costs a full thinking generation on a 27-35B model
     instead of ~1s on the 1.5B. It went unnoticed through several stack updates.
-    The image is also deliberately unpinned (docker-compose.yml pulls :main every
-    run), so the gate this depends on can change under us at any time -- an
-    assertion turns that into a loud bring-up failure instead of a slow regression.
+    The image is also deliberately unpinned (docker-compose.yml pulls the
+    official :latest release every run), so the gate this depends on can change
+    under us at any time -- an assertion turns that into a loud bring-up failure
+    instead of a slow regression. A dropped route or field refuses the same way.
     """
     target_model = TASK_MODEL
 
-    r_cfg = requests.get(f"{BASE_URL}/api/v1/tasks/config", headers=headers)
+    r_cfg = requests.get(f"{BASE_URL}{SYSTEM_MODEL_CONFIG_ROUTE}", headers=headers)
     r_models = requests.get(f"{BASE_URL}/api/models", headers=headers)
     if r_cfg.status_code != 200 or r_models.status_code != 200:
         print(
             f"Task-routing assertion could not read state "
-            f"(tasks/config HTTP {r_cfg.status_code}, models HTTP {r_models.status_code})."
+            f"(GET {SYSTEM_MODEL_CONFIG_ROUTE} HTTP {r_cfg.status_code}, "
+            f"GET /api/models HTTP {r_models.status_code})."
         )
         sys.exit(1)
 
-    cfg = r_cfg.json()
-    task_model = cfg.get("TASK_MODEL") or ""
-    task_model_external = cfg.get("TASK_MODEL_EXTERNAL") or ""
+    try:
+        cfg = _json_or_refuse(r_cfg, "GET", SYSTEM_MODEL_CONFIG_ROUTE)
+        require_system_model_fields(cfg, SYSTEM_MODEL_CONFIG_ROUTE)
+        payload = _json_or_refuse(r_models, "GET", "/api/models")
+    except RuntimeError as exc:
+        print(f"\n*** TASK MODEL ROUTING ASSERTION FAILED ***\n  {exc}")
+        sys.exit(1)
 
-    payload = r_models.json()
     entries = payload.get("data", payload) if isinstance(payload, dict) else payload
+    if not isinstance(entries, list):
+        print("\n*** TASK MODEL ROUTING ASSERTION FAILED ***\n"
+              "  GET /api/models: expected a model list; API route may have changed")
+        sys.exit(1)
     models = {m.get("id"): m for m in entries if isinstance(m, dict) and m.get("id")}
 
-    def resolve(chat_model_id):
-        """Mirror of utils/task.py:get_task_model_id (OWUI 0.11.0)."""
+    system_model = cfg.get("SYSTEM_MODEL") or ""
+    system_model_external = cfg.get("SYSTEM_MODEL_EXTERNAL") or ""
+    task_fields = per_task_model_fields(cfg)
+
+    problems = system_model_problems(cfg, target_model)
+    if target_model not in models:
+        problems.append(f"task model {target_model!r} not in /api/models")
+
+    def resolve(chat_model_id, task_field):
+        """Mirror of OWUI 0.14.0's two levels: routers/system_model.py
+        get_system_model_generation_config (a per-task override wins when it is
+        in the model list and not an `agent:` model), then utils/task.py
+        get_system_model_id (an `agent:` chat model takes the first usable
+        non-agent SYSTEM_MODEL_EXTERNAL / SYSTEM_MODEL, else itself; any other
+        picks by its connection_type)."""
+        override = cfg.get(task_field)
+        if isinstance(override, str) and override in models and not override.startswith("agent:"):
+            return override
+        if chat_model_id.startswith("agent:"):
+            return next(
+                (
+                    m
+                    for m in (system_model_external, system_model)
+                    if m and m in models and not m.startswith("agent:")
+                ),
+                chat_model_id,
+            )
         if models.get(chat_model_id, {}).get("connection_type") == "local":
-            if task_model and task_model in models:
-                return task_model
+            if system_model and system_model in models:
+                return system_model
         else:
-            if task_model_external and task_model_external in models:
-                return task_model_external
+            if system_model_external and system_model_external in models:
+                return system_model_external
         return chat_model_id
 
     misrouted = {}
     for model_id, model in models.items():
         if model_id == target_model or model.get("owned_by") == "arena":
             continue
-        resolved = resolve(model_id)
-        if resolved != target_model:
-            misrouted[model_id] = (model.get("connection_type"), resolved)
+        bad = {f: resolve(model_id, f) for f in task_fields}
+        bad = {f: r for f, r in bad.items() if r != target_model}
+        if bad:
+            misrouted[model_id] = (model.get("connection_type"), bad)
 
-    if misrouted:
+    if problems or misrouted:
         print("\n*** TASK MODEL ROUTING ASSERTION FAILED ***")
         print(f"  expected every chat model's task calls to resolve to: {target_model}")
-        print(f"  TASK_MODEL={task_model!r} TASK_MODEL_EXTERNAL={task_model_external!r}")
-        for model_id, (conn_type, resolved) in sorted(misrouted.items()):
-            print(f"  {model_id!r}: connection_type={conn_type!r} -> resolves to {resolved!r}")
+        print(f"  {SYSTEM_MODEL_CONFIG_ROUTE}: "
+              + " ".join(f"{k}={cfg.get(k)!r}" for k in SYSTEM_MODEL_FIELDS + task_fields))
+        for problem in problems:
+            print(f"  {problem}")
+        for model_id, (conn_type, bad) in sorted(misrouted.items()):
+            for field, resolved in sorted(bad.items()):
+                print(f"  {model_id!r}: connection_type={conn_type!r} {field} -> resolves to {resolved!r}")
         print(
-            "\n  Consequence: OWUI's title / tags / follow-up / search-query generation\n"
-            "  would run on that chat model (thinking enabled) after every response,\n"
-            "  instead of the dedicated task model. See reconcile_models.connection_config.\n"
-            "  If OWUI changed get_task_model_id, re-read utils/task.py from the image\n"
-            "  and update both that function and resolve() above."
+            "\n  Consequence: OWUI's title / tags / follow-up / search-query / autocomplete\n"
+            "  generation would run on that chat model (thinking enabled) after every\n"
+            "  response, instead of the dedicated task model. See\n"
+            "  reconcile_models.connection_config. If OWUI changed get_system_model_id,\n"
+            "  re-read utils/task.py from the image and update both reconcile_models'\n"
+            "  system-model helpers and resolve() above."
         )
         sys.exit(1)
 
