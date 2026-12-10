@@ -505,7 +505,13 @@ def test_the_shipped_entry_is_the_f45_v_arm_of_the_base():
     e = entry_of(shipped)
     assert e["kv_bits"] == 4 and e["tq4_attention"] == "m72_v1" and e["kv_quant_scheme"] == "turboquant"
     assert e["draft_kind"] == "mtp" and e["draft_model"] and e["mtp_verify_scan"] == "joint_v1"
-    assert e == entry_of(K.arm_registry_text(real_text(), "V", campaign="f45"))
+    arm_text = K.arm_registry_text(real_text(), "V", campaign="f45")
+    for t in (shipped, arm_text, real_text()):  # exactly one pick entry each, so entry_of cannot pick a stray duplicate
+        assert sum(m["name"] == F45_PICK for m in yaml.safe_load(t)["models"]) == 1
+    arm = entry_of(arm_text)
+    # C424 (2026-12-09) turned V's cache_session_shrink off on `main` after certification; the one admitted difference.
+    assert e.pop("cache_session_shrink") is False and arm.pop("cache_session_shrink") is True
+    assert e == arm
     base_doc, doc = yaml.safe_load(real_text()), yaml.safe_load(shipped)
     assert [m for m in doc["models"] if m["name"] != F45_PICK] == [m for m in base_doc["models"] if m["name"] != F45_PICK]
     assert {k: v for k, v in doc.items() if k != "models"} == {k: v for k, v in base_doc.items() if k != "models"}

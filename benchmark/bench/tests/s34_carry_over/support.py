@@ -35,6 +35,24 @@ DRIVER = HERE / "driver.py"
 MODEL = "Qwen3.8-27B-Fable-Distill-OptiQ-4.5bpw-mixed"
 REAL_REGISTRY = REPO / "main_models.yaml"
 REAL_READER = BENCH / "spikes" / "m72_13_served_smoke.py"
+
+
+PRE_C424_SHRINK_LINE = "    cache_session_shrink: true  # C85: compact idle padding; restore the full floor on active reuse."
+
+
+def pre_c424_registry_text() -> str:
+    """The registry as these instruments' OLD arm ran it: today's `main_models.yaml` with V's `cache_session_shrink` line
+    restored byte for byte to its pre-C424 form (C424 turned it `false` on `main`; the S34 / S35 instruments compare shrink ON
+    against OFF, so their fixtures must not follow the live value). Scoped to V's entry by name; exactly one V entry and exactly
+    one shrink line in it, else the fixture refuses."""
+    text = REAL_REGISTRY.read_text()
+    heads = list(re.finditer(rf"(?m)^  - name: {re.escape(MODEL)}\n", text))
+    assert len(heads) == 1, f"expected exactly one {MODEL} entry in the registry, found {len(heads)}"
+    nxt = re.compile(r"(?m)^(  - name: |\S)").search(text, heads[0].end())
+    a, b = heads[0].end(), (nxt.start() if nxt else len(text))
+    block, n = re.subn(r"(?m)^    cache_session_shrink:.*$", PRE_C424_SHRINK_LINE, text[a:b])
+    assert n == 1, f"expected exactly one cache_session_shrink line in {MODEL}'s entry, found {n}"
+    return text[:a] + block + text[b:]
 GIT_ENV = {"PATH": "/usr/bin:/bin:/opt/homebrew/bin", "GIT_CONFIG_GLOBAL": "/dev/null", "GIT_CONFIG_SYSTEM": "/dev/null",
            "GIT_AUTHOR_NAME": "t", "GIT_AUTHOR_EMAIL": "t@example.invalid", "GIT_COMMITTER_NAME": "t",
            "GIT_COMMITTER_EMAIL": "t@example.invalid"}
@@ -131,7 +149,7 @@ def make_worktree(root: Path, name: str, forks: Path, *, with_reader=True, head_
     wt = root / name
     (wt / "scripts").mkdir(parents=True)
     (wt / "benchmark" / "spikes").mkdir(parents=True)
-    shutil.copy2(REAL_REGISTRY, wt / "main_models.yaml")
+    (wt / "main_models.yaml").write_text(pre_c424_registry_text())
     (wt / "ARM").write_text(f"{head_tag or name}\n")
     (wt / "scripts" / "stack_stop.sh").write_text("#!/bin/sh\nexit 0\n")
     os.chmod(wt / "scripts" / "stack_stop.sh", 0o755)

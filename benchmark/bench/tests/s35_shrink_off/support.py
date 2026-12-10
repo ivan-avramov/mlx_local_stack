@@ -66,7 +66,8 @@ A5_ID = fid("a5-code-30000-0")
 
 # ------------------------------------------------------------------------------------------------------- the registry
 def registry_text() -> str:
-    return (A.REPO / "main_models.yaml").read_text()
+    """OLD's registry: shrink ON (pre-C424), whatever `main` ships today."""
+    return S34.pre_c424_registry_text()
 
 
 def _v_span(text: str):
