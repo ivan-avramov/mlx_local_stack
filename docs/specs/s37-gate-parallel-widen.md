@@ -1,6 +1,6 @@
 # C432 — widen the stack gate's parallel lane (push gate ≤ 45 min, outcomes identical to serial)
 
-Version 0.1 (2026-12-10, designer, S36; DRAFT for session 37; four-eyes STRICT — it changes the push gate). Authority: C432
+Version 0.2 (2026-12-10, designer, S37; v0.1 S36 + the S37 problem-review amendments 3 and 6; for design review round 1 of 3; four-eyes STRICT — it changes the push gate). Authority: C432
 (operator: "yes, lets do the widening"), S35-P5 (the follow-up: widen by S33-P6's method when gate wall time blocks work —
 S36 ran three ≈ 3 h serial gates on the critical path), S33-P6 (acceptance 1 identical outcomes, acceptance 2 ≤ 45 min),
 S34-P8 (Sol P7: the push gate runs serial today, `MLX_STACK_GATE_WORKERS=1`).
@@ -35,12 +35,19 @@ never runs two tests concurrently that share host state.
 2. **Fail closed:** a module with no classification is serial; a source scan (imports of the Docker client / `subprocess`
    calls to `docker`, `ps`, `lsof`, `pgrep`; literal ports; writes under `STACK_WORKDIR`) flags candidates, and a flagged module
    cannot be parallel without an explicit, reasoned exemption. The classification is data the receipt records.
-3. **Workers:** `MAX_WORKERS` follows the performance-core count (`hw.perflevel0.physicalcpu`), capped by memory (each worker's
-   peak RSS measured in the validation runs); the push gate sets its count explicitly and records it.
+3. **Workers:** today's budget reads only `hw.perflevel0.physicalcpu` (6 on this box: the "Super" cluster) and caps at
+   `MAX_WORKERS = 4` with a single-digit override; the box has 6 Super + 12 Performance cores and no efficiency cluster. The
+   budget counts every non-efficiency core (the levels' `hw.perflevelN.name`), capped by memory (each worker's peak RSS measured
+   in the validation runs); the worker count is chosen from a measured sweep (e.g. N = 8 / 12 / 16 on one commit, wall time and
+   peak RSS each), never derived from one cluster; the push gate sets its count explicitly and records it.
 4. **Lanes:** the serial lane runs alone (before or after the parallel lane) unless validation shows it shares nothing with the
    parallel lane; then beside it. Never two serial-lane modules at once.
 5. **Receipt:** worker count, lane membership (sha of the classification), and per-lane wall time go into the receipt; the
    policy digest changes, so old receipts do not certify the new gate.
+6. **Host prerequisites recorded (S36-P28):** the Docker daemon's reachability is checked and recorded at the gate's start, at
+   the start of the Docker lane and at the gate's end. Unreachable at start refuses the gate (nothing runs); lost during the run
+   keeps the verdict FAIL and names the cause in the receipt ("Docker lost between t1 and t2"), so an environmental loss reads as
+   one line instead of dozens of test failures. Never a PASS, never a retry.
 
 ## Acceptance (four-eyes strict)
 
@@ -53,6 +60,8 @@ never runs two tests concurrently that share host state.
   that opens the Docker socket) is caught.
 - AC5 a known positive: a deliberately failing test in a parallel module fails the gate exactly as in serial (no lost failure on a
   worker crash: `--max-worker-restart=0` and worker / collection errors block, as today).
+- AC6 Docker loss: a planted daemon-unreachable condition at start refuses; one injected mid-run reads FAIL with the named cause.
+- AC7 timing validity: the AC2 runs run on a quiet box (no leg, spike or other suite beside them; start state logged).
 
 ## Cost and order
 
