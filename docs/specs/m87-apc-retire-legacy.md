@@ -1,7 +1,7 @@
 # M87 — retire the legacy session cache in favour of APC (one user, many chats; then many users)
 
-Version 0.1 (2026-12-09, designer, S35; DRAFT for the operator's Go on the open questions; four-eyes STRICT per stage). Rulings:
-C423, C424 (lazy shrink + incremental restore on APC), operator 2026-12-09 ("single user but having multiple chats … I do also
+Version 0.2 (2026-12-10, designer, S36: the open questions answered by C428 / C429; four-eyes STRICT per stage). v0.1 2026-12-09. Rulings:
+C428, C429, C430, C423, C424 (lazy shrink + incremental restore on APC), operator 2026-12-09 ("single user but having multiple chats … I do also
 want to support multiple users"). Inventory input: `docs/specs/m87-0-inventory.md` (search agent's map, designer spot-checks).
 
 ## Goal
@@ -32,7 +32,7 @@ idle chats and incremental restore, then per-user isolation, and the legacy path
 |---|---|---|
 | chat-id resolution (header → aliases → body → metadata → `prompt_cache_key`); anonymous hash-chain match | content-addressed routing (exact checkpoints + branch-point promotion) replaces it; the chat id stays as an eviction-affinity / telemetry hint, never a correctness key | 2 |
 | same id / missing id / edited or truncated history / branching | prefix match at token level covers all four; two forks of one chat no longer overwrite each other (they share the common prefix) | 2 |
-| LRU retention, session max | a memory budget (bytes) over warm chats, LRU within it; no count cap | 2 |
+| LRU retention, session max | `max_hot` hot chats (default 2) + a warm-store budget (bytes), both configurable and bounded by the 45 GB total (C429, C430), LRU warm → cold; no count cap | 2 |
 | headroom eviction (`get_active_memory` vs working set) | APC `serial_headroom` admission + `_make_room` | 2 |
 | shrink-on-retire (eager) | lazy compaction: an idle chat's live floor is released only when another chat needs the room (C424) | 1 |
 | re-floor on resume (whole-cache copy) | incremental layer-by-layer restore; transient bounded by one layer's used slice (C423) | 1 |
@@ -59,20 +59,20 @@ idle chats and incremental restore, then per-user isolation, and the legacy path
    isolation tests (no cross-tenant hit, timing included where measurable).
 6. **Retire legacy:** caller inventory empty; the legacy path unreachable in every supported mode; code removed from the fork.
 
-## Open questions for Go (designer's recommendation first)
+## Rulings on the v0.1 open questions (C428, C429)
 
-1. **Where does multi-user identity come from?** Rec: OWUI's forwarded user id (`ENABLE_FORWARD_USER_INFO_HEADERS`), accepted by
-   the router only from the local OWUI container; any other client gets the default tenant. Counterpoint: a header is trust in
-   the proxy, not authentication — per-user API keys at the router are stronger but every client must carry one.
-2. **"Many chats" target:** Rec: a memory budget, not a count — warm chats retained until the APC store reaches a budget (e.g.
-   24 GB on this box, revisited for 64 GB at stage 3), LRU beyond it. Counterpoint: a count is easier to reason about for
-   latency promises.
-3. **Shared prefixes across chats:** content addressing shares identical prefixes between chats (one user) — desirable; between
-   tenants never (tenant salt). Rec: accept sharing within a tenant. Counterpoint: none found beyond timing side channels within
-   one user's own chats.
-4. **Legacy during stages 1–4:** Rec: kept as the shipped default until stage 4's switch; removed only at stage 6. Counterpoint:
-   two paths to maintain for weeks.
-5. **The model-swap session-clear bug:** Rec: fix now as a small fail-closed fork fix (it is a legacy bug, independent of APC).
+Vocabulary (C429): **hot** = full preallocated floor resident, ready; **warm** = compacted to used tokens, expanded before use;
+**cold** = absent, full prefill.
+
+1. **Multi-user identity:** OWUI's forwarded user id; no strict proxy trust (local deployment). Other clients get the default
+   tenant.
+2. **Chat retention (C429, amended by C430):** up to `max_hot` hot chats (configurable, default 2); a hot chat is compacted to warm only when a new cache must be created and the hot count or the memory limit would be exceeded (a warm chat expanded
+   or a cold one started). Warm chats share a budget, LRU beyond it (warm → cold). Total resident (weights + MTP head + hot floor
+   + warm store + working set) < 45 GB on a 64 GB box; warm store up to ≈ 10 GB where that headroom allows. The budget is
+   configurable (bytes), bounded by the 45 GB total; stage 3 measures switch cost and memory per setting and revisits the defaults.
+3. **Prefix sharing:** within one user yes; across users never (tenant salt).
+4. **Legacy during stages 1–4:** the shipped default until stage 4's switch; removed at stage 6.
+5. **Model-swap session-clear bug:** fixed now (fork, test-first, S36-P12), ahead of stage 2.
 
 ## Non-goals
 
