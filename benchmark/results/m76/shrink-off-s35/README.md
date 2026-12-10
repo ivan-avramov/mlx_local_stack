@@ -48,3 +48,7 @@ inconclusive (record written; the identity verdict stands; the smoke ran and pas
 the warm-up (incl. a `capacity.json` whose turn-1 counts lie outside [250 000, 255 000] or whose tokenizer is not V's
 registry `hf_path`) or by the entry arm check. `prove-arms` (needs `--main-sha`, which the runner resolves once) and
 `freeze-capacity`: 0 written, 2 refused.
+
+## Result (2026-12-10, attempt 2; S35-P16)
+
+CARRIES: 36 / 36 output-identical,  the only change. Capacity PASS: process high-water 32.220403046 GB (two retained ≈ 255K sessions, shrink OFF). Smoke FAILED for an unrelated reason reproduced on OLD: the OWUI image's API change breaks  (S35-P20); the smoke's  is a residual of the instrument. Attempt 1 refused falsely on the startup banner (S35-P15); its records are kept in scratch, not here.
