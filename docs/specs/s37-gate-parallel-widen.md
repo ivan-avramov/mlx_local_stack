@@ -1,6 +1,6 @@
 # C432 — widen the stack gate's parallel lane (push gate ≤ 45 min, outcomes identical to serial)
 
-Version 0.3 (2026-12-10, designer, S37; design review round 1 of 3 applied — Sol / GLM / Sonnet, ledger
+Version 0.3.1 (2026-12-10, designer, S37; v0.3 + the four-eyes step-back research's additions, marked [SB], not re-reviewed; v0.3: design review round 1 of 3 applied — Sol / GLM / Sonnet, ledger
 `$STACK_WORKDIR/reviews/s37/gate-widen-r1/ledger.md`; four-eyes STRICT — it changes the push gate). Authority: C432 (operator: "yes,
 lets do the widening"), S35-P5, S33-P6 (acceptance 1 identical outcomes, acceptance 2 ≤ 45 min), S34-P8 (Sol P7: the push gate runs
 serial today).
@@ -36,7 +36,9 @@ serial reference.
 
 1. **Lanes:** two lanes, run one after the other, never overlapping: the parallel lane (xdist, `--dist=loadfile`, a module never
    split unless it is explicitly marked splittable and binds the measured schedule) and the serial lane (one process, today's order).
-   Both always run to completion; test failures are outcomes, not aborts.
+   Both always run to completion; test failures are outcomes, not aborts. [SB] The lane plan is checked against the canonical
+   collection (collection skips included): every selected item in exactly one lane; the order within a file and the relative order
+   of the serial lane's items as in today's run. Collection itself is audited for host access (every worker collects).
 2. **Membership by approval:** a module enters the parallel lane only by an explicit, current approval; everything else is serial
    (unclassified = serial, C432). An approval is bound to a content hash of the module and its transitive in-repo imports (test
    helpers, fixtures, `bench.*` modules, scripts it runs); a changed hash makes the approval stale → serial, reported. The six
@@ -44,7 +46,8 @@ serial reference.
    --global` / `os.kill` / `psutil`, literal ports, `STACK_WORKDIR` / `HOME` / `XDG_*` / HF-cache paths, real-time elapsed
    assertions) proposes candidates; it never approves.
 3. **Serial classes** (each serial module records its reason): (a) Docker (daemon-wide grader guard); (b) a *test* that scans or
-   signals host processes (the conftest's session-end orphan sweep is not a test and is excluded by name); (c) fixed host ports unless
+   signals host processes (the conftest's session-end orphan sweep is not a test and is excluded by name), or starts a child in a
+   new session / detached (a process group does not contain it) [SB]; (c) fixed host ports unless
    the module takes a per-worker port by a recorded allocation; (d) any access, read or write, to shared host paths — `$STACK_WORKDIR`
    outside the test's temp tree, the gate lock / `RUNNING`, global git config, the HF cache, launchd / OrbStack; (e) assertions on real
    elapsed time (not on `FrozenClock` / fake clocks); (f) a module found order- or process-state-dependent in qualification (item 7)
@@ -55,12 +58,14 @@ serial reference.
    worker import. A fence hit fails the test; it is the evidence that an approval was wrong.
 5. **Workers:** the count is chosen from a measured sweep (two or three counts on one commit: wall time, box memory pressure and
    swap, not per-worker RSS alone), then fixed in configuration; the gate's step sets it explicitly; never inherited.
-6. **Outcome verification:** per node: setup / call / teardown outcome, xfail, normalised skip reason (file:line prefix stripped).
+6. **Outcome verification:** per node: setup / call / teardown outcome, xfail, strict and non-strict XPASS kept distinct [SB],
+   normalised skip reason (file:line prefix stripped).
    Crashes, collection errors, missing or duplicate reports = an incomplete-run FAIL, distinct from test failures. Diagnostics are kept
    for every worker id and every lane.
 7. **Processes:** the gate runs pytest in its own process group / session; before releasing the lock it sweeps every surviving
    descendant and records it in the receipt.
-8. **Receipt and policy:** the receipt records the executed runner's hash (the clone's), observed worker count, the classification
+8. **Receipt and policy:** a PASS keeps its evidence too (the per-module lane / worker / outcome manifest, receipt-linked) [SB]; the
+   receipt records the executed runner's hash (the clone's), observed worker count, the classification
    hash (module → lane + reason), per-lane wall time, serial-lane seconds with a warning above a configured threshold (never a refusal),
    and the fence configuration. A widened PASS requires that evidence; a serial run remains a valid reference. Stack-only policy inputs
    stay out of the fork digests where the code allows; if `local_gate.py` itself must change, both forks are re-gated once at their
@@ -68,6 +73,12 @@ serial reference.
 9. **Docker continuity (S36-P28):** the daemon (the grader's endpoint) is probed at the gate's start (unreachable → refuse), before and
    after each Docker-lane module, and at the end; outage windows go into the receipt; a failure is attributed to an outage only when
    the probes bracket it, else "unknown". Never a PASS, never a retry.
+
+**Scope of "identical" (the operator's C432 constraint, as this spec reads it):** identical outcomes are proven on the
+qualification commits (AC1–AC5) and kept for later commits by the content-bound approvals (Design 2: a change to a module or its
+imports sends it back to serial) and the fences (Design 4). A finite comparison cannot prove it for every future commit; a change
+that crosses the boundary without touching an approved module's hash (e.g. host state a test starts to need) is caught by a fence
+or not at all [SB, step-back research P8 / P10].
 
 ## Acceptance (four-eyes strict)
 
