@@ -4,6 +4,13 @@ Reasoning + coding benchmarks for the local models served by **mlx-serve** (`:80
 Everything runs over HTTP against the router — no in-process MLX. Grading is mechanical
 (no LLM judge), so you can run it unsupervised.
 
+## Launching from an agent shell (S37-P25)
+
+Start legs, sequencers and lean routers through `scripts/clean_agent_env.sh <command> …` when the shell is an agent session (Claude
+Code exports `CLAUDE_CODE_*` and similar variables). The router's environment is recorded in each leg's receipt; one of those
+variables holds a dash-flattened home path that the harvest's PII scan refuses. The wrapper removes exactly the agent-session
+names (listed on stderr, values never) and preserves the command's exit code. Forgetting it is fail-closed: the harvest refuses.
+
 ## How it works
 
 Two phases, deliberately separated:
