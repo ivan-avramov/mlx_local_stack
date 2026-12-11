@@ -1,4 +1,4 @@
-# Handoff — 2026-12-11 (session 37, checkpoint 05:10: M86 W4 accepted + verified, S2/S3/M1 on the GPU; C432 waiting on S37-P44)
+# Handoff — 2026-12-11 (session 37, checkpoint 09:10: M86 W4 accepted + verified (T = 65 536, S2/S3/M1 done); C432 waiting on S37-P44; S37-P48 open)
 
 THE one handoff. Read this, then `docs/PLAN.md` rows **M86** / **M87**, then `docs/open-questions.md` top entries (newest first:
 S37-P44 … S37-P9, C438 … C433). Model names: FULL registry names. Review rounds: 3 per artifact. In chat use bare `P<n>` (records
@@ -30,9 +30,9 @@ with the status block (`~/.config/AGENTS.md`). Keep the GPU busy with useful wor
 1. **M86 W4 — ACCEPTED (C438)**: fork-local `../mlx-vlm` `w4/gated-verify` `e16f79c3`, `../mlx-serve` `w4/gated-verify` `19159d1`
    (worktrees `$STACK_WORKDIR/fe-w4/accept-{vlm,serve}`); fork gates PASS (receipts `gate/mlx-serve-19159d1…`, `gate/mlx-vlm-e16f79c3…`).
    Post-merge: I1 / I2 / I4 PASS on every row (`benchmark/results/m86/w4/W4-IDENTITY.md`); S1 picks **T = 65 536** (`S1-SIZING.md`).
-   **Running (GPU, quiet box):** S3 (X vs V_T 8K / 32K / 61K), S2 (V vs V_T 128K / 192K), M1 (decode peaks at T ± 4K) — queue
-   `$STACK_WORKDIR/m86/w4/queue2.*`, watch `queue2-watch.log`. Still owed before adoption: served A1–A4 (incl. a ≤ 2K prompt), C1 crossing
-   leg (needs S37-P25 first). Push of the forks, the stack submodule bump and the registry adoption are separate operator words.
+   S2 / S3 / M1 within noise (`S2-S3-M1.md`). Still owed before adoption: served A1–A4 (a small served instrument, four-eyes
+   light — the carry-over instrument cannot record an X arm; spec §Status) and the C1 crossing leg (S37-P25 resolved: launch via
+   `scripts/clean_agent_env.sh`). **S37-P48 open: the operator confirms the formatting-only amend of the accepted commits.** Push of the forks, the stack submodule bump and the registry adoption are separate operator words.
 2. **C432 gate widening** — candidate after fix round 1 at `$STACK_WORKDIR/fe-gate/` (`candidate2.diff`); test-writer d4 "merge";
    **change verify r2 found 2 blockers + 9 majors (ledger `reviews/s37/gate-r2/ledger.md`, all adopted) → S37-P44 to the operator:
    a second fix round (brief `fe-gate/brief-fix2.md`), then test-writer, then verify round 3 of 3.** Then validation on a quiet box
@@ -43,7 +43,7 @@ with the status block (`~/.config/AGENTS.md`). Keep the GPU busy with useful wor
 1. Finish both four-eyes runs as above; Accept asks to the operator; commit approved work; push only on the operator's word (stack
    `main` is 17 docs / fix commits ahead of `origin/main` `e205908ce` at this checkpoint; it needs a gate PASS — after the gate widening lands, or a
    serial gate from a clean environment).
-2. S37-P25 (clean-environment leg launch) before any leg.
+2. W4 served instrument (A1–A4) spec → four-eyes light → GPU; then C1. Legs launch via `scripts/clean_agent_env.sh`.
 3. M86 W4 post-merge checks and adoption call; then M87 stage 1 spec (four-eyes strict, scope C434 / C435 + S37-P29).
 4. M86 (4) drafter trace spike (GPU, content-stratified, S37-P23).
 

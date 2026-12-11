@@ -77,6 +77,16 @@ Speed / memory (descriptive, 140 W AC, ABBA, idle ≥ 10 min between arms):
 - S3 below T: V_T vs V and vs X at 8K / 32K / T − 4K; V_T within the pre-set margin of X (the cost of exactness where V gains < 5 %).
 - M1 memory: verify / decode peaks at T − 4K (exact route active) and T + 4K vs V; the claim is limited to the measured cases.
 
+## Status (2026-12-11, after the build; C438)
+
+Done: I1 / I2 / I4 on real activations (bit-identical every row), S1 (T = 65 536 by the rule), S2 / S3 / M1 (within noise; decode
+peak +0.03 GB at T − 4K) — `benchmark/results/m86/w4/`. Owed before the adoption call: **A1–A4** and **C1**. The S34 carry-over
+instrument cannot record an X arm (it hard-checks `tq4_attention: m72_v1` and a rising `mma` counter), so A1–A4 get a small served
+instrument of their own (HTTP against a lean router on X, V and V_T arm worktrees built on the W4 forks; per-request route-counter
+deltas from `/health`; seeded identity with a same-arm repeat control, as the carry-over instrument does; a ≤ 2K prompt for the
+short-block branch), four-eyes light. C1 needs the long-context harness with prompts placed at T − g; legs launch through
+`scripts/clean_agent_env.sh` (S37-P25).
+
 ## Certification (reduced; the operator's call on adoption)
 
 Requests below T are X's (A2), requests from a prompt at or above T are V's (A3): each carries its existing certification (X: C396 /
