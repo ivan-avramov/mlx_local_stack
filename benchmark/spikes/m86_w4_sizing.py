@@ -44,14 +44,35 @@ def one_run(model, lm, tok, drafter, hook, pids, gen, seed):
     c0 = tq4_fast.route_counts()
     t_start = time.perf_counter()
     times, n = [], 0
+    mx.reset_peak_memory()
+    prefill_peak = None
     for _t, _ in ar.generate_step(mx.array(pids)[None], model, None, None, max_tokens=gen, prefill_step_size=w2.CHUNK,
                                   draft_model=drafter, draft_kind="mtp", seed=seed, **w2.KV, **w2.DEPLOYED):
         times.append(time.perf_counter())
         n += 1
+        if n == 1:  # decode-phase peak (spec M1): reset once the prefill has produced the first token
+            prefill_peak = mx.get_peak_memory()
+            mx.reset_peak_memory()
+    decode_peak = mx.get_peak_memory()
     mx.clear_cache()
     decode = (n - 1) / (times[-1] - times[0]) if n > 1 else None
     return {"tokens": n, "prefill_s": round(times[0] - t_start, 2), "decode_tok_s": round(decode, 3) if decode else None,
+            "prefill_peak_gb": round((prefill_peak or 0) / 1e9, 3), "decode_peak_gb": round(decode_peak / 1e9, 3),
             "verify_routes": w2.route_delta(c0)}
+
+
+def within(per_ctx, a, b):
+    """S2 / S3 (pre-registered with the --pair option): B within noise of A when |mean(B)/mean(A) - 1| <= max(0.03, 2 * spread)."""
+    out = {}
+    for ctx, r in per_ctx.items():
+        xa = [q["decode_tok_s"] for q in r["runs"] if q["arm"] == a]
+        xb = [q["decode_tok_s"] for q in r["runs"] if q["arm"] == b]
+        ma, mb = sum(xa) / len(xa), sum(xb) / len(xb)
+        spread = max(abs(xa[0] - xa[1]) / ma, abs(xb[0] - xb[1]) / mb)
+        ratio = mb / ma
+        r.update(ratio=round(ratio, 4), spread=round(spread, 4), within_noise=bool(abs(ratio - 1) <= max(0.03, 2 * spread)))
+        out[str(ctx)] = r["within_noise"]
+    return {"pair": [a, b], "within_noise": out, "all_within": all(out.values())}
 
 
 def rule(per_ctx):
@@ -81,6 +102,8 @@ def main():
     ap.add_argument("--gen", type=int, default=512)
     ap.add_argument("--idle", type=int, default=600)
     ap.add_argument("--seed", type=int, default=5000)
+    ap.add_argument("--pair", default="X,V", help="A,B arms: X,V (sizing rule) or X,VT / V,VT (within-noise rule)")
+    ap.add_argument("--gate-t", type=int, default=65536)
     ap.add_argument("--out", required=True)
     a = ap.parse_args()
     out = Path(a.out)
@@ -103,11 +126,14 @@ def main():
     drafter = load_drafter(w2.DRAFTER, kind="mtp")[0]
     cells = w2.stamp(model, "m72_exact")
     hooks = {"X": t4.Tq4Mode("m72_exact"), "V": t4.Tq4Mode("m72_v1")}
+    A, B = a.pair.split(",")
+    if "VT" in (A, B):
+        hooks["VT"] = t4.Tq4Mode("m72_v1", exact_verify_below=a.gate_t)
     ids_all, corpus_meta = w2.corpus(tok)
     res = {"instrument": "m86_w4_sizing", "argv": [x for x in sys.argv[1:] if not x.startswith("/")],
            "script_sha256": w2.sha256_file(__file__), "fork_dir": fork.name, "fork_sha": w2.git_sha(fork),
            "model_snapshot": w2.snapshot(w2.MODEL), "drafter_snapshot": w2.snapshot(w2.DRAFTER), "mlx": mx.__version__,
-           "self_test_cells": cells, "corpus": corpus_meta, "gen": a.gen, "idle_s": a.idle, "order": "X V V X",
+           "self_test_cells": cells, "corpus": corpus_meta, "gen": a.gen, "idle_s": a.idle, "order": f"{A} {B} {B} {A}", "pair": [A, B], "gate_t": a.gate_t,
            "started": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()), "contexts": {}}
     out.parent.mkdir(parents=True, exist_ok=True)
     last_arm = None
@@ -120,7 +146,7 @@ def main():
                  + "\n\nExplain what this code does and identify any bugs."}]
         pids = tok.encode(tok.apply_chat_template(msgs, add_generation_prompt=True, tokenize=False, enable_thinking=True))
         runs = []
-        for arm in ("X", "V", "V", "X"):
+        for arm in (A, B, B, A):
             if last_arm is not None and arm != last_arm:
                 time.sleep(a.idle)
             state = box_state()
@@ -132,7 +158,8 @@ def main():
                               "tokens": r["tokens"], "routes": r["verify_routes"], "box": state}), flush=True)
             res["contexts"][str(ctx)] = {"prompt_tokens": len(pids), "runs": runs}
             out.with_suffix(".partial.json").write_text(json.dumps(res))
-    res["rule"] = rule({int(k): v for k, v in res["contexts"].items()})
+    per = {int(k): v for k, v in res["contexts"].items()}
+    res["rule"] = rule(per) if (A, B) == ("X", "V") else within(per, A, B)
     res["finished"] = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())
     out.write_text(json.dumps(res))
     out.with_suffix(".partial.json").unlink(missing_ok=True)
