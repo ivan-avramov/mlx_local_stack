@@ -1,7 +1,7 @@
 # Handoff — 2026-12-11 (session 37, checkpoint 09:10: M86 W4 accepted + verified (T = 65 536, S2/S3/M1 done); C432 waiting on S37-P44; S37-P48 open)
 
 THE one handoff. Read this, then `docs/PLAN.md` rows **M86** / **M87**, then `docs/open-questions.md` top entries (newest first:
-S37-P44 … S37-P9, C438 … C433). Model names: FULL registry names. Review rounds: 3 per artifact. In-session ids (`P<n>`) never enter records (C445); lead calls use `L<n>`. Decisions: next **C446**; lead calls next **L1**. Standing authority C394 / C398 / C400 / C401 / C403 carries.
+S37-P44 … S37-P9, C438 … C433). Model names: FULL registry names. Review rounds: 3 per artifact. In-session ids (`P<n>`) never enter records (C445); lead calls use `L<n>`. Decisions: next **C446**; lead calls next **L2**. Standing authority C394 / C398 / C400 / C401 / C403 carries.
 
 Operator stance: practical quality; the designer decides within its authority as recorded lead calls; the operator sees major
 calls and every DECLINED blocker / major of a review (as a table, in the reply). Every push needs its own word. End every reply
