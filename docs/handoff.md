@@ -1,4 +1,4 @@
-# Handoff — 2026-12-11 (session 37, checkpoint 09:10: M86 W4 accepted + verified (T = 65 536, S2/S3/M1 done); C432 waiting on S37-P44; S37-P48 open)
+# Handoff — 2026-12-11 (session 37, checkpoint 16:15: C432 simplified gate merged (C446), validation running; M86 W4 verified except C1)
 
 THE one handoff. Read this, then `docs/PLAN.md` rows **M86** / **M87**, then `docs/open-questions.md` top entries (newest first:
 S37-P44 … S37-P9, C438 … C433). Model names: FULL registry names. Review rounds: 3 per artifact. In-session ids (`P<n>`) never enter records (C445); lead calls use `L<n>`. Decisions: next **C447**; lead calls next **L2**. Standing authority C394 / C398 / C400 / C401 / C403 carries.
@@ -26,16 +26,16 @@ with the status block (`~/.config/AGENTS.md`). Keep the GPU busy with useful wor
 
 ## In flight
 
-1. **M86 W4 — ACCEPTED (C438)**: fork-local `../mlx-vlm` `w4/gated-verify` `e16f79c3`, `../mlx-serve` `w4/gated-verify` `19159d1`
-   (worktrees `$STACK_WORKDIR/fe-w4/accept-{vlm,serve}`); fork gates PASS (receipts `gate/mlx-serve-19159d1…`, `gate/mlx-vlm-e16f79c3…`).
-   Post-merge: I1 / I2 / I4 PASS on every row (`benchmark/results/m86/w4/W4-IDENTITY.md`); S1 picks **T = 65 536** (`S1-SIZING.md`).
-   S2 / S3 / M1 within noise (`S2-S3-M1.md`). Still owed before adoption: served A1–A4 (a small served instrument, four-eyes
-   light — the carry-over instrument cannot record an X arm; spec §Status) and the C1 crossing leg (S37-P25 resolved: launch via
-   `scripts/clean_agent_env.sh`). **S37-P48 open: the operator confirms the formatting-only amend of the accepted commits.** Push of the forks, the stack submodule bump and the registry adoption are separate operator words.
-2. **C432 gate widening** — candidate after fix round 1 at `$STACK_WORKDIR/fe-gate/` (`candidate2.diff`); test-writer d4 "merge";
-   **change verify r2 found 2 blockers + 9 majors (ledger `reviews/s37/gate-r2/ledger.md`, all adopted) → S37-P44 to the operator:
-   a second fix round (brief `fe-gate/brief-fix2.md`), then test-writer, then verify round 3 of 3.** Then validation on a quiet box
-   (sweep, 1 serial + 3 parallel at N 16, order-perturbed, oversubscribed), designer's own `rehash --accept-shared`, fork re-gates.
+1. **C432 validation (started 16:12, ≈ 8–9 h, quiet box)** on `main` `de37caa34` (the simplified widened gate, C446): queue
+   `$STACK_WORKDIR/gate-widen/validation/queue.sh` — gate1–3 (`local_gate run --repo stack`, 16 workers), `reference` (serial run +
+   node-by-node comparison with the widened PASS), `seeded` (order seed 7, 16 workers) and `oversub` (24 workers) via
+   `/private/tmp/…/scratchpad/validate_run.py` (gate-like clone, validation only); power-gated (140 W AC, ≥ 80 %); watch
+   `watch.log`. Then: compare the seeded / oversubscribed outcomes with the serial reference; report wall times against the 45 min
+   guide; re-gate both forks (the digest includes `local_gate.py`).
+2. **M86 W4:** accepted (C438 / C440), fork branches pushed (C441: mlx-vlm `4cd6fd40`, mlx-serve `19159d1`); I1 / I2 / I4, S1 (T =
+   65 536), S2 / S3 / M1, served A1–A4 (L1) all PASS. Owed before the adoption call: **C1** (crossing leg; needs a long-context leg
+   harness with prompts at T − g; legs launch via `scripts/clean_agent_env.sh`). Then the operator's adoption call (submodule bump +
+   registry key).
 
 ## NEXT (in order)
 
