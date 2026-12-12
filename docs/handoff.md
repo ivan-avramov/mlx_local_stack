@@ -2,7 +2,7 @@
 
 THE one handoff. Read this, then `docs/PLAN.md` rows **M86** / **M87**, then `docs/open-questions.md` top entries (newest first,
 down to C433). Model names: FULL registry names. Review rounds: 3 per artifact. In-session ids (`P<n>`) never enter records (C445);
-designer lead calls use `L<n>`. Decisions: next **C448**; lead calls next **L3**. Standing authority C394 / C398 / C400 / C401 / C403.
+designer lead calls use `L<n>`. Decisions: next **C448**; lead calls next **L4**. Standing authority C394 / C398 / C400 / C401 / C403.
 
 Operator stance: practical quality; the designer decides within its authority as recorded lead calls; the operator sees major calls
 and every declined blocker / major of a review. Every push needs its own word. Reply format: the global `~/.config/AGENTS.md`
@@ -11,28 +11,15 @@ and every declined blocker / major of a review. Every push needs its own word. R
 + AI agents, accidental mistakes, one box); adopt only findings that fail under them; step-back research before any fix round where
 findings repeat (memory `four-eyes-judging-bar`). Every detached launch gets a notifying waiter (memory `detached-helpers-need-a-waiter`).
 
-## In flight (started 10:31 on 2026-12-12, ≈ 10 h)
+## In flight
 
-**C432 re-validation of `main` `cbd8dfbe9`** — queue `$STACK_WORKDIR/gate-widen/validation2/queue.sh`, progress `queue.status`,
-watch `watch.log` (5 min), logs `<step>.log`. Steps: `gate16` (`local_gate run --repo stack`, the push path, 16 workers → a widened
-receipt in `$STACK_WORKDIR/gate/stack-cbd8dfbe9…`), `reference` (`local_gate reference`: serial run + node-by-node comparison with
-the widened PASS), `w8` / `w12` (validation-only runs via `$STACK_WORKDIR/gate-widen/validate_run.py`, evidence `<dir>/stack-suite/
-lanes.json` + `junit.xml`). Power-gated (140 W AC, ≥ 80 %). **The queue is a child of the session-37 window: the operator keeps that
-window open until `queue.status` says `done`.** If it died: rerun the remaining steps detached (the steps are independent).
-
-Read the results:
-1. `gate16`: verdict + wall (receipt `started` / `ended`; cross-check `ps -o etime` in `watch.log`); failures by module from the
-   receipt's `.junit.xml`.
-2. `reference`: match (reference receipt beside the widened one) or a finding + quarantine list (`$STACK_WORKDIR/gate/…quarantine`).
-3. `w8` / `w12`: outcomes vs the serial reference (per node: setup / call / teardown, xfail / XPASS kind, skip reason) and wall; pick
-   the worker count by measured wall (45 min is a guide, C443). If not 16: set `workers` in `benchmark/bench/stack_gate_lanes.json`,
-   `refresh-shared` after review, and one more `local_gate run` at that count for the push receipt.
-4. A shuffled-order run at the chosen count (`validate_run.py <repo> <sha> <out> <N> 7`).
-5. Any module still failing in parallel → quarantine / serial (data only, reviewed commit). Contention context: at 16 workers the
-   parallel lane's summed test time was 2.2× its serial time (L2).
-6. Then re-gate both forks once (`local_gate.py` changed the policy digest): `run --repo mlx-serve` / `--repo mlx-vlm` at the stack's
-   pins (`src/mlx-vlm` `3b604471`, `src/mlx-serve` `1c3a69f5`).
-7. Push ask for `main` (49 commits ahead of `origin/main` `e205908ce` at this handoff) — its own operator word.
+Nothing. The C432 re-validation finished (L3): failures down to 2 modules (`test_p371_review_r1_f5` deterministic,
+`test_p371_a3_core` intermittent); wall 70 min at 16 workers / 82 at 8 / 71 at 12 (keep 16). **Next steps:** move both modules
+to serial (reviewed policy edit in `benchmark/bench/stack_gate_lanes.json`, re-pin the count in `test_c432_impl_lanes.py`,
+`refresh-shared` after review, commit); one `local_gate run --repo stack` (16 workers) for a widened PASS; `local_gate reference
+--sha <that sha>`; a shuffled-order run (`$STACK_WORKDIR/gate-widen/validate_run.py <repo> <sha> <out> 16 7`); fork re-gates at the
+stack's pins (`src/mlx-vlm` `3b604471`, `src/mlx-serve` `1c3a69f5`); push ask for `main`. Launch every run detached WITH a
+notifying waiter, PATH = the operator's + `$HOME/.orbstack/bin`, via `scripts/clean_agent_env.sh`; 140 W AC and ≥ 80 % battery.
 
 ## State
 
