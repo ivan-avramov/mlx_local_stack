@@ -174,6 +174,10 @@ def test_exact_stack_steps_use_stack_suite(tmp_path, monkeypatch):
         ("pytest", [py, "-m", "bench.stack_suite", "-q", "-p", "no:cacheprovider", f"--junitxml={s / '.gate-junit.xml'}", "bench/tests/"],
          s / "benchmark", dict(STACK_WORKDIR="/wd", NLTK_DATA="/nl", GATE_PUSHED_BASE=None,
                                MLX_STACK_GATE_PARALLEL_LOCK=str(s / "benchmark/requirements-stack-gate.lock"),
+                               # C432 Designs 5 / 7 / 9: the declared worker count (`run` sets the target clone's own after
+                               # checkout), the run token the survivor sweep finds descendants by, the Docker start rule
+                               MLX_STACK_GATE_WORKERS=str(G._stack_workers()), MLX_STACK_GATE_RUN_TOKEN=G.run_token(s),
+                               MLX_STACK_GATE_DOCKER="required",
                                PYTEST_ADDOPTS=None, PYTEST_PLUGINS=None), None),  # S25-P10
     ]
 

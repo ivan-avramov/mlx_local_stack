@@ -13,7 +13,7 @@ import venv
 import pytest
 
 from bench import local_gate, stack_suite
-from bench.tests.test_parallel_stack_gate import BENCH, SERIAL, WORKERS, events, make_tree
+from bench.tests.test_parallel_stack_gate import BENCH, SERIAL, WORKERS, approve, events, make_tree
 
 
 LOCK = "requirements-stack-gate.lock"
@@ -94,11 +94,13 @@ def pytest_configure(config):
 
 @pytest.mark.parametrize("mode", ["serial", "parallel", "failed", "missing-uv"])
 def test_child_dependencies(tmp_path, mode):
+    # C432: the six seed modules' names, approved in the toy policy (file hash + shared fingerprint) once the conftest is final.
     files = {Path(name).relative_to("bench/tests"): "def test_ok(): pass\n" for name in stack_suite.CPU_FILES}
     files[SERIAL] = "def test_serial(): pass\n"
     bench = make_tree(tmp_path, files)
     with (bench / "conftest.py").open("a") as stream:
         stream.write(OBSERVE_PATHS)
+    approve(bench, [rel for rel in files if rel != SERIAL])
 
     venv.EnvBuilder(with_pip=False, symlinks=True).create(tmp_path / "base")
     py = tmp_path / "base/bin/python"
@@ -131,7 +133,7 @@ def test_child_dependencies(tmp_path, mode):
            "PYTHONPATH": os.pathsep.join(inherited), SETTING: str(lock),
            WORKERS: "1" if mode == "serial" else "2"}
     report = tmp_path / "report.xml"
-    entry = "from bench import stack_suite as s; s.fast_cores = lambda: 2; raise SystemExit(s.main())"
+    entry = "from bench import stack_suite as s; raise SystemExit(s.main())"
     result = subprocess.run([py, "-c", entry, "-q", "-p", "no:cacheprovider",
                              f"--junitxml={report}", "bench/tests/"], cwd=bench,
                             env=env, capture_output=True, text=True, timeout=60)

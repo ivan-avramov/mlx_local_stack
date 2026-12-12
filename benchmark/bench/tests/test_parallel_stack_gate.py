@@ -1,4 +1,8 @@
-"""Exercise the official stack pytest stage in a scratch tree containing only toy tests."""
+"""Exercise the official stack pytest stage in a scratch tree containing only toy tests.
+
+C432: parallel-lane membership is a two-level approval (`bench.stack_lanes`: the module's own file hash and the shared-input
+fingerprint), no longer a path allowlist. Each tree writes its own toy lane policy (`approve`) once its files and conftest
+are final; the worker count is the policy's (`workers`), never the fast-core tier."""
 
 from collections import Counter
 from functools import partial
@@ -14,13 +18,15 @@ import xml.etree.ElementTree as ET
 
 import pytest
 
-from bench import local_gate
+from bench import local_gate, stack_lanes
 
 
 BENCH = Path(__file__).resolve().parents[2]
 SERIAL = Path("test_unlisted_gate_control.py")
 COLLECT_SKIP = Path("test_unlisted_gate_collect_skip.py")
+PARALLEL = [Path("test_toy_par_a.py"), Path("pkg/test_toy_par_b.py"), Path("test_toy_par_c.py")]   # approved by hash
 WORKERS = "MLX_STACK_GATE_WORKERS"
+POLICY_WORKERS, POLICY_MAX = 2, 4
 MAIN = "import sys; from bench.stack_suite import main; sys.exit(main(sys.argv[1:]))"
 
 # Replace only the operating-system command that reports the fast-core tier.
@@ -148,7 +154,20 @@ def make_tree(root, files):
         write_module(bench / "bench/tests", rel, source)
     for name in ("home", "tmp", "work", "observations", "workers"):
         (root / name).mkdir()
+    approve(bench, ())
     return bench
+
+
+def approve(bench, rels, *, workers=POLICY_WORKERS, max_workers=POLICY_MAX):
+    """The toy tree's lane policy: `rels` (under bench/tests) approved by their current file hash and the shared-input
+    fingerprint recorded, all else unclassified. Call it after the last change to a module or its conftests (a later change
+    makes the approval stale: serial)."""
+    doc = dict(version=stack_lanes.POLICY_VERSION, workers=workers, max_workers=max_workers, serial_warn_seconds=3600, seed=[],
+               serial={}, approved={})
+    stack_lanes.approve(doc, [f"bench/tests/{Path(rel).as_posix()}" for rel in rels], reason="toy approval", by="test",
+                        bench=bench)
+    stack_lanes.refresh_shared(doc, by="test", bench=bench)
+    (bench / "bench" / stack_lanes.POLICY_NAME).write_text(stack_lanes.dump_policy(doc))
 
 
 @pytest.fixture(scope="module")
@@ -223,47 +242,24 @@ def junit(path):
     return cases
 
 
-def eligible_cores():
-    if sys.platform == "darwin":
-        p = subprocess.run(["/usr/sbin/sysctl", "-n", "hw.perflevel0.physicalcpu"],
-                           capture_output=True, text=True, timeout=5)
-        if p.returncode == 0 and p.stdout.strip().isdigit():
-            return int(p.stdout.strip())
-    return 0
-
-
-@pytest.fixture(scope="module")
-def audited(invoke, tmp_path_factory):
-    # Discover policy through actual dispatch, once. Only filenames come from
-    # the original suite. Each substitute has a single dependency-free pass.
-    originals = BENCH / "bench/tests"
-    names = [p.relative_to(originals) for p in originals.rglob("test_*.py")]
-    toy = {name: "def test_probe(): pass\n" for name in names}
-    toy[SERIAL] = "def test_unlisted(): pass\n"
-    bench = make_tree(tmp_path_factory.mktemp("gate-discovery"), toy)
-    assert invoke(bench, None) == 0
-    budget = 2 if eligible_cores() >= 2 else 0
-    parallel = set()
-    for nodeid in events(bench, "worker_item"):
-        path = Path(nodeid.split("::", 1)[0])
-        parallel.add(Path(*path.parts[path.parts.index("tests") + 1:]))
-    assert bool(parallel) == bool(budget)
-    assert min(len(parallel), budget) <= len(events(bench, "worker")) <= budget
-    assert SERIAL not in parallel
-    return sorted(parallel)
+def receipt_of(bench):
+    path = bench.parent / ".gate-junit.stack-suite/suite-receipt.json"
+    return json.loads(path.read_text()) if path.is_file() else None
 
 
 @pytest.mark.parametrize("workers", ["1", None, "4"], ids=["serial", "default", "four-requested"])
-def test_exact_execution_and_merged_junit(invoke, tmp_path, request, workers):
-    audited = [] if workers == "1" else request.getfixturevalue("audited")
-    files = {rel: CASES for rel in [*audited, SERIAL]}
+def test_exact_execution_and_merged_junit(invoke, tmp_path, workers):
+    # C432: the approved toy modules run on workers (the policy's count, or the explicit request up to its maximum);
+    # the unclassified one runs serially after them; the merged JUnit equals one plain serial pytest run.
+    files = {rel: CASES for rel in [*PARALLEL, SERIAL]}
     files[COLLECT_SKIP] = 'import pytest\npytest.skip("toy module skip", allow_module_level=True)\n'
     skipped_files = {COLLECT_SKIP}
-    if workers is None and len(audited) >= 2:
-        files[audited[-1]] = files[COLLECT_SKIP]
-        skipped_files.add(audited[-1])
+    if workers is None:
+        files[PARALLEL[-1]] = files[COLLECT_SKIP]       # a collection skip inside the parallel lane too
+        skipped_files.add(PARALLEL[-1])
     runnable_files = set(files) - skipped_files
     bench = make_tree(tmp_path, files)
+    approve(bench, PARALLEL)
     assert invoke(bench, None, control=True) == 0
     control = tmp_path / "control.xml"
     expected = Counter(events(bench, "local_item"))
@@ -275,65 +271,61 @@ def test_exact_execution_and_merged_junit(invoke, tmp_path, request, workers):
     for trace in (tmp_path / "observations").iterdir():
         trace.unlink()
 
-    rc = invoke(bench, workers)
-    cores = eligible_cores()
+    assert invoke(bench, workers) == 0
     started = events(bench, "worker")
-    if workers == "4" and cores < 4 and rc:
-        assert len(started) <= cores
-        return  # A refusal also respects the requested upper bound.
-    assert rc == 0
-    limit = int(workers or 2)
-    if limit == 1 or cores < 2:
-        assert not started
-    else:
-        assert len(started) == len(set(started))
-        assert 1 <= len(started) <= min(limit, cores)
-        if limit <= cores:
-            assert len(started) >= min(limit, len(runnable_files) - 1)
+    limit = int(workers or POLICY_WORKERS)
     remote = events(bench, "worker_item")
-    assert bool(remote) == bool(started)
-    if started:
-        assert events(bench, "pool") == [len(started)]
-        assert set(events(bench, "prior_workers")) == {len(started)}
+    if limit == 1:
+        assert not started and not remote
+    else:
+        assert len(started) == len(set(started)) == limit
+        assert events(bench, "pool") == [limit]
+        assert set(events(bench, "prior_workers")) == {limit}
         assert sum(Counter(ids) == expected for ids in events(bench, "selection")) == 1
         remote_files = {nodeid.split("::", 1)[0] for nodeid in remote}
         assert len(remote_files) == len(runnable_files) - 1
         assert all(Path(p).name != SERIAL.name for p in remote_files)
         files_per_worker = [{n.split("::", 1)[0] for n in ids} for ids in process_events(bench, "worker_item")]
-        assert sum(map(len, files_per_worker)) == len(remote_files)
+        assert sum(map(len, files_per_worker)) == len(remote_files)        # a module is never split
     assert Counter(remote + events(bench, "local_item")) == expected
     merged = tmp_path / ".gate-junit.xml"
     assert junit(merged) == junit(control)
     assert local_gate.skipped_from_junit(merged) == skips
+    receipt = receipt_of(bench)
+    assert receipt["worker_budget"] == limit and receipt["workers_source"] == ("policy" if workers is None else "env")
 
 
 @pytest.mark.parametrize("override", ["0", "-1", "two", "1.5"])
-def test_invalid_worker_override_refuses(invoke, tmp_path, audited, override):
-    bench = make_tree(tmp_path, {rel: "def test_valid(): pass\n" for rel in [*audited, SERIAL]})
+def test_invalid_worker_override_refuses(invoke, tmp_path, override):
+    bench = make_tree(tmp_path, {rel: "def test_valid(): pass\n" for rel in [*PARALLEL, SERIAL]})
+    approve(bench, PARALLEL)
     assert invoke(bench, override) != 0
     assert not events(bench, "worker")
     assert not events(bench, "local_item")
 
 
-def test_above_tier_request_never_schedules_an_oversize_pool(invoke, tmp_path, audited):
-    bench = make_tree(tmp_path, {rel: "def test_valid(): pass\n" for rel in [*audited, SERIAL]})
-    cores = eligible_cores()
+def test_a_request_above_the_configured_maximum_refuses_before_any_pool(invoke, tmp_path):
+    # C432 Design 5: the policy's `max_workers` bounds an explicit request (the fast-core tier no longer does).
+    bench = make_tree(tmp_path, {rel: "def test_valid(): pass\n" for rel in [*PARALLEL, SERIAL]})
+    approve(bench, PARALLEL)
     (tmp_path / "observe-budget-only").touch()
-    rc = invoke(bench, str(max(2, cores + 1)))
-    assert all(size <= cores for size in events(bench, "pool"))
-    assert not events(bench, "worker")
-    if rc == 0:
-        assert len(events(bench, "local_item")) == len(audited) + 1
+    assert invoke(bench, str(POLICY_MAX + 1)) != 0
+    assert not events(bench, "pool") and not events(bench, "worker") and not events(bench, "local_item")
+    assert receipt_of(bench) is None and not (tmp_path / ".gate-junit.xml").exists()   # refused before any evidence
 
 
 @pytest.mark.parametrize("topology", ["unknown", "1"])
-def test_default_uses_serial_for_unavailable_or_single_core_tier(invoke, tmp_path, audited, topology):
-    bench = make_tree(tmp_path, {rel: "def test_valid(): pass\n" for rel in [*audited, SERIAL]})
+def test_the_fast_core_tier_is_recorded_and_never_sets_the_worker_count(invoke, tmp_path, topology):
+    # C432 Design 5: an unavailable or single-core tier used to mean serial; the count is now the policy's, and the tier
+    # is only recorded in the receipt.
+    bench = make_tree(tmp_path, {rel: "def test_valid(): pass\n" for rel in [*PARALLEL, SERIAL]})
+    approve(bench, PARALLEL)
     assert invoke(bench, None, topology=topology) == 0
-    used_command = (tmp_path / "topology-probed").exists()
-    assert bool(events(bench, "worker")) == (not used_command and eligible_cores() >= 2)
+    assert (tmp_path / "topology-probed").exists()
+    assert events(bench, "pool") == [POLICY_WORKERS] and len(events(bench, "worker")) == POLICY_WORKERS
     executed = events(bench, "local_item") + events(bench, "worker_item")
-    assert len(set(executed)) == len(executed) == len(audited) + 1
+    assert len(set(executed)) == len(executed) == len(PARALLEL) + 1
+    assert receipt_of(bench)["topology"]["perflevel0"] == (None if topology == "unknown" else 1)
 
 
 FAULTS = {
@@ -417,12 +409,14 @@ def pytest_sessionfinish(session, exitstatus):
 
 
 @pytest.mark.parametrize("fault", list(FAULTS))
-def test_split_rejects_incomplete_coverage_or_failed_child(invoke, tmp_path, audited, fault):
-    files = {rel: "def test_probe(): pass\n" for rel in audited}
+def test_split_rejects_incomplete_coverage_or_failed_child(invoke, tmp_path, fault):
+    # "cleanup" / "worker_cleanup": a session-level exit status no test report carries (C432 ledger row 1) in the serial
+    # lane / in a worker; every other fault loses, duplicates or replaces an execution, a collection skip, or a worker.
+    files = {rel: "def test_probe(): pass\n" for rel in PARALLEL}
     files[SERIAL] = "def test_control(): pass\ndef test_victim(): pass\n"
-    if audited and fault == "worker_cleanup":
-        files[audited[0]] = "def test_cleanup_probe(): pass\n"
-    if audited and fault == "missing_collect_skip":
+    if fault == "worker_cleanup":
+        files[PARALLEL[0]] = "def test_cleanup_probe(): pass\n"
+    if fault == "missing_collect_skip":
         # The canonical tree skips this module. The later tree collects an empty
         # module. Both trees have exactly the same runnable test IDs.
         files[COLLECT_SKIP] = (
@@ -431,20 +425,16 @@ def test_split_rejects_incomplete_coverage_or_failed_child(invoke, tmp_path, aud
             "    pytest.skip('toy module skip', allow_module_level=True)\n"
         )
     bench = make_tree(tmp_path, files)
-    if not audited and fault != "cleanup":
-        # On a serial-only host ensure the child really does take the serial path.
-        assert invoke(bench, None) == 0
-        assert not events(bench, "pool")
-        assert len(events(bench, "local_item")) == 2
-        return
     with (bench / "conftest.py").open("a") as f:
         f.write(FAULTS[fault])
+    approve(bench, PARALLEL)          # after the conftest change: the approvals are current
     assert invoke(bench, None) != 0
     assert fault in events(bench, "injected")
     if fault == "worker_cleanup":
         assert len(events(bench, "forwarded_pass")) == 1
-    if audited:
-        assert events(bench, "pool") == [len(events(bench, "worker"))]
+    assert events(bench, "pool") == [len(events(bench, "worker"))] == [POLICY_WORKERS]
+    assert receipt_of(bench)["verdict"] == "INCOMPLETE"
+    assert not (tmp_path / ".gate-junit.xml").exists()
 
 
 @pytest.mark.parametrize("repo", ["stack", "mlx-vlm", "mlx-serve"])

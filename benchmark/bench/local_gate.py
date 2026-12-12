@@ -3,6 +3,8 @@ push, so every push of the stack, `../mlx-vlm` or `../mlx-serve` needs a PASS re
 
   .venv-bench/bin/python -m bench.local_gate run --repo stack|mlx-vlm|mlx-serve [--sha <sha>]   # in a test window
   .venv-bench/bin/python -m bench.local_gate install-hooks                                    # bootstrap
+  .venv-bench/bin/python -m bench.local_gate reference [--sha <sha>]   # C439 serial reference of a widened stack PASS
+                                                                       # (`release` requires a matching one; weekly otherwise)
   (pre-push shim) … -m bench.local_gate check --repo-dir <top> <remote> <url>  < git's pre-push lines
 
 `run` works in a disposable local CLONE at the exact sha (never the live tree, never a linked worktree), refuses while the box
@@ -102,6 +104,18 @@ GATE_BASE_REF = "refs/gate/pushed-base"       # S25-P10: the pushed base fetched
 
 STACK_PARALLEL_LOCK = "benchmark/requirements-stack-gate.lock"
 STACK_PARALLEL_LOCK_ENV = "MLX_STACK_GATE_PARALLEL_LOCK"
+# C432: the stack suite runner's own files (stack-only policy inputs: never in a fork's digest), the explicit worker count,
+# the run token every descendant inherits (the survivor sweep finds detached children by it), the Docker start rule and the
+# quarantine list of the scheduled serial reference (C439; a file in the gate dir, outside the lane policy).
+STACK_RUNNER_FILES = ("stack_suite.py", "stack_lanes.py", "stack_gate_lanes.json")
+STACK_WORKERS_ENV = "MLX_STACK_GATE_WORKERS"
+STACK_RUN_TOKEN_ENV = "MLX_STACK_GATE_RUN_TOKEN"
+STACK_DOCKER_ENV = "MLX_STACK_GATE_DOCKER"
+STACK_QUARANTINE_ENV = "MLX_STACK_GATE_QUARANTINE"
+STACK_QUARANTINE = "stack-quarantine.json"
+STACK_SUITE_DIR = ".gate-junit.stack-suite"
+STACK_SUITE_RECEIPT = "suite-receipt.json"
+STACK_SUITE_LANES = "lanes.json"
 
 
 class GateError(RuntimeError):
@@ -257,7 +271,8 @@ def steps_for(repo, scratch, parity, audits=None, pushed_base=None):
             Step("pytest", [py, "-m", "bench.stack_suite", "-q", "-p", "no:cacheprovider", junit, "bench/tests/"], s / "benchmark",
                  env={"STACK_WORKDIR": _workdir_or_placeholder(), "NLTK_DATA": os.environ.get("NLTK_DATA", ""),
                       PUSHED_BASE_ENV: pushed_base, STACK_PARALLEL_LOCK_ENV: str((s / STACK_PARALLEL_LOCK).resolve()),
-                      **PYTEST_ENV_DROP}),
+                      STACK_WORKERS_ENV: str(_stack_workers()), STACK_RUN_TOKEN_ENV: run_token(s),
+                      STACK_DOCKER_ENV: "required", **PYTEST_ENV_DROP}),
         ]
     if repo == "mlx-vlm":
         py = str(s / ".venv" / "bin" / "python")
@@ -298,6 +313,235 @@ def _hold_running(wd):
 
 def _workdir_or_placeholder():
     return os.environ.get("STACK_WORKDIR", "")  # validated by `run` / `main` (P445: the suite keeps it set)
+
+
+def _stack_workers():
+    """C432 Design 5: the configured worker count (never inherited from the caller's environment). This is the step's
+    declared value; `run` replaces it after the clone is checked out by the TARGET's own count (`target_stack_workers`)."""
+    from bench import stack_lanes
+    return stack_lanes.configured_workers()
+
+
+LEGACY_STACK_WORKERS = 1   # a pre-C432 runner (no `bench/stack_lanes.py`): its supported serial count (`MLX_STACK_GATE_WORKERS=1`)
+
+
+def target_stack_workers(scratch):
+    """Ledger r2 row 4: (count, source) for the stack pytest step, decided from the checked-out TARGET clone — its own C432
+    lane policy's `workers` (`benchmark/bench/stack_gate_lanes.json`), or, for a pre-C432 target whose runner has no lane
+    policy, that runner's supported serial count. A C432 target whose policy is missing or malformed refuses."""
+    bench = Path(scratch) / "benchmark" / "bench"
+    if not (bench / "stack_lanes.py").is_file():
+        return LEGACY_STACK_WORKERS, "pre-C432 target runner: serial"
+    policy = bench / "stack_gate_lanes.json"
+    try:
+        doc = json.loads(policy.read_text(encoding="utf-8"))
+        workers, limit = doc["workers"], doc["max_workers"]
+    except (OSError, ValueError, KeyError, TypeError) as exc:
+        raise GateError(f"the target's lane policy {policy.name} is unreadable ({type(exc).__name__}): refused") from None
+    if not (isinstance(workers, int) and isinstance(limit, int) and not isinstance(workers, bool) and 1 <= workers <= limit):
+        raise GateError(f"the target's lane policy {policy.name} has no valid worker count: refused")
+    return workers, f"the target's {policy.name}"
+
+
+def run_token(scratch):
+    """C432 Design 7: the token the stack pytest step's descendants inherit (unique per run: the scratch path is)."""
+    return hashlib.sha256(str(Path(scratch)).encode()).hexdigest()[:32]
+
+
+def _real_sweep(token):
+    """C432 Design 7: kill and record every surviving process carrying the run token (detached children included)."""
+    from bench import stack_suite
+    return stack_suite.sweep(token, exclude={os.getpid()})
+
+
+_STACK_PHASES = (["setup", "call", "teardown"], ["setup", "teardown"])
+
+
+def derive_stack_verdict(lanes):
+    """C432 ledger rows 1 + 2: the gate's own verdict from the lane manifest's per-node outcomes and lane exit codes, never
+    the suite's verdict. (verdict, problems): INCOMPLETE when a selected node did not execute exactly once with a complete
+    phase sequence, or a lane / worker exit status disagrees with its reports (nonzero with no failed report is a failure
+    the serial run reports that no test carries; zero with a failed report is inconsistent); else FAIL on any failed
+    report; else PASS."""
+    problems = []
+    if not isinstance(lanes, dict) or not isinstance(lanes.get("reports"), list) or not isinstance(lanes.get("selected"), list):
+        return "INCOMPLETE", ["stack suite: the lane manifest has no per-node reports"]
+    if not all(isinstance(n, str) for n in lanes["selected"]) or not all(
+            isinstance(r, dict) and isinstance(r.get("nodeid"), str) and isinstance(r.get("lane"), (str, type(None)))
+            and isinstance(r.get("worker"), (str, type(None))) for r in lanes["reports"]):
+        return "INCOMPLETE", ["stack suite: the lane manifest holds damaged node or report entries"]
+    exits = lanes.get("lane_exits") if isinstance(lanes.get("lane_exits"), dict) else {}
+    by_node, by_lane, by_worker = {}, {}, {}
+    for r in lanes["reports"]:
+        by_node.setdefault(r.get("nodeid"), []).append(r)
+        by_lane.setdefault(r.get("lane"), []).append(r)
+        if r.get("lane") == "parallel":
+            by_worker.setdefault(r.get("worker"), []).append(r)
+    selected = lanes["selected"]
+    selected_set = set(selected)       # built once (fix round 4: the per-node rebuild was quadratic)
+    missing = [n for n in selected if n not in by_node]
+    extra = [n for n in by_node if n not in selected_set]
+    if missing or extra or len(selected_set) != len(selected):
+        problems.append(f"stack suite: selected nodes not executed exactly once (missing {missing[:3]}, unexpected {extra[:3]})")
+    for node, phases in by_node.items():
+        shape = [r.get("phase") for r in phases]
+        if shape not in _STACK_PHASES or (shape == _STACK_PHASES[1] and phases[0].get("outcome") == "passed"):
+            problems.append(f"stack suite: incomplete or duplicate execution for {node} ({shape})")
+
+    def check(label, status, reports):
+        failed = any(r.get("outcome") == "failed" for r in reports)
+        if status == 1 and not failed:
+            problems.append(f"stack suite: {label} exited 1 with no failed report")
+        elif status == 0 and failed:
+            problems.append(f"stack suite: {label} exited 0 with a failed report")
+        elif status == 5 and reports:
+            problems.append(f"stack suite: {label} exited 5 (no tests) with reports")
+        elif status not in (0, 1, 5):
+            problems.append(f"stack suite: {label} exited {status!r}")
+
+    for lane in sorted(set(by_lane) | set(exits), key=str):
+        if lane not in ("parallel", "serial") or not isinstance(exits.get(lane), dict):
+            problems.append(f"stack suite: {lane!r} lane has no exit status in the lane manifest")
+            continue
+        check(f"{lane} lane", exits[lane].get("rc"), by_lane.get(lane, []))
+        if lane == "parallel":
+            workers = exits[lane].get("workers")
+            workers = workers if isinstance(workers, dict) else {}
+            for worker in sorted(set(workers) | set(by_worker), key=str):
+                if worker not in workers:
+                    problems.append(f"stack suite: worker {worker} has no exit status in the lane manifest")
+                    continue
+                check(f"worker {worker}", workers[worker], by_worker.get(worker, []))
+    if "serial" not in exits:
+        problems.append("stack suite: the serial lane has no exit status in the lane manifest")
+    docker = lanes.get("docker")
+    if not isinstance(docker, dict) or not isinstance(docker.get("outages"), list):
+        problems.append("stack suite: the lane manifest has no Docker record")
+        docker = {}
+    if problems:
+        return "INCOMPLETE", problems
+    if any(r.get("outcome") == "failed" for r in lanes["reports"]):
+        return "FAIL", []
+    if docker.get("required") and docker.get("outages"):
+        # Ledger r2 row 10: a Docker-required run with a recorded outage window is never a PASS (no retry).
+        return "INCOMPLETE", [f"stack suite: a Docker outage was recorded during a Docker-required run "
+                              f"({len(docker['outages'])} window(s))"]
+    return "PASS", []
+
+
+def _evidence_problems(doc, lanes, expected_workers):
+    """Ledger r2 row 6: the receipt's claims about what ran, checked against the lane manifest and the count the gate set —
+    the observed workers (`xdist_workers`), the worker exit records (`lane_exits.parallel.workers`) and the budget agree (a
+    widened run: N workers gw0..gw(N-1), each with an exit record; a serial run: no parallel lane, no workers); the
+    classification hash is recomputed from the manifest's module rows; the module rows' lanes agree with the reports'; a
+    push-gate run is never a validation run (no order seed, the count the gate set)."""
+    from bench import stack_lanes
+
+    problems = []
+    lanes = lanes if isinstance(lanes, dict) else None
+    if expected_workers is not None and doc.get("worker_budget") != expected_workers:
+        problems.append(f"stack suite: worker budget {doc.get('worker_budget')!r} is not the {expected_workers} the gate set")
+    if doc.get("order_seed") is not None or (lanes or {}).get("order_seed") is not None:
+        problems.append("stack suite: an order-perturbed validation run is never a push-gate run")
+    if lanes is None:
+        return problems
+    if lanes.get("mode") != doc.get("mode") or lanes.get("workers") != doc.get("worker_budget"):
+        problems.append(f"stack suite: the lane manifest ({lanes.get('mode')!r}, {lanes.get('workers')!r} workers) disagrees "
+                        f"with the receipt ({doc.get('mode')!r}, {doc.get('worker_budget')!r})")
+    exits = lanes.get("lane_exits") if isinstance(lanes.get("lane_exits"), dict) else {}
+    parallel = exits.get("parallel")
+    observed = doc.get("xdist_workers")
+    if doc.get("mode") == "parallel":
+        budget = doc.get("worker_budget")
+        records = sorted((parallel or {}).get("workers") or {}) if isinstance(parallel, dict) else []
+        want = [f"gw{i}" for i in range(budget)] if isinstance(budget, int) and budget > 1 else None
+        if want is None or records != sorted(want) or observed != budget:
+            problems.append(f"stack suite: a widened run claims {observed!r} observed workers on a budget of {budget!r} over "
+                            f"worker exit records {records[:4]}{'...' if len(records) > 4 else ''}")
+    elif doc.get("mode") == "serial":
+        if parallel is not None or observed:
+            problems.append(f"stack suite: a serial-mode run with a parallel lane or {observed!r} workers")
+    modules = lanes.get("modules")
+    if not isinstance(modules, dict) or not all(isinstance(r, dict) for r in modules.values()):
+        problems.append("stack suite: the lane manifest has no module rows")
+        return problems
+    if stack_lanes.classification_sha256(modules) != doc.get("classification_sha256"):
+        problems.append("stack suite: the receipt's classification hash is not the lane manifest's module rows")
+    lane_of = {}
+    for key, row in modules.items():
+        lane_of[key] = row.get("lane")
+    for r in lanes.get("reports") or []:
+        if not isinstance(r, dict):
+            problems.append("stack suite: the lane manifest holds a damaged report entry")
+            break
+        node_file = str(r.get("nodeid", "")).partition("::")[0]
+        key = next((k for k in (node_file, node_file.partition("/")[2]) if k in lane_of), None)
+        if key is None or lane_of[key] != r.get("lane"):
+            problems.append(f"stack suite: report {r.get('nodeid')!r} ran in lane {r.get('lane')!r}, its module row says "
+                            f"{lane_of.get(key)!r}")
+            break
+    return problems
+
+
+def _stack_suite_facts(scratch, rc, expected_workers=None):
+    """C432 Design 8: (record, problems, evidence files) from the clone's suite receipt. The clone's runner is C432-aware when
+    it ships `bench/stack_lanes.py`; then its receipt must exist and match the runner files, and the gate re-derives the
+    verdict from the lane manifest (`derive_stack_verdict`): the suite's own verdict and the step's exit status must both
+    agree with it, and the receipt's evidence claims must agree with the manifest (`_evidence_problems`).
+    `expected_workers`: the count the gate set on the step."""
+    bench = Path(scratch) / "benchmark" / "bench"
+    if not (bench / "stack_lanes.py").is_file():
+        return None, [], []
+    files = {name: hashlib.sha256((bench / name).read_bytes()).hexdigest() for name in STACK_RUNNER_FILES
+             if (bench / name).is_file()}
+    executed = hashlib.sha256(json.dumps(files, sort_keys=True).encode()).hexdigest()
+    suite_dir = Path(scratch) / STACK_SUITE_DIR
+    try:
+        doc = json.loads((suite_dir / STACK_SUITE_RECEIPT).read_text())
+    except (OSError, ValueError) as exc:
+        return dict(runner_sha256=executed), [f"stack suite: no readable {STACK_SUITE_RECEIPT} ({type(exc).__name__})"], []
+    record = {k: doc.get(k) for k in ("verdict", "mode", "mode_reason", "worker_budget", "workers_configured", "workers_source",
+                                      "xdist_workers", "topology", "classification_sha256", "policy_sha256", "lanes", "wall_s",
+                                      "warnings", "worker_setup", "docker", "swept", "memory", "stale_approvals",
+                                      "shared_inputs", "quarantine", "quarantined", "unclassified", "failed_tests", "problems",
+                                      "evidence", "split", "split_landed", "order_seed")}
+    record["runner_sha256"] = executed
+    problems = []
+    if (doc.get("runner") or {}).get("sha256") != executed:
+        problems.append("stack suite: the receipt's runner hash is not the clone's runner")
+    keep = [suite_dir / STACK_SUITE_RECEIPT]
+    lanes_path = suite_dir / STACK_SUITE_LANES
+    lanes = None
+    if lanes_path.is_file():
+        keep.append(lanes_path)
+        data = lanes_path.read_bytes()
+        if hashlib.sha256(data).hexdigest() == (doc.get("evidence") or {}).get(STACK_SUITE_LANES):
+            try:
+                lanes = json.loads(data)
+            except ValueError:
+                lanes = None
+    if lanes is None:
+        derived, why = "INCOMPLETE", ["stack suite: no lane manifest to re-derive the verdict from (lanes.json missing, "
+                                      "unreadable or not the recorded one)"]
+    else:
+        derived, why = derive_stack_verdict(lanes)
+    record["derived_verdict"] = derived
+    if doc.get("verdict") in ("PASS", "FAIL") or rc == 0:
+        # A refused or self-declared incomplete run that exits nonzero fails the gate as it stands; anything that claims an
+        # outcome is checked against the gate's own reading of the per-node outcomes and lane exits.
+        problems += why
+        problems += _evidence_problems(doc, lanes, expected_workers)
+        if derived != doc.get("verdict"):
+            problems.append(f"stack suite: re-derived verdict {derived} disagrees with the suite's {doc.get('verdict')!r}")
+    if (rc == 0) != (doc.get("verdict") == "PASS"):
+        problems.append(f"stack suite: verdict {doc.get('verdict')!r} disagrees with exit status {rc}")
+    if (rc == 0) != (derived == "PASS"):
+        problems.append(f"stack suite: re-derived verdict {derived} disagrees with exit status {rc}")
+    if doc.get("verdict") == "PASS" and doc.get("mode") == "parallel":
+        for key in ("classification_sha256", "xdist_workers", "worker_setup", "lanes"):
+            if not doc.get(key):
+                problems.append(f"stack suite: a widened PASS without {key}")
+    return record, problems, keep
 
 
 # ------------------------------------------------------------------ effects
@@ -416,7 +660,8 @@ def _gate_source(repo):
     source = Path(__file__)
     gate = source.read_bytes()
     if repo == "stack":
-        gate += b"\0" + source.with_name("stack_suite.py").read_bytes()
+        for name in STACK_RUNNER_FILES:   # C432: the runner and its lane policy: stack-only policy inputs
+            gate += b"\0" + source.with_name(name).read_bytes()
         gate += b"\0" + (source.parent.parent.parent / STACK_PARALLEL_LOCK).read_bytes()
     return gate
 
@@ -539,7 +784,10 @@ def _marked_problems(runner, scratch, passed_ids, junit):
 
 
 def run(repo, sha, *, live, gate_dir, baselines, runner=_real_runner, busy=_real_busy, dirty=_real_dirty, artifacts=_artifacts,
-        mlx_serve_sha=None):
+        mlx_serve_sha=None, sweep=_real_sweep, stack_workers=None, quarantine=None):
+    """`stack_workers`: the scheduled serial reference only (S37-P49: 1); a push-gate run decides the count from the target
+    clone after checkout (`target_stack_workers`). `quarantine`: the C439 quarantine list the stack suite reads (default
+    `<gate_dir>/stack-quarantine.json`)."""
     live, gate_dir = Path(live), Path(gate_dir)
     if busy():
         raise GateError("box busy: " + "; ".join(busy())[:400])
@@ -570,11 +818,24 @@ def run(repo, sha, *, live, gate_dir, baselines, runner=_real_runner, busy=_real
     last = None          # (step name, full output) of the last step that ran — kept on FAIL (M75)
     junit_bytes = None
     suite_diagnostics = []
+    suite_evidence = []  # C432 Design 8: the suite receipt and lane manifest, kept for a PASS too
+    pytest_rc = None
+    workers_set = None
     try:
         for step in steps_for(repo, scratch, parity, audits, pushed_base=base):
             if busy():
                 receipt["problems"].append(f"box became busy before {step.name}")
                 break
+            if repo == "stack" and step.name == "pytest":
+                # Ledger r2 row 4: the count goes to the runner that will run it — the target clone's own policy (or a
+                # pre-C432 runner's serial count), never the live gate's.
+                count, source = ((stack_workers, "serial reference") if stack_workers is not None
+                                 else target_stack_workers(scratch))
+                workers_set = count
+                receipt["stack_workers"] = dict(count=count, source=source)
+                listed = Path(quarantine) if quarantine is not None else gate_dir / STACK_QUARANTINE
+                step = dataclasses.replace(step, env={**step.env, STACK_WORKERS_ENV: str(count),
+                                                      STACK_QUARANTINE_ENV: str(listed.resolve())})
             t0 = time.monotonic()
             if step.name == "clone":
                 clone_scratch(live, sha, scratch)
@@ -593,6 +854,8 @@ def run(repo, sha, *, live, gate_dir, baselines, runner=_real_runner, busy=_real
                 rc, out = runner(step.argv, step.cwd, step.env)
             else:
                 rc, out = runner(step.argv, step.cwd, step.env)
+            if step.name == "pytest":
+                pytest_rc = rc
             last = (step.name, out)
             receipt["steps"].append(dict(name=step.name, argv=step.argv, rc=rc, seconds=round(time.monotonic() - t0, 1),
                                          summary=out[-600:]))
@@ -644,15 +907,40 @@ def run(repo, sha, *, live, gate_dir, baselines, runner=_real_runner, busy=_real
     except (GateError, subprocess.CalledProcessError, OSError) as exc:
         receipt["problems"].append(f"{type(exc).__name__}: {exc}"[:600])
     finally:
+        if repo == "stack":
+            # C432 Design 7: before the lock is released (by `main`, after `run`) every survivor is swept and recorded.
+            try:
+                receipt["swept"] = sweep(run_token(scratch))
+            except Exception as exc:  # noqa: BLE001 -- a failed sweep is recorded and fails the run, never skipped silently
+                receipt["swept"] = None
+                receipt["problems"].append(f"survivor sweep failed: {type(exc).__name__}: {exc}"[:300])
+            if receipt["swept"]:   # recorded, never a verdict change (the serial reference has no such rule)
+                receipt.setdefault("warnings", []).append(
+                    f"{len(receipt['swept'])} process(es) survived the stack pytest step and were swept")
+            if pytest_rc is not None:
+                try:
+                    facts, problems, suite_evidence = _stack_suite_facts(scratch, pytest_rc, expected_workers=workers_set)
+                except Exception as exc:  # noqa: BLE001 -- damaged suite evidence fails the run with a receipt, never a crash
+                    facts, problems, suite_evidence = None, [f"stack suite facts unreadable: {type(exc).__name__}: {exc}"[:300]], []
+                if facts is not None:
+                    receipt["stack_suite"] = facts
+                receipt["problems"] += problems
         try:
             junit_bytes = (scratch / ".gate-junit.xml").read_bytes()
         except OSError:
             junit_bytes = None
+        kept = []
+        for path in suite_evidence:
+            try:
+                kept.append((f".stack-suite.{path.name}", path.read_bytes()))
+            except OSError:
+                receipt["problems"].append(f"stack suite evidence {path.name} unreadable")
+        suite_evidence = kept
         if repo == "stack" and receipt["problems"]:
-            for diagnostic in sorted((scratch / ".gate-junit.stack-suite").glob("*")):
-                if diagnostic.name != "parallel-install.log" and not re.fullmatch(
-                        r"(?:canonical|parallel(?:\.gw[0-3])?|serial|merged)\.(?:json|xml)", diagnostic.name):
-                    continue
+            for diagnostic in sorted((scratch / STACK_SUITE_DIR).glob("*")):
+                if diagnostic.name not in ("parallel-install.log", "docker-modules.json") and not re.fullmatch(
+                        r"(?:canonical|parallel(?:\.gw\d+)?|serial|merged)\.(?:json|xml)", diagnostic.name):
+                    continue   # every worker id and every lane (C432 Design 6)
                 if diagnostic.is_file() and not diagnostic.is_symlink():
                     try:
                         suite_diagnostics.append((f".stack-suite.{diagnostic.name}", diagnostic.read_bytes()))
@@ -677,6 +965,19 @@ def run(repo, sha, *, live, gate_dir, baselines, runner=_real_runner, busy=_real
                 receipt["failure_artifacts"].append(side.name)
             except OSError as exc:
                 receipt["problems"].append(f"failure artifact {side.name} not kept: {exc}"[:300])
+    if repo == "stack":
+        # C432 Design 8: a PASS keeps its evidence too (the suite receipt and the per-module lane manifest), receipt-linked.
+        receipt["evidence_artifacts"] = []
+        for suffix, data in suite_evidence:
+            side = path.with_name(path.stem + suffix)
+            try:
+                sfd = os.open(side, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o444)
+                os.write(sfd, data)
+                os.close(sfd)
+                receipt["evidence_artifacts"].append(dict(name=side.name, sha256=hashlib.sha256(data).hexdigest()))
+            except OSError as exc:
+                receipt["problems"].append(f"evidence artifact {side.name} not kept: {exc}"[:300])
+                receipt["verdict"] = "FAIL"
     os.write(fd, (json.dumps(receipt, indent=1) + "\n").encode())
     os.close(fd)
     return path
@@ -697,6 +998,164 @@ def pass_receipt(gate_dir, repo, sha, digest):
 
 def has_pass(gate_dir, repo, sha, digest):
     return pass_receipt(gate_dir, repo, sha, digest) is not None
+
+
+# ------------------------------------------------------------------ scheduled serial reference (S37-P49 / C439)
+REFERENCE_DIR = "reference"            # the reference's own serial gate runs (receipts + evidence), never push receipts
+REFERENCE_PREFIX = "reference-stack-"  # the reference records, beside the widened PASS receipts (never matching their glob)
+
+
+def _read_json(path):
+    try:
+        return json.loads(Path(path).read_text())
+    except (OSError, ValueError):
+        return None
+
+
+def widened_pass(gate_dir, sha, digest):
+    """(path, receipt) of a complete widened (parallel-mode) stack PASS receipt for exactly `sha` under `digest` — the gate's
+    own re-derived verdict PASS too — else (None, None)."""
+    for p in sorted(Path(gate_dir).glob(f"stack-{sha}-{digest[:12]}*.json")):
+        doc = _read_json(p)
+        suite = (doc.get("stack_suite") or {}) if isinstance(doc, dict) else {}
+        if (isinstance(doc, dict) and doc.get("verdict") == "PASS" and doc.get("sha") == sha
+                and doc.get("policy_digest") == digest and suite.get("mode") == "parallel"
+                and suite.get("derived_verdict") == "PASS"):
+            return p, doc
+    return None, None
+
+
+def reference_records(gate_dir):
+    """[(path, record)] of every serial-reference record in `gate_dir`: reference receipts (`match: true`) and findings
+    (`match: false`)."""
+    out = []
+    for p in sorted(Path(gate_dir).glob(f"{REFERENCE_PREFIX}*.json")):
+        doc = _read_json(p)
+        if isinstance(doc, dict) and doc.get("kind") == "serial-reference":
+            out.append((p, doc))
+    return out
+
+
+def _kept_lanes(receipt_path, receipt):
+    """The lane manifest kept beside a gate receipt, verified against the sha256 the receipt recorded for it."""
+    name = f"{Path(receipt_path).stem}.stack-suite.{STACK_SUITE_LANES}"
+    recorded = [a.get("sha256") for a in receipt.get("evidence_artifacts") or [] if a.get("name") == name]
+    try:
+        data = (Path(receipt_path).parent / name).read_bytes()
+    except OSError as exc:
+        raise GateError(f"{name}: not kept beside its receipt ({type(exc).__name__})") from None
+    if not recorded or hashlib.sha256(data).hexdigest() != recorded[0]:
+        raise GateError(f"{name}: not the lane manifest its receipt recorded")
+    try:
+        doc = json.loads(data)
+    except ValueError:
+        raise GateError(f"{name}: unreadable") from None
+    if not isinstance(doc, dict) or not isinstance(doc.get("reports"), list):
+        raise GateError(f"{name}: no per-node reports")
+    return doc
+
+
+def compare_reference(widened_lanes, serial_lanes):
+    """(diffs, differing node files): the selected set, node by node — setup / call / teardown outcome, xfail / XPASS kind
+    (strict and lax distinct), normalised skip reason, collection skips — and the verdict (`stack_lanes.compare`)."""
+    from bench import stack_lanes
+
+    return stack_lanes.compare(widened_lanes, serial_lanes), stack_lanes.differing_node_files(widened_lanes, serial_lanes)
+
+
+def _write_exclusive(base, doc):
+    path, n = Path(f"{base}.json"), 1
+    while True:
+        try:
+            fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o444)
+            break
+        except FileExistsError:
+            path, n = Path(f"{base}-{n}.json"), n + 1
+    os.write(fd, (json.dumps(doc, indent=1) + "\n").encode())
+    os.close(fd)
+    return path
+
+
+def _complete_serial(serial_path, serial):
+    """The kept lane manifest of a COMPLETE serial gate run (serial mode, the gate's re-derived verdict PASS or FAIL and the
+    suite's own verdict the same, the lane manifest serial too), else GateError."""
+    suite = serial.get("stack_suite") or {}
+    if suite.get("mode") != "serial":
+        raise GateError(f"the reference run was not a serial run (mode {suite.get('mode')!r})")
+    if suite.get("derived_verdict") not in ("PASS", "FAIL") or suite.get("verdict") != suite.get("derived_verdict"):
+        raise GateError(f"the reference run is not complete (suite {suite.get('verdict')!r}, re-derived "
+                        f"{suite.get('derived_verdict')!r})")
+    lanes = _kept_lanes(serial_path, serial)
+    if lanes.get("mode") != "serial":
+        raise GateError(f"the reference run's lane manifest is not serial (mode {lanes.get('mode')!r})")
+    return lanes
+
+
+def reference(sha, *, live, gate_dir, baselines, digest, run_fn=None):
+    """S37-P49 / C439: the scheduled serial reference of a commit holding a complete widened PASS receipt. Runs the stack gate
+    SERIALLY on that commit (`run(..., stack_workers=1)`, its receipt and evidence under `<gate>/reference/`) and compares its
+    lane manifest with the widened one node by node (`compare_reference`). Returns (path, record):
+
+      * a match writes a reference receipt `<gate>/reference-stack-<sha>-<policy12>[-n].json` (`match: true`) — what
+        `release` requires for its exact commit (`require_reference`);
+      * a mismatch writes a finding (same name, `match: false`, `finding: {id, modules}`) and adds the differing modules to
+        the quarantine list `<gate>/stack-quarantine.json` (outside the lane policy; the planner runs them serial). The lane
+        policy is never edited;
+      * a serial run that is not complete (or a widened manifest that is not the recorded one) writes nothing and raises
+        GateError: nothing was compared.
+
+    Never a retry: a widened receipt that already has a reference receipt or a finding refuses."""
+    from bench import stack_lanes
+
+    run_fn = run_fn or run
+    gate_dir = Path(gate_dir)
+    widened_path, widened = widened_pass(gate_dir, sha, digest)
+    if widened is None:
+        raise GateError(f"stack {sha[:8]}: no complete widened PASS receipt under the current gate policy (nothing to "
+                        f"reference)")
+    done = [p.name for p, d in reference_records(gate_dir) if d.get("widened") == widened_path.name]
+    if done:
+        raise GateError(f"stack {sha[:8]}: {widened_path.name} already has a serial reference ({done[0]}): never a retry")
+    a = _kept_lanes(widened_path, widened)
+    quarantine = gate_dir / STACK_QUARANTINE
+    serial_path = Path(run_fn("stack", sha, live=live, gate_dir=gate_dir / REFERENCE_DIR, baselines=baselines, stack_workers=1,
+                              quarantine=quarantine))
+    serial = _read_json(serial_path) or {}
+    b = _complete_serial(serial_path, serial)
+    diffs, node_files = compare_reference(a, b)
+    record = dict(kind="serial-reference", sha=sha, policy_digest=digest, widened=widened_path.name,
+                  serial=f"{REFERENCE_DIR}/{serial_path.name}", serial_verdict=serial.get("verdict"),
+                  compared=time.strftime("%Y-%m-%d %H:%M:%S"), match=not diffs, differences=len(diffs), diffs=diffs[:200])
+    if diffs:
+        modules = sorted(set(a.get("modules") or {}) | set(b.get("modules") or {}))
+        differing = stack_lanes.finding_modules(node_files, modules)
+        finding = dict(id=f"ref-{sha[:12]}-{time.strftime('%Y%m%dT%H%M%S')}", sha=sha, at=record["compared"],
+                       widened=widened_path.name, serial=record["serial"], modules=differing)
+        added = stack_lanes.add_quarantine(quarantine, differing, finding)
+        record["finding"] = dict(finding, quarantined=added, quarantine=quarantine.name,
+                                 note="the differing modules run serial until re-audited; a module leaves the quarantine "
+                                      "only by a reviewed edit of the quarantine list")
+    return _write_exclusive(gate_dir / f"{REFERENCE_PREFIX}{sha}-{digest[:12]}", record), record
+
+
+def require_reference(gate_dir, sha, digest):
+    """`release` (C439): the stack PASS of its exact commit needs a reference receipt (a matching serial reference). No
+    exception for a serial-mode PASS and nothing is run here (no scheduler). Returns the receipt's name, else GateError."""
+    widened_path, _widened = widened_pass(gate_dir, sha, digest)
+    records = [(p, d) for p, d in reference_records(gate_dir)
+               if d.get("sha") == sha and d.get("policy_digest") == digest
+               and (widened_path is None or d.get("widened") == widened_path.name)]
+    matched = [p.name for p, d in records if d.get("match") is True]
+    if widened_path is not None and matched:
+        return matched[0]
+    findings = [p.name for p, d in records if d.get("match") is False]
+    if findings:
+        raise GateError(f"stack {sha[:8]}: the serial reference disagrees with the widened PASS ({findings[0]}) — no tag")
+    if widened_path is None:
+        raise GateError(f"stack {sha[:8]}: no complete widened PASS receipt with a serial reference — no tag (a release needs "
+                        f"a widened PASS and `python -m bench.local_gate reference --sha {sha}`)")
+    raise GateError(f"stack {sha[:8]}: no reference receipt for {widened_path.name} — no tag (run "
+                    f"`python -m bench.local_gate reference --sha {sha}`)")
 
 
 # P541: a push passes a named level
@@ -1227,6 +1686,9 @@ def main(argv=None):
     sub.add_parser("install-hooks")
     rel = sub.add_parser("release")
     rel.add_argument("--version", required=True, help="MAJOR.MINOR.PATCH (the tag is v<version>, on the stack HEAD)")
+    ref = sub.add_parser("reference", help="S37-P49 / C439: the scheduled serial reference of a widened stack PASS (at each "
+                                           "release, and weekly otherwise)")
+    ref.add_argument("--sha", default="HEAD", help="a stack commit holding a widened PASS receipt under the current policy")
     args = ap.parse_args(argv)
     stack = _stack_repo()
     lock = None
@@ -1238,18 +1700,43 @@ def main(argv=None):
             print(f"[pre-push] REFUSED: unknown origin for {args.repo_dir}", file=sys.stderr)
             return 1
         gate_dir = Path(_workdir()) / "gate"
-        if args.cmd in ("run", "release"):          # B2 spec 9: a test window excludes the Wave-2 sequencer and its chain legs
+        if args.cmd in ("run", "release", "reference"):   # B2 spec 9: a test window excludes the Wave-2 sequencer and its legs
             lock = _hold_running(Path(_workdir()))
         live = {"stack": stack, "mlx-vlm": stack.parent / "mlx-vlm", "mlx-serve": stack.parent / "mlx-serve"}
+
+        if args.cmd == "reference":
+            sha = _git(stack, "rev-parse", f"{args.sha}^{{commit}}")
+            path, record = reference(sha, live=stack, gate_dir=gate_dir, baselines=_baselines(),
+                                     digest=digest_for("stack", sha, stack, _baselines()))
+            print(json.dumps({k: record.get(k) for k in ("sha", "widened", "serial", "serial_verdict", "match", "differences",
+                                                         "finding")}, indent=1), f"\n{path}")
+            if record.get("finding"):
+                print(f"[local_gate] FINDING {record['finding']['id']}: {len(record['finding']['modules'])} module(s) added to "
+                      f"the quarantine list {record['finding']['quarantine']} (they run serial until re-audited)",
+                      file=sys.stderr)
+            return 0 if record.get("match") is True else 1
         if args.cmd == "release":
             if _git(stack, "status", "--porcelain", "--untracked-files=no"):
                 raise GateError("the stack checkout has uncommitted tracked changes")
             head = _git(stack, "rev-parse", "HEAD")
             pins = dict(stack=head, **{repo: _git(stack, "ls-tree", head, p).split()[2] for p, repo in GITLINKS.items()})
 
+            def stack_reference(sha):    # C439: a reference receipt (match) for the exact stack commit, else no tag
+                return require_reference(gate_dir, sha, digest_for("stack", sha, stack, _baselines()))
+
             def gate(repo, sha):
                 path = run(repo, sha, live=live[repo], gate_dir=gate_dir, baselines=_baselines())
-                return path, json.loads(Path(path).read_text())["verdict"]
+                verdict = json.loads(Path(path).read_text())["verdict"]
+                if repo == "stack" and verdict == "PASS":
+                    stack_reference(sha)
+                return path, verdict
+
+            def release_has_pass(repo, sha):
+                if not has_pass(gate_dir, repo, sha, digest_for(repo, sha, live[repo], _baselines())):
+                    return False
+                if repo == "stack":
+                    stack_reference(sha)
+                return True
 
             def reachable(repo, sha):
                 fork = live[repo]
@@ -1258,8 +1745,7 @@ def main(argv=None):
                                                              "origin/main"], capture_output=True).returncode == 0)
 
             out = release(args.version, pins, existing_tags=_git(stack, "tag", "-l", "v*").split(), gate=gate,
-                          has_pass=lambda repo, sha: has_pass(gate_dir, repo, sha, digest_for(repo, sha, live[repo], _baselines())),
-                          reachable=reachable, busy=_real_busy,
+                          has_pass=release_has_pass, reachable=reachable, busy=_real_busy,
                           make_tag=lambda name, msg: _git(stack, "tag", "-a", name, "-m", msg, head))
             print(json.dumps(out, indent=1))
             return 0
