@@ -76,6 +76,7 @@ RUNNER_FILES = ("stack_suite.py", "stack_lanes.py", stack_lanes.POLICY_NAME)
 # worker's private workdir links them to the real roots.
 SHARED_INPUTS = ("polyglot-benchmark", "opencode-2.0.20")
 SHARED_INPUTS_ENV = "MLX_STACK_GATE_SHARED_INPUTS"     # JSON {name: real path}
+PARALLEL_TMP_ENV = "MLX_STACK_GATE_PARALLEL_TMP"       # the parallel lane's per-run tmp root (outside the clone and any repo)
 REFUSED_DOCKER = "refused-docker/docker.sock"          # under the parallel lane's tmp: never created, so every client fails
 
 
@@ -250,8 +251,8 @@ def _group_alive(pgid, exclude=()):
 
 
 def drain(pgid, token, label, *, exclude=(), timeout=15.0):
-    """Ledger r2 row 9: after a lane's pytest exits, kill its process group (the lane's own session: `pgid` is the lane's
-    leader), sweep the run token as the backstop (detached / new-session children escape the group), and verify both are empty
+    """Ledger r2 row 9: after a lane's pytest exits, kill its process group (the lane's own group in the gate's session:
+    `pgid` is the lane's leader), sweep the run token as the backstop (detached / new-session children escape the group), and verify both are empty
     before anything else starts. (records, problem): `problem` is set when processes survive SIGKILL past `timeout` — the next
     lane would overlap them. A child that cleared its environment and left the group is the recorded residual (3c)."""
     exclude = set(exclude) | {os.getpid()}
@@ -358,7 +359,7 @@ def pytest_configure(config):
     if hasattr(config, "workerinput"):
         worker = config.workerinput["workerid"]
         destination = destination.with_suffix(f".{worker}.json")
-        tmp = destination.parent / "parallel-tmp" / worker
+        tmp = Path(os.environ[PARALLEL_TMP_ENV]) / worker      # fix round 5: outside the clone and any repository
         tmp.mkdir()
         # Plugins may already have resolved the default tempfile location.
         os.environ["TMPDIR"] = tempfile.tempdir = str(tmp)
@@ -366,6 +367,11 @@ def pytest_configure(config):
         for name, real in json.loads(os.environ.get(SHARED_INPUTS_ENV) or "{}").items():
             (tmp / "workdir" / name).symlink_to(real)            # C437: the two shared inputs, for reading
         os.environ["STACK_WORKDIR"] = str(tmp / "workdir")      # private per worker; children inherit it
+        # Fix round 5 (Design 6): the scratch dirs above are removed after the lane, so every worker id leaves this start
+        # record in the evidence dir even when it is killed before its manifest is written (descriptive only).
+        destination.with_suffix(".start.json").write_text(json.dumps(dict(
+            worker=worker, pid=os.getpid(), pgrp=os.getpgrp(), tmpdir=str(tmp), workdir=str(tmp / "workdir"),
+            t=round(time.time(), 3))) + "\n", encoding="utf-8")
     coverage = Coverage(destination)
     config.pluginmanager.register(coverage)
     modules = config.getoption("stack_gate_docker_modules")
@@ -469,7 +475,9 @@ class DockerProbes:
 
 
 # ------------------------------------------------------------------ lanes
-def _install_parallel_packages(evidence):
+def _install_parallel_packages(evidence, tmp_root):
+    """The lane's xdist / execnet from the lock, installed under `tmp_root` (fix round 5: never inside the clone, where
+    tests measuring repo-local module closures count them); the install log stays in the evidence dir."""
     env = os.environ.copy()
     lock_value = env.pop(PARALLEL_LOCK_ENV, None)
     if lock_value is None:
@@ -478,7 +486,7 @@ def _install_parallel_packages(evidence):
     if not lock.is_absolute() or not lock.is_file():
         raise SuiteError(f"{PARALLEL_LOCK_ENV} must name an existing absolute lockfile")
 
-    target = evidence / "parallel-packages"
+    target = tmp_root / "packages"
     log_path = evidence / "parallel-install.log"
     argv = ["uv", "pip", "install", "--python", sys.executable, "--target", str(target), "--no-deps", "-r", str(lock)]
     with log_path.open("w", encoding="utf-8") as log:
@@ -497,6 +505,22 @@ def _prepend(env, key, value):
     env[key] = str(value) + (os.pathsep + inherited if inherited else "")
 
 
+def _inside_a_repository(path):
+    return any((p / ".git").exists() for p in (path, *path.parents))
+
+
+def parallel_tmp_root(evidence):
+    """Fix round 5: a fresh per-run directory for the parallel lane's basetemp and private worker dirs, outside the clone and
+    outside any repository — under the process's TMPDIR, else beside the clone. Neither available: refused (fail closed)."""
+    clone = Path.cwd().resolve().parent             # `benchmark/`'s parent: the clone root
+    forbidden = (clone, evidence.resolve().parent)
+    for base in (Path(tempfile.gettempdir()), clone.parent):
+        base = Path(os.path.realpath(base))
+        if base.is_dir() and not any(base.is_relative_to(f) for f in forbidden) and not _inside_a_repository(base):
+            return Path(tempfile.mkdtemp(prefix="stack-gate-parallel-", dir=base))
+    raise SuiteError("no directory outside the clone and outside any repository for the parallel lane's tmp")
+
+
 def _run_phase(name, evidence, targets, options, *, env_extra=None, pythonpath=()):
     manifest = evidence / f"{name}.json"
     junit = evidence / f"{name}.xml"
@@ -507,18 +531,19 @@ def _run_phase(name, evidence, targets, options, *, env_extra=None, pythonpath=(
     for entry in reversed(pythonpath):
         _prepend(env, "PYTHONPATH", entry)
     if name == "parallel":
-        tmp = evidence / "parallel-tmp"
-        (tmp / "controller").mkdir(parents=True)
+        tmp = Path(env[PARALLEL_TMP_ENV])      # fix round 5: outside the clone and any repository (parallel_tmp_root)
+        (tmp / "controller").mkdir()
         env["TMPDIR"] = str(tmp / "controller")
-        _prepend(env, "GIT_CEILING_DIRECTORIES", evidence)
+        _prepend(env, "GIT_CEILING_DIRECTORIES", tmp)
     argv = [sys.executable, "-m", "pytest", *PYTEST_ARGS, "-p", "bench.stack_suite",
             f"--stack-gate-manifest={manifest}", f"--junitxml={junit}", *options, *targets]
     print(f"[stack_suite] {name}", flush=True)
     t0 = time.monotonic()
-    # Its own session: the lane's processes never share a group with the gate. xdist tears down its worker gateways
+    # Its own process group, in the gate's session (fix round 5: a session leader breaks tests that inspect orphans and
+    # detached shells): the lane's processes never share a group with the gate. xdist tears down its worker gateways
     # before the pytest controller exits; whatever is left of the lane's group (and the run token) is killed and verified
     # gone before the next lane starts (ledger r2 row 9).
-    child = subprocess.Popen(argv, env=env, stdin=subprocess.DEVNULL, stderr=subprocess.STDOUT, start_new_session=True)
+    child = subprocess.Popen(argv, env=env, stdin=subprocess.DEVNULL, stderr=subprocess.STDOUT, process_group=0)
     rc = child.wait()
     wall = round(time.monotonic() - t0, 1)
     swept, problem = drain(child.pid, env.get(RUN_TOKEN_ENV), f"{name} lane")
@@ -956,17 +981,21 @@ def _qualify(evidence, junit, budget, policy, summary, order_seed=None, quaranti
                               else "no current approval: every module runs in the serial lane")
     stopped = None      # an unverified drain: no later lane starts beside the survivors
     if budget > 1 and parallel_files:
-        parallel_packages = _install_parallel_packages(evidence)
-        summary["xdist_workers"] = None
-        if parallel_files:
+        # Fix round 5: the lane's packages, basetemp and private worker dirs live under one per-run root outside the clone and
+        # any repository, removed when the lane is done (scratch only: the kept diagnostics are in the evidence dir).
+        tmp_root = parallel_tmp_root(evidence)
+        try:
+            parallel_packages = _install_parallel_packages(evidence, tmp_root)
+            summary["xdist_workers"] = None
             inputs = shared_inputs(os.environ.get("STACK_WORKDIR"))
-            docker_host = "unix://" + str(evidence / "parallel-tmp" / REFUSED_DOCKER)
+            docker_host = "unix://" + str(tmp_root / REFUSED_DOCKER)
             summary["worker_setup"] = dict(
+                parallel_tmp="per run, outside the clone and any repository (TMPDIR, else beside the clone); removed after the lane",
                 workdir="private per worker (<parallel-tmp>/<worker>/workdir)", tmpdir="private per worker (<parallel-tmp>/<worker>)",
                 docker_host=f"<parallel-tmp>/{REFUSED_DOCKER} (never created: every Docker client fails)",
                 shared_inputs=sorted(inputs), enforcement="none at run time (C443)")
             parallel_options = ["-n", str(budget), "--dist=loadfile", "--no-loadscope-reorder", "--max-worker-restart=0",
-                                f"--basetemp={evidence / 'parallel-pytest-tmp'}"]
+                                f"--basetemp={tmp_root / 'pytest'}"]
             # rulings.md: a module marked splittable goes out as its recorded contiguous chunks; every other one stays whole.
             for f in sorted(in_parallel):
                 if plan[key_of[f]].get("split"):
@@ -977,41 +1006,43 @@ def _qualify(evidence, junit, budget, policy, summary, order_seed=None, quaranti
                 (evidence / "split-scopes.json").write_text(json.dumps(scopes, indent=1) + "\n", encoding="utf-8")
                 parallel_options.append(f"--stack-gate-split={evidence / 'split-scopes.json'}")
             summary["memory"].append(dict(memory_state(), at="parallel start"))
-            env_extra = {"DOCKER_HOST": docker_host, SHARED_INPUTS_ENV: json.dumps(inputs)}
+            env_extra = {"DOCKER_HOST": docker_host, SHARED_INPUTS_ENV: json.dumps(inputs), PARALLEL_TMP_ENV: str(tmp_root)}
             rc, wall, swept, drained = _run_phase(
                 "parallel", evidence, parallel_files, parallel_options, env_extra=env_extra,
                 pythonpath=[parallel_packages] if parallel_packages else [])
-            summary["memory"].append(dict(memory_state(), at="parallel end"))
-            summary["swept"]["parallel"] = swept
-            if drained:
-                # Fix round 4: the serial lane never starts beside a survivor the drain could not verify gone.
-                stopped = f"{drained}: the serial lane was not started"
-                problems.append(stopped)
-            summary["lanes"]["parallel"].update(rc=rc, wall_s=wall)
-            doc, suite, lane_cases, executed = _verify_lane("parallel", evidence, rc, parallel_ids, parallel_skips,
-                                                            canonical, problems, budget, scopes)
-            lane_exits["parallel"] = dict(rc=rc, workers=doc["worker_exitstatus"] if doc is not None else {})
-            if doc is not None:
-                # The observed worker count: the xdist nodes the controller saw shut down (ledger r2 row 8: read through the
-                # guarded reader, never parsed on the side).
-                summary["xdist_workers"] = len(set(doc["workers"]))
-                reports.extend(dict(r, lane="parallel") for r in doc["reports"])
-                file_workers = doc.get("file_workers", {})
-                failures += [n for n, ph in executed.items() if any(r["outcome"] == "failed" for r in ph)]
-            # Ledger r2 row 13: whether each split module really went out to two or more workers (timing, never the verdict;
-            # a no-op split — e.g. xdist's private scheduler hook changed — is a warning).
-            landed = {}
-            for f in sorted(in_parallel):
-                if key_of[f] in summary["split"]:
-                    seen = file_workers.get(f)
-                    landed[key_of[f]] = sorted(seen) if isinstance(seen, list) else ([seen] if seen else [])
-                    if len(landed[key_of[f]]) < 2:
-                        summary["warnings"].append(f"split module {key_of[f]} ran on {len(landed[key_of[f]])} worker(s): the "
-                                                   f"split did not land (timing only)")
-            summary["split_landed"] = landed
-            if suite is not None:
-                suites.append(suite)
-                cases += lane_cases
+        finally:
+            shutil.rmtree(tmp_root, ignore_errors=True)
+        summary["memory"].append(dict(memory_state(), at="parallel end"))
+        summary["swept"]["parallel"] = swept
+        if drained:
+            # Fix round 4: the serial lane never starts beside a survivor the drain could not verify gone.
+            stopped = f"{drained}: the serial lane was not started"
+            problems.append(stopped)
+        summary["lanes"]["parallel"].update(rc=rc, wall_s=wall)
+        doc, suite, lane_cases, executed = _verify_lane("parallel", evidence, rc, parallel_ids, parallel_skips,
+                                                        canonical, problems, budget, scopes)
+        lane_exits["parallel"] = dict(rc=rc, workers=doc["worker_exitstatus"] if doc is not None else {})
+        if doc is not None:
+            # The observed worker count: the xdist nodes the controller saw shut down (ledger r2 row 8: read through the
+            # guarded reader, never parsed on the side).
+            summary["xdist_workers"] = len(set(doc["workers"]))
+            reports.extend(dict(r, lane="parallel") for r in doc["reports"])
+            file_workers = doc.get("file_workers", {})
+            failures += [n for n, ph in executed.items() if any(r["outcome"] == "failed" for r in ph)]
+        # Ledger r2 row 13: whether each split module really went out to two or more workers (timing, never the verdict;
+        # a no-op split — e.g. xdist's private scheduler hook changed — is a warning).
+        landed = {}
+        for f in sorted(in_parallel):
+            if key_of[f] in summary["split"]:
+                seen = file_workers.get(f)
+                landed[key_of[f]] = sorted(seen) if isinstance(seen, list) else ([seen] if seen else [])
+                if len(landed[key_of[f]]) < 2:
+                    summary["warnings"].append(f"split module {key_of[f]} ran on {len(landed[key_of[f]])} worker(s): the "
+                                               f"split did not land (timing only)")
+        summary["split_landed"] = landed
+        if suite is not None:
+            suites.append(suite)
+            cases += lane_cases
         serial_options.extend(f"--ignore={file}" for file in parallel_files)
 
     serial_options.append(f"--stack-gate-docker-modules={evidence / 'docker-modules.json'}")

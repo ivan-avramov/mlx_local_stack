@@ -271,8 +271,10 @@ def test_workers_get_private_workdir_tmpdir_and_a_refusing_docker_host(tmp_path,
     assert result["rc"] == 0, result["out"]
     (row,) = [r for r in observations(bench) if r["module"].endswith("test_passes_par")]
     evidence = result["evidence"]
-    assert Path(row["workdir"]).is_relative_to(evidence) and Path(row["workdir"]) != tmp_path / "work"
-    assert Path(row["tmpdir"]).is_relative_to(evidence)
+    # Fix round 5: private, and outside the clone (no longer under the evidence dir; test_c432_impl_round5 checks repositories).
+    assert Path(row["workdir"]).name == "workdir" and Path(row["workdir"]) != tmp_path / "work"
+    assert not Path(os.path.realpath(row["workdir"])).is_relative_to(os.path.realpath(tmp_path))
+    assert not Path(os.path.realpath(row["tmpdir"])).is_relative_to(os.path.realpath(tmp_path))
     assert row["docker_host"].startswith("unix://") and not Path(row["docker_host"][7:]).exists()
     setup = result["receipt"]["worker_setup"]
     assert "private" in setup["workdir"] and "never created" in setup["docker_host"] and "C443" in setup["enforcement"]

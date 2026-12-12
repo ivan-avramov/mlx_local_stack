@@ -79,18 +79,19 @@ SESSION_PROBE = ("import json, os\nfrom pathlib import Path\n\ndef test_where_am
 
 
 def test_each_lane_runs_in_its_own_session_apart_from_the_gate(tmp_path, scheduler, daemon):
-    """[new] Design 7 (delivery 4: the candidate starts each lane's pytest in its own session inside `stack_suite`): the
-    serial lane's process is its own session leader, the parallel lane's workers share their controller's session, and the
-    two sessions differ."""
+    """[new] Design 7, amended in delivery 8 to C447: each lane's pytest leads its own PROCESS GROUP and is NOT a session leader
+    (a session leader broke real process tests). The serial lane's process is its own group leader; the parallel lane's workers
+    share their controller's group, which the controller leads; the two groups differ and share the gate's session."""
     bench = toy.make_tree(tmp_path, {"ss/test_par.py": SESSION_PROBE, "ss/test_ser.py": SESSION_PROBE, "ss/__init__.py": ""})
     toy.approve(bench, "ss/test_par.py")
     res = toy.run_gate(bench, 2, scheduler=scheduler, daemon=daemon)
     assert res.rc == 0, res.out[-1500:]
     par = json.loads((tmp_path / "sess-test_par").read_text())
     ser = json.loads((tmp_path / "sess-test_ser").read_text())
-    assert ser["sid"] == ser["pid"] == ser["pgrp"]
-    assert par["sid"] == par["ppid"] != par["pid"]
-    assert par["sid"] != ser["sid"]
+    assert ser["pgrp"] == ser["pid"] and ser["sid"] != ser["pid"]          # a group leader, not a session leader
+    assert par["pgrp"] == par["ppid"] != par["pid"] and par["sid"] != par["ppid"]
+    assert par["pgrp"] != ser["pgrp"]
+    assert par["sid"] == ser["sid"]                                        # the gate's own session
 
 
 # --------------------------------------------------------------------------- Design 8: receipt through a real toy gate run
