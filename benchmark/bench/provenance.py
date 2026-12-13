@@ -73,24 +73,26 @@ def registry_kv(model: str, registry_path: str | None = None):
 
 
 def _live_worker(registry_path: str | None = None, doc=None) -> dict | None:
-    """Facts ({pid, argv, env, ...}) of THE live worker: the sole `mlx_vlm.server` process listening on
-    the registry's `mlx_port` and descending from the verified router (M50's sole `:8000`-owner whose
-    program is mlx-serve). C448: never the first process whose argv merely mentions `mlx_vlm.server`;
-    a worker without a verified router (an orphan, a standalone server) is not the stack's. None when
-    unresolved (no router, no worker, an ambiguous or squatting listener, an unreadable registry)."""
+    """Facts ({pid, argv, env, ...}) of THE live worker (C448): the sole `mlx_vlm.server` process
+    listening on the registry's `mlx_port` that descends from the router M50 verified in this process.
+    Never the first process whose argv mentions `mlx_vlm.server`; a worker without a verified router (an
+    orphan, a standalone server) is not the stack's. None when unresolved."""
     try:
         if doc is None:
             path = str(paths.registry_path()) if registry_path is None else registry_path
             with open(path) as f:
                 doc = yaml.safe_load(f)
         doc = doc if isinstance(doc, dict) else {}
-        owner = router_owner(int(doc.get("manager_port", 8000)))
-        if not owner or not _is_router_argv(owner.get("argv")):
-            return None
-        if not _worker_argvs(doc):            # validates the listener, its program and its descent
+        router_pid = (_LAST_VERIFIED.get(int(doc.get("manager_port", 8000))) or {}).get("pid")
+        if not router_pid or doc.get("mlx_port") is None:
             return None
         pids = _port_listener_pids(int(doc["mlx_port"]))
-        return _process_facts(pids[0]) if len(pids) == 1 else None
+        if len(pids) != 1:
+            return None
+        facts = _process_facts(pids[0])
+        if not facts.get("argv") or not _is_mlx_vlm_server(facts["argv"]):
+            return None
+        return facts if _descends_from(pids[0], {router_pid}) else None
     except Exception:  # noqa: BLE001 — best-effort provenance: unresolved reads "unknown"
         return None
 
@@ -531,19 +533,12 @@ def _runtime_compatible(a: dict, b: dict) -> bool:
 
 # --------------------------------------------------------------- APC state (recorded, not measured)
 def _router_env(port: int = 8000) -> dict | None:
-    """Environment of THE live router. APC is a serving-layer knob set on the ROUTER, not in the
-    harness process, so it cannot be read from our own env. C448: the router is the sole owner of
-    `port` (M50's identity, `router_owner`) whose PROGRAM is mlx-serve (`_is_router_argv`) — never the
-    first process whose argv merely mentions `mlx-serve` (a `git` on src/mlx-serve, an editor).
-    None when unresolved: no owner, an ambiguous or non-router owner, an unreadable environ."""
-    try:
-        owner = router_owner(port)
-    except Exception:  # noqa: BLE001 — best-effort provenance: unresolved reads "unknown"
-        return None
-    if not owner or not _is_router_argv(owner.get("argv")):
-        return None
-    env = owner.get("env")
-    return env if isinstance(env, dict) else None
+    """The APC-relevant environment of THE router M50 verified for `port` in this process (C448): the
+    router reads its environment once at start, so the value captured at verification is exact. Never
+    the first process whose argv merely mentions `mlx-serve` (a `git` on src/mlx-serve, an editor), and
+    no second process lookup. None when this process verified no router (unresolved -> "unknown")."""
+    env = (_LAST_VERIFIED.get(port) or {}).get("_apc_env")
+    return dict(env) if isinstance(env, dict) else None
 
 
 def apc_state(process_env_lookup=_router_env) -> dict:
@@ -592,9 +587,10 @@ def session_retention_state(worker_lookup=_worker_cmdline, worker_env_lookup=_wo
         wenv = None
     if isinstance(wenv, dict) and wenv.get("MLX_VLM_SESSION_RETAIN_PROMPT_END") is not None:
         # C448 / cold read R3: the fork reads its default in the WORKER's process; its environment decides
-        off = str(wenv["MLX_VLM_SESSION_RETAIN_PROMPT_END"]).strip().lower() in ("off", "0", "false", "no", "")
-        return {"session_retain_prompt_end": "off" if off else "on",     # the fork's own rule (generate/common.py)
-                "session_retain_source": "worker-env"}
+        # the served worker's rule (mlx_vlm/server: `_env_choice(..., "on", ["on", "off"])`, then `!= "off"`):
+        # off only for "off" (any case); any other value falls back to on
+        off = str(wenv["MLX_VLM_SESSION_RETAIN_PROMPT_END"]).lower() == "off"
+        return {"session_retain_prompt_end": "off" if off else "on", "session_retain_source": "worker-env"}
     try:
         from mlx_vlm.generate.common import session_retain_prompt_end
     except Exception:  # noqa: BLE001 — a fork without the feature serves the old path
@@ -1541,7 +1537,10 @@ def assert_served_config(base_url: str | None = None, *, port: int | None = None
              # router reads its registry ONCE at start; a path comparison cannot see an in-place
              # edit or a symlink retarget afterwards. Compared again at exit (assert_served_config_unchanged).
              "config_sha256": _file_sha256(served)}
-    _LAST_VERIFIED[port] = dict(block)
+    env = owner.get("env")
+    # C448: the verified router's APC setting, for apc_state; a private key, stripped from every published block
+    apc_env = ({k: env[k] for k in ("APC_ENABLED",) if k in env} if isinstance(env, dict) else None)
+    _LAST_VERIFIED[port] = {**block, "_apc_env": apc_env}
     return block
 
 
@@ -1705,7 +1704,7 @@ def router_block(base_url: str | None = None) -> dict:
         return {"pid": None, "config": None, "port": None,
                 "error": _scrub(f"{type(e).__name__}: {str(e)[:300]}")}
     if port in _LAST_VERIFIED:
-        return dict(_LAST_VERIFIED[port])
+        return {k: v for k, v in _LAST_VERIFIED[port].items() if not k.startswith("_")}
     try:
         return assert_served_config(base_url)
     except Exception as e:  # noqa: BLE001 — never block a run on provenance; entry points refuse
