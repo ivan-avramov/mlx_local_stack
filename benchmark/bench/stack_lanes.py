@@ -489,12 +489,26 @@ def skip_reason(longrepr):
     return match.group(2) if match else text
 
 
+_CRASH_LINE = re.compile(r"^(\S+:\d+: [A-Za-z_][\w.]*)$")
+
+
+def _crash_line(text):
+    """The last line of a pytest traceback when it is the crash location + exception type (run-independent), else None."""
+    lines = [l.strip() for l in str(text or "").splitlines() if l.strip()]
+    match = _CRASH_LINE.match(lines[-1]) if lines else None
+    return match.group(1) if match else None
+
+
 def outcomes(doc):
     """{nodeid: [(phase, outcome, kind, skip reason)]} from a lane manifest (`lanes.json`)."""
     out = {}
     for report in doc["reports"]:
-        out.setdefault(report["nodeid"], []).append(
-            (report["phase"], report["outcome"], report.get("kind"), report.get("skip_reason")))
+        # C450: an xfailed / xpassed node is identified by its marker's reason (`xfail`, pytest's `wasxfail`) and, for an
+        # xfail, the traceback's crash line (`<rel path>:<line>: <ExceptionType>`: a wrong-reason xfail still differs);
+        # the rest of the traceback embeds each run's own temp paths (L10). Real skips keep their reason.
+        xfail = report.get("xfail") if report.get("kind") in ("xfailed", "xpassed", "xpass_strict") else None
+        reason = ("xfail", xfail, _crash_line(report.get("skip_reason"))) if xfail is not None else report.get("skip_reason")
+        out.setdefault(report["nodeid"], []).append((report["phase"], report["outcome"], report.get("kind"), reason))
     for nodeid, reason in doc.get("collection_skips", []):
         out.setdefault(nodeid, []).append(("collect", "skipped", None, skip_reason(reason)))
     return out
