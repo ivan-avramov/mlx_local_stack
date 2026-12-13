@@ -72,19 +72,39 @@ def registry_kv(model: str, registry_path: str | None = None):
     return None
 
 
-def _worker_cmdline() -> str | None:
-    """Best-effort cmdline of the live `mlx_vlm.server` worker — the SERVING truth for draft
-    flags (AGENTS.md: verify at the worker cmdline, never the yaml alone). None when no worker
-    is observable or the platform/permissions refuse."""
+def _live_worker(registry_path: str | None = None, doc=None) -> dict | None:
+    """Facts ({pid, argv, env, ...}) of THE live worker: the sole `mlx_vlm.server` process listening on
+    the registry's `mlx_port` and descending from the verified router (M50's sole `:8000`-owner whose
+    program is mlx-serve). C448: never the first process whose argv merely mentions `mlx_vlm.server`;
+    a worker without a verified router (an orphan, a standalone server) is not the stack's. None when
+    unresolved (no router, no worker, an ambiguous or squatting listener, an unreadable registry)."""
     try:
-        import psutil
-        for p in psutil.process_iter(["pid", "cmdline"]):
-            cmd = " ".join(p.info.get("cmdline") or [])
-            if "mlx_vlm.server" in cmd:
-                return cmd
-    except Exception:  # noqa: BLE001 — best-effort; absent psutil / AccessDenied / gone
+        if doc is None:
+            path = str(paths.registry_path()) if registry_path is None else registry_path
+            with open(path) as f:
+                doc = yaml.safe_load(f)
+        doc = doc if isinstance(doc, dict) else {}
+        owner = router_owner(int(doc.get("manager_port", 8000)))
+        if not owner or not _is_router_argv(owner.get("argv")):
+            return None
+        if not _worker_argvs(doc):            # validates the listener, its program and its descent
+            return None
+        pids = _port_listener_pids(int(doc["mlx_port"]))
+        return _process_facts(pids[0]) if len(pids) == 1 else None
+    except Exception:  # noqa: BLE001 — best-effort provenance: unresolved reads "unknown"
         return None
-    return None
+
+
+def _worker_cmdline(registry_path: str | None = None, doc=None) -> str | None:
+    """Cmdline of THE live worker (`_live_worker`), the SERVING truth for its flags; None when unresolved."""
+    facts = _live_worker(registry_path, doc)
+    return (facts or {}).get("cmdline") or None
+
+
+def _worker_env(registry_path: str | None = None, doc=None) -> dict | None:
+    """Environment of THE live worker (`_live_worker`); None when unresolved or unreadable."""
+    env = (_live_worker(registry_path, doc) or {}).get("env")
+    return env if isinstance(env, dict) else None
 
 
 _DEFAULT_LOOKUP = object()   # sentinel: identify the worker by the mlx_port listener (_worker_argvs)
@@ -510,19 +530,20 @@ def _runtime_compatible(a: dict, b: dict) -> bool:
 
 
 # --------------------------------------------------------------- APC state (recorded, not measured)
-def _router_env() -> dict | None:
-    """Best-effort read of the live router process's environment. APC is a serving-layer knob
-    set on the ROUTER, not in the harness process, so it cannot be read from our own env.
-    Returns None when no router is found or the platform/permissions refuse."""
+def _router_env(port: int = 8000) -> dict | None:
+    """Environment of THE live router. APC is a serving-layer knob set on the ROUTER, not in the
+    harness process, so it cannot be read from our own env. C448: the router is the sole owner of
+    `port` (M50's identity, `router_owner`) whose PROGRAM is mlx-serve (`_is_router_argv`) — never the
+    first process whose argv merely mentions `mlx-serve` (a `git` on src/mlx-serve, an editor).
+    None when unresolved: no owner, an ambiguous or non-router owner, an unreadable environ."""
     try:
-        import psutil
-        for p in psutil.process_iter(["pid", "cmdline"]):
-            cmd = " ".join(p.info.get("cmdline") or [])
-            if "mlx-serve" in cmd or "mlx_vlm.server" in cmd:
-                return p.environ()
-    except Exception:  # noqa: BLE001 — best-effort; absent psutil / AccessDenied / gone
+        owner = router_owner(port)
+    except Exception:  # noqa: BLE001 — best-effort provenance: unresolved reads "unknown"
         return None
-    return None
+    if not owner or not _is_router_argv(owner.get("argv")):
+        return None
+    env = owner.get("env")
+    return env if isinstance(env, dict) else None
 
 
 def apc_state(process_env_lookup=_router_env) -> dict:
@@ -549,7 +570,7 @@ def apc_state(process_env_lookup=_router_env) -> dict:
     return {"apc_enabled": "unknown", "source": "unknown"}
 
 
-def session_retention_state(worker_lookup=_worker_cmdline) -> dict:
+def session_retention_state(worker_lookup=_worker_cmdline, worker_env_lookup=_worker_env) -> dict:
     """M48 served state: {"session_retain_prompt_end": "on"|"off"|"unknown", "session_retain_source"}.
 
     Precedence: the live worker's `--cache-session-retain-prompt-end` flag (the SERVING truth),
@@ -565,6 +586,15 @@ def session_retention_state(worker_lookup=_worker_cmdline) -> dict:
     m = re.search(r"--cache-session-retain-prompt-end\s+(\S+)", cmd)
     if m:
         return {"session_retain_prompt_end": m.group(1).lower(), "session_retain_source": "worker"}
+    try:
+        wenv = worker_env_lookup() if worker_env_lookup else None
+    except Exception:  # noqa: BLE001 — never block a run on provenance
+        wenv = None
+    if isinstance(wenv, dict) and wenv.get("MLX_VLM_SESSION_RETAIN_PROMPT_END") is not None:
+        # C448 / cold read R3: the fork reads its default in the WORKER's process; its environment decides
+        off = str(wenv["MLX_VLM_SESSION_RETAIN_PROMPT_END"]).strip().lower() in ("off", "0", "false", "no", "")
+        return {"session_retain_prompt_end": "off" if off else "on",     # the fork's own rule (generate/common.py)
+                "session_retain_source": "worker-env"}
     try:
         from mlx_vlm.generate.common import session_retain_prompt_end
     except Exception:  # noqa: BLE001 — a fork without the feature serves the old path
