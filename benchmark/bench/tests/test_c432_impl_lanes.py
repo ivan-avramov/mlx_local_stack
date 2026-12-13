@@ -230,7 +230,9 @@ def test_the_committed_policy_is_ready_and_carries_the_audited_classification():
     policy = L.load_policy()
     assert policy["version"] == 2 and policy["workers"] == 16 and policy["workers"] <= policy["max_workers"]
     # C447 validation (2026-12-12): test_m64_arm_oc_parity moved approved -> serial class b (host process scan under contention)
-    assert len(policy["approved"]) == 573 and len(policy["serial"]) == 62
+    # C447 re-validation census (2026-12-12, L4): 58 modules reaching the real proc_guard scan or the provenance name scans moved
+    # approved -> serial class b (test_m62_revision5 re-approved after the cold read)
+    assert len(policy["approved"]) == 515 and len(policy["serial"]) == 120
     ok, why, _ = L.shared_state(policy)
     assert ok, why
     stale = [f for f, r in L.classify(list(policy["approved"]), policy).items() if r["lane"] != "parallel"]

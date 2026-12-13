@@ -189,10 +189,20 @@ def attribute(failures, probes, docker_modules):
     return out
 
 
+def _read(fn):
+    """One descriptive psutil read; None when it refuses (psutil's macOS proc_cmdline raises SystemError mid-exit, P585 / L5)."""
+    try:
+        return fn()
+    except Exception:  # noqa: BLE001 -- descriptive only; membership and kills never depend on it
+        return None
+
+
 def _record(proc, by, home):
-    cmd = " ".join(proc.info.get("cmdline") or [])[:300].replace(home, "$HOME")
-    return dict(pid=proc.info["pid"], name=proc.info.get("name"), cmdline=cmd, by=by,
-                age_s=round(time.time() - (proc.info.get("create_time") or time.time()), 1))
+    argv = _read(proc.cmdline)
+    cmd = (" ".join(argv) if argv is not None else "<unreadable>")[:300].replace(home, "$HOME")
+    started = _read(proc.create_time)
+    return dict(pid=proc.pid, name=_read(proc.name), cmdline=cmd, by=by,
+                age_s=round(time.time() - (started or time.time()), 1))
 
 
 def sweep(token, exclude=()):
@@ -205,7 +215,7 @@ def sweep(token, exclude=()):
         return [dict(error="psutil unavailable: survivors not swept")]
     home = str(Path.home())
     found = []
-    for proc in psutil.process_iter(["pid", "name", "cmdline", "create_time"]):
+    for proc in psutil.process_iter(["pid"]):         # L5: no cmdline prefetch (it can raise SystemError mid-iteration)
         if proc.info["pid"] in exclude:
             continue
         try:
@@ -214,7 +224,7 @@ def sweep(token, exclude=()):
             row = _record(proc, "run token", home)
             proc.kill()
             found.append(row)
-        except (psutil.NoSuchProcess, psutil.AccessDenied, psutil.ZombieProcess, OSError):
+        except (psutil.NoSuchProcess, psutil.AccessDenied, psutil.ZombieProcess, OSError, SystemError):
             continue
     return found
 
@@ -226,14 +236,21 @@ def _group_members(pgid, exclude=()):
     except ImportError:
         return None
     out = []
-    for proc in psutil.process_iter(["pid", "name", "cmdline", "create_time"]):
+    for proc in psutil.process_iter(["pid"]):         # L5: no cmdline prefetch (it can raise SystemError mid-iteration)
         if proc.info["pid"] in exclude:
             continue
         try:
-            if os.getpgid(proc.info["pid"]) == pgid and proc.status() != psutil.STATUS_ZOMBIE:
-                out.append(proc)
+            if os.getpgid(proc.info["pid"]) != pgid:
+                continue
         except (psutil.NoSuchProcess, psutil.AccessDenied, psutil.ZombieProcess, OSError):
             continue
+        try:
+            if proc.status() != psutil.STATUS_ZOMBIE:
+                out.append(proc)
+        except (psutil.NoSuchProcess, psutil.ZombieProcess):
+            continue
+        except (psutil.AccessDenied, SystemError, OSError):
+            out.append(proc)                         # L5: a group member whose state cannot be read counts as alive
     return out
 
 
@@ -296,10 +313,19 @@ def sweep_pending(token, exclude=()):
         if proc.info["pid"] in exclude:
             continue
         try:
-            if proc.environ().get(RUN_TOKEN_ENV) == token and proc.status() != psutil.STATUS_ZOMBIE:
-                return True
+            if proc.environ().get(RUN_TOKEN_ENV) != token:
+                continue
         except (psutil.NoSuchProcess, psutil.AccessDenied, psutil.ZombieProcess, OSError):
             continue
+        except SystemError:
+            return True             # L5: unreadable mid-exit (psutil macOS) -- unverified, never "empty"; the drain retries
+        try:
+            if proc.status() != psutil.STATUS_ZOMBIE:
+                return True
+        except (psutil.NoSuchProcess, psutil.ZombieProcess):
+            continue
+        except (psutil.AccessDenied, SystemError, OSError):
+            return True             # L5: a token carrier whose state cannot be read counts as pending
     return False
 
 
