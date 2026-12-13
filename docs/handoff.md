@@ -2,7 +2,7 @@
 
 THE one handoff. Read this, then `docs/PLAN.md` rows **M86** / **M87**, then `docs/open-questions.md` top entries (newest first,
 down to C433). Model names: FULL registry names. Review rounds: 3 per artifact. In-session ids never enter records (C445); designer
-lead calls use `L<n>`. Decisions: next **C450**; lead calls next **L10**. Standing authority C394 / C398 / C400 / C401 / C403.
+lead calls use `L<n>`. Decisions: next **C451**; lead calls next **L11**. Standing authority C394 / C398 / C400 / C401 / C403.
 
 Operator stance: practical quality; the designer decides within its authority as recorded lead calls; the operator sees major calls
 and every declined blocker / major of a review. Every push needs its own word. Reply format: the global `~/.config/AGENTS.md`.
@@ -13,12 +13,14 @@ L9: without it `POLYGLOT_DIR` / `NLTK_DATA` are unset and 8 tests skip), PATH = 
 
 ## In flight (check first)
 
-- The serial reference of `fe87e69a9` (`local_gate reference --sha`), started 08:13 on 2026-12-13, ≈ 3.5 h:
-  `$STACK_WORKDIR/gate-widen/validation7/queue.status` (`reference rc=` then `done`); log `validation7/reference.log`. A mismatch
-  is a recorded finding (C439): the differing modules go to the quarantine list, never a retry.
-- Pushes approved by C449 (2) on a matching reference, not yet made: `main` (gated sha `fe87e69a9`, receipt
-  `gate/stack-fe87e69a9ef2…-3aa82c586710.json`, PASS; later docs-only commits pass as docs-only) and `evidence` (`37003f4ce`,
-  the W4 served scratch + arm router logs, data-only).
+- `$STACK_WORKDIR/gate-widen/validation8/queue.status`: the widened gate of `e0986fdb2` (started 14:40 on 2026-12-13, ≈ 90 min)
+  then its serial reference (≈ 3.5 h). Logs `validation8/{gate16,reference}.log`.
+- Pushes approved by C449 (2) / C450 on a matching reference, not yet made: `main` (the gated head `e0986fdb2` plus the docs-only
+  commits after it) and `evidence` (`37003f4ce`, the W4 served scratch + arm router logs, data-only). On a mismatch: no push, the
+  C439 route.
+- History: the first PASS (`fe87e69a9`) had a reference false positive (L10: an xfail compared by its traceback, which embeds
+  per-run temp paths); C450 fixed the comparator (reason + crash line), lifted the quarantine entry and asked for a new gate +
+  reference before the push.
 
 ## What session 38 did
 
