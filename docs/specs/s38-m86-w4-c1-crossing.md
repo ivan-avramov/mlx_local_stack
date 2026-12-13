@@ -1,4 +1,4 @@
-# M86 W4 C1 — the crossing leg (the mixture): spec v0.3 (session 38, after review round 2 of 3)
+# M86 W4 C1 — the crossing leg (the mixture): spec v0.4 (session 38, after review round 3 of 3 — the cap)
 
 Parent: `docs/specs/s37-m86-w4-gated-verify.md` (W4, accepted C438; C1 owed before the adoption call). Model
 `Qwen3.8-27B-Fable-Distill-OptiQ-4.5bpw-mixed`, MTP ON as shipped. Arms: X (`m72_exact`), V (`m72_v1`, shipped C412), V_T (W4 forks
@@ -37,8 +37,8 @@ bound a loss, not find a small one. The mechanical part carries the sensitivity.
   ≥ T `mma`); mode-independent routes (`native:verify` on the last layer, the short-block, k > 5 and gapped / `per_query:*`
   branches of the parent's Design 1) are exempt and listed, not checked; (2) V_T's ids equal X's through the last token emitted
   before V_T's first gated block with first query length ≥ T (from the trace, not a fixed margin); an item where V_T has no such
-  block compares the complete ids and the termination reason; (3) every crossing item — X's ids reach `T − p` tokens — has ≥ 1 V_T
-  `mma` block. Same-arm repeat control on 4 items (V_T twice: ids identical).
+  block compares the complete ids and the termination reason; (3) every crossing item — X's trace holds a gated verify block whose first query length is ≥ T — has ≥ 1
+  V_T `mma` block. Same-arm repeat control on 4 items (V_T twice: ids identical).
 - A (1) or (3) violation on any item → FAIL (deterministic: a design defect, back to the fork). A (2) violation → that item reruns
   on both arms once: reproduced → FAIL; not reproduced → INCONCLUSIVE (unstable).
 
@@ -68,8 +68,8 @@ bound a loss, not find a small one. The mechanical part carries the sensitivity.
   history form of the answer) plus a follow-up question. Expected: the worker's session record after turn 1 shows retirement at the
   retention boundary plus the canonical assistant turn (retained length = the recorded boundary + canonical length; no generated
   token retained); turn 2's `cached_tokens` ≥ that retained length − 16 (reuse shown, not a miss) and ≤ it (nothing beyond it);
-  turn 2's first gated block takes the gate's route for its full first query length (turn 2's served `prompt_tokens`, which
-  includes the reused prefix), traced as in C1a.
+  turn 2's first gated block takes the gate's route for its traced first query length (`lengths[0]`, which includes the reused
+  prefix and the pending first token MTP sampled from prefill — not the served `prompt_tokens`), traced as in C1a.
 - Outcome: as expected → the case is recorded "not reachable on the shipped path (thinking ON, legacy session cache)" and named in
   M87 stage 3's scope; not as expected → C1 INCONCLUSIVE and the case gets its own leg (spec amendment).
 
@@ -85,7 +85,8 @@ bound a loss, not find a small one. The mechanical part carries the sensitivity.
 
 - **FAIL:** C1a (1) or (3) on any item; C1a (2) reproduced on the rerun; C1d below-T bit inequality — a design defect, back to the
   fork.
-- **INCONCLUSIVE** (no adoption recommendation; rerun the part after the cause is fixed): C1a (2) not reproduced on the rerun; C1b
+- **INCONCLUSIVE** (no adoption recommendation; rerun the part after the cause is fixed): any same-arm repeat-control mismatch
+  (C1a or C1b: the instrument is unstable); C1a (2) not reproduced on the rerun; C1b
   coverage < 80 % or a placement refusal that leaves < 72 items; a V floor miss; C1c not as expected; C1d below-T rows missing
   after one replacement; any part's evidence incomplete (missing rows, transport errors — which abort, never grade).
 - **PASS:** none of the above AND C1b's decision test PASS AND V_T's per-task floors met.
@@ -127,3 +128,10 @@ with the mode-independent routes exempt (Sonnet N2); C1c sequential sessions wit
 (`cached_tokens` ≥ retained − 16) and the route by turn 2's full first query length, not the reused length (Sonnet N1, Sol);
 the floor branches (V miss INCONCLUSIVE, V_T-only miss quality non-pass, X descriptive); the C1b arm order (blocks of 24, rotated);
 C1d's mandatory below-T rows. GLM: no new defect. Round 3 (the cap) is the final verify before the build.
+
+Round 3 of 3, the cap (same panel; `$STACK_WORKDIR/reviews/s38/c1-spec-r3/`): round-2 items RESOLVED except three, fixed in v0.4
+without a further round (both Sol and Sonnet, independently): crossing defined by X's trace holding a gated block with first query
+length ≥ T (a straddling last block could FAIL a correct run under "X's ids reach `T − p`"); C1c's route keyed on the traced
+`lengths[0]` (MTP's pending first token makes the served `prompt_tokens` off by one at the edge); a repeat-control mismatch →
+INCONCLUSIVE (the branch v0.3's rewrite dropped). GLM: no new defects. Residual to the operator: C1c shows retention provenance by
+length and the route trace, not by KV content (Sol PARTIAL; Sonnet accepts — a generated-KV retention would change the length).
