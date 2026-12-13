@@ -114,10 +114,27 @@ def _leg_item(it, arm, session):
 
 
 # ----------------------------------------------------------------------------------------------------------------- git
+# L8 (session 38): Apple Git 2.54 under concurrent load occasionally fails to create a loose object's temporary file with
+# EINVAL (reproduced 1 in 80 module runs at 16-way; once in the widened gate). Only that exact transient, only on
+# `hash-object -w` (it writes nothing before the failure; a replay is identical), is retried; each recovery is reported.
+_GIT_TRANSIENT = b"unable to create temporary file: Invalid argument"
+GIT_TRANSIENT_RETRIES = 3
+
+
 def git(repo, *args, input=None, env=None):
     e = dict(os.environ, GIT_AUTHOR_NAME="t", GIT_AUTHOR_EMAIL="t@example.invalid", GIT_COMMITTER_NAME="t",
              GIT_COMMITTER_EMAIL="t@example.invalid", GIT_CONFIG_NOSYSTEM="1", GIT_CONFIG_GLOBAL=os.devnull, **(env or {}))
-    return subprocess.run(["git", *args], cwd=repo, input=input, capture_output=True, check=True, env=e).stdout
+    for attempt in range(GIT_TRANSIENT_RETRIES):
+        r = subprocess.run(["git", *args], cwd=repo, input=input, capture_output=True, check=False, env=e)
+        if r.returncode == 0:
+            return r.stdout
+        retryable = args[:2] == ("hash-object", "-w") and r.returncode == 128 and _GIT_TRANSIENT in r.stderr
+        if not retryable or attempt == GIT_TRANSIENT_RETRIES - 1:
+            raise subprocess.CalledProcessError(r.returncode, ["git", *args], r.stdout, r.stderr) from RuntimeError(
+                f"git {' '.join(args[:3])} failed: {r.stderr.decode(errors='replace').strip()[:300]}")
+        print(f"[aa_world] L8: git hash-object EINVAL transient, retry {attempt + 1} of {GIT_TRANSIENT_RETRIES - 1}",
+              file=sys.stderr)
+    raise AssertionError("unreachable")
 
 
 def evidence_commit(repo, blobs, base=None):
