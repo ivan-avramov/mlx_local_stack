@@ -2,7 +2,7 @@
 
 THE one handoff. Read this, then `docs/PLAN.md` rows **M86** / **M87**, then `docs/open-questions.md` top entries (newest first,
 down to C433). Model names: FULL registry names. Review rounds: 3 per artifact. In-session ids never enter records (C445); designer
-lead calls use `L<n>`. Decisions: next **C449**; lead calls next **L10**. Standing authority C394 / C398 / C400 / C401 / C403.
+lead calls use `L<n>`. Decisions: next **C450**; lead calls next **L10**. Standing authority C394 / C398 / C400 / C401 / C403.
 
 Operator stance: practical quality; the designer decides within its authority as recorded lead calls; the operator sees major calls
 and every declined blocker / major of a review. Every push needs its own word. Reply format: the global `~/.config/AGENTS.md`.
@@ -16,7 +16,7 @@ L9: without it `POLYGLOT_DIR` / `NLTK_DATA` are unset and 8 tests skip), PATH = 
 - The serial reference of `fe87e69a9` (`local_gate reference --sha`), started 08:13 on 2026-12-13, ≈ 3.5 h:
   `$STACK_WORKDIR/gate-widen/validation7/queue.status` (`reference rc=` then `done`); log `validation7/reference.log`. A mismatch
   is a recorded finding (C439): the differing modules go to the quarantine list, never a retry.
-- Pushes not yet made (each needs the operator's word): `main` (gated sha `fe87e69a9`, receipt
+- Pushes approved by C449 (2) on a matching reference, not yet made: `main` (gated sha `fe87e69a9`, receipt
   `gate/stack-fe87e69a9ef2…-3aa82c586710.json`, PASS; later docs-only commits pass as docs-only) and `evidence` (`37003f4ce`,
   the W4 served scratch + arm router logs, data-only).
 
@@ -46,8 +46,7 @@ L9: without it `POLYGLOT_DIR` / `NLTK_DATA` are unset and 8 tests skip), PATH = 
    C1d V_T arm in the W2 spike; then GPU ≈ 1–1.5 days; then the W4 adoption ask (stack submodule bump + registry key).
 3. M87 stage 1 spec (scope C434 / C435; APC disk namespace must cover the TQ4 mode; C1c names the reused-verify-written-prefix case
    for M87 stage 3).
-4. Open for the operator: P4 of session 38 was "accept the ≈ 90 min gate; contention-tolerant chain-test timers later as their own
-   proposal" — not yet answered; re-raise.
+4. Contention-tolerant chain-test timers (C449 (1)): their own proposal, when the queue allows.
 5. Drafter trace (content-stratified) only if the GPU is idle.
 
 ## Worktrees and scratch (each: resolution)
