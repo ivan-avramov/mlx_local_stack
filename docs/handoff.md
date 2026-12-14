@@ -36,8 +36,8 @@ L9: without it `POLYGLOT_DIR` / `NLTK_DATA` are unset and 8 tests skip), PATH = 
 
 ## NEXT (in order)
 
-1. Push (C451): `evidence` `76058fa22` (harvested, local) and the archive refs `refs/archive/s37/w4-served-{x,v,vt}`, plus the
-   docs-only `main` commits; then `$STACK_WORKDIR/gate-widen/` and `evidence-stage/` → scratch; the session-37 `fe-w4/{impl,tw}`,
+1. Housekeeping (C451 pushed: `evidence` `b56ea2d18`, archive refs `refs/archive/s37/w4-served-{x,v,vt}`):
+   `$STACK_WORKDIR/gate-widen/` and `evidence-stage/` → scratch; the session-37 `fe-w4/{impl,tw}`,
    `fe-gate/`, `fe-gate5/`, `fe-served/` helper copies → remove (keep their `*.diff` / `*.json`).
 2. **M86 W4 C1 build** (four-eyes light, spec v0.4): C1a in-process id / block-route harness (a per-block route trace in the fork
    if none exists — a fork change needs its own word if it touches shipped code), C1b / C1c served instrument on the C444 pattern,
