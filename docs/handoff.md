@@ -13,8 +13,9 @@ L9: without it `POLYGLOT_DIR` / `NLTK_DATA` are unset and 8 tests skip), PATH = 
 
 ## In flight (check first)
 
-- Nothing running. C432 validated (L11): widened PASS + serial reference MATCH on `e0986fdb2`. `main` and `evidence` pushed under
-  C449 (2) / C450 (see the push record in the git log / L11).
+- Nothing running. C432 validated (L11): widened PASS + serial reference MATCH on `e0986fdb2`. Pushed 2026-12-13 under C449 (2) /
+  C450: `main` `e205908ce..e0986fdb2` (level full) then `..e9689595a` (docs-only); `evidence` `e8b3f9189..37003f4ce` (data-only).
+  Commits after `e9689595a` are local (docs-only; a push needs its own word).
 
 ## What session 38 did
 
@@ -35,8 +36,11 @@ L9: without it `POLYGLOT_DIR` / `NLTK_DATA` are unset and 8 tests skip), PATH = 
 
 ## NEXT (in order)
 
-1. Housekeeping after the push: `$STACK_WORKDIR/gate-widen/` and `evidence-stage/s38-w4-served/` → scratch; the session-37
-   `fe-w4/{impl,tw}`, `fe-gate/`, `fe-gate5/`, `fe-served/` helper copies → remove (keep their `*.diff` / `*.json`).
+1. Housekeeping: `$STACK_WORKDIR/gate-widen/` (validation1–8, scan-census, git128-repro logs) is CITED by L2–L11 → harvest
+   the cited logs + receipts summaries to `evidence` (`bench.evidence_backfill`, post-harvest scan), push with its own word, then
+   scratch; `evidence-stage/s38-w4-served/` → scratch (pushed); the session-37 `fe-w4/{impl,tw}`, `fe-gate/`, `fe-gate5/`,
+   `fe-served/` helper copies → remove (keep their `*.diff` / `*.json`). The archive refs `refs/archive/s37/w4-served-{x,v,vt}`
+   (C420) are local only: publish with their records on the operator's word.
 2. **M86 W4 C1 build** (four-eyes light, spec v0.4): C1a in-process id / block-route harness (a per-block route trace in the fork
    if none exists — a fork change needs its own word if it touches shipped code), C1b / C1c served instrument on the C444 pattern,
    C1d V_T arm in the W2 spike; then GPU ≈ 1–1.5 days; then the W4 adoption ask (stack submodule bump + registry key).
