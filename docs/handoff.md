@@ -2,7 +2,7 @@
 
 THE one handoff. Read this, then `docs/PLAN.md` rows **M86** / **M87**, then `docs/open-questions.md` top entries (newest first,
 down to C433). Model names: FULL registry names. Review rounds: 3 per artifact. In-session ids never enter records (C445); designer
-lead calls use `L<n>`. Decisions: next **C451**; lead calls next **L11**. Standing authority C394 / C398 / C400 / C401 / C403.
+lead calls use `L<n>`. Decisions: next **C451**; lead calls next **L12**. Standing authority C394 / C398 / C400 / C401 / C403.
 
 Operator stance: practical quality; the designer decides within its authority as recorded lead calls; the operator sees major calls
 and every declined blocker / major of a review. Every push needs its own word. Reply format: the global `~/.config/AGENTS.md`.
@@ -13,14 +13,8 @@ L9: without it `POLYGLOT_DIR` / `NLTK_DATA` are unset and 8 tests skip), PATH = 
 
 ## In flight (check first)
 
-- `$STACK_WORKDIR/gate-widen/validation8/queue.status`: the widened gate of `e0986fdb2` (started 14:40 on 2026-12-13, ≈ 90 min)
-  then its serial reference (≈ 3.5 h). Logs `validation8/{gate16,reference}.log`.
-- Pushes approved by C449 (2) / C450 on a matching reference, not yet made: `main` (the gated head `e0986fdb2` plus the docs-only
-  commits after it) and `evidence` (`37003f4ce`, the W4 served scratch + arm router logs, data-only). On a mismatch: no push, the
-  C439 route.
-- History: the first PASS (`fe87e69a9`) had a reference false positive (L10: an xfail compared by its traceback, which embeds
-  per-run temp paths); C450 fixed the comparator (reason + crash line), lifted the quarantine entry and asked for a new gate +
-  reference before the push.
+- Nothing running. C432 validated (L11): widened PASS + serial reference MATCH on `e0986fdb2`. `main` and `evidence` pushed under
+  C449 (2) / C450 (see the push record in the git log / L11).
 
 ## What session 38 did
 
@@ -41,8 +35,8 @@ L9: without it `POLYGLOT_DIR` / `NLTK_DATA` are unset and 8 tests skip), PATH = 
 
 ## NEXT (in order)
 
-1. Read the reference result; on a match record it (lead note) and ask the operator for the pushes (`main`, `evidence`); on a
-   mismatch, the quarantine + finding route (C439).
+1. Housekeeping after the push: `$STACK_WORKDIR/gate-widen/` and `evidence-stage/s38-w4-served/` → scratch; the session-37
+   `fe-w4/{impl,tw}`, `fe-gate/`, `fe-gate5/`, `fe-served/` helper copies → remove (keep their `*.diff` / `*.json`).
 2. **M86 W4 C1 build** (four-eyes light, spec v0.4): C1a in-process id / block-route harness (a per-block route trace in the fork
    if none exists — a fork change needs its own word if it touches shipped code), C1b / C1c served instrument on the C444 pattern,
    C1d V_T arm in the W2 spike; then GPU ≈ 1–1.5 days; then the W4 adoption ask (stack submodule bump + registry key).
