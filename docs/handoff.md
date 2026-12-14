@@ -9,7 +9,7 @@ and every declined blocker / major of a review. Every push needs its own word. R
 Four-eyes: specs state supported conditions + threat model; adopt only findings that fail under them (memory `four-eyes-judging-bar`).
 Every detached launch gets a notifying waiter. **Gate launches source the machine config** (`set -a; . "${XDG_CONFIG_HOME:-$HOME/.config}/mlx_local_stack/config.sh"; set +a`;
 L9: without it `POLYGLOT_DIR` / `NLTK_DATA` are unset and 8 tests skip), PATH = the operator's + `$HOME/.orbstack/bin`, via
-`scripts/clean_agent_env.sh`; 140 W AC, battery ≥ 80 %. Template: `$STACK_WORKDIR/gate-widen/validation7/queue.sh`.
+`scripts/clean_agent_env.sh`; 140 W AC, battery ≥ 80 %. Template: `git show origin/evidence:gate-widen/validation7/queue.sh`.
 
 ## In flight (check first)
 
@@ -50,8 +50,8 @@ L9: without it `POLYGLOT_DIR` / `NLTK_DATA` are unset and 8 tests skip), PATH = 
 ## Worktrees and scratch (each: resolution)
 
 - None besides `main`. `$STACK_WORKDIR/gate-widen/` and the s38 `evidence-stage/` dirs: harvested (C451) and removed. Gate
-  queue template for the next gate: copy `validation7/queue.sh` from git history of this handoff's description (source the machine
-  config, operator PATH + OrbStack, `scripts/clean_agent_env.sh`, `local_gate run --repo stack --sha …` then `reference --sha …`).
+  queue template for the next gate: `git show origin/evidence:gate-widen/validation7/queue.sh` (sources the machine config, operator
+  PATH + OrbStack, `scripts/clean_agent_env.sh`, `local_gate run --repo stack --sha …` then `reference --sha …`).
 - `$STACK_WORKDIR/reviews/s38/`: keep (serial-census, l5-drain, l7-timers, l8-git, c448-r1/r2, c1-spec-r1..r3).
 - `$STACK_WORKDIR/fe-w4/{impl,tw}`, `fe-gate/`, `fe-gate5/`, `fe-served/`: helper copies from session 37 — remove after the push
   (their diffs / ledgers under `reviews/s37/` and the `*.diff` / `*.json` files stay).
