@@ -36,8 +36,8 @@ L9: without it `POLYGLOT_DIR` / `NLTK_DATA` are unset and 8 tests skip), PATH = 
 
 ## NEXT (in order)
 
-1. Housekeeping (C451 pushed: `evidence` `b56ea2d18`, archive refs `refs/archive/s37/w4-served-{x,v,vt}`):
-   `$STACK_WORKDIR/gate-widen/` and `evidence-stage/` → scratch; the session-37 `fe-w4/{impl,tw}`,
+1. Housekeeping (C451 pushed: `evidence` `b56ea2d18`, archive refs `refs/archive/s37/w4-served-{x,v,vt}`; `$STACK_WORKDIR/gate-widen/`
+   and the s38 `evidence-stage/` dirs removed): the session-37 `fe-w4/{impl,tw}`,
    `fe-gate/`, `fe-gate5/`, `fe-served/` helper copies → remove (keep their `*.diff` / `*.json`).
 2. **M86 W4 C1 build** (four-eyes light, spec v0.4): C1a in-process id / block-route harness (a per-block route trace in the fork
    if none exists — a fork change needs its own word if it touches shipped code), C1b / C1c served instrument on the C444 pattern,
@@ -49,8 +49,9 @@ L9: without it `POLYGLOT_DIR` / `NLTK_DATA` are unset and 8 tests skip), PATH = 
 
 ## Worktrees and scratch (each: resolution)
 
-- None besides `main`. `$STACK_WORKDIR/gate-widen/` (validation1–7, scan-census, git128-repro logs, `validate_run.py`): keep until
-  the push, then scratch. `$STACK_WORKDIR/evidence-stage/s38-w4-served/`: scratch after the `evidence` push.
+- None besides `main`. `$STACK_WORKDIR/gate-widen/` and the s38 `evidence-stage/` dirs: harvested (C451) and removed. Gate
+  queue template for the next gate: copy `validation7/queue.sh` from git history of this handoff's description (source the machine
+  config, operator PATH + OrbStack, `scripts/clean_agent_env.sh`, `local_gate run --repo stack --sha …` then `reference --sha …`).
 - `$STACK_WORKDIR/reviews/s38/`: keep (serial-census, l5-drain, l7-timers, l8-git, c448-r1/r2, c1-spec-r1..r3).
 - `$STACK_WORKDIR/fe-w4/{impl,tw}`, `fe-gate/`, `fe-gate5/`, `fe-served/`: helper copies from session 37 — remove after the push
   (their diffs / ledgers under `reviews/s37/` and the `*.diff` / `*.json` files stay).
