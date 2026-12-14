@@ -2,7 +2,7 @@
 
 THE one handoff. Read this, then `docs/PLAN.md` rows **M86** / **M87**, then `docs/open-questions.md` top entries (newest first,
 down to C433). Model names: FULL registry names. Review rounds: 3 per artifact. In-session ids never enter records (C445); designer
-lead calls use `L<n>`. Decisions: next **C451**; lead calls next **L12**. Standing authority C394 / C398 / C400 / C401 / C403.
+lead calls use `L<n>`. Decisions: next **C452**; lead calls next **L12**. Standing authority C394 / C398 / C400 / C401 / C403.
 
 Operator stance: practical quality; the designer decides within its authority as recorded lead calls; the operator sees major calls
 and every declined blocker / major of a review. Every push needs its own word. Reply format: the global `~/.config/AGENTS.md`.
@@ -36,11 +36,9 @@ L9: without it `POLYGLOT_DIR` / `NLTK_DATA` are unset and 8 tests skip), PATH = 
 
 ## NEXT (in order)
 
-1. Housekeeping: `$STACK_WORKDIR/gate-widen/` (validation1–8, scan-census, git128-repro logs) is CITED by L2–L11 → harvest
-   the cited logs + receipts summaries to `evidence` (`bench.evidence_backfill`, post-harvest scan), push with its own word, then
-   scratch; `evidence-stage/s38-w4-served/` → scratch (pushed); the session-37 `fe-w4/{impl,tw}`, `fe-gate/`, `fe-gate5/`,
-   `fe-served/` helper copies → remove (keep their `*.diff` / `*.json`). The archive refs `refs/archive/s37/w4-served-{x,v,vt}`
-   (C420) are local only: publish with their records on the operator's word.
+1. Push (C451): `evidence` `76058fa22` (harvested, local) and the archive refs `refs/archive/s37/w4-served-{x,v,vt}`, plus the
+   docs-only `main` commits; then `$STACK_WORKDIR/gate-widen/` and `evidence-stage/` → scratch; the session-37 `fe-w4/{impl,tw}`,
+   `fe-gate/`, `fe-gate5/`, `fe-served/` helper copies → remove (keep their `*.diff` / `*.json`).
 2. **M86 W4 C1 build** (four-eyes light, spec v0.4): C1a in-process id / block-route harness (a per-block route trace in the fork
    if none exists — a fork change needs its own word if it touches shipped code), C1b / C1c served instrument on the C444 pattern,
    C1d V_T arm in the W2 spike; then GPU ≈ 1–1.5 days; then the W4 adoption ask (stack submodule bump + registry key).
