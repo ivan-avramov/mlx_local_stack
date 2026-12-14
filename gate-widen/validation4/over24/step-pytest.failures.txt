@@ -1,0 +1,311 @@
+[stack_suite] canonical
+[stack_suite] parallel
+15221 passed, 3 skipped, 1 xfailed in 1153.34s (0:19:13)
+[stack_suite] serial
+=================================== FAILURES ===================================
+___________ test_generate_restart_refusal_is_fatal_not_an_error_row ____________
+
+port = 8000
+
+>   monkeypatch.setattr(P, "router_owner", lambda port: next(seq))
+                                                        ^^^^^^^^^
+E   StopIteration
+
+bench/tests/test_m50_entrypoints.py:330: StopIteration
+
+The above exception was the direct cause of the following exception:
+
+tmp_path = PosixPath('/private/var/folders/pq/fsq8f18n1pd_g1_nhpcfm0sc0000gp/T/pytest-of-<user>/pytest-5800/test_generate_restart_refusal_0')
+monkeypatch = <_pytest.monkeypatch.MonkeyPatch object at 0x1170f1640>
+
+    def test_generate_restart_refusal_is_fatal_not_an_error_row(tmp_path, monkeypatch):
+        """Codex #2 P16: a refusal after an auto-restart used to become an ordinary error row and the
+        run continued on the wrong router. It must abort the run: no further probes, nonzero exit."""
+        G, calls, n = _run_with_restart(tmp_path, monkeypatch, [_good(tmp_path, 1), None])
+        with pytest.raises(P.ServedConfigError):
+>           G.run(["m"], ["aime"], {}, restart_fn=lambda: calls.append("restart"))
+
+bench/tests/test_m50_entrypoints.py:346: 
+_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ 
+bench/generate.py:757: in run
+    _transport_abort(pairs, model, b, it["id"], sample, e,
+_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ 
+
+pairs = {('m', 'aime')}, model = 'm', bench = 'aime', item = 't1', sample = 0
+error = StopIteration(), elapsed = 0.0002125827595591545
+served = {'pid': 1, 'config': '$HOME/ws/mlx_local_stack_workdir/gate-widen/validate-scratch/stack-cc1c4c377968-1797153338113697..._stack_workdir/gate-widen/validate-scratch/stack-cc1c4c377968-1797153338113697000/main_models.yaml', 'port': 8000, ...}
+tune = None
+
+    def _transport_abort(pairs, model, bench, item, sample, error, elapsed, served, tune):
+        from . import provenance
+        summary = type(error).__name__
+        try:
+            summary = _abort_error(error)
+            stamp = {"item": item, "sample": sample, "bench": bench, "model": model,
+                     "error": summary, "elapsed_s": float(elapsed),
+                     "ts": datetime.now(timezone.utc).isoformat()}
+            manifests = []
+            stamp_errors = []
+    
+            def stamp_failed(m, b, exc):
+                detail = f"{m}/{b}: {_abort_error(exc)}"
+                stamp_errors.append(detail)
+                print(f"[generate] warning: transport-abort stamp for item {item}: {detail}",
+                      file=sys.stderr, flush=True)
+    
+            for m, b in sorted(pairs):
+                try:
+                    path = result_path(m, b, tune=tune)
+                    mp = path.with_suffix(".manifest.json")
+                    if not mp.exists():
+                        raise FileNotFoundError("manifest does not exist; no stamp written")
+                    manifest = json.loads(mp.read_text())
+                    _archive_transport_abort(manifest)
+                    rows = sum(bool(line.strip()) for line in path.read_text().splitlines()) if path.exists() else 0
+                    manifest["transport_abort"] = {**stamp, "rows_on_disk": rows}
+                    _write_manifest(mp, manifest)
+                    manifests.append((m, b, mp, manifest))
+                except BaseException as exc:  # the original transport error must remain fatal
+                    stamp_failed(m, b, exc)
+            try:
+                provenance.assert_served_config_unchanged(served, client.BASE)
+                served_check = "unchanged"
+            except BaseException as exc:  # includes interrupts: never escape into run's Ctrl+C handler
+                served_check = _abort_error(exc)
+            # A failed final write must also be recorded on earlier successful manifests.
+            # Each failed manifest is removed, so retries are bounded by the pair count.
+            while manifests:
+                written = []
+                for m, b, mp, manifest in manifests:
+                    try:
+                        manifest["transport_abort"]["served_check"] = served_check
+                        if stamp_errors:
+                            manifest["transport_abort"]["stamp_errors"] = list(stamp_errors)
+                        _write_manifest(mp, manifest)
+                        written.append((m, b, mp, manifest))
+                    except BaseException as exc:
+                        stamp_failed(m, b, exc)
+                if len(written) == len(manifests):
+                    break
+                manifests = written
+        finally:
+>           raise client.TransportAbort(
+                f"[generate] aborted {model}/{bench}/{item} sample {sample}: {summary}") from error
+E           bench.client.TransportAbort: [generate] aborted m/aime/t1 sample 0: StopIteration:
+
+bench/generate.py:395: TransportAbort
+----------------------------- Captured stdout call -----------------------------
+[generate] 2 items remaining of 2 (1 models x ['aime'] x 1 sample(s)). chunk=30.0min, runway=all.
+  >> loaded m (0.0s)
+______ test_generate_successful_restart_refreshes_manifests_with_history _______
+
+port = 8000
+
+>   monkeypatch.setattr(P, "router_owner", lambda port: next(seq))
+                                                        ^^^^^^^^^
+E   StopIteration
+
+bench/tests/test_m50_entrypoints.py:330: StopIteration
+
+The above exception was the direct cause of the following exception:
+
+tmp_path = PosixPath('/private/var/folders/pq/fsq8f18n1pd_g1_nhpcfm0sc0000gp/T/pytest-of-<user>/pytest-5800/test_generate_successful_resta0')
+monkeypatch = <_pytest.monkeypatch.MonkeyPatch object at 0x1170f02c0>
+
+    def test_generate_successful_restart_refreshes_manifests_with_history(tmp_path, monkeypatch):
+        """Codex #2 P17: rows written after a restart must be attributed to the NEW router."""
+        G, calls, n = _run_with_restart(tmp_path, monkeypatch,
+                                        [_good(tmp_path, 1), _good(tmp_path, 2), _good(tmp_path, 2),
+                                         _good(tmp_path, 3), _good(tmp_path, 3),
+                                         _good(tmp_path, 3)])      # C106 exit check: one more lookup
+>       G.run(["m"], ["aime"], {}, restart_fn=lambda: calls.append("restart"))
+
+bench/tests/test_m50_entrypoints.py:358: 
+_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ 
+bench/generate.py:757: in run
+    _transport_abort(pairs, model, b, it["id"], sample, e,
+_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ 
+
+pairs = {('m', 'aime')}, model = 'm', bench = 'aime', item = 't1', sample = 0
+error = StopIteration(), elapsed = 0.0012638750486075878
+served = {'pid': 3, 'config': '$HOME/ws/mlx_local_stack_workdir/gate-widen/validate-scratch/stack-cc1c4c377968-1797153338113697..._stack_workdir/gate-widen/validate-scratch/stack-cc1c4c377968-1797153338113697000/main_models.yaml', 'port': 8000, ...}
+tune = None
+
+    def _transport_abort(pairs, model, bench, item, sample, error, elapsed, served, tune):
+        from . import provenance
+        summary = type(error).__name__
+        try:
+            summary = _abort_error(error)
+            stamp = {"item": item, "sample": sample, "bench": bench, "model": model,
+                     "error": summary, "elapsed_s": float(elapsed),
+                     "ts": datetime.now(timezone.utc).isoformat()}
+            manifests = []
+            stamp_errors = []
+    
+            def stamp_failed(m, b, exc):
+                detail = f"{m}/{b}: {_abort_error(exc)}"
+                stamp_errors.append(detail)
+                print(f"[generate] warning: transport-abort stamp for item {item}: {detail}",
+                      file=sys.stderr, flush=True)
+    
+            for m, b in sorted(pairs):
+                try:
+                    path = result_path(m, b, tune=tune)
+                    mp = path.with_suffix(".manifest.json")
+                    if not mp.exists():
+                        raise FileNotFoundError("manifest does not exist; no stamp written")
+                    manifest = json.loads(mp.read_text())
+                    _archive_transport_abort(manifest)
+                    rows = sum(bool(line.strip()) for line in path.read_text().splitlines()) if path.exists() else 0
+                    manifest["transport_abort"] = {**stamp, "rows_on_disk": rows}
+                    _write_manifest(mp, manifest)
+                    manifests.append((m, b, mp, manifest))
+                except BaseException as exc:  # the original transport error must remain fatal
+                    stamp_failed(m, b, exc)
+            try:
+                provenance.assert_served_config_unchanged(served, client.BASE)
+                served_check = "unchanged"
+            except BaseException as exc:  # includes interrupts: never escape into run's Ctrl+C handler
+                served_check = _abort_error(exc)
+            # A failed final write must also be recorded on earlier successful manifests.
+            # Each failed manifest is removed, so retries are bounded by the pair count.
+            while manifests:
+                written = []
+                for m, b, mp, manifest in manifests:
+                    try:
+                        manifest["transport_abort"]["served_check"] = served_check
+                        if stamp_errors:
+                            manifest["transport_abort"]["stamp_errors"] = list(stamp_errors)
+                        _write_manifest(mp, manifest)
+                        written.append((m, b, mp, manifest))
+                    except BaseException as exc:
+                        stamp_failed(m, b, exc)
+                if len(written) == len(manifests):
+                    break
+                manifests = written
+        finally:
+>           raise client.TransportAbort(
+                f"[generate] aborted {model}/{bench}/{item} sample {sample}: {summary}") from error
+E           bench.client.TransportAbort: [generate] aborted m/aime/t1 sample 0: StopIteration:
+
+bench/generate.py:395: TransportAbort
+----------------------------- Captured stdout call -----------------------------
+[generate] 2 items remaining of 2 (1 models x ['aime'] x 1 sample(s)). chunk=30.0min, runway=all.
+  >> loaded m (0.0s)
+___________ test_generate_restart_manifest_refresh_failure_is_fatal ____________
+
+port = 8000
+
+>   monkeypatch.setattr(P, "router_owner", lambda port: next(seq))
+                                                        ^^^^^^^^^
+E   StopIteration
+
+bench/tests/test_m50_entrypoints.py:330: StopIteration
+
+The above exception was the direct cause of the following exception:
+
+tmp_path = PosixPath('/private/var/folders/pq/fsq8f18n1pd_g1_nhpcfm0sc0000gp/T/pytest-of-<user>/pytest-5800/test_generate_restart_manifest0')
+monkeypatch = <_pytest.monkeypatch.MonkeyPatch object at 0x117154cb0>
+
+    def test_generate_restart_manifest_refresh_failure_is_fatal(tmp_path, monkeypatch):
+        """Codex #3 P22: a failed refresh used to be logged and the run went on with stale attribution."""
+        import os as _os
+        G, calls, n = _run_with_restart(tmp_path, monkeypatch, [_good(tmp_path, 1), _good(tmp_path, 2), _good(tmp_path, 2)])
+        monkeypatch.setattr(_os, "replace", lambda a, b: (_ for _ in ()).throw(PermissionError("ro")))
+        with pytest.raises(P.ServedConfigError, match="cannot refresh router"):
+>           G.run(["m"], ["aime"], {}, restart_fn=lambda: calls.append("restart"))
+
+bench/tests/test_m50_entrypoints.py:405: 
+_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ 
+bench/generate.py:757: in run
+    _transport_abort(pairs, model, b, it["id"], sample, e,
+_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ 
+
+pairs = {('m', 'aime')}, model = 'm', bench = 'aime', item = 't1', sample = 0
+error = StopIteration(), elapsed = 0.0002566669136285782
+served = {'pid': 1, 'config': '$HOME/ws/mlx_local_stack_workdir/gate-widen/validate-scratch/stack-cc1c4c377968-1797153338113697..._stack_workdir/gate-widen/validate-scratch/stack-cc1c4c377968-1797153338113697000/main_models.yaml', 'port': 8000, ...}
+tune = None
+
+    def _transport_abort(pairs, model, bench, item, sample, error, elapsed, served, tune):
+        from . import provenance
+        summary = type(error).__name__
+        try:
+            summary = _abort_error(error)
+            stamp = {"item": item, "sample": sample, "bench": bench, "model": model,
+                     "error": summary, "elapsed_s": float(elapsed),
+                     "ts": datetime.now(timezone.utc).isoformat()}
+            manifests = []
+            stamp_errors = []
+    
+            def stamp_failed(m, b, exc):
+                detail = f"{m}/{b}: {_abort_error(exc)}"
+                stamp_errors.append(detail)
+                print(f"[generate] warning: transport-abort stamp for item {item}: {detail}",
+                      file=sys.stderr, flush=True)
+    
+            for m, b in sorted(pairs):
+                try:
+                    path = result_path(m, b, tune=tune)
+                    mp = path.with_suffix(".manifest.json")
+                    if not mp.exists():
+                        raise FileNotFoundError("manifest does not exist; no stamp written")
+                    manifest = json.loads(mp.read_text())
+                    _archive_transport_abort(manifest)
+                    rows = sum(bool(line.strip()) for line in path.read_text().splitlines()) if path.exists() else 0
+                    manifest["transport_abort"] = {**stamp, "rows_on_disk": rows}
+                    _write_manifest(mp, manifest)
+                    manifests.append((m, b, mp, manifest))
+                except BaseException as exc:  # the original transport error must remain fatal
+                    stamp_failed(m, b, exc)
+            try:
+                provenance.assert_served_config_unchanged(served, client.BASE)
+                served_check = "unchanged"
+            except BaseException as exc:  # includes interrupts: never escape into run's Ctrl+C handler
+                served_check = _abort_error(exc)
+            # A failed final write must also be recorded on earlier successful manifests.
+            # Each failed manifest is removed, so retries are bounded by the pair count.
+            while manifests:
+                written = []
+                for m, b, mp, manifest in manifests:
+                    try:
+                        manifest["transport_abort"]["served_check"] = served_check
+                        if stamp_errors:
+                            manifest["transport_abort"]["stamp_errors"] = list(stamp_errors)
+                        _write_manifest(mp, manifest)
+                        written.append((m, b, mp, manifest))
+                    except BaseException as exc:
+                        stamp_failed(m, b, exc)
+                if len(written) == len(manifests):
+                    break
+                manifests = written
+        finally:
+>           raise client.TransportAbort(
+                f"[generate] aborted {model}/{bench}/{item} sample {sample}: {summary}") from error
+E           bench.client.TransportAbort: [generate] aborted m/aime/t1 sample 0: StopIteration:
+
+bench/generate.py:395: TransportAbort
+----------------------------- Captured stdout call -----------------------------
+[generate] 2 items remaining of 2 (1 models x ['aime'] x 1 sample(s)). chunk=30.0min, runway=all.
+  >> loaded m (0.0s)
+----------------------------- Captured stderr call -----------------------------
+[generate] warning: transport-abort stamp for item t1: m/aime: PermissionError: ro
+=============================== warnings summary ===============================
+benchmark/bench/tests/test_p371_hermetic_scan.py::test_the_real_guard_reports_no_orphans_in_process_while_spotlight_like_processes_churn
+benchmark/bench/tests/test_p371_hermetic_scan.py::test_the_four_item_scenarios_match_their_goldens_on_both_sides_three_times_under_ambient_churn
+  $STACK_WORKDIR/gate-widen/validate-scratch/stack-cc1c4c377968-1797153338113697000/benchmark/bench/tests/test_p371_hermetic_scan.py:42: DeprecationWarning: This process (pid=92103) is multi-threaded, use of fork() may lead to deadlocks in the child.
+    if os.fork() == 0:
+
+benchmark/bench/tests/test_provenance.py::test_session_retention_state_reads_the_worker_cmdline_then_the_fork_default
+  <frozen importlib._bootstrap>:488: DeprecationWarning: builtin type SwigPyPacked has no __module__ attribute
+
+benchmark/bench/tests/test_provenance.py::test_session_retention_state_reads_the_worker_cmdline_then_the_fork_default
+  <frozen importlib._bootstrap>:488: DeprecationWarning: builtin type SwigPyObject has no __module__ attribute
+
+-- Docs: https://docs.pytest.org/en/stable/how-to/capture-warnings.html
+=========================== short test summary info ============================
+FAILED bench/tests/test_m50_entrypoints.py::test_generate_restart_refusal_is_fatal_not_an_error_row
+FAILED bench/tests/test_m50_entrypoints.py::test_generate_successful_restart_refreshes_manifests_with_history
+FAILED bench/tests/test_m50_entrypoints.py::test_generate_restart_manifest_refresh_failure_is_fatal
+3 failed, 7558 passed, 144 skipped, 1 xfailed, 4 warnings in 3916.36s (1:05:16)
+sys:1: DeprecationWarning: builtin type swigvarlink has no __module__ attribute
+[stack_suite] {"verdict": "FAIL", "mode": "parallel", "worker_budget": 24, "xdist_workers": 24, "lanes": {"parallel": {"modules": 458, "tests": 15225, "rc": 0, "wall_s": 1154.9}, "serial": {"modules": 287, "tests": 7706, "rc": 1, "wall_s": 3918.5}}, "wall_s": 5364.8, "warnings": ["validation run: 24 workers, above the configured 16 (oversubscribed; never a push-gate run)", "serial lane took 3918 s (> 1800 s configured)"], "failed_tests": 3}
