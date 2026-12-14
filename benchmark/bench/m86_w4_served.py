@@ -612,10 +612,15 @@ def precondition_problems(fx: dict, turn: dict, res: dict, c0: dict, c1: dict, a
 
 
 class Live:
-    """The real router / worker (everything a unit test replaces)."""
+    """The real router / worker (everything a unit test replaces). `extra_env` (additive, M86 W4 C1): further variables
+    set on the launch line after `.env` (the router passes its environment to the worker); empty = the launch as before."""
 
-    def __init__(self, wt: Path, registry: Path, doc: dict, log_path: Path):
+    extra_env: dict = {}
+
+    def __init__(self, wt: Path, registry: Path, doc: dict, log_path: Path, extra_env: dict | None = None):
         self.wt, self.registry, self.doc, self.log_path = wt, registry, doc, log_path
+        if extra_env:
+            self.extra_env = dict(extra_env)
         self.worker_port = int(doc.get("mlx_port"))
         self.proc = None
         self.prov = s34._prov()
@@ -631,9 +636,10 @@ class Live:
     def launch(self) -> dict:
         env = {k: v for k, v in os.environ.items()
                if k not in ("PYTHONPATH", "MLX_SERVE_CONFIG", "MLX_VLM_CACHE_SESSION_MAX") and k not in s34.apc_vars(os.environ)}
+        extra = "".join(f"{k}={shlex.quote(str(v))} " for k, v in sorted(self.extra_env.items()))
         script = ("set -a; if [[ -f ./.env ]]; then . ./.env; fi; set +a; unset PYTHONPATH; "
                   f"UV_FROZEN=1 MLX_VLM_CACHE_SESSION_MAX=1 MLX_SERVE_CONFIG={shlex.quote(str(self.registry))} "
-                  "exec uv run mlx-serve start")    # UV_FROZEN=1 == `uv run --frozen`: never re-lock / re-sync the arm
+                  f"{extra}exec uv run mlx-serve start")    # UV_FROZEN=1 == `uv run --frozen`: never re-lock / re-sync the arm
         argv = [str(self.wt / "scripts" / "clean_agent_env.sh"), "zsh", "-c", script]
         self.log_path.parent.mkdir(parents=True, exist_ok=True)
         log = open(self.log_path, "ab")
