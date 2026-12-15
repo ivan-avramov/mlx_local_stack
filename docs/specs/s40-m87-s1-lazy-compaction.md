@@ -1,6 +1,7 @@
 # M87 stage 1 — the hot / warm / cold policy on serial APC: lazy compaction, incremental restore, phase memory telemetry
 
-Version 0.3 (2026-12-15, designer, session 40; four-eyes STRICT: a cache-memory data path and a changed cache contract).
+Version 0.3.1 (2026-12-15, designer, session 40; four-eyes STRICT: a cache-memory data path and a changed cache contract).
+v0.3.1: scope 6 — a runtime override equal to its default counts as unset (checker D3, declined).
 v0.3: design review round 1 of 3 (GPT-6.2 Sol High, GLM 5.2 High, Claude Sonnet 5.5; `$STACK_WORKDIR/reviews/s40/m87s1-spec-r1/`)
 applied — see "Review dispositions"; the changes are not re-reviewed. v0.2: the step-back research (GPT-6.2 Sol High,
 `$STACK_WORKDIR/reviews/s40/m87s1-research/`). v0.1 same day.
@@ -85,8 +86,8 @@ today's whole-cache restore failing that bound; the configured threshold never c
    APC-resident byte cap (`memory_max_bytes`, default min(8 GiB, working set / 10)) and reserve are replaced by the
    threshold's derived budget. Every `APC_*` capacity input (`APC_CHECKPOINT_ENTRIES`, `APC_EXACT_CACHE_ENTRIES`,
    `APC_MEMORY_MAX_GB`, `APC_MEMORY_RESERVE_GB`, their runtime overrides) set by any source while the serial path is on
-   refuses at load naming the input; inputs that shape only the batched block pool are listed as such by the build and left
-   alone. After load, a threshold below weights + one floor + the working-set reserve refuses with a named error. Malformed
+   refuses at load naming the input (a runtime override equal to its default counts as unset: under the pool it changes
+   nothing); inputs that shape only the batched block pool are listed as such by the build and left alone. After load, a threshold below weights + one floor + the working-set reserve refuses with a named error. Malformed
    values refuse at load.
 7. **Phase memory telemetry.** Each serial request is covered by contiguous windows from admission to retire —
    `admission`, then per conversion attempt `compact` / `restore`, then `prefill`, `decode`, `retire` — each an ordered
