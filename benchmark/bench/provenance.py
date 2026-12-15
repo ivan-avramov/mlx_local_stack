@@ -364,7 +364,11 @@ _FINGERPRINT_KV_EXTRA = ("hf_path", "kv_quant_scheme", "quantized_kv_start", "pr
 # describe the run, they do not configure it): `manifest["tq4_route_counts_at_creation"]` (gather) and
 # `tq4_route_counts_at_exit` in the C106 exit block (`assert_served_config_unchanged`; drivers store it as
 # `manifest["router_exit"]`). Both only under a mode.
-FINGERPRINT_VERSION = 9
+# v10 (M86 W4 adoption, C452 / C453, 2026-12-15): the exact-verify threshold (`--tq4-exact-verify-below`, registry
+# `tq4_exact_verify_below`) joins the runtime slice: "off" (absent) or T as its canonical int string. Below T a verify
+# block routes as `m72_exact`, so V and V_T rows on the same forks serve different bytes and never pool / compare. A
+# pre-v10 manifest reads `off` / "default-pre-v10" (every earlier row ran without the key).
+FINGERPRINT_VERSION = 10
 
 
 def config_fingerprint(manifest, version: int | None = None):
@@ -602,7 +606,8 @@ def session_retention_state(worker_lookup=_worker_cmdline, worker_env_lookup=_wo
 # name -> (introduction fingerprint version, default value). A manifest older than the control's
 # introduction version predates the key and every such row ran the default.
 _SERVING_CONTROLS = {"attention_policy": (7, "auto"), "lazy_prompt_embeddings": (7, False),
-                     "mtp_verify_scan": (8, "per_query"), "tq4_attention": (9, "off")}
+                     "mtp_verify_scan": (8, "per_query"), "tq4_attention": (9, "off"),
+                     "tq4_exact_verify_below": (10, "off")}
 
 # Closed value sets (M58): a recorded value outside the set is unrecognised and reads "unknown".
 _CONTROL_VALUES = {"mtp_verify_scan": ("per_query", "joint_v1", "joint_v1+ab"),
@@ -943,6 +948,7 @@ def assert_serving_state(model: str, registry_path: str | None = None, expect: d
     out.update(registry_lazy_prompt_embeddings(model, registry_path))
     out.update(registry_mtp_verify_scan(model, registry_path))
     out.update(registry_tq4_attention(model, registry_path))
+    out.update(registry_tq4_exact_verify_below(model, registry_path))
     if expect is not None and "tq4_attention" in expect \
             and expect["tq4_attention"] != out["tq4_attention"]:
         raise ServingStateError(
@@ -1045,6 +1051,41 @@ def registry_tq4_attention(model: str, registry_path: str | None = None,
             f"M72: tq4_attention {value!r} ({out['tq4_attention_source']}) is not one of "
             f"{_CONTROL_VALUES['tq4_attention']}; refusing.")
     return out
+
+
+def _exact_verify_below_of_registry(value) -> str:
+    """The registry's `tq4_exact_verify_below` as the control's value: absent -> "off"; a positive int (not bool) ->
+    its canonical string; anything else refuses (mlx-serve refuses it too, so no served registry holds one)."""
+    if value is None:
+        return "off"
+    if isinstance(value, bool) or not isinstance(value, int) or value <= 0:
+        raise ServingStateError(f"C453: tq4_exact_verify_below {value!r} in the registry is not a positive integer; "
+                                f"refusing.")
+    return str(value)
+
+
+def _exact_verify_below_of_worker(argv) -> str:
+    """The worker's `--tq4-exact-verify-below` flag as the control's value: absent / empty / "off" -> "off" (mlx-serve
+    writes the flag only when the registry key is set); a positive decimal int -> its canonical string; anything else
+    refuses."""
+    v = _flag_value(argv, "--tq4-exact-verify-below")
+    if v in (None, "", "off"):
+        return "off"
+    if not (v.isascii() and v.isdigit()) or int(v) <= 0:
+        raise ServingStateError(f"C453: the worker's --tq4-exact-verify-below {v!r} is not a positive integer; "
+                                f"refusing.")
+    return str(int(v))
+
+
+def registry_tq4_exact_verify_below(model: str, registry_path: str | None = None,
+                                    worker_lookup=_DEFAULT_LOOKUP) -> dict:
+    """M86 W4 exact-verify threshold: {"tq4_exact_verify_below", "tq4_exact_verify_below_source"}.
+
+    The live worker's `--tq4-exact-verify-below` flag is the SERVING truth (absent = "off"), source "worker";
+    otherwise the registry entry's key (absent = "off"), source "registry". Same attribution, C35 tripwire and
+    "unknown" rules as registry_tq4_attention; a malformed value refuses."""
+    return _resolve_control(model, registry_path, worker_lookup, "tq4_exact_verify_below",
+                            _exact_verify_below_of_worker, _exact_verify_below_of_registry)
 
 
 def _health_json(port: int, timeout: float = 5.0) -> dict:
@@ -1781,7 +1822,8 @@ def _runtime_block(runtime: dict = None, model: str = None,
     for key, fn in (("attention_policy", registry_attention_policy),
                     ("lazy_prompt_embeddings", registry_lazy_prompt_embeddings),
                     ("mtp_verify_scan", registry_mtp_verify_scan),
-                    ("tq4_attention", registry_tq4_attention)):
+                    ("tq4_attention", registry_tq4_attention),
+                    ("tq4_exact_verify_below", registry_tq4_exact_verify_below)):
         block.update(fn(model, registry_path) if model
                      else {key: "unknown", key + "_source": "no-model-given"})
     if runtime:
