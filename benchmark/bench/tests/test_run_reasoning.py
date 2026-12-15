@@ -36,7 +36,8 @@ def stub_manifest_lite(monkeypatch):
                          "runtime": {"draft_kind": "off", "attention_policy": "auto",
                                      "lazy_prompt_embeddings": False,
                                      "mtp_verify_scan": "per_query",
-                                     "tq4_attention": "off"}})   # v9 carries all 4
+                                     "tq4_attention": "off",
+                                     "tq4_exact_verify_below": "off"}})   # v10 carries all 5 (C453)
 
 
 class FakeSampler:
