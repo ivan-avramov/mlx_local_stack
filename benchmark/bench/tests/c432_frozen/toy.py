@@ -155,7 +155,9 @@ def test_reach_the_docker_daemon():
     "ps_grandchild": ("import subprocess, sys\n\ndef test_ps_grandchild():\n    subprocess.run([sys.executable, '-c', "
                      "\"import subprocess; subprocess.run(['ps', '-ax'], check=True, capture_output=True)\"], check=True)\n"),
     "lsof_child": "import os, subprocess\n\ndef test_lsof():\n    subprocess.run(['lsof', '-p', str(os.getpid())], check=True, capture_output=True)\n",
-    "pgrep_child": "import subprocess\n\ndef test_pgrep():\n    subprocess.run(['pgrep', 'python'], check=True, capture_output=True)\n",
+    # `-a`: macOS pgrep excludes its own ancestors by default, so without it the match needed some OTHER python process on
+    # the host (a box-dependent flake, S39); with it the test's own interpreter always matches. The scan itself is unchanged.
+    "pgrep_child": "import subprocess\n\ndef test_pgrep():\n    subprocess.run(['pgrep', '-a', 'python'], check=True, capture_output=True)\n",
     "fixed_port_bind": (f"import socket\n\ndef test_bind_fixed_port():\n    s = socket.socket()\n"
                         f"    s.bind(('127.0.0.1', {FIXED_PORT}))\n    s.close()\n"),
     "real_workdir_write": ("import os\nfrom pathlib import Path\n\ndef test_write_real_workdir():\n"
