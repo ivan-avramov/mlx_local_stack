@@ -132,3 +132,23 @@ runs MTP; batch-cache classes fall back (`fallback:batch_cache`).
 off) and in the manifest twice, outside the fingerprint: `tq4_route_counts_at_creation` and, with the C106 exit
 re-verification, `router_exit.tq4_route_counts_at_exit`. `runtime.tq4_attention` joins the fingerprint
 at **v9**: rows at different modes never pool; pre-v9 rows read `off`.
+
+## Exact verify below a context threshold (M86 W4, 2026-12-15, C452)
+
+**Rule:** registry key `tq4_exact_verify_below` (absent | a positive int below the entry's `max_kv_cache_size`; the pick:
+65 536) on an `m72_v1` entry with MTP ON → mlx-serve `--tq4-exact-verify-below` → worker env
+`MLX_VLM_TQ4_EXACT_VERIFY_BELOW` (always written by the CLI; a neutral value when absent, so a stale export cannot gate a
+worker). Refused at the registry and in the worker: bool / float / string / non-positive, with `m72_exact`, with
+`tq4_attention` absent, with MTP off, with `mtp_verify_ab`, or T ≥ `max_kv_cache_size`. Absent = `m72_v1` byte for byte.
+
+**Mechanism.** Per verify block (`Tq4Mode.verify_lengths`): `lengths[0]` (the first query's key length, which includes any
+reused prefix and MTP's pending first token) below T → `m72_exact`'s routing (D2 multi-query, or the per-query loop at
+≤ 2048), bit-identical to X; otherwise `m72_v1` (matrix-unit verify). Prefill, plain decode, the native last layer, k > 5,
+gapped blocks and batch caches are mode-independent and unchanged. Counters `gate:exact` / `gate:v1` (only with the key set);
+the worker's runtime report carries T beside `tq4_attention`. A request that crosses T runs X's bytes up to its first V
+block, then V's (C1, `benchmark/results/m86/w4/c1/C1.md`). On the legacy session cache with thinking ON, retention keeps no
+generated (verify-written) KV (prompt-end retention above), so a reused prefix holds no verify-written tokens; on APC that
+case is M87 stage 3's.
+
+**Provenance.** Gap (C452 follow-up): `bench.provenance` records `runtime.tq4_attention` but not T, so V and V_T rows share a
+fingerprint; until it is fixed, no benchmark leg runs on a V_T registry.
