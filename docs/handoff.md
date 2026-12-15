@@ -1,8 +1,8 @@
-# Handoff — 2026-12-15 (session 39: M86 W4 C1 built (L13) and PASSED (L14); W4 adopted (C452) + provenance v10 (C453) on branch `s39/w4-adopt`, gate running)
+# Handoff — 2026-12-15 (session 39 → 40: M86 W4 C1 PASS (L14), W4 ADOPTED (C452) + provenance v10 (C453), pushed; evidence harvest local)
 
 THE one handoff. Read this, then `docs/PLAN.md` rows **M86** / **M87**, then `docs/open-questions.md` top entries (newest first,
 down to C433). Model names: FULL registry names. Review rounds: 3 per artifact. In-session ids never enter records (C445); designer
-lead calls use `L<n>`. Decisions: next **C454**; lead calls next **L15**. Standing authority C394 / C398 / C400 / C401 / C403;
+lead calls use `L<n>`. Decisions: next **C454**; lead calls next **L16**. Standing authority C394 / C398 / C400 / C401 / C403;
 session 39: the operator stepped away with "keep going, and accept work as you judge it towards the goal … keep the GPU busy".
 
 Operator stance: practical quality; the designer decides within its authority as recorded lead calls; the operator sees major calls
@@ -18,28 +18,26 @@ pushed head: push the gated sha first, then the docs-only commits after it.
 
 ## State
 
-- origin `main` = `7a7700d01`. Local `main` = `fa0c91e28` (C1 instrument `8afd14ccf`, C1 records `bc5e44e8d`, docs). Branch
-  `s39/w4-adopt` = `main` + C453 provenance (`44c50e511`, `dcaf36973`), the W4 adoption (`a19875bba`: submodules `mlx-vlm`
-  `4cd6fd40` / `mlx-serve` `19159d1`, V's `tq4_exact_verify_below: 65536`, README), shared-input refreshes (`da0eacab3`,
-  `379e57688`), docs. Working tree: `src/*` checked out at the W4 pins (the branch).
-- **Gate on `379e57688` running** (`$STACK_WORKDIR/gate-s39c/`, ≈ 90 min). The earlier gate on `bc5e44e8d` FAILED only on the
-  lane self-tests: the C1 commit had not refreshed the shared test inputs (C453 entry); receipt kept.
-- Pre-gate checks on the branch (CPU): fingerprint-touching modules 1 077, control-stub modules 184, live-registry readers
-  3 380 + s34 / s35 354, arm-identity consumers 443 — all pass after the C453 fixture amendments.
-- **M86 W4 C1 PASS (L14)**; W4 adopted (C452: no fork push — the pins live on the forks' pushed `w4/gated-verify`; fork `main`
-  merges ride the 0.8.4 adoption). Daily driver picks it up at its next restart (`uv` envs follow the submodules).
+- origin `main` = `dd5e3b385` (gated `84ee24c5b`: stack gate PASS `gate/stack-84ee24c5b…-13e257c5f2ed.json`, fork gate PASS
+  `gate/mlx-vlm-4cd6fd40…-1872669427be.json` paired `mlx-serve` `19159d1`; L15 docs after it). Archive refs
+  `refs/archive/s39/c1-{x,v,vt}` published. Local `main` = origin + this handoff (unpushed, docs-only).
+- **The shipped first pick is now V_T**: `main_models.yaml` V entry `tq4_exact_verify_below: 65536` (CERTIFIED M86 W4 C1
+  2026-12-15), submodules `mlx-vlm` `4cd6fd40` / `mlx-serve` `19159d1` (pushed fork branches `w4/gated-verify`; the forks'
+  `main` merge rides the 0.8.4 adoption, S37-P20). The daily driver picks it up at its next restart (operator's).
+- Provenance v10 (C453): `runtime.tq4_exact_verify_below` is a serving control; V / V_T rows never pool; pre-v10 rows read `off`.
+- Local `evidence` = `0cccafb09` (origin `b56ea2d18` + the C1 raw records under `c1/`, manifests `backfill/2026-12-15-s39-w4-c1/`):
+  **push needs the operator's word**.
+- Gate notes learned this session: refresh the shared inputs in the same commit that changes them (`stack_lanes refresh-shared`);
+  gate from `main`, never a side branch (the s32 goldens resolve `refs/heads/main`); a registry / provenance change runs the
+  fingerprint, control-stub, live-registry and arm-identity test sets first; never bundle a deletion with a launch (S39 stalls).
 
 ## NEXT (in order)
 
-1. Gate PASS → fast-forward `main` to `s39/w4-adopt`, delete the branch → **push ask** (C452 (2) covered only the C1 work; the
-   head now carries the adoption + C453 code): `main` + `refs/archive/s39/c1-{x,v,vt}`.
-2. Evidence harvest (never beside a gate): `$STACK_WORKDIR/c1/` raw records (C1a run records 17 MB, C1d fixtures / run 4.3 MB,
-   `c1c.json.worker.log`, queue / chain logs, probes) → `evidence` `m86/w4/c1/`, post-harvest scan + scrub (C451 pattern); then
-   remove `$STACK_WORKDIR/c1/arms/*`.
-3. Approve the new / amended test modules into the parallel lane when convenient (`stack_lanes approve`; 3 stale + the C1 / C453
-   modules run serial meanwhile).
-4. M87 stage 1 spec (scope C434 / C435; C1c's reused-verify-written-prefix case for stage 3; V_T now the shipped V). Contention-
-   tolerant chain-test timers (C449 (1)). The drafter trace (content-stratified; needs real agentic session prompts).
+1. Ask: push `evidence` (`0cccafb09`) and this handoff commit.
+2. M87 stage 1 spec (scope C434 / C435; the APC disk namespace must cover the TQ4 mode and T; C1c's reused-verify-written-prefix
+   case for stage 3; V_T is the shipped V). Four-eyes strict.
+3. Contention-tolerant chain-test timers (C449 (1)). Approve the C1 / C453 test modules into the parallel lane when convenient.
+4. The drafter trace (content-stratified; needs real agentic session prompts) in a GPU-idle window.
 
 ## Open residuals worth knowing (recorded, not blocking)
 
@@ -50,10 +48,9 @@ pushed head: push the gated sha first, then the docs-only commits after it.
 
 ## Worktrees and scratch (each: resolution)
 
-- Stack worktrees `$STACK_WORKDIR/c1/arms/{x,v,vt}` (detached `c54ccd70f` / `5acb12646` / `9ddc27cf3`, base `7a7700d01`):
-  archived (`refs/archive/s39/c1-*`); remove after the harvest (NEXT 2).
-- `$STACK_WORKDIR/fe-c1/` (briefs, diffs, reports, checker tests; copies removed): keep.
-- `$STACK_WORKDIR/c1/` (probes, ids, proof, raw records, logs): harvest per NEXT 2. `$STACK_WORKDIR/gate-s39{,b,c}/`: gate runs.
-- Local branch `s39/w4-adopt`: merge into `main` on gate PASS, then delete.
-- `$STACK_WORKDIR/reviews/s39/c1-cand-r1/`, `reviews/s38/`: keep. `$STACK_WORKDIR/gate/`: keep.
-- Session-37 helper copies: removed (L12). Fork local branch `s37/main-merge-unload-fix`: until the 0.8.4 adoption.
+- No worktrees besides `main`; no local branches beyond `main`, `evidence` and the fork's `s37/main-merge-unload-fix`.
+- `$STACK_WORKDIR/c1/` (raw records, harvested to local `evidence`): remove after the evidence push. `$STACK_WORKDIR/c1-evstage/`:
+  the stage; remove after the push.
+- `$STACK_WORKDIR/fe-c1/` (briefs, diffs, reports, checker tests), `reviews/s39/` (c1-cand-r1, c453-r1, pgrep-r1), `reviews/s38/`,
+  `gate/` (receipts): keep. `gate-s39{,b,c,d,e,f}/`: gate run logs (scratch; the receipts are in `gate/`).
+- Fork local branch `s37/main-merge-unload-fix`: until the 0.8.4 adoption.
