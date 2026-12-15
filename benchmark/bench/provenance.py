@@ -949,6 +949,12 @@ def assert_serving_state(model: str, registry_path: str | None = None, expect: d
     out.update(registry_mtp_verify_scan(model, registry_path))
     out.update(registry_tq4_attention(model, registry_path))
     out.update(registry_tq4_exact_verify_below(model, registry_path))
+    if expect is not None and "tq4_exact_verify_below" in expect \
+            and expect["tq4_exact_verify_below"] != out["tq4_exact_verify_below"]:
+        raise ServingStateError(
+            f"C453: tq4_exact_verify_below changed for {model!r} between entry "
+            f"({expect['tq4_exact_verify_below']!r}) and the loaded worker ({out['tq4_exact_verify_below']!r}); "
+            f"refusing — the manifest would stamp the wrong exact-verify threshold.")
     if expect is not None and "tq4_attention" in expect \
             and expect["tq4_attention"] != out["tq4_attention"]:
         raise ServingStateError(

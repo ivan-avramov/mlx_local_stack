@@ -42,7 +42,7 @@ PRE_C424_SHRINK_LINE = "    cache_session_shrink: true  # C85: compact idle padd
 
 def pre_c424_registry_text() -> str:
     """The registry as these instruments' OLD arm ran it: today's `main_models.yaml` with V's `cache_session_shrink` line
-    restored byte for byte to its pre-C424 form (C424 turned it `false` on `main`; the S34 / S35 instruments compare shrink ON
+    restored byte for byte to its pre-C424 form and V's C452 `tq4_exact_verify_below` block removed (C424 turned it `false` on `main`; the S34 / S35 instruments compare shrink ON
     against OFF, so their fixtures must not follow the live value). Scoped to V's entry by name; exactly one V entry and exactly
     one shrink line in it, else the fixture refuses."""
     text = REAL_REGISTRY.read_text()
@@ -52,6 +52,10 @@ def pre_c424_registry_text() -> str:
     a, b = heads[0].end(), (nxt.start() if nxt else len(text))
     block, n = re.subn(r"(?m)^    cache_session_shrink:.*$", PRE_C424_SHRINK_LINE, text[a:b])
     assert n == 1, f"expected exactly one cache_session_shrink line in {MODEL}'s entry, found {n}"
+    # C452 (2026-12-15) added M86 W4's `tq4_exact_verify_below` (with its CERTIFIED comment block) to V after these
+    # instruments ran; their OLD / NEW arms are V without it, so the block is removed byte for byte (exactly once, else refuse).
+    block, n = re.subn(r"(?m)^    # CERTIFIED M86 W4 C1 .*\n(?:    # .*\n)*    tq4_exact_verify_below: .*\n", "", block)
+    assert n == 1, f"expected exactly one C452 tq4_exact_verify_below block in {MODEL}'s entry, found {n}"
     return text[:a] + block + text[b:]
 GIT_ENV = {"PATH": "/usr/bin:/bin:/opt/homebrew/bin", "GIT_CONFIG_GLOBAL": "/dev/null", "GIT_CONFIG_SYSTEM": "/dev/null",
            "GIT_AUTHOR_NAME": "t", "GIT_AUTHOR_EMAIL": "t@example.invalid", "GIT_COMMITTER_NAME": "t",

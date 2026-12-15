@@ -10,9 +10,10 @@ from bench.tests.s35_shrink_off import adapter as A
 
 PATHS = ["benchmark/bench/tests/s34_carry_over", "benchmark/results/m76/carry-over-s34"]
 # The one admitted change since the baseline (S36, C424 fixture fix): the S34 fixtures pin V's shrink ON instead of reading the
-# live registry, which C424 turned OFF. Exact content hash: any further edit to the file fails as before.
+# live registry, which C424 turned OFF; C452 (S39): they also drop V's tq4_exact_verify_below block. Exact content hash:
+# any further edit to the file fails as before.
 ADMITTED = {"benchmark/bench/tests/s34_carry_over/support.py":
-            "d1402a9b8b2509bc71e7ba8b151e25491de6b6ac0e895a5b0ba55da436d392e2"}
+            "5654d3e2ffb8fee408928e73da0baf73c5fa3ae47653e03d7c2a1802c25a57b1"}
 
 
 def _git(*args):

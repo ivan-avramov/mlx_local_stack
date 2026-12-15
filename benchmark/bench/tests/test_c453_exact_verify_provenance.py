@@ -127,3 +127,14 @@ def test_the_runtime_block_carries_the_control_and_a_caller_cannot_override_it(t
     assert block[KEY] == "65536" and block[KEY + "_source"] == "registry"
     with pytest.raises(P.ServingStateError):
         P._runtime_block(runtime={KEY: "off"}, model="modelX", registry_path=reg)
+
+
+# --------------------------------------------------------------------------- the post-load check (cold read R3)
+def test_the_post_load_check_refuses_a_threshold_that_changed_since_entry(tmp_path, monkeypatch):
+    reg = _registry(tmp_path, 65536)
+    monkeypatch.setattr(P, "_worker_for", lambda entry, lookup, doc: None)   # no host process walk (L4)
+    entry = P.assert_serving_state("modelX", reg)
+    assert entry[KEY] == "65536"
+    assert P.assert_serving_state("modelX", reg, expect=entry)[KEY] == "65536"
+    with pytest.raises(P.ServingStateError):
+        P.assert_serving_state("modelX", reg, expect=dict(entry, **{KEY: "off"}))

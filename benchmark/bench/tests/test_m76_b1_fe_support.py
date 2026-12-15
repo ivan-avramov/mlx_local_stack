@@ -511,6 +511,8 @@ def test_the_shipped_entry_is_the_f45_v_arm_of_the_base():
     arm = entry_of(arm_text)
     # C424 (2026-12-09) turned V's cache_session_shrink off on `main` after certification; the one admitted difference.
     assert e.pop("cache_session_shrink") is False and arm.pop("cache_session_shrink") is True
+    # C452 (2026-12-15) adopted M86 W4 on V: exact verify below 65 536 (CERTIFIED M86 W4 C1); the second admitted difference.
+    assert e.pop("tq4_exact_verify_below") == 65536 and "tq4_exact_verify_below" not in arm
     assert e == arm
     base_doc, doc = yaml.safe_load(real_text()), yaml.safe_load(shipped)
     assert [m for m in doc["models"] if m["name"] != F45_PICK] == [m for m in base_doc["models"] if m["name"] != F45_PICK]
