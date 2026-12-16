@@ -1,0 +1,109 @@
+# M87 stage 1 — the measurement instruments (criteria 2–4 of `s40-m87-s1-lazy-compaction.md`)
+
+Version 0.2 (2026-12-15, designer, session 40; four-eyes LIGHT: benchmark instruments, no serving change — L16). v0.2: the
+step-back research (GPT-6.2 Sol High, `$STACK_WORKDIR/reviews/s40/m87s1-measure-research/`) — see "Step-back". Measures the
+M87 stage 1 fork candidate against its specification v0.3.2, criteria 2 (transient bound), 3 (served transparency and
+identity) and 4 (threshold gate, capacity). Reuses the M86 W4 served instrument (`benchmark/bench/m86_w4_served.py`: arm
+worktrees, `Live`, frozen fixtures, served-response identity) and the C1 in-process loaders
+(`benchmark/spikes/m86_w4_c1_drift.py`).
+
+## Goal
+
+Stage 1 claims that compaction and layer-by-layer restore change no output, keep their transient within one layer's used slice
+plus 64 MiB, and keep the worker under its configured memory threshold — on V as it ships. Solving it means three instruments
+that run the candidate on V on this box and return a verdict by rules frozen before any run: an in-process transient check
+whose known positive (today's whole-cache restore) visibly fails the bound; a served comparison through `mlx-serve` of the
+candidate against itself without conversions and against today's stack; and a capacity run that gates the threshold and
+records the numbers stage 3 and the README need.
+
+## Arms (each a stack commit in its own worktree under `$STACK_WORKDIR`, one local commit on the base)
+
+- `old` — today's forks (`mlx-vlm` `4cd6fd40`, `mlx-serve` `19159d1`); registry unchanged.
+- `new1`, `new2`, `new4` — the stage 1 fork commits (pinned shas, recorded); V's entry gains `apc_max_hot: 1` / `2` / `4` and
+  `apc_memory_limit_gb: 45` / `45` / ample (the device working set). Nothing else differs (proved from git facts, as
+  `m86_w4_served prove-arms`).
+- Every served arm runs with the serial-APC environment (`APC_ENABLED=1`, `MLX_VLM_SERIAL_TEXT_APC=1`,
+  `APC_DEFAULT_TENANT=<label>`, `APC_DISK_ENABLED=0`) passed by the launcher, recorded, and checked against the worker's own
+  `/health` `apc` block before the first request; `MLX_VLM_CACHE_SESSION_MAX=1`; lean router; M50 ownership as W4.
+
+## I1 — transient (criterion 2), in-process
+
+`benchmark/spikes/m87_s1_transient.py` on the `new` fork, V loaded in-process from its registry entry (TQ4) and once with a
+native-fp16 KV layout of the same weights. For boundaries ≈ 32K, 128K, 255K tokens (frozen code-corpus prompts, C1's
+builder, sized with V's tokenizer), prefill a real cache, then measure through the candidate's served conversion path
+(`SerialSlotPool`; helpers `measure_conversion` / `MemoryWindows` where the pool calls them): compaction with release;
+scope 2's compaction that keeps the slot; expansion of a parked entry; expansion of an interior checkpoint. The known positive:
+today's `_clone_prompt_cache_for_apc(…, min_capacity_tokens=cap)` on the same checkpoint, the source unlinked inside the
+window. Verdict per spec criterion 2 (bounds, steady-state deltas, post-clear drop; void known positive → the run stops).
+Layer sizes for the bounds are computed by the instrument from the cache objects, never taken from the candidate's own
+allowance. Checkpoints at the three cuts are independent materialised hybrid checkpoints (recurrent state and metadata at the
+cut), from one prefix ladder where the real capture path yields them, else separate prefills; destructive trials use copies
+kept outside measured residency. Before any weights load, an allocator calibration on the pinned MLX: a known-value
+allocate / reset / free / clear sequence, and a resident spike invisible at both window edges that the threshold readout must
+catch (else I3's gate is void). After each window and `mx.clear_cache()`: the active delta and the expected ownership (which
+objects still hold the source). **3(b) here:** OLD and NEW code each restore an independent copy of one materialised TQ4
+checkpoint; used packed KV, recurrent state, metadata, offsets and floor compared; then the same continuation sampled with
+deployed settings, the same seed and MTP engaged, **token ids** compared (strict token identity lives here; the served API
+exposes none). Records: per (layout, boundary, kind) the window record, the per-layer bytes, the bound and the margin.
+
+## I2 — served transparency and identity (criterion 3)
+
+`benchmark/bench/m87_s1_served.py`: `freeze` writes the schedule (spec criterion 3's cases, deployed sampling, recorded seeds,
+token counts from V's tokenizer; the crossing turn placed by the frozen T); `run --arm` serves one arm twice (the repeat
+control) through `Live`; `compare` judges. Identity is served-response identity (sha256 of the raw reasoning and content
+fields, completion tokens, finish reason — the chat API returns no token ids), as W4. Per request recorded: route, restored
+boundary and its prefix fingerprint, `cached_tokens`, the prefill partition, the `apc_memory` report (windows, losses with
+victim fingerprint and reason), tool-call / result fields. **Expectations** are a frozen, reviewed per-request per-arm table
+written at `freeze` from each policy and the templated prefixes — never a second implementation of the policy, never learned
+from the run being judged; pressure fixtures are sized from the policy's byte budget so the warm drop actually occurs.
+The `new4` control proves zero conversions on every request it serves as a control (an edit's scope-2 compaction happens
+whatever the limit: such requests are not transparency controls). Rules: (a) `new1`, `new2` vs `new4`: identical wherever
+both served the request from the same boundary; (b) the same-checkpoint check is I1's (one materialised checkpoint restored
+by old and new code: equal bytes, equal continuation); (c) `old` vs `new*`: identical on every request with equal route,
+boundary and prefill partition (≥ 8 such requests in the schedule, checked at `freeze` by a dry route model and again on the
+records); a `new*` request reusing less than `old` must carry a loss naming the chat and reason; `bypass` anywhere voids the
+run. Empty or undersized comparison sets never PASS (a set below its frozen minimum is INCONCLUSIVE); a limited `new*` arm
+needs at least one real converted-vs-unconverted witness to pass (a). The cancel case is a served smoke (route after the
+cancel, the expected loss or preservation, worker cleanup before the next request); its exact semantics are criterion 1's
+hermetic tests. A within-arm repeat difference makes the affected comparisons INCONCLUSIVE, never PASS.
+
+## I3 — threshold and capacity (criterion 4)
+
+Five cold ≈ 255K prefills: the three-chat run extends the exact two-chat phase on `new2` after that phase is recorded.
+
+`m87_s1_served.py capacity` on `new2` and `new1` (45 GB): S35-P2's two ≈ 255K chats (turn 1 each, then turn 2 each), and a
+three-chat run on `new2`. **Gated:** every window's total-resident upper bound (the `apc_memory` field) ≤ the limit, no OOM, no
+transport error, one worker pid throughout. **Recorded:** per-window peaks, hot / warm / duplicate bytes, switch cost (wall
+time of the conversion windows), reuse (`cached_tokens` / turn-1 prompt ≥ 99 % or `inconclusive` with its reason).
+
+## Run rules
+
+Quiet box, 140 W AC, battery ≥ 80 % at start (logged every tick); a watcher (`bench_watch` or equivalent) logs progress, ETA,
+errors and power every five minutes; detached launches with a notifying waiter; I1 before I2 / I3 (a void instrument stops
+the chain); idle ≥ 10 minutes between served arms; never beside a gate run. Estimated GPU time: I1 ≈ 45 min, I2 ≈ 2 h, I3 ≈
+1 h.
+
+## Acceptance criteria (instrument)
+
+Offline sensitivity first: `compare` on mutated records (one digest changed, a required row deleted, an equal-length wrong
+prefix fingerprint, both arms cold, an empty set, a late cancel, a cache spike invisible at both edges) never returns PASS.
+
+Hermetic tests (fakes, no GPU): arm proof refuses any registry or gitlink difference beyond the stated keys; `freeze` refuses a
+schedule without ≥ 8 equal-route requests or without each criterion-3 case; `compare` returns PASS / FAIL / INCONCLUSIVE per
+rule on scripted records, incl. a `bypass` void, a repeat difference, a reuse shortfall with and without a loss record; I1's
+verdict on scripted window records incl. the void known positive; I3's gate on scripted reports at, below and above the limit;
+every transport / ownership fault aborts nonzero. A `--limit 5` smoke on the GPU before the full runs.
+
+## Non-goals
+
+Latency claims; the 64 GB box; the legacy-cache comparison (stage 2); changing the candidate.
+
+## Step-back (research, GPT-6.2 Sol High; designer's dispositions)
+
+Adopted: in-process strict token identity for 3(b) and served response identity elsewhere (the served API and the OLD pin
+expose no token ids; no patched OLD); the frozen per-request per-arm expectation table; the zero-conversion proof for `new4`;
+budget-sized pressure fixtures; empty / undersized sets never PASS and the offline mutation checks; the allocator calibration
+with an edge-invisible spike; ownership after clear; five cold prefills. To the operator (relaxations of the stage-1
+criteria): the served cancel case as a smoke with its semantics proven hermetically; optionally, criterion 3(c) as a small
+frozen OLD/NEW compatibility probe at known matching checkpoints instead of the full schedule (saves OLD's long stress
+replays; gives up the OLD-relative reuse guarantee on edits and pressure).
