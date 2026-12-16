@@ -1,6 +1,8 @@
 # M87 stage 1 — the measurement instruments (criteria 2–4 of `s40-m87-s1-lazy-compaction.md`)
 
-Version 0.2.2 (2026-12-15, designer, session 40; four-eyes LIGHT: benchmark instruments, no serving change — L16). v0.2.2:
+Version 0.2.3 (2026-12-16, designer, session 40; four-eyes LIGHT: benchmark instruments, no serving change — L16). v0.2.3:
+the I2 smoke on `new2` (L23): render with the served template kwargs; carry `content` only; converging turns; measured
+pressure inputs. v0.2.2:
 multi-turn bodies carry the served reply (not a fixed echo); pressure-fixture inputs fixed from the L22 previews. v0.2.1:
 I2 records per-request prefill / decode rates (descriptive; stage 1 residual R6). v0.2: the
 step-back research (GPT-6.2 Sol High, `$STACK_WORKDIR/reviews/s40/m87s1-measure-research/`) — see "Step-back". Measures the
@@ -60,12 +62,19 @@ them (descriptive only: `old` vs `new*` rates on the same requests, reported wit
 latency claim — stage 1 residual R6, the allocator-cache limit lowered during serial requests). **Expectations** are a frozen, reviewed per-request per-arm table
 written at `freeze` from each policy and the templated prefixes — never a second implementation of the policy, never learned
 from the run being judged; pressure fixtures are sized from the policy's byte budget so the warm drop actually occurs.
-**Multi-turn bodies carry the served reply:** a chat's next turn appends the assistant message exactly as the arm served it
-(content and tool calls; reasoning as the client sends it back), as real clients do — a fixed echo would sit below the retained
+**Rendering = the server's:** the driver templates with the same kwargs the worker applies (the deployed `reasoning_effort`
+the worker defaults to when a body omits it — `medium` for V — and the server's per-message normaliser); token parity on
+every row is the check. **Multi-turn bodies carry the served reply's `content` and tool calls, not its reasoning** — what the
+server's canonical retention renders (it strips thinking: clients echo `content`; an empty content is not retained); turns ask
+for short, converging answers and the reply budget lets them finish (`finish_reason` `stop` with non-empty content); a
+continuation whose source reply hit the budget or came back empty is no control (its comparisons INCONCLUSIVE, recorded).
+Earlier wording: **Multi-turn bodies carry the served reply:** a chat's next turn appends the assistant message exactly as the arm served it
+(content and tool calls), as real clients do — a fixed echo would sit below the retained
 boundary and force scope 2's compaction on every arm; bodies are therefore built per arm from its own responses, the frozen
 part is the user / tool text and the seeds; a request is compared across arms only when its whole history is identical on
-both. **Pressure inputs** (from the L22 previews on V): compact TQ4 ≈ 21 KB per token (2.74 GB at 131 072 tokens); the warm
-budget at 45 GB and `max_hot 2` ≈ 8.6 GB (limit − active after load ≈ 24.8 GB − two floors − the 1 GiB reserve, read from the
+both. **Pressure inputs** (from the L22 previews on V): a chat's warm footprint ≈ 70 KB per prompt token (measured on the
+`new2` smoke: interior checkpoints 43–49 KB, a parked entry ≈ 24 KB per token); the warm budget at 45 GB and `max_hot 2` =
+22.24 GB (the worker's own report; the L22-based 8.6 GB estimate was wrong) (limit − active after load ≈ 24.8 GB − two floors − the 1 GiB reserve, read from the
 worker's `/metrics` `server.apc.serial` at run time and recorded); the freeze takes both as inputs and records them.
 The `new4` control proves zero conversions on every request it serves as a control (an edit's scope-2 compaction happens
 whatever the limit: such requests are not transparency controls). Rules: (a) `new1`, `new2` vs `new4`: identical wherever
