@@ -521,7 +521,7 @@ def _rebind(world, rec, rid):
         replies = {r["id"]: r["reply"] for r in p["rows"] if r.get("reply") is not None}
         row = next(r for r in p["rows"] if r["id"] == rid)
         body = MS.fill_body(f["body"], replies)
-        tid = S.FakeTok().apply_chat_template(body["messages"], tools=body.get("tools"))
+        tid = MS.templated_ids(S.FakeTok(), body["messages"], body.get("tools"))
         row.update(sent_body_sha256=MS.sha256_bytes(MS.canon(body)), ids_sha256=MS.sha256_bytes(MS.canon(tid)),
                    prompt_tokens_templated=len(tid), prompt_ids_tail=tid[f["fixed_len"]:],
                    prefix_fingerprint=MS.fingerprint(tid, row["route"]["restored_tokens"]))

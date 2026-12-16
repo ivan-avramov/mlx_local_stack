@@ -393,12 +393,31 @@ def load_proof(path) -> tuple[dict, str]:
 
 
 # ============================================================================================================ freeze
+SERVED_NORMALISER = "mlx_vlm.server.request_normalization._chat_message_to_prompt"
+
+
+def served_messages(messages: list) -> list:
+    """The messages as the served path templates them: each one through the pinned mlx_vlm's own per-message normaliser
+    (tool-call `arguments` JSON strings parsed into objects, thinking stripped from prior assistant content,
+    `reasoning_content` / `tool_call_id` / `name` kept). Lazy: mlx_vlm is heavy. Refused when it cannot be imported."""
+    try:
+        from mlx_vlm.server.request_normalization import _chat_message_to_prompt  # noqa: E402  lazy: heavy
+    except ImportError as e:
+        raise Refused(f"the served message normaliser {SERVED_NORMALISER} cannot be imported: {e}") from e
+    return [_chat_message_to_prompt(json.loads(json.dumps(m))) for m in messages]
+
+
 def templated_ids(tok, messages: list, tools=None) -> list:
-    """V's chat template, generation prompt added, thinking on (as deployed), tools when the request carries them."""
+    """V's chat template over the messages as the server normalises them (`served_messages`), generation prompt added,
+    thinking on (as deployed), tools when the request carries them. Refused (named) when the template fails."""
     kw = {"tokenize": True, "add_generation_prompt": True, "enable_thinking": True}
     if tools:
         kw["tools"] = tools
-    ids = tok.apply_chat_template(messages, **kw)
+    msgs = served_messages(messages)
+    try:
+        ids = tok.apply_chat_template(msgs, **kw)
+    except Exception as e:  # noqa: BLE001  any template failure (jinja2 TemplateError, a bad message) refuses, named
+        raise Refused(f"V's chat template failed on the served-normalised messages: {type(e).__name__}: {e}") from e
     if hasattr(ids, "keys"):
         ids = ids["input_ids"]
     if ids and isinstance(ids[0], (list, tuple)):
@@ -1210,7 +1229,10 @@ def serve_scheduled(cx: Ctx, req: dict, rid: str) -> dict:
         body = fill_body(req["body"], cx.replies)
     except Refused as e:
         raise Abort(f"{rid}: {e}") from e
-    tid = templated_ids(cx.tok, body["messages"], body.get("tools"))
+    try:
+        tid = templated_ids(cx.tok, body["messages"], body.get("tools"))
+    except Refused as e:
+        raise Abort(f"{rid}: {e}") from e
     st = req["fixed_len"]
     if tid[:st] != cx.ids[req["id"]][:st]:
         raise Abort(f"{rid}: the templated ids differ from the frozen ids inside the first {st} tokens no reply can change "

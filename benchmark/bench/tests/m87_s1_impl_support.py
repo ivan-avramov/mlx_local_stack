@@ -261,7 +261,7 @@ class FakeLive:
         templated ids recorded for the turns that reuse it."""
         req = self.by_id[rid]
         assert not any("carry" in m or "carry_call" in m for m in body["messages"]), "a placeholder reached the worker"
-        tid = self.tok.apply_chat_template(body["messages"], tools=body.get("tools"))
+        tid = self.tok.apply_chat_template(MS.served_messages(body["messages"]), tools=body.get("tools"))
         self.sent_ids[req["id"]] = tid
         return req, tid
 
