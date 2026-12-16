@@ -1,6 +1,7 @@
 # M87 stage 1 — the measurement instruments (criteria 2–4 of `s40-m87-s1-lazy-compaction.md`)
 
-Version 0.2 (2026-12-15, designer, session 40; four-eyes LIGHT: benchmark instruments, no serving change — L16). v0.2: the
+Version 0.2.1 (2026-12-15, designer, session 40; four-eyes LIGHT: benchmark instruments, no serving change — L16). v0.2.1:
+I2 records per-request prefill / decode rates (descriptive; stage 1 residual R6). v0.2: the
 step-back research (GPT-6.2 Sol High, `$STACK_WORKDIR/reviews/s40/m87s1-measure-research/`) — see "Step-back". Measures the
 M87 stage 1 fork candidate against its specification v0.3.2, criteria 2 (transient bound), 3 (served transparency and
 identity) and 4 (threshold gate, capacity). Reuses the M86 W4 served instrument (`benchmark/bench/m86_w4_served.py`: arm
@@ -53,7 +54,9 @@ token counts from V's tokenizer; the crossing turn placed by the frozen T); `run
 control) through `Live`; `compare` judges. Identity is served-response identity (sha256 of the raw reasoning and content
 fields, completion tokens, finish reason — the chat API returns no token ids), as W4. Per request recorded: route, restored
 boundary and its prefix fingerprint, `cached_tokens`, the prefill partition, the `apc_memory` report (windows, losses with
-victim fingerprint and reason), tool-call / result fields. **Expectations** are a frozen, reviewed per-request per-arm table
+victim fingerprint and reason), tool-call / result fields, and the per-request prefill and decode rates as the worker reports
+them (descriptive only: `old` vs `new*` rates on the same requests, reported with the run's order and power state, never a
+latency claim — stage 1 residual R6, the allocator-cache limit lowered during serial requests). **Expectations** are a frozen, reviewed per-request per-arm table
 written at `freeze` from each policy and the templated prefixes — never a second implementation of the policy, never learned
 from the run being judged; pressure fixtures are sized from the policy's byte budget so the warm drop actually occurs.
 The `new4` control proves zero conversions on every request it serves as a control (an edit's scope-2 compaction happens

@@ -296,7 +296,10 @@ routing returns, so a cancel during decode admission does not stop the next comp
 preservation copy larger than the whole warm budget drains warm entries before it is skipped (pre-check feasibility); a swap's
 warm credit can leave the store above its budget after a cancel; (R4) a compaction during decode admission reopens
 `admission`, so verification runs under the wrong window label; a setup failure after `begin_request` publishes no
-`apc_memory` report; (R5) a failed fence still reports a numeric resident bound and can mark the window `done`. Decided by the
+`apc_memory` report; (R5) a failed fence still reports a numeric resident bound and can mark the window `done`. (R6) during every serial request the pool lowers MLX's allocator-cache limit to the 1 GiB working-set reserve (fix round 2,
+to keep the resident bound valid) and restores it after: a possible prefill / decode speed cost on the APC path, unmeasured in
+stage 1 beyond the descriptive rates of the measurement instruments; stage 3 measures it under the latency rules before a slower
+APC path is read as a caching problem (alternative if it costs: bound the cache by sampling instead of lowering the limit). Decided by the
 GPU instruments (criteria 2 / 4), a crossing or a void calibration being a defect: (G1) prefill / verify workspace charging
 (Sol 4); (G2) the resident upper bound on the deployed MLX (Sol 6). Declined: a cancelled unwritten request refreshing its
 chat's recency; a failed restore falling to cold rather than to a newly parked shorter hit (correct output, a rare fault);
