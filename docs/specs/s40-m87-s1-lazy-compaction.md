@@ -1,6 +1,8 @@
 # M87 stage 1 — the hot / warm / cold policy on serial APC: lazy compaction, incremental restore, phase memory telemetry
 
-Version 0.3.3 (2026-12-15, designer, session 40; four-eyes STRICT: a cache-memory data path and a changed cache contract).
+Version 0.3.4 (2026-12-15, designer, session 40; four-eyes STRICT: a cache-memory data path and a changed cache contract).
+v0.3.4: C459 — residuals R1, R2 (cancel check through decode admission and retire), R3, R4, R5 move back into stage 1's
+scope (fourth fix round, checker-verified); R2's recency part stays declined; R6, G1, G2 as before.
 v0.3.3: change review round 3 of 3 (the cap) — residuals carried to stage 2 ("Residuals"); scope 6: the mlx-serve registry
 validates the two keys whenever they are set.
 v0.3.2: change review round 2 of 3 (GPT-6.2 Sol High, GLM 5.2 High; `$STACK_WORKDIR/reviews/s40/m87s1-change-r2/`) — criterion 2
