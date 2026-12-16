@@ -196,7 +196,9 @@ def test_fill_body_uses_the_arm_reply_and_refuses_a_missing_one(world):
     call = {"id": "srv-1", "type": "function", "function": {"name": "get_weather", "arguments": "{}"}}
     b = MS.fill_body(r["body"], {"tool/D/t1": {"content": "c", "reasoning": "why", "tool_calls": [call]}})
     asst, tool = b["messages"][1], b["messages"][2]
-    assert asst == {"role": "assistant", "content": "c", "tool_calls": [call], MS.CARRY_REASONING: "why"}
+    # v0.2.3: content + tool calls only, never the reasoning (the server's canonical retention strips thinking)
+    assert asst == {"role": "assistant", "content": "c", "tool_calls": [call]}
+    assert not any("reasoning" in k for m in b["messages"] for k in m)
     assert tool == {"role": "tool", "tool_call_id": "srv-1", "content": MS.TOOL_RESULT}
     with pytest.raises(MS.Refused):
         MS.fill_body(r["body"], {})

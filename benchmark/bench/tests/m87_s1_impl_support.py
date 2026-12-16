@@ -20,9 +20,12 @@ from bench.tests import m86_w4_served_impl_support as W4S
 
 
 class FakeTok:
-    """One character = one token; the template wraps each message in role markers."""
+    """One character = one token; the template wraps each message in role markers. Like V's template, an absent (or
+    xhigh / high) `reasoning_effort` renders an extra effort block first (V: a system block; the L23 42-token offset), so
+    a driver that templates without the worker's kwargs is visibly off; every other kwarg is accepted and ignored."""
     name_or_path = "fake"
     init_kwargs: dict = {}
+    EFFORT_BLOCK = "<|effort|>xhigh<|end|>"
 
     def encode(self, text):
         return [ord(c) for c in text]
@@ -30,9 +33,11 @@ class FakeTok:
     def decode(self, ids):
         return "".join(chr(i) for i in ids)
 
-    def apply_chat_template(self, messages, tokenize=True, add_generation_prompt=True, enable_thinking=True, tools=None):
+    def apply_chat_template(self, messages, tokenize=True, add_generation_prompt=True, enable_thinking=True, tools=None,
+                            **kw):
         assert enable_thinking is True
-        s = "" if not tools else "<tools>" + json.dumps(tools, sort_keys=True) + "</tools>"
+        s = self.EFFORT_BLOCK if kw.get("reasoning_effort", "xhigh") in ("xhigh", "high") else ""
+        s += "" if not tools else "<tools>" + json.dumps(tools, sort_keys=True) + "</tools>"
         for m in messages:
             body = m.get("content") or ""
             if m.get("tool_calls"):
@@ -150,6 +155,16 @@ class FakeLive:
         self.cap_bound_over = None          # capacity request index whose window exceeds the limit
         self.cap_oom_at = None              # capacity request index raising Transport
         self._shifted = False
+        # the worker's template kwargs, read independently from the arm's registry (generation_defaults fill what the
+        # body omits): only the effort changes the fake template
+        reg = Path(wt) / MS.REGISTRY
+        gd = (MS.s34.registry_entry(reg)[1].get("generation_defaults") or {}) if reg.is_file() else {}
+        self.template_kwargs = {"reasoning_effort": gd["reasoning_effort"]} if gd.get("reasoning_effort") else {}
+        # replies: a turn some later turn carries converges (stop / tool_calls, non-empty content); a reply nobody
+        # carries finishes by length (so a finish_reason difference stays observable there); knobs force either
+        self.carried = {c for r in (schedule or {}).get("requests", []) for c in r.get("carries") or []}
+        self.length_ids: set = set()        # request ids served with finish_reason length
+        self.empty_ids: set = set()         # request ids served with an empty content
 
     # ---- lifecycle
     def ports_busy(self):
@@ -261,7 +276,8 @@ class FakeLive:
         templated ids recorded for the turns that reuse it."""
         req = self.by_id[rid]
         assert not any("carry" in m or "carry_call" in m for m in body["messages"]), "a placeholder reached the worker"
-        tid = self.tok.apply_chat_template(MS.served_messages(body["messages"]), tools=body.get("tools"))
+        tid = self.tok.apply_chat_template(MS.served_messages(body["messages"]), tools=body.get("tools"),
+                                           enable_thinking=body.get("enable_thinking", True), **self.template_kwargs)
         self.sent_ids[req["id"]] = tid
         return req, tid
 
@@ -324,17 +340,21 @@ class FakeLive:
         if self.no_route_at != i:
             self._emit(f"chatcmpl-{self.process}-{i}", route, b, P, mem)
         tag = f"{req['id']}|{b}"
-        reasoning, content = f"reason {tag}", f"answer {tag}"
+        reasoning, content = f"reason {tag}", ("" if req["id"] in self.empty_ids else f"answer {tag}")
         self.completed += 1
         self.latest = {"prompt_tokens": P, "cached_tokens": b, "ttft_s": 1.0, "prompt_eval_time_s": 0.5,
                        "prefill_tok_s": 900.0, "decode_tok_s": 20.0, **({"apc_memory": mem} if mem is not None else {})}
         calls = []
         if req["case"] == "tool" and req["turn"] == 1:
             calls = [{"id": "x", "function": {"name": "get_weather", "arguments": "{\"city\": \"Paris\"}"}}]
+        if req["id"] in self.length_ids or req["id"] not in self.carried:
+            finish = "length"
+        else:
+            finish = "tool_calls" if calls else "stop"
         return {"text": reasoning + MS.s34.SEP + content + MS.s34.SEP, "role": "assistant",
                 "raw_sha256": {"reasoning": sha(reasoning), "content": sha(content), "text": sha(tag),
                                "tool_calls": sha(json.dumps(calls))},
-                "tool_calls": calls, "finish_reason": "length", "completion_tokens": 400, "prompt_tokens": P,
+                "tool_calls": calls, "finish_reason": finish, "completion_tokens": 400, "prompt_tokens": P,
                 "cached_tokens": b, "wall_s": 1.0}
 
     def chat_cancel(self, rid, headers, body, after_chunks, timeout):

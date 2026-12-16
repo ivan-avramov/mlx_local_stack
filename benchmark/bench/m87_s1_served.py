@@ -1,4 +1,4 @@
-"""M87 stage 1 served instruments I2 (criterion 3) and I3 (criterion 4) -- spec `m87-s1 measure` v0.2.2 (criteria 2-4 of the
+"""M87 stage 1 served instruments I2 (criterion 3) and I3 (criterion 4) -- spec `m87-s1 measure` v0.2.3 (criteria 2-4 of the
 stage 1 spec v0.3.3). Model `Qwen3.8-27B-Fable-Distill-OptiQ-4.5bpw-mixed` (V), served through the stack as it ships
 (registry -> mlx-serve router :8000 -> mlx-vlm worker), on serial text APC.
 
@@ -51,22 +51,30 @@ Exit codes.
 Multi-turn bodies carry the served reply (spec v0.2.2): the frozen schedule holds each request's user / tool text, seed and
 sampling, with every earlier assistant turn as a placeholder (`{"role": "assistant", "carry": <request id>}`; a tool
 result's `{"role": "tool", "carry_call": <request id>}`); `run` replaces each with the assistant message exactly as this arm
-served that request in the same worker process (content, tool calls as served, reasoning as `reasoning_content`), so the
-bodies are per arm. A request is compared across arms only when the body it was sent (its whole history) is identical on
+served that request in the same worker process -- its content and tool calls as served, never its reasoning (v0.2.3:
+the server's canonical retention renders the turn from its content with thinking stripped) -- so the bodies are per arm. A request is compared across arms only when the body it was sent (its whole history) is identical on
 both. The frozen ids sidecar holds the templated ids with every carried reply empty (nominal); the part of a request's ids
 no reply can change (`fixed_len`) is checked at run time before the request is sent, and each row records the rest of its
 templated ids (`prompt_ids_tail`) so `compare` re-derives its fingerprint.
+
+Rendering = the server's (v0.2.3): every templated prompt uses the template kwargs the worker applies to these bodies
+(`served_template_kwargs`, resolved from V's committed registry entry -- the deployed `reasoning_effort` the worker
+defaults to when a body omits it -- recorded in the schedule and re-derived from each arm's entry before its run).
+Converging turns (v0.2.3): each turn asks for a short answer; a continuation carrying a reply that did not converge
+(`finish_reason` not `stop` / `tool_calls`, or an empty content) is no control: every comparison consuming it is
+INCONCLUSIVE with that reason, and `compare` reports how many (`non_controls`).
 
 Per-request prefill / decode rates (spec v0.2.1): each row records the worker's `prefill_tok_s` / `decode_tok_s` beside
 `cached_tokens`; `compare` reports them per arm with the arm's run order and power state, descriptive only, never in a
 verdict.
 
 Values chosen here (the spec does not fix them; listed in the implementer report):
-  MAX_TOKENS 512 per request; SEED_BASE 8700 (`rowschema.sample_seed(request id, 0, base)`); case sizes (templated tokens):
-  ALT 32768 (chat B: + CHAT_STEP), MEDIUM 16384 (edit / branch / shared prefix; H adds SMALL code of its own after G's
-  prefix), SMALL 8192 (tool / cancel / the crossing's other chat), CROSS_T1 T - 6144 with CROSS_ADD 8192 code tokens in its
-  turn 2; the pressure chats N + i * CHAT_STEP (i = 0, 1, 2), N = ceil(1.25 * warm budget / (3 * warm bytes per prompt
-  token)) (both inputs from the designer's measured numbers, recorded), refused above the 262 144 cap; CHAT_STEP 8192 so no
+  MAX_TOKENS 8192 per request (the reply budget); --timeout default 4424 s = ceil(1.5 x (262144 / 200 + 8192 / 5)) (floor
+  prefill 200 tok/s, floor decode 5 tok/s, headroom 1.5); SEED_BASE 8700 (`rowschema.sample_seed(request id, 0, base)`); case sizes (templated tokens):
+  ALT 32768 (chat B: + CHAT_STEP), MEDIUM 16384 (edit / branch / shared prefix; H adds CHAT_STEP code of its own after G's
+  prefix), SMALL 8192 (tool / cancel / the crossing's other chat), CROSS_T1 T - MAX_TOKENS - 2048 with CROSS_ADD
+  MAX_TOKENS + 4096 code tokens in its turn 2; the pressure chats N + i * CHAT_STEP (i = 0, 1, 2), N = ceil(1.25 * warm budget / (3 * warm bytes per prompt
+  token)) (both inputs from the designer's measured numbers, recorded), refused above the 262 144 cap; CHAT_STEP 24576 (> BOUNDARY_SLACK + 2 x REPLY_SPAN) so no
   two chats of a case can share a retained boundary length (the fork's loss record names only `chat_boundary`: the freeze
   refuses overlapping per-chat retained-boundary windows); BOUNDARY_SLACK 4096 tokens (two interior-checkpoint intervals of
   2048) below a reuse source's common prefix; the upper bound `compare` enforces is exact, from the recorded ids
@@ -76,10 +84,11 @@ Values chosen here (the spec does not fix them; listed in the implementer report
   HI_SLACK per carried reply, + one for the source's generation, only where the match can reach a carried reply);
   minimum compared sets
   MIN_A = MIN_C = 8, of the (c) set MIN_C_REUSE 3 rows reusing a cache on both arms (predicted at freeze: the single-chat
-  continuations edit/E/t2, branch/F/t2, tool/D/t2, tool/D/t3 -- old nominally `live` there); the reasoning carried back
-  as `reasoning_content` (CARRY_REASONING); the cancel after 8
+  continuations edit/E/t2, branch/F/t2, tool/D/t2, tool/D/t3 -- old nominally `live` there); carried: content + tool
+  calls (CARRIED_FIELDS); converged: CONVERGED; the short-answer turn texts (Q_SUFFIX, T2_USER, TOOL_T3_USER,
+  EDIT_SUFFIX, BRANCH_USER, RETURN_USER, SHARED_Q, TOOL_USER); the cancel after 8
   streamed content chunks, worker cleanup awaited 120 s; `POST /v1/cache/reset` on the worker between cases (identical on
-  every arm); APC_DEFAULT_TENANT `m87s1` on every arm; timeouts --timeout 3600 s per request, --ready-timeout 300 s.
+  every arm); APC_DEFAULT_TENANT `m87s1` on every arm; --ready-timeout 300 s (capacity: --timeout 3600 s, unchanged).
 """
 from __future__ import annotations
 
@@ -133,12 +142,18 @@ SCHEMA_VERDICT = "m87-s1-served-verdict/1"
 SCHEMA_CAPACITY = "m87-s1-capacity-requests/1"
 SCHEMA_CAPACITY_RESULT = "m87-s1-capacity-result/1"
 SCHEMA_S35_CAPACITY = "s35-capacity-requests/1"
-MAX_TOKENS = W.MAX_TOKENS
+MAX_TOKENS = 8192            # I2's reply budget (v0.2.3: turns converge; the W4 / S35 bodies keep their own 512)
 SEED_BASE = 8700
 KV_CAP = 262_144
+# --timeout default, derived (AGENTS: max generation / floor decode rate + headroom; a cold prefill up to the cap at the
+# floor prefill rate added): ceil(1.5 * (262144 / 200 + 8192 / 5)) = 4424 s
+DECODE_FLOOR_TOK_S = 5.0
+PREFILL_FLOOR_TOK_S = 200.0
+TIMEOUT_HEADROOM = 1.5
+REQUEST_TIMEOUT_S = math.ceil(TIMEOUT_HEADROOM * (KV_CAP / PREFILL_FLOOR_TOK_S + MAX_TOKENS / DECODE_FLOOR_TOK_S))
 ALT, MEDIUM, SMALL = 32768, 16384, 8192
-CROSS_T1 = GATE_T - 6144
-CROSS_ADD = 8192
+CROSS_T1 = GATE_T - MAX_TOKENS - 2048     # turn 1 + its whole reply budget stays below T
+CROSS_ADD = MAX_TOKENS + 4096             # turn 2 crosses T even with an empty carried reply
 PRESSURE_FACTOR = 1.25
 PRESSURE_MIN = 32768
 LOOKAHEAD = W.LOOKAHEAD
@@ -146,21 +161,28 @@ BOUNDARY_SLACK = 4096
 HI_SLACK = 64
 MIN_A = MIN_C = 8
 MIN_C_REUSE = 3
-CHAT_STEP = 8192
 REPLY_SPAN = MAX_TOKENS + HI_SLACK
-CARRY_REASONING = "reasoning_content"
+# two chats of a case never share a retained boundary length: a chat's window spans BOUNDARY_SLACK below its prompt to
+# two reply spans above it (one carried reply + its own generation), so the step exceeds BOUNDARY_SLACK + 2 * REPLY_SPAN
+CHAT_STEP = 24576
+CARRIED_FIELDS = ("content", "tool_calls")    # v0.2.3: what the server's canonical retention renders (thinking stripped)
+CONVERGED = {"stop": "content", "tool_calls": "tool_calls"}   # finish_reason -> the reply field that must be non-empty
 CANCEL_AFTER_CHUNKS = 8
 CANCEL_CLEANUP_S = 120
 ECHO = s34.CAP_ECHO          # the capacity roster's S35 extension only (I3); I2's multi-turn bodies carry the served reply
-T2_USER = s34.CAP_T2_USER
-T3_USER = "Which of those would you refactor first, and why? Answer in two sentences."
-EDIT_SUFFIX = "\n\nList every bug in this code, one line each."
-BRANCH_USER = "Instead, suggest one test case for the most fragile function above."
-RETURN_USER = "Good. Now write a one-paragraph summary for a code reviewer."
-SHARED_Q = ("\n\nExplain what this code does and identify any bugs.", "\n\nWhich function here is the hardest to test, and why?")
+T3_USER = "Which of those would you refactor first, and why? Answer in two sentences."     # the capacity roster (I3)
+# I2's turns ask for short answers about the code shown, so every reply finishes inside MAX_TOKENS (v0.2.3)
+Q_SUFFIX = "\n\nIn one sentence: what does this code do?"
+T2_USER = "Name the single most important function in that code. Reply with its name only."
+TOOL_T3_USER = "Is that function safe to call from two threads at once? Answer yes or no, then at most one sentence."
+EDIT_SUFFIX = "\n\nName one bug in this code in one sentence, or reply \"none\"."
+BRANCH_USER = "Instead, name the function above that is hardest to test. Reply with its name only."
+RETURN_USER = "Good. Now give a one-sentence summary for a code reviewer."
+SHARED_Q = ("\n\nIn one sentence: what does this code do?",
+            "\n\nWhich function here is the hardest to test? Reply with its name only.")
 SHARED_MORE = "\n\nAnd here is the code that calls it:\n\n"
-TOOL_USER = ("First call the get_weather tool for Paris. Then, once you have the weather, summarise what the following code "
-             "does.\n\n")
+TOOL_USER = ("First call the get_weather tool for Paris. Then, once you have the weather, say in one sentence what the "
+             "following code does.\n\n")
 TOOL_CALL = {"id": "call_m87_weather_0", "type": "function",
              "function": {"name": "get_weather", "arguments": json.dumps({"city": "Paris"})}}
 TOOL_RESULT = json.dumps({"city": "Paris", "temp_c": 18, "sky": "clear"})
@@ -409,12 +431,47 @@ def served_messages(messages: list) -> list:
     return [_chat_message_to_prompt(json.loads(json.dumps(m))) for m in messages]
 
 
-def templated_ids(tok, messages: list, tools=None) -> list:
+SERVED_ALIGNMENT = "mlx_vlm.prompt_utils.get_cache_alignment_kwargs"
+
+
+def served_template_kwargs(entry: dict) -> dict:
+    """The chat-template kwargs the worker applies to an I2 body (which sends `enable_thinking: true` and omits every
+    reasoning field), from V's committed registry entry, as the served path builds them: `_build_gen_args` (the request's
+    enable_thinking also sets `reasoning`; the registry `generation_defaults` fill each field the body omits --
+    `reasoning_effort`, `thinking_budget`), then `GenerationArguments.to_template_kwargs` (`reasoning_effort` also as its
+    `reasoning_strength` alias), then the cache-alignment kwargs the serial / prefix path adds (the pinned mlx_vlm's own,
+    lazily imported). V's template defaults an absent effort to xhigh and renders an extra system block for it: without
+    the deployed effort every templated prompt is 42 tokens off (the L23 smoke). Refused when the alignment kwargs cannot be
+    imported."""
+    gd = entry.get("generation_defaults") if isinstance(entry, dict) else None
+    gd = gd if isinstance(gd, dict) else {}
+    kw = {"enable_thinking": True, "reasoning": True}
+    eff = gd.get("reasoning_effort")
+    if eff is not None:
+        kw["reasoning_effort"] = kw["reasoning_strength"] = eff
+    if gd.get("thinking_budget") is not None:
+        kw["thinking_budget"] = gd["thinking_budget"]
+    try:
+        from mlx_vlm.prompt_utils import get_cache_alignment_kwargs  # noqa: E402  lazy: heavy
+    except ImportError as e:
+        raise Refused(f"the served cache-alignment kwargs {SERVED_ALIGNMENT} cannot be imported: {e}") from e
+    kw.update(get_cache_alignment_kwargs())
+    return kw
+
+
+def templated_ids(tok, messages: list, tools=None, template_kwargs: dict | None = None) -> list:
     """V's chat template over the messages as the server normalises them (`served_messages`), generation prompt added,
-    thinking on (as deployed), tools when the request carries them. Refused (named) when the template fails."""
-    kw = {"tokenize": True, "add_generation_prompt": True, "enable_thinking": True}
+    with the template kwargs the worker applies (`served_template_kwargs`; thinking on when none are given), tools when
+    the request carries them -- their schema keys sorted as the served path sorts them before templating (the pinned
+    mlx_vlm's own `prompt_utils._sort_tool_schema_keys`). Refused (named) when the template fails."""
+    kw = {"enable_thinking": True, **(template_kwargs or {}), "tokenize": True, "add_generation_prompt": True}
     if tools:
-        kw["tools"] = tools
+        try:
+            from mlx_vlm.prompt_utils import _sort_tool_schema_keys  # noqa: E402  lazy: heavy
+        except ImportError as e:
+            raise Refused(f"the served tool-schema normaliser mlx_vlm.prompt_utils._sort_tool_schema_keys cannot be "
+                          f"imported: {e}") from e
+        kw["tools"] = _sort_tool_schema_keys(json.loads(json.dumps(tools)))
     msgs = served_messages(messages)
     try:
         ids = tok.apply_chat_template(msgs, **kw)
@@ -512,13 +569,13 @@ def carries_of(messages: list) -> list:
 
 
 def carried_message(reply: dict) -> dict:
-    """The assistant message as the client sends it back: content and tool calls as served, reasoning as
-    `CARRY_REASONING` when the reply had any."""
+    """The assistant message as the client sends it back (v0.2.3): its content and tool calls as served, never its
+    reasoning -- the server's canonical retention (`mlx_vlm/server/openai.py` `_canonical_assistant_suffix`) renders the
+    turn from its content with thinking stripped; carrying the reasoning back (V's template renders it into history)
+    diverges every continuation below the retained boundary."""
     m = {"role": "assistant", "content": reply.get("content") or ""}
     if reply.get("tool_calls"):
         m["tool_calls"] = json.loads(json.dumps(reply["tool_calls"]))
-    if CARRY_REASONING and reply.get("reasoning"):
-        m[CARRY_REASONING] = reply["reasoning"]
     return m
 
 
@@ -625,24 +682,33 @@ def window_overlaps(windows: dict) -> list:
     return p
 
 
-def build_schedule(tok, text: str, sampling: dict, budget: int, per_token: int) -> tuple[list, dict, dict]:
+def request_body(messages: list, seed: int, sampling: dict) -> dict:
+    """W4's body (deployed sampling, thinking on, no reasoning field: the worker applies the registry's effort) with I2's
+    reply budget."""
+    return {**W.request_body(messages, seed, sampling), "max_tokens": MAX_TOKENS}
+
+
+def build_schedule(tok, text: str, sampling: dict, budget: int, per_token: int,
+                   template_kwargs: dict | None = None) -> tuple[list, dict, dict]:
     """(requests, ids by request id, facts). Every case of criterion 3 in send order; each request's per-arm expectations
     written from the arms' policies (the table, reviewed after freeze) and the templated prefixes. Multi-turn bodies carry
-    placeholders for the served replies; the ids are the nominal ones (every carried reply empty)."""
+    placeholders for the served replies; the ids are the nominal ones (every carried reply empty), templated with the
+    worker's template kwargs (`served_template_kwargs`)."""
     ids_all = W.encode(tok, text)
     npress = pressure_tokens(budget, per_token)
     reqs, ids, problems, facts = [], {}, [], {"pressure_tokens": npress}
     fixed_of = {}
+    tkw = template_kwargs
 
     def code(chat, n):
         return code_text(tok, ids_all, n, SEED_BASE, chat)
 
-    def user(chat, n, suffix=W.SUFFIX):
+    def user(chat, n, suffix=Q_SUFFIX):
         return W.PREFIX + code(chat, n) + suffix
 
     def add(rid, case, chat, turn, messages, expect, *, source=None, kind="normal", tools=None):
         seed = rowschema.sample_seed(rid, 0, base=SEED_BASE)
-        body = W.request_body(messages, seed, sampling)
+        body = request_body(messages, seed, sampling)
         if tools:
             body["tools"] = tools
         if kind == "cancel":
@@ -651,8 +717,8 @@ def build_schedule(tok, text: str, sampling: dict, budget: int, per_token: int) 
         carried = carries_of(messages)
         calls = {m["carry_call"] for m in messages if "carry_call" in m}
         nominal = {c: {"content": "", "tool_calls": [TOOL_CALL] if c in calls else []} for c in carried}
-        tid = templated_ids(tok, fill_messages(messages, nominal), tools)
-        fixed = lcp(tid, templated_ids(tok, fill_messages(messages, {c: PROBE_REPLY for c in carried}), tools)) \
+        tid = templated_ids(tok, fill_messages(messages, nominal), tools, tkw)
+        fixed = lcp(tid, templated_ids(tok, fill_messages(messages, {c: PROBE_REPLY for c in carried}), tools, tkw)) \
             if carried else len(tid)
         if len(tid) + len(carried) * REPLY_SPAN + MAX_TOKENS + LOOKAHEAD > KV_CAP:
             problems.append(f"{rid}: {len(tid)} prompt tokens + {len(carried)} carried replies + {MAX_TOKENS} exceed the "
@@ -700,7 +766,7 @@ def build_schedule(tok, text: str, sampling: dict, budget: int, per_token: int) 
             source=f"pressure/{c}/t1")
     # -- edit: an earlier message edited (the first user turn's question replaced, the rest of the history kept)
     code_e = code("E", MEDIUM)
-    e1 = add("edit/E/t1", "edit", "E", 1, [{"role": "user", "content": W.PREFIX + code_e + W.SUFFIX}], first_turn({}))
+    e1 = add("edit/E/t1", "edit", "E", 1, [{"role": "user", "content": W.PREFIX + code_e + Q_SUFFIX}], first_turn({}))
     add("edit/E/t2", "edit", "E", 2, t2(e1, "edit/E/t1"),
         reuse(L, new1=("live",), new2=("live",), new4=("live",), nominal=RETAINED), source="edit/E/t1")
     add("edit/E/t3", "edit", "E", 3, t2([{"role": "user", "content": W.PREFIX + code_e + EDIT_SUFFIX}], "edit/E/t1"),
@@ -717,7 +783,7 @@ def build_schedule(tok, text: str, sampling: dict, budget: int, per_token: int) 
     g1 = add("shared_prefix/G/t1", "shared_prefix", "G", 1, [{"role": "user", "content": W.PREFIX + code_g + SHARED_Q[0]}],
              first_turn({}))
     add("shared_prefix/H/t1", "shared_prefix", "H", 1,
-        [{"role": "user", "content": W.PREFIX + code_g + SHARED_MORE + code("H", SMALL) + SHARED_Q[1]}],
+        [{"role": "user", "content": W.PREFIX + code_g + SHARED_MORE + code("H", CHAT_STEP) + SHARED_Q[1]}],
         reuse(L, control=False), source="shared_prefix/G/t1")
     add("shared_prefix/G/t2", "shared_prefix", "G", 2, t2(g1, "shared_prefix/G/t1"), reuse(L, control=False),
         source="shared_prefix/G/t1")
@@ -727,7 +793,7 @@ def build_schedule(tok, text: str, sampling: dict, budget: int, per_token: int) 
     d2m = add("tool/D/t2", "tool", "D", 2, d1m + [carry("tool/D/t1"), carry_tool("tool/D/t1", TOOL_RESULT)],
               reuse(L, new1=("live",), new2=("live",), new4=("live",), nominal=RETAINED), source="tool/D/t1",
               tools=s34.TOOLS)
-    add("tool/D/t3", "tool", "D", 3, d2m + [carry("tool/D/t2"), {"role": "user", "content": T3_USER}],
+    add("tool/D/t3", "tool", "D", 3, d2m + [carry("tool/D/t2"), {"role": "user", "content": TOOL_T3_USER}],
         reuse(L, new1=("live",), new2=("live",), new4=("live",), nominal=RETAINED), source="tool/D/t2", tools=s34.TOOLS)
     # -- cancel: turn 2 streamed and cancelled mid-stream (after its first write), then retried
     c1 = add("cancel/C/t1", "cancel", "C", 1, [{"role": "user", "content": user("C", SMALL)}], first_turn({}))
@@ -740,7 +806,7 @@ def build_schedule(tok, text: str, sampling: dict, budget: int, per_token: int) 
     add("crossing/Y/t1", "crossing", "Y", 1, [{"role": "user", "content": user("Y", SMALL)}],
         first_turn({"new1": True, "new2": False, "new4": False}))
     add("crossing/X/t2", "crossing", "X", 2,
-        t2(x1, "crossing/X/t1", "Here is more code:\n\n" + code("X2", CROSS_ADD) + W.SUFFIX),
+        t2(x1, "crossing/X/t1", "Here is more code:\n\n" + code("X2", CROSS_ADD) + Q_SUFFIX),
         reuse(L, new1=("apc",), new2=("live",), new4=("live",), restore=("new1",)), source="crossing/X/t1")
     p1, p2, c12 = len(ids["crossing/X/t1"]), len(ids["crossing/X/t2"]), lcp(ids["crossing/X/t2"], ids["crossing/X/t1"])
     if not p1 + MAX_TOKENS + LOOKAHEAD < GATE_T:
@@ -817,6 +883,9 @@ def schedule_problems(doc: dict, ids: dict | None = None) -> list:
     p = []
     if doc.get("schema") != SCHEMA_SCHEDULE:
         return [f"schema {doc.get('schema')!r}"]
+    tk = doc.get("template_kwargs")
+    if not isinstance(tk, dict) or tk.get("enable_thinking") is not True:
+        p.append(f"template_kwargs {tk!r} (the worker's template kwargs, thinking on, are recorded at freeze)")
     reqs = doc.get("requests") or []
     cases = [r.get("case") for r in reqs]
     missing = [c for c in CASES if c not in cases]
@@ -933,18 +1002,29 @@ def cmd_freeze(a, tokenizer=None) -> int:
         reg_tmp.write_text(registry_text)
         try:
             sampling = W.deployed_sampling(reg_tmp)
+            entry = s34.registry_entry(reg_tmp)[1]
         finally:
             reg_tmp.unlink(missing_ok=True)
+        tkw = served_template_kwargs(entry)
         text, corpus = W.git_corpus([(repo.parent / "mlx-vlm", vlm, "mlx_vlm"), (repo, base, "benchmark")])
         tok = tokenizer if tokenizer is not None else s34.load_tokenizer(W.TOKENIZER, a.tokenizer_factory)
-        reqs, ids, facts = build_schedule(tok, text, sampling, a.warm_budget_bytes, a.warm_bytes_per_token)
+        reqs, ids, facts = build_schedule(tok, text, sampling, a.warm_budget_bytes, a.warm_bytes_per_token, tkw)
     except (Refused, OSError, ValueError, subprocess.SubprocessError, LookupError, ImportError) as e:
         print(f"REFUSED: {e}", file=sys.stderr)
         return EXIT_REFUSED
     blob = ids_blob(ids)
     doc = {"schema": SCHEMA_SCHEDULE, "model": MODEL, "created": s34.now(), "base": base, "gate_t": GATE_T,
            "pins": {"base": base, "src/mlx-vlm": vlm}, "instrument_defaults": instrument_defaults(),
+           "template_kwargs": tkw,
+           "template_kwargs_source": (f"{MODEL} generation_defaults on {base[:12]}:{REGISTRY} (reasoning_effort "
+                                      f"{tkw.get('reasoning_effort')!r}: the worker's default for a body that omits it), "
+                                      f"as _build_gen_args + to_template_kwargs + {SERVED_ALIGNMENT}"),
            "params": {"max_tokens": MAX_TOKENS, "seed_base": SEED_BASE, "seed_fn": "bench.rowschema.sample_seed(id, 0, base)",
+                      "timeout": {"default_s": REQUEST_TIMEOUT_S, "decode_floor_tok_s": DECODE_FLOOR_TOK_S,
+                                  "prefill_floor_tok_s": PREFILL_FLOOR_TOK_S, "headroom": TIMEOUT_HEADROOM,
+                                  "rule": "headroom x (KV cap / prefill floor + max_tokens / decode floor)"},
+                      "converged": {"finish_reason": CONVERGED, "rule": "a continuation carrying a reply that did not "
+                                    "converge is no control: its comparisons are INCONCLUSIVE"},
                       "sizes": {"alt": ALT, "medium": MEDIUM, "small": SMALL, "cross_t1": CROSS_T1, "cross_add": CROSS_ADD},
                       "boundary_slack": BOUNDARY_SLACK, "hi_slack": HI_SLACK, "min_a": MIN_A, "min_c": MIN_C,
                       "min_c_reuse": MIN_C_REUSE, "chat_step": CHAT_STEP,
@@ -961,7 +1041,7 @@ def cmd_freeze(a, tokenizer=None) -> int:
            "retained_windows": retained_windows(reqs),
            "carry": {"placeholders": {"assistant": "{'role': 'assistant', 'carry': <request id>}",
                                       "tool": "{'role': 'tool', 'carry_call': <request id>, 'content': <frozen>}"},
-                     "reasoning_field": CARRY_REASONING, "reply_span": REPLY_SPAN,
+                     "carried_fields": list(CARRIED_FIELDS), "reasoning_carried": False, "reply_span": REPLY_SPAN,
                      "ids": "nominal: every carried reply empty; fixed_len = the prefix no reply can change"},
            "review": "the expectation table (<out>.table.md) is reviewed before any run; the file is never changed after"}
     bad = schedule_problems(doc, ids)
@@ -1211,10 +1291,11 @@ def fingerprint(ids: list, boundary: int) -> str:
 class Ctx:
     """One worker process of a run: the log file, the arm and the counters the request brackets need."""
 
-    def __init__(self, live, arm, k, wlog, worker_pid, ids, timeout, tok=None):
+    def __init__(self, live, arm, k, wlog, worker_pid, ids, timeout, tok=None, template_kwargs=None):
         self.live, self.arm, self.k, self.wlog, self.worker_pid, self.ids, self.timeout = live, arm, k, wlog, worker_pid, \
             ids, timeout
         self.tok = tok
+        self.template_kwargs = template_kwargs
         self.replies: dict = {}
 
 
@@ -1234,7 +1315,7 @@ def serve_scheduled(cx: Ctx, req: dict, rid: str) -> dict:
     except Refused as e:
         raise Abort(f"{rid}: {e}") from e
     try:
-        tid = templated_ids(cx.tok, body["messages"], body.get("tools"))
+        tid = templated_ids(cx.tok, body["messages"], body.get("tools"), cx.template_kwargs)
     except Refused as e:
         raise Abort(f"{rid}: {e}") from e
     st = req["fixed_len"]
@@ -1337,11 +1418,12 @@ def serve_request(cx: Ctx, req: dict, body: dict, rid: str, tid: list) -> dict:
            "status_pid": [st0, st1], "telemetry_problems": problems}
     if cancel is not None:
         row.update(cancel=cancel, identity=None, identity_sha256=None, prompt_tokens=None, cached_tokens=None, reply=None,
-                   prefill_tok_s=None, decode_tok_s=None)
+                   prefill_tok_s=None, decode_tok_s=None, finish_reason=None)
     else:
         ident = identity(res)
         latest = m1.get("latest") or {}
-        row.update(identity=ident, identity_sha256=sha256_bytes(canon(ident)), prompt_tokens=res["prompt_tokens"],
+        row.update(identity=ident, identity_sha256=sha256_bytes(canon(ident)), finish_reason=ident["finish_reason"],
+                   prompt_tokens=res["prompt_tokens"],
                    cached_tokens=res["cached_tokens"], wall_s=res.get("wall_s"),
                    ttft_s=latest.get("ttft_s"), prompt_eval_time_s=latest.get("prompt_eval_time_s"),
                    # descriptive only (spec v0.2.1, R6): the worker's own per-request rates; never in a verdict
@@ -1377,11 +1459,11 @@ def load_process(live, entry: dict, arm: str, prior_pids: list, wlog_override, r
 
 
 def run_process(live, k: int, arm: str, schedule: dict, ids: dict, entry: dict, timeout: float, watch, prior_pids: list,
-                limit, wlog_override, router_env, tok=None) -> dict:
+                limit, wlog_override, router_env, tok=None, template_kwargs=None) -> dict:
     info, wlog = load_process(live, entry, arm, prior_pids, wlog_override, router_env)
     rec = {"process": k, "worker": info, "rows": [], "resets": [], "loaded_at": s34.now()}
     say(f"{arm} process {k}: worker pid {info['pid']} apc {info['apc_block'].get('serial')}")
-    cx = Ctx(live, arm, k, wlog, info["pid"], ids, timeout, tok)      # replies: this process's own, never the other's
+    cx = Ctx(live, arm, k, wlog, info["pid"], ids, timeout, tok, template_kwargs)      # replies: this process's own, never the other's
     case = None
     reqs = schedule["requests"] if limit is None else schedule["requests"][:limit]
     for req in reqs:
@@ -1400,7 +1482,8 @@ def run_process(live, k: int, arm: str, schedule: dict, ids: dict, entry: dict, 
         if row["route"]["route"] == "bypass":
             say(f"{arm} {rid}: route=bypass (the run is VOID)")
         say(f"{arm} {rid}: route {row['route']['route']} restored {row['route']['restored_tokens']} prefill "
-            f"{row['route']['prefill_tokens']} windows {window_kinds(row['apc_memory'])} cached {row.get('cached_tokens')}")
+            f"{row['route']['prefill_tokens']} windows {window_kinds(row['apc_memory'])} cached {row.get('cached_tokens')} "
+            f"finish {row.get('finish_reason')}")
     if live.log_head(wlog) != info["attempt"]:
         raise Abort(f"worker log {portable(wlog)} was replaced during process {k} (another worker attempt)")
     live.post("/v1/models/unload", {"model": MODEL}, 120)
@@ -1454,8 +1537,12 @@ def preflight(a, *, arms=ARMS, schedule_needed=True) -> dict:
         got = s34.snapshot_revision(tok)[0]
         if got != rev:
             raise Refused(f"tokenizer revision {got!r} is not the schedule's {rev!r}")
+        tkw = served_template_kwargs(entry)
+        if tkw != sdoc.get("template_kwargs"):
+            raise Refused(f"the arm's committed {MODEL} entry gives the template kwargs {tkw} (the worker applies them), "
+                          f"not the schedule's {sdoc.get('template_kwargs')}")
         pre.update(schedule=sdoc, schedule_sha256=ssha, ids=ids, ids_sha256=isha, limit=limit, tok=tok,
-                   tokenizer={"name": W.TOKENIZER, "revision": got})
+                   tokenizer={"name": W.TOKENIZER, "revision": got}, template_kwargs=tkw)
     return pre
 
 
@@ -1496,6 +1583,7 @@ def execute(pre: dict, live, timeout: float, ready_timeout: float, wlog_override
            "gitlinks": pre["proof_gitlinks"], "instrument_defaults": instrument_defaults(),
            "schedule_sha256": pre["schedule_sha256"], "ids_sha256": pre["ids_sha256"], "proof_sha256": pre["proof_sha256"],
            "limited": pre["limit"], "apc_env": APC_ENV, "tokenizer": pre["tokenizer"],
+           "template_kwargs": pre["template_kwargs"], "max_tokens": MAX_TOKENS, "timeout_s": timeout,
            "instrument_sha256": sha256_file(__file__), "started": s34.now(),
            "power_start": live.power(), "processes": [], "status": "running"}
     n = len(pre["schedule"]["requests"]) if pre["limit"] is None else min(pre["limit"], len(pre["schedule"]["requests"]))
@@ -1516,7 +1604,7 @@ def execute(pre: dict, live, timeout: float, ready_timeout: float, wlog_override
         pids = []
         for k in (1, 2):
             prec = run_process(live, k, arm, pre["schedule"], pre["ids"], pre["entry"], timeout, watch, pids, pre["limit"],
-                               wlog_override, renv, pre["tok"])
+                               wlog_override, renv, pre["tok"], pre["template_kwargs"])
             pids.append(prec["worker"]["pid"])
             rec["processes"].append(prec)
         rec["router"]["exit"] = scrub(live.m50(own["entry"]))
@@ -1708,6 +1796,31 @@ def parity_reasons(par: dict, rids) -> list:
     return [f"{rid} {par[rid]}" for rid in rids if par.get(rid)]
 
 
+def reply_unconverged(r: dict) -> str | None:
+    """None when a served reply converged (v0.2.3): `finish_reason` `stop` with non-empty content, or `tool_calls` with
+    the calls (`CONVERGED`); else the reason (a budget hit, an empty content -- the server's canonical retention keeps
+    nothing for an empty content)."""
+    fin = (r.get("identity") or {}).get("finish_reason")
+    rep = r.get("reply") if isinstance(r.get("reply"), dict) else {}
+    field = CONVERGED.get(fin)
+    val = rep.get(field) if field else None
+    if (val.strip() if isinstance(val, str) else val):
+        return None
+    content = rep.get("content")
+    return f"finish_reason {fin!r}" + ("" if isinstance(content, str) and content.strip() else ", empty content")
+
+
+def control_index(sdoc: dict, rows: dict) -> dict:
+    """{rid: None | reason} for one process of one arm: a request whose body carries a reply this process served that did
+    not converge (`reply_unconverged`) is no control -- every comparison consuming it is INCONCLUSIVE (never PASS, never
+    FAIL), with this reason."""
+    out = {}
+    for req in sdoc["requests"]:
+        bad = [f"{c}: {why}" for c in req.get("carries") or [] if c in rows for why in [reply_unconverged(rows[c])] if why]
+        out[req["id"]] = f"no control: the body carries a reply that did not converge ({'; '.join(bad)})" if bad else None
+    return out
+
+
 def cell_violations(arm: str, req: dict, r: dict, hi_src: tuple) -> tuple[list, list]:
     """(violations, unobservable) of one row against its expectation cell: the frozen route and lower bound, and the exact
     upper bound `hi_src` = (bound, source) of `exact_hi` from the recorded ids (the frozen `hi` is an estimate, never
@@ -1758,9 +1871,11 @@ def expectation_check(arm: str, sdoc: dict, by: dict, ids: dict) -> dict:
     sources `exact_hi` scans): a token-parity mismatch on any of them makes the cell INCONCLUSIVE, as a case expectation
     with one on any row of the case."""
     fails, inc = [], []
+    non_control = 0
     for k in (1, 2):
         his = exact_hi(sdoc, ids, by[k])
         par = parity_index(by[k])
+        ctl = control_index(sdoc, by[k])
         case, upto = None, []
         for req in sdoc["requests"]:
             if req["case"] != case:
@@ -1769,6 +1884,12 @@ def expectation_check(arm: str, sdoc: dict, by: dict, ids: dict) -> dict:
             bad = parity_reasons(par, upto)
             if bad:
                 inc.append(f"p{k} {req['id']}: route / boundary / cached-token cell not judged ({'; '.join(bad)})")
+                continue
+            if ctl[req["id"]]:
+                # the carried reply decides what the server retained (an empty content is not retained): the cell's
+                # route / boundary expectation is not judged
+                inc.append(f"p{k} {req['id']}: route / boundary / cached-token cell not judged ({ctl[req['id']]})")
+                non_control += 1
                 continue
             v, u = cell_violations(arm, req, by[k][req["id"]], his[req["id"]])
             (inc if arm == "old" else fails).extend(f"p{k} {req['id']}: {x}" for x in v)
@@ -1781,6 +1902,11 @@ def expectation_check(arm: str, sdoc: dict, by: dict, ids: dict) -> dict:
             bad = parity_reasons(par, [r["id"] for r in rows])
             if bad:
                 inc.append(f"p{k} case {case}: case expectations not judged ({'; '.join(bad)})")
+                continue
+            nc = [f"{r['id']} {ctl[r['id']]}" for r in rows if ctl.get(r["id"])]
+            if nc:
+                inc.append(f"p{k} case {case}: case expectations not judged ({'; '.join(nc)})")
+                non_control += 1
                 continue
             if not all(telemetry_ok(arm, r) for r in rows):
                 inc.append(f"p{k} case {case}: telemetry unusable on some row (case expectations unobservable)")
@@ -1797,7 +1923,7 @@ def expectation_check(arm: str, sdoc: dict, by: dict, ids: dict) -> dict:
                 if w in reasons:
                     fails.append(f"p{k} case {case}: a {w} loss in the case (forbidden)")
     verdict = "FAIL" if fails else "INCONCLUSIVE" if inc else "PASS"
-    return {"verdict": verdict, "fail": fails, "inconclusive": inc}
+    return {"verdict": verdict, "fail": fails, "inconclusive": inc, "non_control": non_control}
 
 
 def control_proven(sdoc: dict, by4: dict) -> dict:
@@ -1830,15 +1956,22 @@ def same_history(ba: dict, bb: dict, rid: str, k: int) -> bool:
     return isinstance(a, str) and a == b
 
 
-def identity_items(rids, la, lb, ba, bb, key) -> tuple[dict, list, list]:
+def identity_items(rids, la, lb, ba, bb, key, sdoc=None) -> tuple[dict, list, list]:
     """Compare served identity on `rids` whose whole history is identical on both arms (each process) and where
-    `key(row)` agrees on both arms in both processes; returns (per item, compared, fails)."""
+    `key(row)` agrees on both arms in both processes; returns (per item, compared, fails). With `sdoc`, a request whose
+    body carries a reply that did not converge on either arm in either process (`control_index`) is no control:
+    INCONCLUSIVE with that reason (`non_control`), never compared."""
     per, compared, fails = {}, [], []
     par = {(lab, k): parity_index(x[k]) for lab, x in ((la, ba), (lb, bb)) for k in (1, 2)}
+    ctl = {(lab, k): control_index(sdoc, x[k]) for lab, x in ((la, ba), (lb, bb)) for k in (1, 2)} if sdoc else {}
     for rid in rids:
         sa, sb = stability(ba, rid), stability(bb, rid)
         ka = {key(ba[k][rid]) for k in (1, 2)}
         kb = {key(bb[k][rid]) for k in (1, 2)}
+        nc = [f"{lab} p{k} {ctl[(lab, k)][rid]}" for lab, k in ctl if ctl[(lab, k)].get(rid)]
+        if nc:
+            per[rid] = {"verdict": "INCONCLUSIVE", "reason": "; ".join(nc), "non_control": True}
+            continue
         if not (sa["history"] and sb["history"]):
             per[rid] = {"verdict": "INCONCLUSIVE", "reason": "the body differs between the repeats (an earlier reply "
                                                              "differed within the arm)"}
@@ -1880,7 +2013,7 @@ def identity_items(rids, la, lb, ba, bb, key) -> tuple[dict, list, list]:
 
 def rule_a(arm: str, sdoc: dict, by: dict, by4: dict, controls: dict) -> dict:
     rids = [r["id"] for r in sdoc["requests"] if controls[r["id"]]]
-    per, compared, fails = identity_items(rids, arm, "new4", by[arm], by4, boundary_key)
+    per, compared, fails = identity_items(rids, arm, "new4", by[arm], by4, boundary_key, sdoc)
     witnesses = [rid for rid in compared if all(telemetry_ok(arm, by[arm][k][rid]) and any(
         w.get("outcome") == "done" for w in conversions_of(by[arm][k][rid].get("apc_memory"))) for k in (1, 2))]
     inc = [f"{rid}: {v['reason']}" for rid, v in per.items() if v["verdict"] == "INCONCLUSIVE"]
@@ -1891,7 +2024,8 @@ def rule_a(arm: str, sdoc: dict, by: dict, by4: dict, controls: dict) -> dict:
                    f"{arm} and none on new4)")
     verdict = "FAIL" if fails else "INCONCLUSIVE" if inc else "PASS"
     return {"verdict": verdict, "pair": [arm, "new4"], "compared": len(compared), "witnesses": witnesses,
-            "controls": sum(controls.values()), "fail": fails, "inconclusive": inc, "items": per}
+            "controls": sum(controls.values()), "fail": fails, "inconclusive": inc, "items": per,
+            "non_control": sum(1 for v in per.values() if v.get("non_control"))}
 
 
 def victim_chats(windows: dict, boundary: int) -> list:
@@ -1902,7 +2036,7 @@ def victim_chats(windows: dict, boundary: int) -> list:
 
 def rule_c(arm: str, sdoc: dict, by_old: dict, by: dict) -> dict:
     rids = [r["id"] for r in sdoc["requests"] if r["kind"] != "cancel"]
-    per, compared, fails = identity_items(rids, "old", arm, by_old, by, route_key)
+    per, compared, fails = identity_items(rids, "old", arm, by_old, by, route_key, sdoc)
     inc = [f"{rid}: {v['reason']}" for rid, v in per.items() if v["verdict"] == "INCONCLUSIVE"]
     if len(compared) < MIN_C:
         inc.append(f"compared set {len(compared)} < the frozen minimum {MIN_C} (never PASS)")
@@ -1914,6 +2048,8 @@ def rule_c(arm: str, sdoc: dict, by_old: dict, by: dict) -> dict:
     windows = sdoc.get("retained_windows") or {}
     shortfalls, unexplained = [], []
     par = {k: parity_index(by[k]) for k in (1, 2)}
+    ctl = {(x, k): control_index(sdoc, b[k]) for x, b in (("old", by_old), (arm, by)) for k in (1, 2)}
+    non_control = sum(1 for v in per.values() if v.get("non_control"))
     order = [r["id"] for r in sdoc["requests"]]
     for k in (1, 2):
         for i, rid in enumerate(order):
@@ -1942,6 +2078,12 @@ def rule_c(arm: str, sdoc: dict, by_old: dict, by: dict) -> dict:
                 inc.append(f"p{k} {rid}: reuse shortfall {n['cached_tokens']} < old {o['cached_tokens']} not judged "
                            f"({'; '.join(bad)})")
                 continue
+            nc = [f"{x} {ctl[(x, k)][rid]}" for x in ("old", arm) if ctl[(x, k)].get(rid)]
+            if nc:
+                inc.append(f"p{k} {rid}: reuse shortfall {n['cached_tokens']} < old {o['cached_tokens']} not judged "
+                           f"({'; '.join(nc)})")
+                non_control += 1
+                continue
             if not all(telemetry_ok(arm, r) for r in case_rows):
                 inc.append(f"p{k} {rid}: reuse shortfall {n['cached_tokens']} < old {o['cached_tokens']} with the case's "
                            "loss records unobservable")
@@ -1962,7 +2104,7 @@ def rule_c(arm: str, sdoc: dict, by_old: dict, by: dict) -> dict:
                          f"and reason" for u in unexplained]
     verdict = "FAIL" if fails else "INCONCLUSIVE" if inc else "PASS"
     return {"verdict": verdict, "pair": ["old", arm], "compared": len(compared), "fail": fails, "inconclusive": inc,
-            "explained_shortfalls": shortfalls, "items": per}
+            "explained_shortfalls": shortfalls, "items": per, "non_control": non_control}
 
 
 def cancel_smoke(arm: str, sdoc: dict, by: dict) -> dict:
@@ -2045,7 +2187,26 @@ def compare(recs: dict, sdoc: dict, ssha: str, ids: dict, isha: str, proof: dict
             "repeat": {arm: sorted(rid for rid, s in v.items() if not (s["identity"] and s["route"] and s["history"]))
                        for arm, v in repeat.items()},
             "token_parity": token_parity_report(by),
+            "non_controls": non_control_report(sdoc, by, checks),
             "checks": checks, "overall": overall, "rates": rates_report(recs, sdoc)}
+
+
+def non_control_report(sdoc: dict, by: dict, checks: dict) -> dict:
+    """v0.2.3: every row (arm, process) whose body carries a reply that did not converge (finish_reason other than `stop`
+    / `tool_calls`, or an empty content), its reason, the replies served without converging, and how many comparisons
+    (identity items, expectation cells, reuse checks) were made INCONCLUSIVE for it, per check and in total."""
+    rows, replies = [], []
+    for arm in ARMS:
+        for k in (1, 2):
+            for rid, why in control_index(sdoc, by[arm][k]).items():
+                if why:
+                    rows.append({"arm": arm, "process": k, "request": rid, "reason": why})
+            for rid, r in by[arm][k].items():
+                if r.get("kind") != "cancel" and reply_unconverged(r):
+                    replies.append({"arm": arm, "process": k, "request": rid, "reason": reply_unconverged(r)})
+    per = {name: c.get("non_control", 0) for name, c in checks.items() if c.get("non_control")}
+    return {"rows": rows, "count": len(rows), "unconverged_replies": replies,
+            "inconclusive_comparisons": sum(per.values()), "per_check": per}
 
 
 def token_parity_report(by: dict) -> list:
@@ -2076,7 +2237,9 @@ def cmd_compare(a) -> int:
         print(f"REFUSED: {type(e).__name__}: {e}" if not isinstance(e, Refused) else f"REFUSED: {e}", file=sys.stderr)
         return EXIT_REFUSED
     write_new(out, verdict)
-    print(json.dumps({k: v["verdict"] for k, v in verdict["checks"].items()} | {"overall": verdict["overall"]}))
+    print(json.dumps({k: v["verdict"] for k, v in verdict["checks"].items()} | {
+        "overall": verdict["overall"], "non_control_rows": verdict["non_controls"]["count"],
+        "non_control_inconclusive": verdict["non_controls"]["inconclusive_comparisons"]}))
     return VERDICT_RC[verdict["overall"]]
 
 
@@ -2435,8 +2598,13 @@ def main(argv=None) -> int:
         p.add_argument("--arm-worktree", required=True)
         p.add_argument("--proof", required=True)
         p.add_argument("--out", required=True)
-        p.add_argument("--timeout", type=float, default=3600.0,
-                       help="per request: a 255K prefill plus 512 tokens at a 1 tok/s floor, with headroom")
+        if name == "run":
+            p.add_argument("--timeout", type=float, default=float(REQUEST_TIMEOUT_S),
+                           help=f"per request (derived): {TIMEOUT_HEADROOM} x ({KV_CAP} prompt tokens at "
+                                f"{PREFILL_FLOOR_TOK_S:g} tok/s + {MAX_TOKENS} reply tokens at {DECODE_FLOOR_TOK_S:g} tok/s)")
+        else:
+            p.add_argument("--timeout", type=float, default=3600.0,
+                           help="per request: a 255K prefill plus 512 tokens at a 1 tok/s floor, with headroom")
         p.add_argument("--ready-timeout", type=float, default=300.0)
         p.add_argument("--worker-log", default=None, help="override the worker log path (default: from the router env)")
         if name == "run":

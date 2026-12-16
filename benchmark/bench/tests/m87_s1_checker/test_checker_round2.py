@@ -172,8 +172,10 @@ def test_sources_never_cross_cases(world, runs):
 
 
 # [I] completion_tokens at / beyond MAX_TOKENS, missing, negative or a cancelled row: the span is capped at MAX_TOKENS
-@pytest.mark.parametrize("val,want", [(0, 0), (511, 511), (512, 512), (513, 512), (10 ** 6, 512), (-1, 512), (None, 512)])
+@pytest.mark.parametrize("val,want", [(0, 0), (511, 511), (-1, "cap"), (None, "cap"), (10 ** 9, "cap")])
 def test_generated_span_is_capped(val, want):
+    # AMENDED in delivery 6 (spec v0.2.3 raises the reply budget): the cap is the budget constant MS.MAX_TOKENS, not 512.
+    want = MS.MAX_TOKENS if want == "cap" else want
     assert MS.generated_span({"identity": {"completion_tokens": val}}) == want
     assert MS.generated_span({"identity": None}) == MS.MAX_TOKENS
 

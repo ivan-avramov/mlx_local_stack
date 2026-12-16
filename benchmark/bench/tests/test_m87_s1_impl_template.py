@@ -115,6 +115,58 @@ def test_raw_tool_messages_fail_vs_real_template(world, real_tok):
                                      enable_thinking=True)
 
 
+# ------------------------------------------------------------------- v0.2.3: the driver's ids = the server's rendering
+@pytest.fixture(scope="module")
+def v_config():
+    try:
+        from huggingface_hub import hf_hub_download
+        path = hf_hub_download(MS.W.TOKENIZER, "config.json", local_files_only=True)
+    except Exception as e:  # noqa: BLE001  absent from the local HF cache (or no hub client): skipped, named
+        pytest.skip(f"V's config.json is not in the local HF cache: {type(e).__name__}: {e}")
+    with open(path) as f:
+        return json.load(f)
+
+
+def deployed_entry() -> dict:
+    """V's entry in the committed registry (its generation_defaults are what mlx-serve forwards to the worker)."""
+    return MS.s34.registry_entry(MS.paths.registry_path())[1]
+
+
+def server_ids(real_tok, config, body, entry, monkeypatch) -> list:
+    """The prompt ids as the served path builds them, through the pinned mlx_vlm's own code: the registry
+    generation_defaults in MLX_VLM_GENERATION_DEFAULTS (as mlx-serve passes them), `_build_gen_args` on the body as a
+    `ChatRequest`, `to_template_kwargs` + the cache-alignment kwargs (the serial path), the per-message normaliser, then
+    `prompt_utils.apply_chat_template` and the tokenizer."""
+    import mlx_vlm.server as server
+    from mlx_vlm.prompt_utils import apply_chat_template, get_cache_alignment_kwargs
+    from mlx_vlm.server.request_normalization import _build_gen_args, _chat_message_to_prompt
+
+    monkeypatch.setenv("MLX_VLM_GENERATION_DEFAULTS", json.dumps(entry["generation_defaults"]))
+    args = _build_gen_args(server.ChatRequest(**json.loads(json.dumps(body))))
+    kw = args.to_template_kwargs()
+    kw.update(get_cache_alignment_kwargs())
+    msgs = [_chat_message_to_prompt(json.loads(json.dumps(m))) for m in body["messages"]]
+    prompt = apply_chat_template(real_tok, config, msgs, tools=body.get("tools"), **kw)
+    return list(real_tok.encode(prompt, add_special_tokens=False))
+
+
+@pytest.mark.parametrize("rid", ["alt/A/t2", "tool/D/t3"])       # a multi-turn body without tools; with tools
+def test_driver_ids_equal_the_servers_rendering(world, real_tok, v_config, monkeypatch, rid):
+    entry = deployed_entry()
+    tkw = MS.served_template_kwargs(entry)
+    assert tkw["reasoning_effort"] == "medium"
+    r = next(x for x in world["schedule_doc"]["requests"] if x["id"] == rid)
+    assert bool(r["body"].get("tools")) == (rid == "tool/D/t3")
+    body = MS.fill_body(r["body"], served_replies(world["schedule_doc"]))
+    driver = MS.templated_ids(real_tok, body["messages"], body.get("tools"), tkw)
+    srv = server_ids(real_tok, v_config, body, entry, monkeypatch)
+    assert driver == srv, (rid, len(driver), len(srv))
+    # known positive: without the worker's kwargs (the L23 defect) the driver is off -- V's xhigh default block
+    bare = MS.templated_ids(real_tok, body["messages"], body.get("tools"))
+    assert len(bare) > len(srv) and bare != srv
+    print(rid, "server", len(srv), "driver", len(driver), "without kwargs", len(bare), "offset", len(bare) - len(srv))
+
+
 class FailingTok(S.FakeTok):
     def apply_chat_template(self, messages, **kw):
         if any(m.get("tool_calls") for m in messages):
