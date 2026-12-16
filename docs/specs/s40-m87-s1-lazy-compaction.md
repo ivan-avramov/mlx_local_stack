@@ -1,6 +1,9 @@
 # M87 stage 1 — the hot / warm / cold policy on serial APC: lazy compaction, incremental restore, phase memory telemetry
 
-Version 0.3.1 (2026-12-15, designer, session 40; four-eyes STRICT: a cache-memory data path and a changed cache contract).
+Version 0.3.2 (2026-12-15, designer, session 40; four-eyes STRICT: a cache-memory data path and a changed cache contract).
+v0.3.2: change review round 2 of 3 (GPT-6.2 Sol High, GLM 5.2 High; `$STACK_WORKDIR/reviews/s40/m87s1-change-r2/`) — criterion 2
+covers copy conversions and the pool's served conversions; criterion 4 gates a total-resident upper bound; scope 8 refuses disk
+with the serial path on any layout; the two knobs are validated only when the serial path is requested.
 v0.3.1: scope 6 — a runtime override equal to its default counts as unset (checker D3, declined).
 v0.3: design review round 1 of 3 (GPT-6.2 Sol High, GLM 5.2 High, Claude Sonnet 5.5; `$STACK_WORKDIR/reviews/s40/m87s1-spec-r1/`)
 applied — see "Review dispositions"; the changes are not re-reviewed. v0.2: the step-back research (GPT-6.2 Sol High,
@@ -87,8 +90,10 @@ today's whole-cache restore failing that bound; the configured threshold never c
    threshold's derived budget. Every `APC_*` capacity input (`APC_CHECKPOINT_ENTRIES`, `APC_EXACT_CACHE_ENTRIES`,
    `APC_MEMORY_MAX_GB`, `APC_MEMORY_RESERVE_GB`, their runtime overrides) set by any source while the serial path is on
    refuses at load naming the input (a runtime override equal to its default counts as unset: under the pool it changes
-   nothing); inputs that shape only the batched block pool are listed as such by the build and left alone. After load, a threshold below weights + one floor + the working-set reserve refuses with a named error. Malformed
-   values refuse at load.
+   nothing); inputs that shape only the batched block pool are listed as such by the build and left alone. After load, a
+   threshold below weights + one actual floor (the resolved layout and codec: packed overhead, recurrent state, allocation
+   rounding) + the working-set reserve refuses with a named error. Malformed values refuse at load when the serial path is
+   requested (other serving modes ignore the two knobs).
 7. **Phase memory telemetry.** Each serial request is covered by contiguous windows from admission to retire —
    `admission`, then per conversion attempt `compact` / `restore`, then `prefill`, `decode`, `retire` — each an ordered
    attempt record: kind, start / end active and allocator-cache bytes (every stream the serial path uses synchronised at the
@@ -100,8 +105,8 @@ today's whole-cache restore failing that bound; the configured threshold never c
    high-water accumulator that folds the raw MLX peak in before every reset, so each stays the process high-water since load,
    monotone, as today.
 8. **Disk.** APC's disk cache refuses to start, with a named error, whenever the resolved KV scheme is turboquant or a TQ4
-   attention mode or `tq4_exact_verify_below` is set (it can store bytes its namespace does not describe). Disk stays refused
-   on the serial path (unchanged). A versioned disk descriptor is the disk stage's work (non-goal).
+   attention mode or `tq4_exact_verify_below` is set (it can store bytes its namespace does not describe), and whenever the
+   serial path is requested (any layout: the serial path cannot use disk, and a silent `bypass` would serve without it). A versioned disk descriptor is the disk stage's work (non-goal).
 
 ## Settled constraints
 
@@ -182,7 +187,10 @@ entry read under different serving settings. Hostile tenants, timing channels an
      `end_active − start_active ≤ Σ(floor_i − compact_i) + M`;
    - compaction: window peak ≤ start active + largest allocated layer + `M`, and
      `start_active − end_active ≥ Σ(floor_i − compact_i) − M`;
-   - after the window and `mx.clear_cache()`, active falls by at most `M` (no leaked source).
+   - a conversion that keeps its source (an interior-checkpoint expansion; scope 2's compaction before an in-place use):
+     window peak ≤ end active + largest allocated layer + `M`, and `end_active − start_active` ≤ the destination's bytes + `M`;
+   - after the window and `mx.clear_cache()`, active falls by at most `M` (no leaked source);
+   - each kind is exercised through the pool's served conversion path (the code a request runs), not only a helper.
    **Known positive:** today's whole-cache clone on the same materialised checkpoint and floor, other residency unchanged,
    the source retained through clone and evaluation as today and then unlinked inside the window, measured by the same
    readout, exceeds the expansion peak bound by more than half the summed source layers. If it does not, the instrument is
@@ -204,7 +212,9 @@ entry read under different serving settings. Hostile tenants, timing channels an
    A within-arm repeat control on each arm. A difference in (a), (b) or (c) is a FAIL of the candidate, not a tolerance.
 4. **Threshold (gated) and capacity (recorded):** S35-P2's two-chat capacity phase (two ≈ 255K chats, turn 2 each) on NEW at
    `max_hot` 2 and 1 with the 45 GB limit, and a three-chat run at `max_hot` 2. **Gated:** every window's peak plus allocator
-   cache stays ≤ the limit, no OOM, no transport error. **Recorded (C424):** per-window peaks, hot / warm / duplicate bytes,
+   cache stays ≤ the limit — read as a total-resident upper bound (active peak plus an upper bound of the allocator cache in the
+   same window), never as edge samples alone — no OOM, no transport error. A crossing is a defect of the candidate's charging
+   (incl. prefill / verify workspace), fixed before acceptance. **Recorded (C424):** per-window peaks, hot / warm / duplicate bytes,
    switch cost, reuse ≥ 99 % or the attempt `inconclusive` with its reason. These numbers fill the README's per-scenario
    section draft (C434) and feed stage 3.
 
