@@ -1,53 +1,65 @@
-# Handoff — 2026-12-15 (session 39 → 40: M86 W4 C1 PASS (L14), W4 ADOPTED (C452) + provenance v10 (C453); all pushed; M87 stage 1 next)
+# Handoff — 2026-12-16 (session 40 → 41: M87 stage 1 built, accepted on the fork branches, I1 PASS; I2 / I3 chain running)
 
-THE one handoff. Read this, then `docs/PLAN.md` rows **M86** / **M87**, then `docs/open-questions.md` top entries (newest first,
-down to C433). Model names: FULL registry names. Review rounds: 3 per artifact. In-session ids never enter records (C445); designer
-lead calls use `L<n>`. Decisions: next **C454**; lead calls next **L16**. Standing authority C394 / C398 / C400 / C401 / C403;
-session 39: the operator stepped away with "keep going, and accept work as you judge it towards the goal … keep the GPU busy".
+THE one handoff. Read this, then `docs/PLAN.md` row **M87**, then `docs/open-questions.md` top entries (newest first, down to
+L16). Model names: FULL registry names. Review rounds: 3 per artifact, then the open findings go to the operator AS A TABLE
+(one row per finding, rec + counterpoint) — session 40 missed this once (L21 → C459). In-session ids never enter records
+(C445); designer lead calls use `L<n>`. Decisions: next **C460**; lead calls next **L24**. Standing authority C394 / C398 /
+C400 / C401 / C403; the operator's stance: practical quality, decide within authority as recorded lead calls, every push needs
+its own word, a requirement relaxation goes to the operator (session 40 applied one inside L16 → ratified by C457).
 
-Operator stance: practical quality; the designer decides within its authority as recorded lead calls; the operator sees major calls
-and every declined blocker / major of a review. Every push needs its own word. Reply format: the global `~/.config/AGENTS.md`.
-Four-eyes: specs state supported conditions + threat model; adopt only findings that fail under them (memory
-`four-eyes-judging-bar`). Every detached launch gets a notifying waiter. Pushes and gate launches source the machine config with
-`set -a` (the pre-push hook refuses without `STACK_WORKDIR` exported).
-
-**Gate launches** (L9): source the machine config (`set -a; . "${XDG_CONFIG_HOME:-$HOME/.config}/mlx_local_stack/config.sh"; set +a`),
-PATH = the operator's + `$HOME/.orbstack/bin`, via `scripts/clean_agent_env.sh`; 140 W AC, battery ≥ 80 %; quiet box (`:8000` free,
-no suite beside). Template: `git show origin/evidence:gate-widen/validation7/queue.sh`. A push of code needs a PASS receipt on the
-pushed head: push the gated sha first, then the docs-only commits after it.
+Reply format: the global `~/.config/AGENTS.md`. Four-eyes cast on this box: implementer Claude Opus 5.5 (fresh `claude -p`
+per round), checker Claude Sonnet 5.5 (resumable), panel GPT-6.2 Sol High + GLM 5.2 High (cursor-agent read-only). Helper
+processes rename themselves `claude` in `ps`: find them by PID / etime, never assume one is gone (S40 launched a duplicate).
+Commit messages: keep each full model name on ONE line (the naming hook reads per line; "static" / "low" also trip it).  <!-- allow-shorthand: names the hook trigger words -->
 
 ## State
 
-- origin `main` = `dd5e3b385` (gated `84ee24c5b`: stack gate PASS `gate/stack-84ee24c5b…-13e257c5f2ed.json`, fork gate PASS
-  `gate/mlx-vlm-4cd6fd40…-1872669427be.json` paired `mlx-serve` `19159d1`; L15 docs after it). Archive refs
-  `refs/archive/s39/c1-{x,v,vt}` published. origin `evidence` = `0cccafb09` (the C1 raw records under `c1/`, manifests
-  `backfill/2026-12-15-s39-w4-c1/`). Nothing running; working tree clean; only `main` checked out.
-- **The shipped first pick is now V_T**: `main_models.yaml` V entry `tq4_exact_verify_below: 65536` (CERTIFIED M86 W4 C1
-  2026-12-15), submodules `mlx-vlm` `4cd6fd40` / `mlx-serve` `19159d1` (pushed fork branches `w4/gated-verify`; the forks'
-  `main` merge rides the 0.8.4 adoption, S37-P20). The daily driver picks it up at its next restart (operator's).
-- Provenance v10 (C453): `runtime.tq4_exact_verify_below` is a serving control; V / V_T rows never pool; pre-v10 rows read `off`.
-- Gate notes learned this session: refresh the shared inputs in the same commit that changes them (`stack_lanes refresh-shared`);
-  gate from `main`, never a side branch (the s32 goldens resolve `refs/heads/main`); a registry / provenance change runs the
-  fingerprint, control-stub, live-registry and arm-identity test sets first; never bundle a deletion with a launch (S39 stalls).
+- origin `main` = `4f36b72c7` (docs pushed under C455). Local `main` = `075e9fd65`, 15 commits ahead: docs + rulings
+  (C456–C459, L16–L23) + the M87 stage 1 instruments (`486013377`, fixes `242a8d20c`, `e92389fb9`, `ee21ce6db`, `075e9fd65`) +
+  the I1 records (`ff9a05091`). **Code commits are ungated: a push needs the stack gate on the pushed head first** (and the
+  operator's word).
+- **M87 stage 1 fork (accepted, local, unpushed):** `../mlx-vlm` branch `m87/s1` = `b46be0cd` (on W4 `4cd6fd40`:
+  `044abf1a` L17 test fix, `31b7b6e9` L20 test fix, `f98644e5` stage 1, `b46be0cd` fix round 4 / C459); `../mlx-serve` branch
+  `m87/s1` = `f1e0dfc` (the two registry keys). Not in the stack's submodules; APC stays off everywhere.
+- Spec `docs/specs/s40-m87-s1-lazy-compaction.md` v0.3.4 (residuals R6, G1, G2; R1–R5 fixed under C459); instruments spec
+  `docs/specs/s40-m87-s1-measure.md` v0.2.3.
+- **Criterion 2 + 3(b) PASS** (I1, L23): `benchmark/results/m87/s1/i1/I1.md` — 24 / 24 trials, calibration PASS, known
+  positive trips in every cell, same-checkpoint token ids equal.
+- **Running (detached chain, gated):** `$STACK_WORKDIR/m87s1/chain.sh` — I2 legs `old` → `new1` → `new2` → `new4` (10 min idle
+  between) → `compare` → I3 capacity `new2` → `new1`. Progress `$STACK_WORKDIR/m87s1/chain.status`, per-leg `*.log` /
+  `*.watch`. Schedule `i2-schedule.json` (29 requests, frozen on the arms' base `486013377`, warm budget 22.24 GB, 70 KB per
+  token), capacity roster `i3-capacity.json`, arm proof `proof.json`. The `new2` smoke 3 was clean (no parity notice, all
+  `stop`, turn 2 `live` at the retained boundary).
 
 ## NEXT (in order)
 
-1. M87 stage 1 spec (scope C434 / C435; the APC disk namespace must cover the TQ4 mode and T; C1c's reused-verify-written-prefix
-   case for stage 3; V_T is the shipped V). Four-eyes strict.
-2. Contention-tolerant chain-test timers (C449 (1)). Approve the C1 / C453 test modules into the parallel lane when convenient.
-3. The drafter trace (content-stratified; needs real agentic session prompts) in a GPU-idle window.
+1. When the chain ends: read `chain.status`; `compare`'s verdict (`i2-verdict.json`) and I3's gate (`i3-new2.json`,
+   `i3-new1.json`). Commit the records under `benchmark/results/m87/s1/{i2,i3}/` with readouts (PII / path check first);
+   logs to `evidence` at the next harvest. A FAIL is a candidate defect → its own fix round (four-eyes strict) before
+   anything builds on stage 1. G1 (prefill / verify workspace charging) and G2 (the resident bound) are decided by I3's gate.
+2. Stage 1 closes when criteria 2–4 pass: record the lead note, update PLAN M87 and README's per-scenario configuration draft
+   (C434) from I3's numbers. Then the stack gate on local `main` and ask the operator to push (main + the fork branches
+   `m87/s1` + an archive ref if records cite arm heads).
+3. C458: contention-tolerant chain-test timers (one-sided timers + a guard test), after the GPU chain (needs quiet-box gates).
+4. M87 stage 2 spec (legacy parity + residual R6 speed check plan); the P28 round trace rides stage 3 (L18).
 
 ## Open residuals worth knowing (recorded, not blocking)
 
-- C1 (L13): thinking budget not enforced in-process (C1a); C1d holds a fourth ≈ 64K TQ4 cache; the pure C1d `analyze` skips the
-  schedule check for schedule-less fixtures (the CLI refuses them).
-- A skip message embedding a path / pid / time would give the reference the same false positive C450 fixed (none today).
-- L8's syscall-level cause is not established. C448's three residuals (explicit `registry_path`, pre-preload, unverified router swap).
+- R6: during serial requests the pool lowers MLX's allocator-cache limit to the 1 GiB reserve — possible speed cost, stage 3.
+- O3 measured (L23): interior checkpoints duplicate a hot chat's prefix, ≈ 45 KB per prompt token.
+- Fork tests are order-dependent across files in arbitrary one-process orders (L20 residual); run regression groups A / B / C.
+- Declined round-3 items (C459): a cancelled unwritten request refreshing recency; a failed restore falling to cold; terminal
+  peak sampled before retire; the registry refusing a malformed key with APC off.
 
 ## Worktrees and scratch (each: resolution)
 
-- No worktrees besides `main`; no local branches beyond `main`, `evidence` and the fork's `s37/main-merge-unload-fix`.
-- `$STACK_WORKDIR/c1/` and the evidence stage: harvested, pushed and removed.
-- `$STACK_WORKDIR/fe-c1/` (briefs, diffs, reports, checker tests), `reviews/s39/` (c1-cand-r1, c453-r1, pgrep-r1), `reviews/s38/`,
-  `gate/` (receipts): keep. `gate-s39{,b,c,d,e,f}/`: gate run logs (scratch; the receipts are in `gate/`).
+- Stack arms `$STACK_WORKDIR/m87s1/arms/{old,new1,new2,new4}` (detached, heads `3e78e428` / `19e3f3d5` / `67d17a8b` /
+  `73bb2b49`): in use by the chain → after the records are committed, archive the heads under `refs/archive/s40/m87s1-<arm>`
+  (C420; records cite them), then remove.
+- `../mlx-vlm` worktrees `$STACK_WORKDIR/wt-mlx-vlm-m87s1` (branch `m87/s1`, the accepted fork; keep until pushed) and
+  `wt-mlx-vlm-pristine` (detached `31b7b6e9`, a clean test copy; remove when convenient). `../mlx-serve` worktree
+  `wt-mlx-serve-m87s1` (branch `m87/s1`; keep until pushed).
+- Four-eyes dirs `$STACK_WORKDIR/fe-m87s1/` (fork) and `fe-m87s1m/` (instruments): briefs, diffs, reports — keep; their
+  `impl*/` and `checker/` copies (≈ several GB) can go once stage 1 closes. Reviews `$STACK_WORKDIR/reviews/s40/`: keep.
+  Previews `fe-m87s1/preview/` (L22): keep.
 - Fork local branch `s37/main-merge-unload-fix`: until the 0.8.4 adoption.
