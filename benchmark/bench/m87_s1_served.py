@@ -117,6 +117,8 @@ NEW_ARMS = ("new1", "new2", "new4")
 LIMITED_ARMS = ("new1", "new2")
 ARM_PIN = {"old": OLD_PINS, "new1": NEW_PINS, "new2": NEW_PINS, "new4": NEW_PINS}
 LIMIT_GB = 45
+DISK_TIER_KEYS = frozenset({"disk_bytes", "disk_max_bytes", "disk_pending_bytes", "disk_queue_max_bytes", "disk_evictions",
+                            "disk_files", "disk_blocks_indexed", "disk_exact_indexed"})
 ARM_KEYS = {"old": {}, "new1": {"apc_max_hot": 1, "apc_memory_limit_gb": LIMIT_GB},
             "new2": {"apc_max_hot": 2, "apc_memory_limit_gb": LIMIT_GB}, "new4": {"apc_max_hot": 4}}
 POLICY_KEYS = ("apc_max_hot", "apc_memory_limit_gb")
@@ -1093,7 +1095,9 @@ def apc_problems(arm: str, health: dict, metrics: dict) -> list:
     blk = apc_block_of(metrics)
     if blk.get("enabled") is not True:
         p.append(f"worker apc block enabled={blk.get('enabled')!r}")
-    disk = sorted(k for k in blk if k.startswith("disk_"))
+    # The always-present counters (disk_hits / disk_writes / disk_write_failures) are no evidence of a tier; a configured
+    # disk tier adds its own fields to the snapshot (mlx_vlm/apc.py: only when manager.disk is set).
+    disk = sorted(k for k in blk if k in DISK_TIER_KEYS) + (["disk_enabled"] if blk.get("disk_enabled") else [])
     if disk:
         p.append(f"worker apc block reports a disk tier ({disk[:3]}): APC_DISK_ENABLED=0 not in force")
     serial = blk.get("serial")
