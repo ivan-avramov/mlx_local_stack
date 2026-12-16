@@ -2278,6 +2278,21 @@ def capacity_doc_problems(doc: dict) -> list:
     return p
 
 
+def corpus_root(corpus: dict, repo: Path) -> Path:
+    """The repository S35's capacity corpus commit lives in: its recorded `corpus.root` (portable `$HOME` form; S35 read the
+    mlx-vlm submodule), else the stack. The corpus sha256 check after reading guards against a wrong root."""
+    commit = corpus.get("commit") or ""
+    candidates = []
+    if corpus.get("root"):
+        candidates.append(Path(os.path.expandvars(str(corpus["root"]))))
+    candidates.append(Path(repo) / "src" / "mlx-vlm")  # the submodule S35 read, under a relocated checkout
+    for p in candidates:
+        if p.is_dir() and commit and subprocess.run(["git", "cat-file", "-e", f"{commit}^{{commit}}"], cwd=str(p),
+                                                    capture_output=True).returncode == 0:
+            return p.resolve()
+    return Path(repo).resolve()
+
+
 def cmd_freeze_capacity(a, tokenizer=None) -> int:
     """S35-P2's exact two-chat phase (its committed bodies, sha-pinned) + the three-chat extension: chat C sized like A / B
     from S35's corpus (a window disjoint from A's and B's), then A t3, B t3, C t2."""
@@ -2301,7 +2316,7 @@ def cmd_freeze_capacity(a, tokenizer=None) -> int:
             src[key] = (b, r["frozen_prompt_tokens"])
             sess[key[0]] = r.get("headers") or {}
         corpus = s35.get("corpus") or {}
-        text, got = s34.corpus_text(Path(a.repo).resolve(), corpus.get("commit") or "")
+        text, got = s34.corpus_text(corpus_root(corpus, Path(a.repo)), corpus.get("commit") or "")
         if got["sha256"] != corpus.get("sha256"):
             raise Refused("the corpus at the S35 commit does not reproduce S35's corpus sha256")
         tok = tokenizer if tokenizer is not None else _cap_tok(a)
