@@ -1,6 +1,8 @@
 # M87 stage 1 — the hot / warm / cold policy on serial APC: lazy compaction, incremental restore, phase memory telemetry
 
-Version 0.3.2 (2026-12-15, designer, session 40; four-eyes STRICT: a cache-memory data path and a changed cache contract).
+Version 0.3.3 (2026-12-15, designer, session 40; four-eyes STRICT: a cache-memory data path and a changed cache contract).
+v0.3.3: change review round 3 of 3 (the cap) — residuals carried to stage 2 ("Residuals"); scope 6: the mlx-serve registry
+validates the two keys whenever they are set.
 v0.3.2: change review round 2 of 3 (GPT-6.2 Sol High, GLM 5.2 High; `$STACK_WORKDIR/reviews/s40/m87s1-change-r2/`) — criterion 2
 covers copy conversions and the pool's served conversions; criterion 4 gates a total-resident upper bound; scope 8 refuses disk
 with the serial path on any layout; the two knobs are validated only when the serial path is requested.
@@ -93,7 +95,8 @@ today's whole-cache restore failing that bound; the configured threshold never c
    nothing); inputs that shape only the batched block pool are listed as such by the build and left alone. After load, a
    threshold below weights + one actual floor (the resolved layout and codec: packed overhead, recurrent state, allocation
    rounding) + the working-set reserve refuses with a named error. Malformed values refuse at load when the serial path is
-   requested (other serving modes ignore the two knobs).
+   requested (other serving modes ignore the two knobs); the mlx-serve registry validates the two keys whenever they are set
+   (a malformed registry key is a configuration error in every mode).
 7. **Phase memory telemetry.** Each serial request is covered by contiguous windows from admission to retire —
    `admission`, then per conversion attempt `compact` / `restore`, then `prefill`, `decode`, `retire` — each an ordered
    attempt record: kind, start / end active and allocator-cache bytes (every stream the serial path uses synchronised at the
@@ -283,3 +286,19 @@ per switch (C430 sets default 2). None found that meets the need with less.
 | 16 | disk descriptor incomplete / truncated / over-inclusive (S8, S9, G9, N10) | adapted: disk refuses on turboquant / TQ4-attention settings (scope 8); the descriptor is the disk stage's (non-goal) — removes the mechanism instead of guarding it |
 | 17 | a void known positive must not pass as INCONCLUSIVE (G10) | adopted: void instrument stops the run (criterion 2) |
 | 18 | reason code for a chat lost by abnormal exit (N, scope request) | adopted as part of T3 (scope 4 reason codes), not a scope widening |
+
+## Residuals (accepted at the review cap, L21; stage 2's entry list unless the GPU runs reach them first)
+
+Confirmed in round 3, outside output and residency on the served path, each to be fixed with a failing test first in stage 2
+(its cancel / unload / clear parity work): (R1) unload whose 10 s join times out clears the warm store on the HTTP thread
+without `reset` losses — the worker must own pool teardown (both reviewers); (R2) the request's cancel check is cleared when
+routing returns, so a cancel during decode admission does not stop the next compaction or drop; (R3) an optional capture or a
+preservation copy larger than the whole warm budget drains warm entries before it is skipped (pre-check feasibility); a swap's
+warm credit can leave the store above its budget after a cancel; (R4) a compaction during decode admission reopens
+`admission`, so verification runs under the wrong window label; a setup failure after `begin_request` publishes no
+`apc_memory` report; (R5) a failed fence still reports a numeric resident bound and can mark the window `done`. Decided by the
+GPU instruments (criteria 2 / 4), a crossing or a void calibration being a defect: (G1) prefill / verify workspace charging
+(Sol 4); (G2) the resident upper bound on the deployed MLX (Sol 6). Declined: a cancelled unwritten request refreshing its
+chat's recency; a failed restore falling to cold rather than to a newly parked shorter hit (correct output, a rare fault);
+the terminal peak sampled before retire (still monotone); N2 of the decode-charge refusal; image / diffusion peak readers;
+`clear()` with a lease out (unreachable served).
