@@ -1,6 +1,8 @@
 # M87 stage 1 — the measurement instruments (criteria 2–4 of `s40-m87-s1-lazy-compaction.md`)
 
-Version 0.2.4 (2026-12-17, designer, session 40; four-eyes LIGHT: benchmark instruments, no serving change — L16). v0.2.4:
+Version 0.2.5 (2026-12-17, designer, session 41; four-eyes LIGHT: benchmark instruments, no serving change — L16). v0.2.5:
+the outside panel review (round 1 of 3, GPT-6.2 Sol High + GLM 5.2 High, `$STACK_WORKDIR/reviews/s41/m87s1-instr-r1/`) —
+see "v0.2.5 rules" below; they override earlier wording where they differ. v0.2.4:
 the certified chain (L24): the exact restored-boundary bound includes the source's retained history rendering of its carried
 reply; I3 builds media-free chats instead of replaying S35's bodies. v0.2.3:
 the I2 smoke on `new2` (L23): render with the served template kwargs; carry `content` only; converging turns; measured
@@ -104,6 +106,51 @@ Five cold ≈ 255K prefills: the three-chat run extends the exact two-chat phase
 three-chat run on `new2`. **Gated:** every window's total-resident upper bound (the `apc_memory` field) ≤ the limit, no OOM, no
 transport error, one worker pid throughout. **Recorded:** per-window peaks, hot / warm / duplicate bytes, switch cost (wall
 time of the conversion windows), reuse (`cached_tokens` / turn-1 prompt ≥ 99 % or `inconclusive` with its reason).
+
+## v0.2.5 rules (panel round 1; each test-first)
+
+- **Inputs, not JSON (I2).** Within-arm repeats, cross-arm history equality and reuse-shortfall comparisons key on the recorded
+  sent token ids (bodies that differ only in fields the template does not render, e.g. a server-generated tool-call id, are the
+  same input); the raw body digest stays recorded for provenance, and the non-rendered controls (seed, sampling, max tokens)
+  are compared separately. `compare` refuses (rc 2) when V's tokenizer is missing or does not reproduce every recorded sent id
+  list, from the CLI and the library entry alike — no prompt-only fallback.
+- **The exact bound is the worker's retention (I2).** The retained history rendering is reproduced as the worker computes it
+  (`messages + assistant(content) + user(".")` with the generation prompt, sliced at the dummy user turn; thinking stripped,
+  content stripped of newlines); a reply with tool calls or empty content has none (the worker retains none). No credit for an
+  earlier request's generated span (its ids are not observed); a cancelled request contributes its sent ids only.
+- **What is observed (I2).** The served worker reports the restored boundary length, never the restored tokens: the recorded
+  hash is `expected_prefix_sha256` (the driver's prompt slice at that boundary), labelled so; restored-content identity rests on
+  I1's in-process check and served output identity.
+- **Witnesses (I2 rule (a)).** A transparency witness is a compared request whose output consumed converted state (a completed
+  `restore` window in that request, or a live route on a slot expanded earlier, at a boundary equal to `new4`'s); a request
+  that only compacted another chat is a separate check. A required control that is lost from the compared set (it converted on
+  `new4`, or is missing) blocks PASS.
+- **Loss attribution (I2).** A reuse shortfall is explained only by a loss of that chat's state recorded after the request
+  that last stored it and no later than the miss; otherwise it is reported unattributed (never an explained shortfall).
+- **Digests and scrub (I2 / I3).** Record validation recomputes every identity digest from the stored reply; a scrubbed reply
+  field is flagged and its digest taken from the unscrubbed text at capture (the flag recorded); corrupted records refuse,
+  differing responses FAIL identity — separate tests.
+- **Attribution and transport (I2 / I3).** Route line, response and memory report are joined by request id wherever exposed
+  (ambiguity aborts); a cancel needs affirmative evidence the client closed at the intended cut; an EOF before the cut without
+  a finish is a transport fault (abort); a cleanup timeout aborts before any retry.
+- **Runtime binding (I2 / I3).** Preflight records and checks, per arm, the resolved import path and revision of `mlx_vlm` /
+  `mlx_serve` in the arm's interpreter (inside the arm worktree's submodules) and the worker's full argv against the
+  registry-derived expectation (equal across arms but for the stated keys; prefill step size, KV and drafter settings
+  included). I3 rechecks ownership and pins at exit, as I2.
+- **I3 fixtures and evidence.** The runner validates the frozen roster's media-free proof, session layout and sizes rendered with
+  the deployed template kwargs, and served `prompt_tokens` equal to the frozen counts, before gating. A request's window set
+  must run contiguously from `admission` to `retire` with every field present (`cache_limit` included); otherwise its gate
+  cell is INCONCLUSIVE. The calibration is bound to the tested runtime (MLX version and the I1 run that produced it). Each
+  window reports active peak, cache allowance and the upper bound separately. Switch cost is the conversion windows' own wall
+  time (the worker's window durations, L25); request-level times stay descriptive.
+- **I1.** The known positive counts only from a completed, fenced restore window with the source released; a failed fence is
+  INCONCLUSIVE (a measurement failure), not a candidate FAIL. The calibration's threshold-readout check requires
+  `resident_bound ≥ start + cache limit + spike − tol`. 3(b) compares used tensors bitwise (byte views), and the record proves
+  the OLD reference — `_clone_prompt_cache_for_apc` and every function and class it reaches — is source-identical to the OLD
+  pin (else the run refuses); the continuation runs the shipped generator on both legs (it isolates the restore).
+- **Reproducibility.** Every verdict records its own script sha, each judged record's sha and `instrument_sha256` (a record
+  from another instrument version is reported in the verdict), and the schedule, id sidecar and capacity roster are committed
+  beside the records.
 
 ## Run rules
 
