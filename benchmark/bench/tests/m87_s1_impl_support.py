@@ -22,12 +22,15 @@ from bench.tests import m86_w4_served_impl_support as W4S
 class FakeTok:
     """One character = one token; the template wraps each message in role markers. Like V's template, an absent (or
     xhigh / high) `reasoning_effort` renders an extra effort block first (V: a system block; the L23 42-token offset), so
-    a driver that templates without the worker's kwargs is visibly off; every other kwarg is accepted and ignored."""
+    a driver that templates without the worker's kwargs is visibly off; every other kwarg is accepted and ignored.
+    v0.2.5: turns open with ChatML's `<|im_start|>{role}\\n` (a `USER_TURN_OPEN_MARKERS` entry, so the worker's own
+    retention anchor finds the latest user turn) and the generation prompt is `<|im_start|>assistant\\n<think>\\n` (like
+    V's, it renders differently once content follows); `encode` takes the worker's `add_special_tokens` keyword."""
     name_or_path = "fake"
     init_kwargs: dict = {}
     EFFORT_BLOCK = "<|effort|>xhigh<|end|>"
 
-    def encode(self, text):
+    def encode(self, text, add_special_tokens=True):
         return [ord(c) for c in text]
 
     def decode(self, ids):
@@ -42,9 +45,9 @@ class FakeTok:
             body = m.get("content") or ""
             if m.get("tool_calls"):
                 body += json.dumps(m["tool_calls"], sort_keys=True)
-            s += f"<|{m['role']}|>{body}<|end|>"
+            s += f"<|im_start|>{m['role']}\n{body}<|end|>"
         if add_generation_prompt:
-            s += "<|assistant|><think>\n"
+            s += "<|im_start|>assistant\n<think>\n"
         return self.encode(s) if tokenize else s
 
 
@@ -81,9 +84,62 @@ def make_world(root: Path, monkeypatch) -> dict:
         wt = world["arms_dir"] / arm
         MS.make_arm(world["repo"], world["base"], wt, arm, shas, sync=False)
         world["arms"][arm] = wt
+        write_arm_python(wt, arm)
     proof = MS.prove(world["arms_dir"], world["base"], shas)
     world["proof"] = dump(root / "proof.json", proof)
+    world["source_reader"] = world_source_reader(fv)
     return world
+
+
+# The real arm pins of src/mlx-vlm (the committed I1 proof's gitlinks): OLD for `old`, the stage 1 fork for new*
+REAL_VLM_OLD = "4cd6fd40dc154103c837381f478a19bb10d7d4a3"
+REAL_VLM_NEW = "274a5fe0c2944f1549af219836809e2eaeb8e627"
+
+
+def world_source_reader(fake_vlm_pins) -> object:
+    """`source_reader` for `compare` in the fake world: the fake mlx-vlm fork holds no mlx_vlm source, so its old / new pin
+    stands for the real OLD / NEW pin, read with `git show` from the stack's submodule object store (the real check runs)."""
+    alias = {fake_vlm_pins[0]: REAL_VLM_OLD, fake_vlm_pins[1]: REAL_VLM_NEW}
+    # fix 8b: both real pins must be in the store -- a missing object is a setup error raised here, at world build
+    # (`PinObjectMissing` names the pin, the store and the fetch), never a skip and never an obscure REFUSED
+    for pin in (REAL_VLM_OLD, REAL_VLM_NEW):
+        MS.default_source_reader(pin)
+
+    def reader(pin):
+        return MS.default_source_reader(alias.get(pin, pin))
+    return reader
+
+
+FAKE_MLX = "0.32.4"
+
+
+def fake_worker_argv(arm: str) -> list:
+    """The worker argv the arm's mlx-serve builds for V (the fake's registry-derived expectation and its worker)."""
+    argv = ["python", "-m", "mlx_vlm.server", "--model", W4S.HF, "--draft-kind", "mtp", "--tq4-attention", "m72_v1"]
+    for k, fl in (("apc_max_hot", "--apc-max-hot"), ("apc_memory_limit_gb", "--apc-memory-limit-gb")):
+        v = MS.ARM_KEYS[arm].get(k)
+        if v is not None:
+            argv += [fl, str(v)]
+    return argv
+
+
+def runtime_result(wt: Path, arm: str, **over) -> dict:
+    """What the arm's interpreter probe prints for a correctly installed arm (paths inside the arm worktree)."""
+    d = {"python": str(wt / MS.ARM_PYTHON), "mlx_vlm": str(wt / "src" / "mlx-vlm" / "mlx_vlm" / "__init__.py"),
+         "mlx_serve": str(wt / "src" / "mlx-serve" / "src" / "mlx_serve" / "__init__.py"), "mlx": FAKE_MLX,
+         "argv": fake_worker_argv(arm)}
+    d.update(over)
+    return d
+
+
+def write_arm_python(wt: Path, arm: str, **over) -> Path:
+    """A stand-in for the arm's `.venv/bin/python` (untracked: the arm stays clean): it prints the probe's result line."""
+    py = wt / MS.ARM_PYTHON
+    py.parent.mkdir(parents=True, exist_ok=True)
+    line = MS.RUNTIME_MARK + json.dumps(runtime_result(wt, arm, **over))
+    py.write_text("#!/bin/sh\ncat <<'EOF'\n" + line + "\nEOF\n")
+    py.chmod(0o755)
+    return py
 
 
 def freeze_args(world: dict, out: Path, **kw):
@@ -152,6 +208,7 @@ class FakeLive:
         self.serial_override = None
         self.power_state = {"wattage_w": 140, "voltage_mv": 28000, "battery_pct": 90, "on_ac": True}
         self.late_cancel = False
+        self.worker_argv = None             # override the worker's argv (default: the registry-derived expectation)
         self.cap_bound_over = None          # capacity request index whose window exceeds the limit
         self.cap_oom_at = None              # capacity request index raising Transport
         self._shifted = False
@@ -165,6 +222,15 @@ class FakeLive:
         self.carried = {c for r in (schedule or {}).get("requests", []) for c in r.get("carries") or []}
         self.length_ids: set = set()        # request ids served with finish_reason length
         self.empty_ids: set = set()         # request ids served with an empty content
+        # v0.2.6 request ids: the response's own id (the worker's serial_request_id) joins the route line and the memory
+        # report; knobs: {request index: id} overrides, a /metrics latest without its id, duplicated log lines
+        self.response_id_at: dict = {}
+        self.latest_without_id = False
+        self.latest_without_memory = False
+        self.dup_memory_line_at = None
+        self.dup_route_line_at = None
+        self.exe_override = None            # the worker pid's OS-resolved executable (default: the arm's interpreter)
+        self.reasoning_of: dict = {}        # {request id: served reasoning} (default `reason <tag>`)
 
     # ---- lifecycle
     def ports_busy(self):
@@ -224,12 +290,11 @@ class FakeLive:
         raise AssertionError(path)
 
     def worker_facts(self):
-        argv = ["python", "-m", "mlx_vlm.server", "--model", W4S.HF, "--draft-kind", "mtp", "--tq4-attention", "m72_v1"]
-        for k, fl in (("apc_max_hot", "--apc-max-hot"), ("apc_memory_limit_gb", "--apc-memory-limit-gb")):
-            v = MS.ARM_KEYS[self.arm].get(k)
-            if v is not None:
-                argv += [fl, str(v)]
-        return {"pid": self.pid, "argv": argv, "cwd": str(self.wt), "env": dict(self.worker_env)}
+        argv = self.worker_argv if self.worker_argv is not None else fake_worker_argv(self.arm)
+        return {"pid": self.pid, "argv": list(argv), "cwd": str(self.wt), "env": dict(self.worker_env)}
+
+    def worker_executable(self, pid):
+        return self.exe_override if self.exe_override is not None else str(self.wt / MS.ARM_PYTHON)
 
     def worker_health(self):
         return {"status": "healthy", "apc_enabled": True}
@@ -316,11 +381,27 @@ class FakeLive:
         w["resident_bound"] = bound if bound is not None else max(start + cache, peak + max(cache, limit))
         return w
 
-    def _emit(self, rid_worker, route, b, P, mem):
-        self.log += (f"SABLE_APC request={rid_worker} route={route} restored_tokens={b} prefill_tokens={P - b} layers=64 "
-                     f"replayed_tokens=0 reason=none\n")
+    def _emit(self, rid_worker, route, b, P, mem, i=None):
+        line = (f"SABLE_APC request={rid_worker} route={route} restored_tokens={b} prefill_tokens={P - b} layers=64 "
+                f"replayed_tokens=0 reason=none\n")
+        self.log += line * (2 if i is not None and self.dup_route_line_at == i else 1)
         if mem is not None:
-            self.log += f"SABLE_APC request={rid_worker} memory {json.dumps(mem)}\n"
+            mline = f"SABLE_APC request={rid_worker} memory {json.dumps(mem)}\n"
+            self.log += mline * (2 if i is not None and self.dup_memory_line_at == i else 1)
+
+    def _latest(self, wid, mem, **kw):
+        out = dict(kw)
+        if mem is not None and not self.latest_without_memory:
+            out["apc_memory"] = mem
+        if self.arm != "old" and not self.latest_without_id:
+            out["request_id"] = wid                 # the NEW worker's /metrics latest names its request
+        return out
+
+    def _ids(self, i, wid, stream=False):
+        """The response's own id fields as `s34.send` / `chat_cancel` capture them (v0.2.6)."""
+        rid = self.response_id_at.get(i, wid)
+        return {"response_id": rid, "response_ids": [] if rid is None else [rid],
+                "request_id_header": rid if stream else None}
 
     def chat(self, rid, headers, body, timeout):
         i = self.requests
@@ -337,13 +418,15 @@ class FakeLive:
             route, b = "bypass", 0
         P = len(tid)
         mem = None if self.arm == "old" else self.memory(req, route, b)
+        wid = f"chatcmpl-{self.process}-{i}"
         if self.no_route_at != i:
-            self._emit(f"chatcmpl-{self.process}-{i}", route, b, P, mem)
+            self._emit(wid, route, b, P, mem, i)
         tag = f"{req['id']}|{b}"
-        reasoning, content = f"reason {tag}", ("" if req["id"] in self.empty_ids else f"answer {tag}")
+        reasoning = self.reasoning_of.get(req["id"], f"reason {tag}")
+        content = "" if req["id"] in self.empty_ids else f"answer {tag}"
         self.completed += 1
-        self.latest = {"prompt_tokens": P, "cached_tokens": b, "ttft_s": 1.0, "prompt_eval_time_s": 0.5,
-                       "prefill_tok_s": 900.0, "decode_tok_s": 20.0, **({"apc_memory": mem} if mem is not None else {})}
+        self.latest = self._latest(wid, mem, prompt_tokens=P, cached_tokens=b, ttft_s=1.0, prompt_eval_time_s=0.5,
+                                   prefill_tok_s=900.0, decode_tok_s=20.0)
         calls = []
         if req["case"] == "tool" and req["turn"] == 1:
             calls = [{"id": "x", "function": {"name": "get_weather", "arguments": "{\"city\": \"Paris\"}"}}]
@@ -352,8 +435,9 @@ class FakeLive:
         else:
             finish = "tool_calls" if calls else "stop"
         return {"text": reasoning + MS.s34.SEP + content + MS.s34.SEP, "role": "assistant",
+                "reasoning": reasoning, "content": content, **self._ids(i, wid),
                 "raw_sha256": {"reasoning": sha(reasoning), "content": sha(content), "text": sha(tag),
-                               "tool_calls": sha(json.dumps(calls))},
+                               "tool_calls": sha(MS.s34.tool_calls_text(calls))},   # as `s34.send` captures it
                 "tool_calls": calls, "finish_reason": finish, "completion_tokens": 400, "prompt_tokens": P,
                 "cached_tokens": b, "wall_s": 1.0}
 
@@ -363,14 +447,15 @@ class FakeLive:
         req, tid = self.request_of(rid, body)
         route, b = self.decide(req, tid)
         mem = None if self.arm == "old" else self.memory(req, route, b)
+        wid = f"chatcmpl-{self.process}-{i}"
         if mem is not None:
             mem["windows"][-1]["outcome"] = "cancelled"
-            self.terminal.append({"request_id": f"chatcmpl-{self.process}-{i}", "outcome": "cancelled", "reason": None,
-                                  "apc_memory": mem})
-        self._emit(f"chatcmpl-{self.process}-{i}", route, b, len(tid), None)
+            self.terminal.append({"request_id": wid, "outcome": "cancelled", "reason": None, "apc_memory": mem})
+        self._emit(wid, route, b, len(tid), None, i)
+        ids = self._ids(i, wid, stream=True)
         if self.late_cancel:
-            return {"chunks_received": 300, "finish_seen": "length", "done_seen": True, "wall_s": 9.0}
-        return {"chunks_received": after_chunks, "finish_seen": None, "done_seen": False, "wall_s": 2.0}
+            return {"chunks_received": 300, "finish_seen": "length", "done_seen": True, "wall_s": 9.0, **ids}
+        return {"chunks_received": after_chunks, "finish_seen": None, "done_seen": False, "wall_s": 2.0, **ids}
 
     def _cap_chat(self, i, rid, bsha):
         req = self.cap_by_body[bsha]
@@ -384,13 +469,62 @@ class FakeLive:
             wins[1] = self.win("prefill", peak=MS.LIMIT_BYTES - (1 << 29), cache=1 << 29, limit=1 << 30)
         mem = {"windows": wins, "hot_count": 2, "hot_bytes": 10 << 30, "warm_parked_bytes": 1 << 30,
                "warm_interior_bytes": 2 << 30, "duplicate_bytes": 1 << 30, "limit_bytes": MS.LIMIT_BYTES, "losses": []}
-        self._emit(f"chatcmpl-c-{i}", route, b, P, mem)
+        wid = f"chatcmpl-c-{i}"
+        self._emit(wid, route, b, P, mem, i)
         self.completed += 1
-        self.latest = {"prompt_tokens": P, "cached_tokens": b, "ttft_s": 2.0, "prompt_eval_time_s": 1.0, "apc_memory": mem}
-        return {"text": "r" + MS.s34.SEP + "c" + MS.s34.SEP, "role": "assistant",
+        self.latest = self._latest(wid, mem, prompt_tokens=P, cached_tokens=b, ttft_s=2.0, prompt_eval_time_s=1.0)
+        return {"text": "r" + MS.s34.SEP + "c" + MS.s34.SEP, "role": "assistant", "reasoning": "r", "content": "c",
+                **self._ids(i, wid),
                 "raw_sha256": {"reasoning": sha("r"), "content": sha("c"), "text": sha("rc"), "tool_calls": sha("[]")},
                 "tool_calls": [], "finish_reason": "length", "completion_tokens": 100, "prompt_tokens": P, "cached_tokens": b,
                 "wall_s": 3.0}
+
+
+MEDIA_MARK = "¤"                                   # FakeTok: one char = one token; this char's id is the fake media id
+CAP_CFG = {"image_token_id": ord(MEDIA_MARK), "video_token_id": ord("¥")}
+S35_RECORD = Path(__file__).resolve().parents[2] / "results" / "m76" / "shrink-off-s35" / "capacity.json"
+
+
+def s35_registered() -> dict:
+    """S35-P2's registered capacity shape, read from its committed record (target / tolerance / window, roster sha)."""
+    doc = json.loads(S35_RECORD.read_text())
+    return {**{k: doc["params"][k] for k in ("target_tokens", "tolerance_tokens", "window_chars")},
+            "roster_sha256": doc["roster_sha256"]}
+
+
+def capacity_doc_rendered(template_kwargs: dict, *, tok=None, cfg=None, target=None, media_in=None) -> dict:
+    """A frozen capacity roster in the validated shape AT S35-P2's registered sizes (v0.2.6): every chat's turn 1 renders
+    (FakeTok, the given deployed template kwargs) to exactly the registered target, later turns longer; its media-free
+    proof is the re-rendering's own counts / id digests (so the runner's pre-launch re-render reproduces it). `media_in`:
+    a request id whose body carries the fake media placeholder (the proof still claims it media-free)."""
+    tok = tok or FakeTok()
+    cfg = CAP_CFG if cfg is None else cfg
+    reg = s35_registered()
+    target = reg["target_tokens"] if target is None else target
+    over = len(MS.cap_chat_ids(tok, [{"role": "user", "content": ""}], template_kwargs))
+    reqs, bodies, checked = [], {}, {}
+    for phase, chat, turn, idle in MS.CAP_LAYOUT:
+        rid = MS.cap_rid(phase, chat, turn)
+        if chat == "warmup":
+            content = "Say OK."
+        else:
+            head = f"{chat}:" + (MEDIA_MARK if rid == media_in else "")
+            content = head + "x" * (target - over - len(head) + 100 * (turn - 1))
+        msgs = [{"role": "user", "content": content}]
+        b = {"model": MS.MODEL, "messages": msgs, "max_tokens": 32, "temperature": 0.0, "seed": 0, "stream": False}
+        bsha = MS.sha256_bytes(MS.canon(b))
+        bodies[bsha] = b
+        ids = MS.cap_chat_ids(tok, msgs, template_kwargs)
+        checked[rid] = {"tokens": len(ids), "ids_sha256": MS.sha256_bytes(MS.canon(ids)), "media_tokens": 0}
+        reqs.append({"id": rid, "phase": phase, "chat": chat, "turn": turn, "idle_before_s": idle, "body_sha256": bsha,
+                     "frozen_prompt_tokens": len(ids), "headers": {"x-session-id": f"s-{chat}"}})
+    return {"schema": MS.SCHEMA_CAPACITY, "requests": reqs, "bodies": bodies, "template_kwargs": template_kwargs,
+            "source_s35": {"path": "benchmark/results/m76/shrink-off-s35/capacity.json",
+                           "roster_sha256": reg["roster_sha256"]},
+            "sizes": {k: reg[k] for k in ("target_tokens", "tolerance_tokens", "window_chars")},
+            "media_check": {"media_free": True, "requests": checked, "token_ids": MS.media_token_ids(cfg),
+                            "config_sha256": MS.sha256_bytes(MS.canon(cfg)),
+                            "tokenizer": {"name": MS.s34.V_TOKENIZER, "revision": MS.s34.snapshot_revision(tok)[0]}}}
 
 
 def run_arm(world: dict, arm: str, root: Path, **knobs) -> tuple[int, Path, FakeLive]:

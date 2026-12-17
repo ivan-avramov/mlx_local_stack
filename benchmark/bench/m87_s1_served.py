@@ -1,4 +1,4 @@
-"""M87 stage 1 served instruments I2 (criterion 3) and I3 (criterion 4) -- spec `m87-s1 measure` v0.2.4 (criteria 2-4 of the
+"""M87 stage 1 served instruments I2 (criterion 3) and I3 (criterion 4) -- spec `m87-s1 measure` v0.2.6 (criteria 2-4 of the
 stage 1 spec v0.3.3). Model `Qwen3.8-27B-Fable-Distill-OptiQ-4.5bpw-mixed` (V), served through the stack as it ships
 (registry -> mlx-serve router :8000 -> mlx-vlm worker), on serial text APC.
 
@@ -25,7 +25,8 @@ request), MLX_VLM_CACHE_SESSION_MAX=1, a lean router, M50 ownership as W4 (`benc
              templated before it is sent, for its prefix fingerprint)
   compare    --old <f> --new1 <f> --new2 <f> --new4 <f> --schedule <s> --proof <p> --out <verdict.json>
              [--tokenizer-factory m:c]  (V's tokenizer, default from the local HF cache at the schedule's revision: the
-             retained history renderings of the exact bound; unavailable -> the stricter prompt-only bound, recorded)
+             retained history renderings of the exact bound, through the worker's own retention functions; unavailable or
+             not reproducing every sent id list -> REFUSED, rc 2, nothing written (v0.2.5: no prompt-only fallback))
   freeze-capacity --s35 <benchmark/results/m76/shrink-off-s35/capacity.json> --out <capacity.json> [--tokenizer-factory m:c]
              (S35's sizes / structure / session headers, fresh media-free corpus windows; V's config.json for the
              media placeholder token ids)
@@ -68,17 +69,30 @@ Converging turns (v0.2.3): each turn asks for a short answer; a continuation car
 (`finish_reason` not `stop` / `tool_calls`, or an empty content) is no control: every comparison consuming it is
 INCONCLUSIVE with that reason, and `compare` reports how many (`non_controls`).
 
-The exact bound (v0.2.4): a request's restored boundary / cached_tokens is at most its longest common prefix with any
-earlier request of its case and process -- that request's sent ids (+ its generated span where its whole prompt is
-contained) OR its retained history rendering (its messages + its carried reply as the next request carries it, through
-`templated_ids`' normaliser and the schedule's kwargs, no generation prompt: the server's canonical retention) -- +
-HI_SLACK. `compare` derives the renderings with V's tokenizer only after it reproduces every recorded sent id list;
-otherwise the prompt-only bound applies (stricter), recorded under `exact_bound`.
+The exact bound (v0.2.5): a request's restored boundary / cached_tokens is at most its longest common prefix with any
+earlier request of its case and process -- that request's sent ids OR its retained history (the worker's retention:
+`mlx_vlm.server.openai._retention_boundary` / `_next_rendering_ids`, called from the pinned mlx_vlm, its sent ids up to
+the boundary + the next rendering up to the anchor; none for a tool-call or empty reply) -- + HI_SLACK. No generated-span
+credit. `compare` derives the renderings with V's tokenizer only after it reproduces every recorded sent id list
+(cancelled rows included); otherwise it refuses (rc 2), recorded under `exact_bound`. Inputs are keyed on the sent token
+ids plus the non-rendered controls (`controls_sha256`); the record's prefix label is `expected_prefix_sha256` (a record
+holding it and the legacy `prefix_fingerprint` with different values refuses as ambiguous). The rendering is the arms':
+`compare` records the imported mlx_vlm revision and the source digest of the rendering functions (`RENDER_STARTS` and
+everything they reach inside mlx_vlm) and refuses (rc 2) when that source differs from the source at any judged arm's
+recorded mlx-vlm pin (`git show` from the submodule's object store, as I1's OLD-reference proof).
 
 I3's roster (v0.2.4): S35-P2's committed bodies are not replayed (one holds literal media placeholders, served cold outside
 APC); every chat (A, B, C) is built with S35's builders and sizes from a fresh window of S35's corpus whose V-tokenized
 ids hold no media placeholder token id of V's config (`MEDIA_CONFIG_KEYS`); a window holding one is refused (recorded under
 `refused_windows`) and the chat's next disjoint draw taken; every frozen chat's check is recorded under `media_check`.
+v0.2.5: sized and checked with the deployed template kwargs (recorded as `template_kwargs`); the runner re-validates the
+roster (media proof, sessions, sizes, kwargs equal to the arm's) before gating; a request's window set must run contiguously
+admission -> retire with every field (`cache_limit` included) and its served prompt_tokens must equal the frozen count, else
+its gate cell is INCONCLUSIVE; the calibration binds to the arm's MLX version and the I1 run's mlx-vlm; each window reports
+active peak, cache allowance and bound separately; the switch cost is the conversion windows' own wall time (`elapsed_s` or
+`start_s` / `end_s`), else `unavailable (no window durations)`.
+Runtime binding (v0.2.5): the arm's import paths, MLX version and registry-derived worker argv come from running the arm's
+own interpreter (`ARM_PYTHON -I -c`); a path outside the arm worktree refuses; the worker's argv must equal that expectation.
 
 Per-request prefill / decode rates (spec v0.2.1): each row records the worker's `prefill_tok_s` / `decode_tok_s` beside
 `cached_tokens`; `compare` reports them per arm with the arm's run order and power state, descriptive only, never in a
@@ -94,10 +108,8 @@ Values chosen here (the spec does not fix them; listed in the implementer report
   two chats of a case can share a retained boundary length (the fork's loss record names only `chat_boundary`: the freeze
   refuses overlapping per-chat retained-boundary windows); BOUNDARY_SLACK 4096 tokens (two interior-checkpoint intervals of
   2048) below a reuse source's common prefix; the upper bound `compare` enforces is exact, from the recorded ids
-  (`exact_hi`: the longest common prefix with any earlier request of the case in that process, extended by that
-  request's completion_tokens only where the whole earlier prompt is matched, or with that request's retained history
-  rendering (v0.2.4), + HI_SLACK 64 tokens, a generated token
-  matching the template); the frozen `hi` is the freeze-time estimate shown in the table (+ REPLY_SPAN = MAX_TOKENS +
+  (`exact_hi`: the longest common prefix with any earlier request of the case in that process, or with that request's
+  retained history (v0.2.5: the worker's own retention; no generated-span credit), + HI_SLACK 64 tokens); the frozen `hi` is the freeze-time estimate shown in the table (+ REPLY_SPAN = MAX_TOKENS +
   HI_SLACK per carried reply, + one for the source's generation, only where the match can reach a carried reply);
   minimum compared sets
   MIN_A = MIN_C = 8, of the (c) set MIN_C_REUSE 3 rows reusing a cache on both arms (predicted at freeze: the single-chat
@@ -216,7 +228,8 @@ ROUTE_RE = re.compile(r"SABLE_APC request=(\S+) route=(\S+) restored_tokens=(\d+
 MEMORY_RE = re.compile(r"SABLE_APC request=(\S+) memory (\{.*\})\s*$")
 ATTEMPT_RE = re.compile(r"^SABLE_MODEL_ATTEMPT id=(\S+)")
 EXIT_PASS, EXIT_ABORT, EXIT_REFUSED, EXIT_FAIL, EXIT_INCONCLUSIVE, EXIT_VOID = 0, 1, 2, 3, 4, 5
-VERDICT_RC = {"PASS": EXIT_PASS, "FAIL": EXIT_FAIL, "INCONCLUSIVE": EXIT_INCONCLUSIVE, "VOID": EXIT_VOID}
+VERDICT_RC = {"PASS": EXIT_PASS, "FAIL": EXIT_FAIL, "INCONCLUSIVE": EXIT_INCONCLUSIVE, "VOID": EXIT_VOID,
+              "REFUSED": EXIT_REFUSED}
 
 
 def say(msg: str) -> None:
@@ -647,24 +660,15 @@ def sent_ids(f: dict, ids: dict, r: dict) -> list:
     return list(ids[f["id"]][: f["fixed_len"]]) + (list(tail) if isinstance(tail, list) else [])
 
 
-def generated_span(r: dict) -> int:
-    """The tokens a request appended to its cached state: its recorded completion_tokens, or MAX_TOKENS when not recorded
-    (a cancelled stream)."""
-    c = (r.get("identity") or {}).get("completion_tokens")
-    return c if isinstance(c, int) and 0 <= c <= MAX_TOKENS else MAX_TOKENS
-
-
 def exact_hi(sdoc: dict, ids: dict, rows: dict, history: dict | None = None) -> dict:
     """{rid: (bound, source rid or None)} for one process of one arm, from the recorded token ids: the longest prefix the
     request shares with any state of an earlier request of its case in that process (the cache is reset between cases, the
-    processes are separate workers) -- the common prefix with that request's sent ids, extended by its generated span only
-    when the request contains the whole earlier prompt (the match can continue into the cached generation only past the
-    earlier prompt's end), OR (spec v0.2.4) the common prefix with that request's retained history rendering
-    (`history[g]`: its messages + its carried reply rendered as history, `history_renderings`; the server's canonical
-    retention stores the turn so, and a continuation never contains the earlier prompt whole: its generation prompt
-    renders differently as history) -- plus HI_SLACK. A restored boundary or cached_tokens above it reuses KV of a history
-    the request does not have (stale KV). Without `history` (no tokenizer reproducing the recorded ids) the bound is the
-    prompt-only one (stricter: never a PASS the full rule would not give)."""
+    processes are separate workers) -- the common prefix with that request's sent ids, OR (v0.2.5: the worker's retention)
+    the common prefix with that request's retained history rendering (`history[g]`, `history_renderings`: what the
+    worker's canonical retention stores) -- plus HI_SLACK. No credit for an earlier request's generated span (v0.2.5: its
+    ids are not observed); a cancelled request contributes its sent ids only. A restored boundary or cached_tokens above
+    the bound reuses KV of a history the request does not have (stale KV). Without `history` the bound is the prompt-only
+    one: `compare` never judges with it (it refuses without V's tokenizer, v0.2.5); kept for the unit seam."""
     out, seen = {}, []
     case = None
     hist = history or {}
@@ -675,8 +679,7 @@ def exact_hi(sdoc: dict, ids: dict, rows: dict, history: dict | None = None) -> 
         tid = sent_ids(f, ids, r)
         best, src = 0, None
         for g, gid in seen:
-            n = lcp(tid, gid)
-            reach = n + (generated_span(rows[g]) if n == len(gid) else 0)
+            reach = lcp(tid, gid)
             if isinstance(hist.get(g), list):
                 reach = max(reach, lcp(tid, hist[g]))
             if reach > best:
@@ -690,38 +693,234 @@ class HistoryUnavailable(Exception):
     """The retained history renderings cannot be derived (no tokenizer, or one that does not reproduce the recorded ids)."""
 
 
-def history_renderings(sdoc: dict, ids: dict, rows: dict, tok, template_kwargs: dict | None, memo: dict | None = None) \
-        -> dict:
-    """{rid: ids} for one process of one arm (spec v0.2.4): each served request's retained history rendering -- the body
-    it was sent (its frozen template filled with this process's own recorded replies) + its own reply as the next request
-    carries it (`carried_message`: content and tool calls, never reasoning), through `templated_ids`' normaliser, tools
-    and the schedule's template kwargs, WITHOUT the generation prompt. A cancelled request (no reply) has none. Raises
-    HistoryUnavailable when `tok` does not reproduce a row's recorded sent ids (a different tokenizer / template: its
-    renderings would not be the server's)."""
+SERVED_RETENTION = "mlx_vlm.server.openai._retention_boundary + _next_rendering_ids"
+
+
+def _worker_retention_fns():
+    """The pinned mlx_vlm's own retention helpers (lazy: heavy). HistoryUnavailable when they cannot be imported."""
+    try:
+        from mlx_vlm.server import openai as O  # noqa: E402  lazy: heavy
+        return O._retention_boundary, O._next_rendering_ids
+    except (ImportError, AttributeError) as e:
+        raise HistoryUnavailable(f"the worker's retention helpers {SERVED_RETENTION} cannot be imported: {e}") from e
+
+
+def retention_source() -> dict:
+    """Where the retention helpers `compare` called live (module file, source sha of each): recorded in the verdict."""
+    import inspect
+    fns = _worker_retention_fns()
+    out = {"helpers": SERVED_RETENTION, "module": portable(inspect.getsourcefile(fns[0]))}
+    for fn in fns:
+        try:
+            out[fn.__name__] = sha256_bytes(inspect.getsource(fn).encode())
+        except (OSError, TypeError):
+            out[fn.__name__] = None
+    return out
+
+
+# Follow-up (decision 5 tightened): the retention rendering `compare` imports must be the arms'. Its start functions; the
+# proof walks everything they reach inside mlx_vlm (I1's `source_identity`) and compares it with each judged arm's pin.
+RENDER_STARTS = ("mlx_vlm.server.openai:_next_rendering_ids", "mlx_vlm.server.openai:_retention_boundary",
+                 "mlx_vlm.server.openai:_canonical_assistant_suffix",
+                 "mlx_vlm.generate.common:_compute_anchor_before_latest_user_offset",
+                 "mlx_vlm.prompt_utils:apply_chat_template")
+VLM_REPO = Path(__file__).resolve().parents[2] / "src" / "mlx-vlm"     # the stack's mlx-vlm submodule (its object store)
+_RENDER_MEMO: dict = {}
+
+
+def _i1():
+    sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "spikes"))
+    import m87_s1_transient as I1  # stdlib-only at import
+    return I1
+
+
+def default_source_reader(pin: str):
+    """`git show <pin>:<path>` from the stack's mlx-vlm submodule object store (read-only)."""
+    return _i1().git_show_reader(VLM_REPO, pin)
+
+
+def arm_vlm_pin(rec: dict) -> str | None:
+    """The arm's recorded mlx-vlm pin: its run record's checked-out `src/mlx-vlm` (equal to the gitlink, checked at run)."""
+    sub = (((rec.get("pins") or {}).get("submodules") or {}).get("src/mlx-vlm") or {})
+    return sub.get("checked_out") or sub.get("gitlink")
+
+
+def _imported_vlm():
+    """(path of the imported mlx_vlm package, its git revision or None)."""
+    import mlx_vlm  # noqa: E402  lazy: heavy
+    root = Path(mlx_vlm.__file__).resolve().parents[1]
+    r = subprocess.run(["git", "-C", str(root), "rev-parse", "HEAD"], capture_output=True, text=True)
+    return portable(Path(mlx_vlm.__file__).resolve().parent), (r.stdout.strip() if r.returncode == 0 else None)
+
+
+def retention_render_identity(recs: dict, source_reader=None) -> dict:
+    """The imported retention rendering (`RENDER_STARTS` and everything they reach inside mlx_vlm) against the source at
+    every judged arm's recorded mlx-vlm pin (`source_reader(pin)` -> `read(relpath)`; default `git show` from the
+    submodule's object store, as I1's OLD-reference proof). Records the imported mlx_vlm revision, the compared set and its
+    digest, per pin the arms and what differs; `problems` non-empty (an arm without a pin, a pin whose source differs or is
+    unreadable) makes `compare` refuse."""
+    import importlib
+    I1 = _i1()
+    reader_for = source_reader or default_source_reader
+    fns = []
+    for s in RENDER_STARTS:
+        mod, name = s.split(":")
+        try:
+            fns.append(getattr(importlib.import_module(mod), name))
+        except (ImportError, AttributeError) as e:
+            raise HistoryUnavailable(f"the retention rendering function {s} cannot be imported: {e}") from e
+    path, rev = _imported_vlm()
+    pins, problems = {}, []
+    for arm in ARMS:
+        pin = arm_vlm_pin(recs[arm])
+        if not pin:
+            problems.append(f"{arm}: its record holds no mlx-vlm pin (the retention rendering cannot be bound to it)")
+        else:
+            pins.setdefault(pin, []).append(arm)
+    per_pin, items_new = {}, {}
+    for pin, arms in sorted(pins.items()):
+        key = (reader_for, pin, path)
+        if key not in _RENDER_MEMO:
+            try:
+                read = reader_for(pin)
+            except I1.PinObjectMissing as e:
+                # fix 8b: an absent pin object refuses naming the pin, the store and how to obtain it
+                per_pin[pin] = {"arms": arms, "differ": [], "unresolved": [], "digest": None, "identical": False,
+                                "missing_object": str(e)}
+                problems.append(f"{'/'.join(arms)}: {e}")
+                continue
+            items, unresolved = {}, set()
+            for fn in fns:
+                r = I1.source_identity(fn, read, old_pin=pin)
+                for i in r["items"]:
+                    items.setdefault(i["name"], i)
+                unresolved.update(r["unresolved"])
+            _RENDER_MEMO[key] = (items, sorted(unresolved))
+        items, unresolved = _RENDER_MEMO[key]
+        items_new.update(items)
+        differ = sorted(n for n, i in items.items() if i["old_sha256"] != i["new_sha256"])
+        per_pin[pin] = {"arms": arms, "differ": differ, "unresolved": unresolved,
+                        "digest": I1.source_digest(list(items.values())),
+                        "identical": bool(items) and not differ and not unresolved}
+        if differ or not items:
+            problems.append(f"{'/'.join(arms)}: the imported retention rendering differs from the source at the arm's "
+                            f"mlx-vlm pin {pin[:12]} ({len(differ)} of {len(items)} definitions: {differ[:4]})")
+        if unresolved:
+            # v0.2.6: a reached dependency that cannot be resolved refuses (nothing unwalked is identical)
+            problems.append(f"{'/'.join(arms)}: {len(unresolved)} reached dependencies unresolved at pin {pin[:12]} "
+                            f"({unresolved[:3]})")
+    return {"starts": list(RENDER_STARTS), "mlx_vlm": {"path": path, "revision": rev},
+            "compared": sorted(items_new), "digest": I1.source_digest(list(items_new.values())), "per_pin": per_pin,
+            "method": "AST source segments reached from the start functions inside mlx_vlm, imported code vs "
+                      "`git show <arm pin>:<path>` (I1's source_identity)",
+            "problems": problems, "identical": not problems}
+
+
+def retention_ids(tok, messages: list, tools, template_kwargs: dict | None, prompt_ids: list, reply: dict) -> list | None:
+    """The token ids the worker's canonical retention stores for one served request (v0.2.5), or None when it retains
+    none. The worker (`mlx_vlm/server/openai.py`): `_retention_boundary` = the common prefix of the live prompt with the
+    rendering of `messages + assistant("x") + user(".")` (generation prompt on, the request's template kwargs); after the
+    reply, `_canonical_assistant_suffix` renders `messages + assistant(content) + user(".")` (`_next_rendering_ids`),
+    requires its common prefix with the prompt to reach the boundary, and stores the slice from the boundary to the start
+    of the dummy user turn -- content with thinking stripped (the served `content`) and newlines stripped; a reply with
+    tool calls or an empty content retains none. The two rendering helpers are the pinned mlx_vlm's own, called with a
+    `render` that is V's chat template over the served-normalised messages (the driver's `templated_ids` path, token
+    parity checked on every row); the eligibility rules around them are mirrored here (tested against the worker's
+    `_canonical_assistant_suffix` on V's real tokenizer)."""
+    if reply.get("tool_calls"):
+        return None
+    content = (reply.get("content") or "").strip("\n")
+    if not content.strip():
+        return None
+    boundary_fn, next_fn = _worker_retention_fns()
+    try:
+        msgs = served_messages(messages)
+    except Refused as e:
+        raise HistoryUnavailable(str(e)) from e
+    extra = {}
+    if tools:
+        try:
+            from mlx_vlm.prompt_utils import _sort_tool_schema_keys  # noqa: E402  lazy: heavy
+        except ImportError as e:
+            raise HistoryUnavailable(f"mlx_vlm.prompt_utils._sort_tool_schema_keys cannot be imported: {e}") from e
+        extra["tools"] = _sort_tool_schema_keys(json.loads(json.dumps(tools)))
+
+    def render(ms, add_generation_prompt=True, **kw):
+        return tok.apply_chat_template(ms, tokenize=False, add_generation_prompt=add_generation_prompt, **extra, **kw)
+    tkw = {"enable_thinking": True, **(template_kwargs or {})}
+    try:
+        b = boundary_fn(prompt_ids=list(prompt_ids), messages=msgs, tokenizer=tok, render=render, template_kwargs=tkw)
+        if b is None:
+            return None
+        r = next_fn(content=content, prompt_ids=list(prompt_ids), messages=msgs, tokenizer=tok, render=render,
+                    template_kwargs=tkw)
+    except Exception as e:  # noqa: BLE001  a rendering fault is not the worker's retention: refuse, named
+        raise HistoryUnavailable(f"the retention rendering failed: {type(e).__name__}: {e}") from e
+    if r is None:
+        return None
+    rids, k, end = r
+    if k < b or end is None or end <= b or end > len(rids):
+        return None
+    return [int(t) for t in prompt_ids[:b]] + [int(t) for t in rids[b:end]]
+
+
+def reproduce_problems(sdoc: dict, ids: dict, rows: dict, tok, template_kwargs: dict | None, memo: dict | None = None) \
+        -> list:
+    """v0.2.5: every recorded sent id list of one process of one arm (cancelled rows included) re-templated with `tok`
+    from its frozen template filled with this process's own recorded replies; a row it does not reproduce is listed."""
     memo = {} if memo is None else memo
     replies = {rid: r["reply"] for rid, r in rows.items() if isinstance(r.get("reply"), dict)}
+    out = []
+    for f in sdoc["requests"]:
+        r = rows.get(f["id"])
+        if r is None:
+            continue
+        if any((rows.get(c) or {}).get("reply_scrubbed") for c in (f.get("carries") or [])):
+            # v0.2.6: a carried reply with a scrubbed field cannot re-template what was sent; the row is not checked
+            # here (the scrubbed row is recorded in `scrubbed_renderings`; the cells after it are INCONCLUSIVE)
+            continue
+        try:
+            msgs = fill_messages((f.get("body") or {}).get("messages") or [], replies)
+            tools = (f.get("body") or {}).get("tools")
+            key = sha256_bytes(canon({"m": msgs, "t": tools}))
+            if key not in memo:
+                memo[key] = sha256_bytes(canon(templated_ids(tok, msgs, tools, template_kwargs)))
+        except Refused as e:
+            out.append(f"{f['id']}: {e}")
+            continue
+        if memo[key] != sha256_bytes(canon(sent_ids(f, ids, r))):
+            out.append(f"{f['id']}: the tokenizer does not reproduce the recorded sent ids")
+    return out
+
+
+def history_renderings(sdoc: dict, ids: dict, rows: dict, tok, template_kwargs: dict | None, memo: dict | None = None) \
+        -> dict:
+    """{rid: ids} for one process of one arm (v0.2.5): each served request's retained history rendering as the worker
+    computes it (`retention_ids`: from its recorded sent ids and its own reply's content); a cancelled request, a reply
+    with tool calls or an empty content has none (the worker retains none). Raises HistoryUnavailable when `tok` does not
+    reproduce every recorded sent id list of the process (`reproduce_problems`: a different tokenizer / template)."""
+    memo = {} if memo is None else memo
+    bad = reproduce_problems(sdoc, ids, rows, tok, template_kwargs, memo.setdefault("sent", {}))
+    if bad:
+        raise HistoryUnavailable(f"{bad[0]}" + (f" (+{len(bad) - 1} more)" if len(bad) > 1 else ""))
+    replies = {rid: r["reply"] for rid, r in rows.items() if isinstance(r.get("reply"), dict)}
+    hmemo = memo.setdefault("retained", {})
     out = {}
     for f in sdoc["requests"]:
         r, rep = rows.get(f["id"]), replies.get(f["id"])
         if r is None or f.get("kind") == "cancel" or rep is None:
             continue
-        try:
-            msgs = fill_messages((f.get("body") or {}).get("messages") or [], replies)
-        except Refused as e:
-            raise HistoryUnavailable(f"{f['id']}: {e}") from e
+        if r.get("reply_scrubbed"):
+            continue        # v0.2.6: a reply with a scrubbed field contributes no retained rendering (`scrubbed_rows`)
+        msgs = fill_messages((f.get("body") or {}).get("messages") or [], replies)
         tools = (f.get("body") or {}).get("tools")
-        key = sha256_bytes(canon({"m": msgs, "t": tools, "r": carried_message(rep)}))
-        if key not in memo:
-            try:
-                sent = templated_ids(tok, msgs, tools, template_kwargs)
-                hist = templated_ids(tok, msgs + [carried_message(rep)], tools, template_kwargs, add_generation_prompt=False)
-            except Refused as e:
-                raise HistoryUnavailable(f"{f['id']}: {e}") from e
-            memo[key] = (sha256_bytes(canon(sent)), hist)
-        sent_sha, hist = memo[key]
-        if sent_sha != sha256_bytes(canon(sent_ids(f, ids, r))):
-            raise HistoryUnavailable(f"{f['id']}: the tokenizer does not reproduce the recorded sent ids")
-        out[f["id"]] = hist
+        pids = sent_ids(f, ids, r)
+        key = sha256_bytes(canon({"m": msgs, "t": tools, "p": pids, "c": rep.get("content"),
+                                  "tc": bool(rep.get("tool_calls"))}))
+        if key not in hmemo:
+            hmemo[key] = retention_ids(tok, msgs, tools, template_kwargs, pids, rep)
+        if hmemo[key] is not None:
+            out[f["id"]] = hmemo[key]
     return out
 
 
@@ -901,8 +1100,12 @@ def case_expect() -> dict:
 def dry_route(requests: list) -> dict:
     """The dry route model over the table's nominal (route, boundary) cells: (c) requests whose nominal route and boundary
     agree between old and each new arm, and of those the reuse rows (nominal route not cold); (a) new4 transparency
-    controls agreeing with each limited arm, and the predicted witnesses (the limited arm's cell requires a conversion)."""
+    controls agreeing with each limited arm, and the predicted witnesses. v0.2.6: a witness is a request with a completed
+    restore window of its own (rule (a)); predicted by the same definition -- a non-cancel new4 control whose limited-arm
+    cell requires a restore, plus one per case whose case-level expectation requires a restore on the arm among its new4
+    control rows that may route `apc` (a compaction-only cell is no predicted witness)."""
     out = {"c": {}, "c_reuse": {}, "a": {}, "a_witness": {}}
+    ce = case_expect()
     for arm in NEW_ARMS:
         same = [r for r in requests if r["kind"] != "cancel" and r["expect"]["old"]["nominal"] is not None
                 and r["expect"]["old"]["nominal"] == r["expect"][arm]["nominal"]]
@@ -912,8 +1115,14 @@ def dry_route(requests: list) -> dict:
         same = [r for r in requests if r["kind"] != "cancel" and r["expect"]["new4"]["control"]
                 and r["expect"]["new4"]["nominal"] is not None and r["expect"]["new4"]["nominal"] == r["expect"][arm]["nominal"]]
         out["a"][arm] = len(same)
-        out["a_witness"][arm] = sum(1 for r in same if r["expect"][arm]["require_windows"]
-                                    or r["expect"][arm]["require_any_windows"])
+        ctl = [r for r in requests if r["kind"] != "cancel" and r["expect"]["new4"]["control"]]
+
+        def restores(e):
+            return "restore" in (e.get("require_windows") or []) or "restore" in (e.get("require_any_windows") or [])
+        own = [r for r in ctl if restores(r["expect"][arm])]
+        cases = {r["case"] for r in ctl if r not in own and "restore" in ((ce.get(r["case"]) or {}).get(arm) or {}).get(
+            "require_windows", ()) and "apc" in (r["expect"][arm].get("route") or [])}
+        out["a_witness"][arm] = len(own) + len(cases)
     return out
 
 
@@ -1134,6 +1343,29 @@ class M87Live(W.Live):
     def worker_metrics(self) -> dict:
         return self._get(f"http://127.0.0.1:{self.worker_port}/metrics")
 
+    def chat(self, rid: str, headers: dict, body: dict, timeout: float) -> dict:
+        """v0.2.6: the shared sender with the response's own id and the reply fields captured (`capture_ids`)."""
+        return s34.send({"id": rid, "headers": headers, "stream": False}, body, timeout, capture_ids=True)
+
+    @staticmethod
+    def worker_executable(pid: int) -> str | None:
+        """v0.2.6: the pid's executable as the OS resolves it (`lsof -p <pid> -d txt`: the first text mapping is the
+        executable; else `ps -o comm=`), never the driver's own interpreter. None when neither reads."""
+        try:
+            r = subprocess.run(["lsof", "-a", "-p", str(int(pid)), "-d", "txt", "-Fn"], capture_output=True, text=True,
+                               timeout=30)
+            names = [ln[1:] for ln in r.stdout.splitlines() if ln.startswith("n") and ln[1:].startswith("/")]
+            if names:
+                return names[0]
+        except (OSError, subprocess.SubprocessError, ValueError):
+            pass
+        try:
+            r = subprocess.run(["ps", "-o", "comm=", "-p", str(int(pid))], capture_output=True, text=True, timeout=30)
+            got = r.stdout.strip()
+            return got if r.returncode == 0 and got.startswith("/") else None
+        except (OSError, subprocess.SubprocessError, ValueError):
+            return None
+
     def cache_reset(self) -> dict:
         import urllib.error
         import urllib.request
@@ -1148,10 +1380,14 @@ class M87Live(W.Live):
             raise Transport(f"{type(e).__name__} on /v1/cache/reset: {e}") from e
 
     def chat_cancel(self, rid: str, headers: dict, body: dict, after_chunks: int, timeout: float) -> dict:
-        """Stream the request and close the connection after `after_chunks` content / reasoning chunks (the cancel)."""
+        """Stream the request and close the connection after `after_chunks` content / reasoning chunks (the cancel). v0.2.5:
+        `closed_at_cut` is the affirmative evidence the client closed at the intended cut (the cut reached, no finish, no
+        [DONE]); a finish or [DONE] before the cut is a late cancel (recorded); an EOF before the cut without a finish is a
+        transport fault (Transport: the run aborts)."""
         t0 = time.perf_counter()
         resp = s34.post_raw("/v1/chat/completions", body, headers, timeout)
-        chunks, finish, done = 0, None, False
+        chunks, finish, done, ended = 0, None, False, "eof"
+        ids: list = []
         try:
             for raw in resp:
                 line = raw.decode("utf-8").strip()
@@ -1159,24 +1395,37 @@ class M87Live(W.Live):
                     continue
                 data = line[5:].strip()
                 if data == "[DONE]":
-                    done = True
+                    done, ended = True, "done"
                     break
                 chunk = json.loads(data)
                 if chunk.get("error"):
                     raise Transport(f"{rid}: stream error {str(chunk['error'])[:300]}")
+                if isinstance(chunk.get("id"), str) and chunk["id"] not in ids:
+                    ids.append(chunk["id"])         # v0.2.6: the stream's own request id (every chunk carries it)
                 for c in chunk.get("choices") or []:
                     d = c.get("delta") or {}
                     if d.get("content") or d.get("reasoning") or d.get("reasoning_content"):
                         chunks += 1
                     finish = c.get("finish_reason") or finish
-                if chunks >= after_chunks or finish:
+                if finish:
+                    ended = "finish"
+                    break
+                if chunks >= after_chunks:
+                    ended = "cut"
                     break
         except (ValueError, OSError) as e:
             raise Transport(f"{rid}: malformed / interrupted stream: {type(e).__name__}: {e}") from e
         finally:
             resp.close()
-        return {"chunks_received": chunks, "finish_seen": finish, "done_seen": done,
-                "wall_s": round(time.perf_counter() - t0, 3)}
+        if ended == "eof":
+            raise Transport(f"{rid}: the stream ended (EOF) after {chunks} of {after_chunks} chunks without a finish: "
+                            f"not a cancel at the cut")
+        hdrs = getattr(resp, "headers", None)
+        return {"chunks_received": chunks, "finish_seen": finish, "done_seen": done, "ended": ended,
+                "closed_at_cut": ended == "cut", "after_chunks": after_chunks,
+                "wall_s": round(time.perf_counter() - t0, 3),
+                "response_id": ids[0] if len(ids) == 1 else None, "response_ids": ids,
+                "request_id_header": hdrs.get("X-Request-ID") if hdrs is not None and hasattr(hdrs, "get") else None}
 
     def log_size(self, path: Path) -> int | None:
         return s34.log_size(path)
@@ -1218,16 +1467,23 @@ def parse_routes(text: str) -> list:
     return out
 
 
-def parse_memory(text: str) -> dict:
-    out = {}
+def parse_memory_all(text: str) -> dict:
+    """{request id: [every memory report line for it, in order]} (v0.2.6: a duplicated report is seen, never
+    overwritten)."""
+    out: dict = {}
     for ln in text.splitlines():
         m = MEMORY_RE.search(ln)
         if m:
             try:
-                out[m.group(1)] = json.loads(m.group(2))
+                rep = json.loads(m.group(2))
             except ValueError:
-                out[m.group(1)] = {"unparsed": m.group(2)[:200]}
+                rep = {"unparsed": m.group(2)[:200]}
+            out.setdefault(m.group(1), []).append(rep)
     return out
+
+
+def parse_memory(text: str) -> dict:
+    return {k: v[-1] for k, v in parse_memory_all(text).items()}
 
 
 def apc_block_of(metrics: dict) -> dict:
@@ -1335,14 +1591,62 @@ def identity(res: dict) -> dict:
 
 
 def reply_of(res: dict) -> dict:
-    """The raw reasoning, content and tool calls of a served response (as the client receives them), checked against the
-    response's own digests (an ambiguous separator split aborts)."""
-    parts = (res.get("text") or "").split(s34.SEP, 2)
+    """The raw reasoning, content and tool calls of a served response (as the client receives them). v0.2.6: taken from
+    the response's separate `reasoning` / `content` fields (`s34.send(capture_ids=True)`), never split out of the joined
+    text; each checked against the response's own digest (a missing field or a mismatch aborts)."""
     raw = res.get("raw_sha256") or {}
-    if len(parts) < 2 or sha256_bytes(parts[0].encode("utf-8")) != raw.get("reasoning") \
-            or sha256_bytes(parts[1].encode("utf-8")) != raw.get("content"):
-        raise Abort("the served reasoning / content cannot be recovered from the response text (digest mismatch)")
-    return {"content": parts[1], "reasoning": parts[0], "tool_calls": json.loads(json.dumps(res.get("tool_calls") or []))}
+    rea, con = res.get("reasoning"), res.get("content")
+    if not (isinstance(rea, str) and isinstance(con, str)):
+        raise Abort("the response carries no separate reasoning / content fields (the reply is never split out of the "
+                    "joined text)")
+    if sha256_bytes(rea.encode("utf-8")) != raw.get("reasoning") or sha256_bytes(con.encode("utf-8")) != raw.get("content"):
+        raise Abort("the served reasoning / content fields do not hash to the response's digests")
+    return {"content": con, "reasoning": rea, "tool_calls": json.loads(json.dumps(res.get("tool_calls") or []))}
+
+
+RENDERED_FIELDS = ("messages", "tools")      # what V's template renders: in the sent ids
+REPLY_DIGESTS = {"content_sha256": "content", "reasoning_sha256": "reasoning", "tool_calls_sha256": "tool_calls"}
+SCRUB_MARK = "$HOME"                         # what `scrub` writes in place of the home path
+
+
+def controls_of(body: dict) -> dict:
+    """v0.2.5: the body's non-rendered controls (seed, sampling, max tokens, stream, model, ...): every field the chat
+    template does not render; compared on their own, beside the sent ids."""
+    return {k: v for k, v in (body or {}).items() if k not in RENDERED_FIELDS}
+
+
+def controls_sha256(body: dict) -> str:
+    return sha256_bytes(canon(controls_of(body)))
+
+
+def reply_digest(field: str, value) -> str:
+    """The identity digest of one reply field, as captured (`s34.send`): sha256 of the raw text; tool calls as compared
+    (name + arguments: the call ids are server-generated)."""
+    if field == "tool_calls":
+        return sha256_bytes(s34.tool_calls_text(value or []).encode("utf-8"))
+    return sha256_bytes((value or "").encode("utf-8"))
+
+
+def scrubbed_fields(reply: dict) -> list:
+    """v0.2.5: the reply fields the record scrub will rewrite (the home path in served text): flagged at capture, their
+    digests stay the ones taken from the unscrubbed text."""
+    return sorted(f for f in ("content", "reasoning", "tool_calls") if scrub(reply.get(f)) != reply.get(f))
+
+
+def expected_prefix(r: dict):
+    """The recorded expected-prefix hash (v0.2.5 `expected_prefix_sha256`; records before it: `prefix_fingerprint`). No
+    preferred label: both present with different values is ambiguous (`prefix_label_problem`, a corrupted record)."""
+    return r.get("expected_prefix_sha256", r.get("prefix_fingerprint"))
+
+
+def prefix_label_problem(r: dict) -> str | None:
+    """Both prefix labels present with different values: the record is ambiguous (corrupted) -- refused, whichever is
+    right; equal values or a single label are judged as one."""
+    if "expected_prefix_sha256" in r and "prefix_fingerprint" in r \
+            and r["expected_prefix_sha256"] != r["prefix_fingerprint"]:
+        return "the record holds both prefix labels (expected_prefix_sha256 and legacy prefix_fingerprint) with " \
+               "different values: ambiguous (a corrupted record)"
+    return None
 
 
 def window_kinds(mem) -> list:
@@ -1393,13 +1697,33 @@ def serve_scheduled(cx: Ctx, req: dict, rid: str) -> dict:
                     f"(tokenizer / template drift since the freeze)")
     row = serve_request(cx, req, body, rid, tid)
     row.update(sent_body_sha256=sha256_bytes(canon(body)), ids_sha256=sha256_bytes(canon(tid)),
-               prompt_tokens_templated=len(tid), prompt_ids_tail=tid[st:])
+               sent_controls_sha256=controls_sha256(body), prompt_tokens_templated=len(tid), prompt_ids_tail=tid[st:])
     if isinstance(row.get("prompt_tokens"), int) and row["prompt_tokens"] != len(tid):
         # recorded, never an abort: compare makes every check consuming this row INCONCLUSIVE, with both numbers
         say(f"{rid}: token parity mismatch: worker prompt_tokens {row['prompt_tokens']} != templated {len(tid)}")
     if row.get("reply") is not None:
         cx.replies[req["id"]] = row["reply"]
     return row
+
+
+def response_id(rid: str, res: dict) -> str:
+    """v0.2.6: the response's own id (the chat API `id`: the worker's serial_request_id), exactly one; an X-Request-ID
+    header, when present, equal to it. Missing / ambiguous / contradicting: Abort."""
+    ids = res.get("response_ids") if isinstance(res.get("response_ids"), list) else []
+    rid_ = res.get("response_id")
+    if not isinstance(rid_, str) or not rid_ or len(ids) > 1:
+        raise Abort(f"{rid}: the response carries no single response id ({rid_!r}, {ids[:3]}): a missing or duplicated "
+                    f"id, attribution fault")
+    hdr = res.get("request_id_header")
+    if hdr is not None and hdr != rid_:
+        raise Abort(f"{rid}: the response id {rid_} and its X-Request-ID header {hdr} differ: attribution fault")
+    return rid_
+
+
+def stream_id(rid: str, cancel: dict) -> str:
+    """v0.2.6: the cancelled stream's own id (every chunk's `id`; the router does not forward response headers, an
+    X-Request-ID header is checked when present)."""
+    return response_id(rid, cancel)
 
 
 def serve_request(cx: Ctx, req: dict, body: dict, rid: str, tid: list) -> dict:
@@ -1424,17 +1748,31 @@ def serve_request(cx: Ctx, req: dict, body: dict, rid: str, tid: list) -> dict:
     if bad_pid:
         raise Abort(f"{rid}: worker pid changed {cx.worker_pid} -> {bad_pid}")
     if cancel is not None:
+        sid = stream_id(rid, cancel)
+        # v0.2.6: the route line already written names the request; a stream id that is not it is an attribution fault
+        # now (waiting for a terminal record of an id the worker never served would only time out)
+        off_c = live.log_size(cx.wlog)
+        early = ({r["request_id"] for r in parse_routes(live.log_window(cx.wlog, off0, off_c) or "")}
+                 if off_c is not None else set())
+        if early and sid not in early:
+            raise Abort(f"{rid}: the cancelled stream's response id {sid} is not the route line's request id "
+                        f"{sorted(early)[:3]}: attribution fault")
         t0 = time.time()
         while True:
             m1 = live.worker_metrics()
             s_1 = summary_of(m1)
             term = (m1.get("apc_memory_terminal") or [])
-            if s_1["in_flight"] == 0 and (arm == "old" or len(term) > term0):
+            mine = [t for t in term[term0:] if isinstance(t, dict) and t.get("request_id") == sid]
+            # v0.2.6: the cleanup is awaited for THIS request's id (a terminal record of another request is not it)
+            if s_1["in_flight"] == 0 and (arm == "old" or mine):
                 break
             if time.time() - t0 > CANCEL_CLEANUP_S:
-                break
+                # v0.2.5: a cleanup timeout aborts before any retry is sent
+                raise Abort(f"{rid}: the worker did not clean up the cancelled request {sid} within {CANCEL_CLEANUP_S} s "
+                            f"(in flight {s_1['in_flight']}, terminal records {len(term) - term0}, of it "
+                            f"{len(mine)}): the retry is not sent")
             live.sleep(1.0)
-        cancel["cleanup"] = {"in_flight": s_1["in_flight"], "terminal_records": len(term) - term0,
+        cancel["cleanup"] = {"in_flight": s_1["in_flight"], "terminal_records": len(term) - term0, "request_id": sid,
                              "waited_s": round(time.time() - t0, 1)}
     else:
         m1 = live.worker_metrics()
@@ -1459,21 +1797,48 @@ def serve_request(cx: Ctx, req: dict, body: dict, rid: str, tid: list) -> dict:
     rq = {r["request_id"] for r in routes}
     if len(rq) != 1:
         raise Abort(f"{rid}: route lines of {len(rq)} requests in its window ({sorted(rq)[:3]}): attribution fault")
-    route = dict(routes[-1], lines=len(routes))
-    mem, src = None, None
+    if len(routes) != 1:
+        # v0.2.6: a duplicated id in any source aborts (one request, one route line)
+        raise Abort(f"{rid}: {len(routes)} route lines carry request id {routes[0]['request_id']} (a duplicated id): "
+                    f"attribution fault")
+    route = dict(routes[0], lines=1)
+    wid = route["request_id"]
+    # v0.2.6: the response's own id (the chat API `id` = the worker's serial_request_id; the stream's chunk id) must be
+    # the route line's; a missing or other id aborts; an X-Request-ID header, when the server sends one, must agree
+    resp_id = sid if cancel is not None else response_id(rid, res)
+    if resp_id != wid:
+        raise Abort(f"{rid}: the response id {resp_id!r} is not the route line's request id {wid}: attribution fault")
+    mem, src, join = None, None, None
+    # the route line, the response and the memory report are joined by the worker's request id (v0.2.6: the memory
+    # report's id is required -- the terminal record's, /metrics latest's, or the one stderr memory line's)
     if cancel is not None:
         term = (m1.get("apc_memory_terminal") or [])[term0:]
         if term:
-            mem, src = term[-1].get("apc_memory"), "terminal"
-            cancel["terminal_outcome"] = term[-1].get("outcome")
+            if any(not isinstance(t, dict) or not isinstance(t.get("request_id"), str) for t in term):
+                raise Abort(f"{rid}: a terminal apc_memory record without a request id: attribution fault")
+            mine = [t for t in term if t["request_id"] == wid]
+            if len(mine) != 1:
+                raise Abort(f"{rid}: {len(mine)} terminal apc_memory records carry the route's request id {wid} "
+                            f"({len(term)} new; ids {[t.get('request_id') for t in term][:3]}): attribution fault")
+            pick = mine[0]
+            mem, src, join = pick.get("apc_memory"), "terminal", "request_id"
+            cancel["terminal_outcome"] = pick.get("outcome")
     else:
-        lat = (m1.get("latest") or {}).get("apc_memory")
+        latest = m1.get("latest") or {}
+        lid = latest.get("request_id")
+        if lid is not None and lid != wid:
+            raise Abort(f"{rid}: /metrics latest is request {lid}, the route line is {wid}: attribution fault")
+        lat = latest.get("apc_memory")
         if lat is not None:
-            mem, src = lat, "metrics"
-    if mem is None:
-        stderr_mem = parse_memory(text).get(route["request_id"])
-        if stderr_mem is not None:
-            mem, src = stderr_mem, "stderr"
+            if lid is None:
+                raise Abort(f"{rid}: /metrics latest carries a memory report without its request id (the route line is "
+                            f"{wid}): a missing id, attribution fault")
+            mem, src, join = lat, "metrics", "request_id"
+    lines = parse_memory_all(text).get(wid) or []
+    if len(lines) > 1:
+        raise Abort(f"{rid}: {len(lines)} stderr memory reports carry request id {wid} (duplicated): attribution fault")
+    if mem is None and lines:
+        mem, src, join = lines[0], "stderr", "request_id"
     problems = []
     if arm != "old" and not isinstance(mem, dict):
         problems.append("no apc_memory report (envelope, terminal record or stderr line)")
@@ -1483,8 +1848,10 @@ def serve_request(cx: Ctx, req: dict, body: dict, rid: str, tid: list) -> dict:
     row = {"id": req["id"], "case": req["case"], "chat": req["chat"], "turn": req["turn"], "kind": req["kind"],
            "body_sha256": req["body_sha256"], "route": route,
            "partition": [boundary, route["prefill_tokens"], route["replayed_tokens"]],
-           "prefix_fingerprint": fingerprint(tid, boundary), "apc_memory": mem, "apc_memory_source": src,
-           "status_pid": [st0, st1], "telemetry_problems": problems}
+           # v0.2.5: the worker reports the restored boundary's LENGTH, never its tokens: this is the driver's own prompt
+           # slice at that length (expected), not an observation of the restored prefix
+           "expected_prefix_sha256": fingerprint(tid, boundary), "apc_memory": mem, "apc_memory_source": src,
+           "apc_memory_join": join, "response_id": resp_id, "status_pid": [st0, st1], "telemetry_problems": problems}
     if cancel is not None:
         row.update(cancel=cancel, identity=None, identity_sha256=None, prompt_tokens=None, cached_tokens=None, reply=None,
                    prefill_tok_s=None, decode_tok_s=None, finish_reason=None)
@@ -1497,7 +1864,7 @@ def serve_request(cx: Ctx, req: dict, body: dict, rid: str, tid: list) -> dict:
                    ttft_s=latest.get("ttft_s"), prompt_eval_time_s=latest.get("prompt_eval_time_s"),
                    # descriptive only (spec v0.2.1, R6): the worker's own per-request rates; never in a verdict
                    prefill_tok_s=latest.get("prefill_tok_s"), decode_tok_s=latest.get("decode_tok_s"),
-                   reply=reply_of(res),
+                   reply=reply_of(res), reply_scrubbed=scrubbed_fields(reply_of(res)),
                    tool={"request_has_tool_result": any(m.get("role") == "tool" for m in body.get("messages") or []),
                          "tool_calls": [{"name": (c.get("function") or {}).get("name"),
                                          "arguments": (c.get("function") or {}).get("arguments")}
@@ -1505,13 +1872,20 @@ def serve_request(cx: Ctx, req: dict, body: dict, rid: str, tid: list) -> dict:
     return row
 
 
-def load_process(live, entry: dict, arm: str, prior_pids: list, wlog_override, router_env) -> tuple[dict, Path]:
+def load_process(live, entry: dict, arm: str, prior_pids: list, wlog_override, router_env, expect_argv=None,
+                 wt: Path | None = None, expect_python: str | None = None) -> tuple[dict, Path]:
     live.post("/v1/models/load", {"model": MODEL, "keep_alive": "240m"}, 1800)
     w = live.worker_facts()
     health = live.worker_health()
     metrics = live.worker_metrics()
     st_pid = W.status_pid(live.router_status())
     bad = worker_problems(w, entry, arm, health, metrics, st_pid)
+    if expect_argv is not None:
+        bad += worker_argv_problems(w.get("argv"), expect_argv, wt or Path("/"))
+    exe = executable_record(live, w.get("pid"), expect_python)
+    if expect_python is not None and not exe["matches_probe"]:
+        bad.append(f"the listener's executable {portable(exe['resolved'])} (OS-resolved, pid {w.get('pid')}) is not the "
+                   f"arm interpreter the probe ran ({portable(exe['probe_resolved'])})")
     if w.get("pid") in prior_pids:
         bad.append(f"worker pid {w.get('pid')} is the earlier process's (no fresh worker)")
     if bad:
@@ -1523,13 +1897,27 @@ def load_process(live, entry: dict, arm: str, prior_pids: list, wlog_override, r
     info = {"pid": w["pid"], "argv": scrub(w.get("argv")), "cwd": portable(w.get("cwd")),
             "env": {k: (w.get("env") or {}).get(k) for k in list(APC_ENV) + ["MLX_VLM_CACHE_SESSION_MAX"]},
             "apc_block": apc_block_of(metrics), "apc_enabled": health.get("apc_enabled"), "worker_log": portable(wlog),
-            "attempt": head}
+            "attempt": head, "executable": exe}
     return info, wlog
 
 
+def executable_record(live, pid, expect_python: str | None) -> dict:
+    """v0.2.6: the listener pid's executable as the OS resolves it (`live.worker_executable`), against the arm interpreter
+    the runtime probe ran (both by realpath: a venv interpreter is a symlink to its base binary)."""
+    got = live.worker_executable(pid) if pid is not None else None
+    rg = os.path.realpath(got) if isinstance(got, str) and got else None
+    rp = os.path.realpath(expect_python) if isinstance(expect_python, str) and expect_python else None
+    def pp(x):
+        return portable(x) if isinstance(x, str) and x else None
+    return {"os_reported": pp(got), "resolved": pp(rg), "probe": pp(expect_python),
+            "probe_resolved": pp(rp), "matches_probe": rg is not None and rg == rp,
+            "how": "lsof -p <pid> -d txt (else ps -o comm=), realpath vs the probe's sys.executable realpath"}
+
+
 def run_process(live, k: int, arm: str, schedule: dict, ids: dict, entry: dict, timeout: float, watch, prior_pids: list,
-                limit, wlog_override, router_env, tok=None, template_kwargs=None) -> dict:
-    info, wlog = load_process(live, entry, arm, prior_pids, wlog_override, router_env)
+                limit, wlog_override, router_env, tok=None, template_kwargs=None, expect_argv=None,
+                wt: Path | None = None, expect_python: str | None = None) -> dict:
+    info, wlog = load_process(live, entry, arm, prior_pids, wlog_override, router_env, expect_argv, wt, expect_python)
     rec = {"process": k, "worker": info, "rows": [], "resets": [], "loaded_at": s34.now()}
     say(f"{arm} process {k}: worker pid {info['pid']} apc {info['apc_block'].get('serial')}")
     cx = Ctx(live, arm, k, wlog, info["pid"], ids, timeout, tok, template_kwargs)      # replies: this process's own, never the other's
@@ -1562,6 +1950,105 @@ def run_process(live, k: int, arm: str, schedule: dict, ids: dict, entry: dict, 
     return rec
 
 
+ARM_PYTHON = Path(".venv") / "bin" / "python"      # the arm's own interpreter (`uv sync --frozen` in the arm worktree)
+RUNTIME_PROBE_TIMEOUT_S = 300
+RUNTIME_MARK = "M87_RUNTIME "
+# run by the ARM's interpreter (`-I`: no PYTHONPATH, no user site, no cwd on sys.path), never imported by the driver: the
+# resolved import paths of mlx_vlm / mlx_serve, the MLX version, and the worker argv the arm's own mlx-serve builds for
+# V from the arm's registry (MLX_SERVE_CONFIG) -- the registry-derived expectation the worker's argv is checked against
+RUNTIME_PROBE = r"""
+import json, sys
+out = {"python": sys.executable}
+import mlx_vlm, mlx_serve
+out["mlx_vlm"] = mlx_vlm.__file__
+out["mlx_serve"] = mlx_serve.__file__
+try:
+    import mlx.core as mx
+    out["mlx"] = mx.__version__
+except Exception as e:
+    out["mlx"] = None
+    out["mlx_error"] = type(e).__name__ + ": " + str(e)
+from mlx_serve import config, process_manager
+m = config.MODELS.get(sys.argv[1])
+out["argv"] = process_manager._build_command(m) if m is not None else None
+print("M87_RUNTIME " + json.dumps(out))
+"""
+
+
+def probe_arm_runtime(wt: Path, registry: Path) -> dict:
+    """v0.2.5: the arm's runtime, resolved by running the arm's OWN interpreter (`python -I -c`; never by importing in the
+    driver). Refused when the interpreter is missing, the probe fails or prints no result."""
+    py = wt / ARM_PYTHON
+    if not py.exists():
+        raise Refused(f"the arm's interpreter {portable(py)} is missing (uv sync --frozen in the arm worktree)")
+    env = {k: os.environ[k] for k in ("PATH", "HOME", "TMPDIR", "LANG") if k in os.environ}
+    env["MLX_SERVE_CONFIG"] = str(registry)
+    try:
+        r = subprocess.run([str(py), "-I", "-c", RUNTIME_PROBE, MODEL], cwd=str(wt), env=env, capture_output=True,
+                           text=True, timeout=RUNTIME_PROBE_TIMEOUT_S)
+    except (OSError, subprocess.SubprocessError) as e:
+        raise Refused(f"the arm's interpreter probe failed to run: {type(e).__name__}: {e}") from e
+    lines = [ln for ln in (r.stdout or "").splitlines() if ln.startswith(RUNTIME_MARK)]
+    if r.returncode != 0 or len(lines) != 1:
+        raise Refused(f"the arm's interpreter probe failed (rc {r.returncode}): {(r.stderr or '').strip()[-300:]}")
+    try:
+        return json.loads(lines[0][len(RUNTIME_MARK):])
+    except ValueError as e:
+        raise Refused(f"the arm's interpreter probe printed no readable result: {e}") from e
+
+
+def _inside(path, root: Path, *, resolve: bool = True) -> bool:
+    if not isinstance(path, str) or not path:
+        return False
+    p = os.path.realpath(path) if resolve else os.path.abspath(path)
+    r = os.path.realpath(root) if resolve else os.path.abspath(root)
+    return p == r or p.startswith(r + os.sep)
+
+
+def runtime_problems(rt: dict, wt: Path, pins: dict) -> list:
+    """The probed runtime against the arm worktree: the interpreter inside the worktree, mlx_vlm / mlx_serve resolved
+    inside its submodules (the editable forks the arm pins), a registry-derived worker argv."""
+    p = []
+    if not _inside(rt.get("python"), wt, resolve=False):
+        p.append(f"the arm's interpreter {portable(rt.get('python'))} is outside the arm worktree")
+    for mod, sub in (("mlx_vlm", "src/mlx-vlm"), ("mlx_serve", "src/mlx-serve")):
+        if not _inside(rt.get(mod), wt / sub):
+            p.append(f"{mod} resolves to {portable(rt.get(mod))}, outside the arm worktree's {sub}")
+        if sub not in (pins.get("submodules") or {}):
+            p.append(f"no recorded revision of {sub}")
+    if argv_from_model(rt.get("argv")) is None:
+        p.append(f"the arm's mlx-serve builds no worker argv for {MODEL}")
+    return p
+
+
+def runtime_record(rt: dict, wt: Path, pins: dict) -> dict:
+    subs = pins.get("submodules") or {}
+    return {"python": portable(rt.get("python")), "mlx": rt.get("mlx"),
+            "mlx_vlm": {"path": portable(rt.get("mlx_vlm")), "revision": (subs.get("src/mlx-vlm") or {}).get("checked_out")},
+            "mlx_serve": {"path": portable(rt.get("mlx_serve")),
+                          "revision": (subs.get("src/mlx-serve") or {}).get("checked_out")},
+            "expected_worker_argv": scrub(rt.get("argv")), "resolved_by": f"{ARM_PYTHON} -I -c (the arm's interpreter)"}
+
+
+def worker_argv_problems(argv, expected, wt: Path) -> list:
+    """v0.2.5: the worker's full argv against the arm's registry-derived expectation (its own mlx-serve's builder): equal
+    from `--model` on (every flag: prefill step size, KV and drafter settings, the policy keys), and the worker entry point
+    (an absolute `mlx_vlm*` path before it) inside the arm worktree (the interpreter path is recorded, not checked: a venv
+    interpreter may be a symlink the process table shows resolved)."""
+    a, e = argv_from_model(argv), argv_from_model(expected)
+    p = []
+    if a is None or e is None:
+        return [f"worker argv without --model ({(argv or [])[:3]})"]
+    if a != e:
+        diff = next((i for i, (x, y) in enumerate(zip(a, e)) if x != y), min(len(a), len(e)))
+        p.append(f"worker argv differs from the registry-derived expectation at {diff}: {a[diff:diff + 2]} vs "
+                 f"{e[diff:diff + 2]}")
+    for x in (argv or [])[: (argv or []).index("--model")]:
+        if os.path.isabs(x) and os.path.basename(x).startswith("mlx_vlm") and not _inside(x, wt, resolve=False):
+            p.append(f"worker executable {portable(x)} is outside the arm worktree")
+    return p
+
+
 def power_problems(pw: dict) -> list:
     if pw.get("wattage_w") != 140 or not pw.get("on_ac") or (pw.get("battery_pct") or 0) < 80:
         return [f"power state {pw} (the run rules need 140 W AC and battery >= 80 % at start)"]
@@ -1592,8 +2079,13 @@ def preflight(a, *, arms=ARMS, schedule_needed=True) -> dict:
     for script in ("clean_agent_env.sh", "stack_stop.sh"):
         if not (wt / "scripts" / script).is_file():
             raise Refused(f"arm worktree lacks scripts/{script}")
+    rt = probe_arm_runtime(wt, registry)          # v0.2.5: the arm's own interpreter, never an import in the driver
+    bad = runtime_problems(rt, wt, pins)
+    if bad:
+        raise Refused("runtime binding: " + "; ".join(bad))
     pre = {"arm": arm, "out": out, "wt": wt, "registry": registry, "proof_sha256": proof_sha, "proof_base": proof.get("base"),
-           "proof_gitlinks": proof.get("gitlinks"), "pins": pins, "doc": doc, "entry": entry}
+           "proof_gitlinks": proof.get("gitlinks"), "pins": pins, "doc": doc, "entry": entry, "runtime": rt,
+           "runtime_record": runtime_record(rt, wt, pins)}
     if schedule_needed:
         sdoc, ssha, ids, isha = load_schedule(a.schedule)
         if sdoc.get("base") != proof.get("base"):
@@ -1653,7 +2145,7 @@ def execute(pre: dict, live, timeout: float, ready_timeout: float, wlog_override
            "schedule_sha256": pre["schedule_sha256"], "ids_sha256": pre["ids_sha256"], "proof_sha256": pre["proof_sha256"],
            "limited": pre["limit"], "apc_env": APC_ENV, "tokenizer": pre["tokenizer"],
            "template_kwargs": pre["template_kwargs"], "max_tokens": MAX_TOKENS, "timeout_s": timeout,
-           "instrument_sha256": sha256_file(__file__), "started": s34.now(),
+           "instrument_sha256": sha256_file(__file__), "runtime": pre["runtime_record"], "started": s34.now(),
            "power_start": live.power(), "processes": [], "status": "running"}
     n = len(pre["schedule"]["requests"]) if pre["limit"] is None else min(pre["limit"], len(pre["schedule"]["requests"]))
     watch = s34.Watch(2 * n, f"m87s1/{arm}")
@@ -1673,7 +2165,8 @@ def execute(pre: dict, live, timeout: float, ready_timeout: float, wlog_override
         pids = []
         for k in (1, 2):
             prec = run_process(live, k, arm, pre["schedule"], pre["ids"], pre["entry"], timeout, watch, pids, pre["limit"],
-                               wlog_override, renv, pre["tok"], pre["template_kwargs"])
+                               wlog_override, renv, pre["tok"], pre["template_kwargs"], pre["runtime"]["argv"], wt,
+                               pre["runtime"].get("python"))
             pids.append(prec["worker"]["pid"])
             rec["processes"].append(prec)
         rec["router"]["exit"] = scrub(live.m50(own["entry"]))
@@ -1741,6 +2234,11 @@ def record_problems(rec: dict, arm: str, sdoc: dict, ssha: str, ids: dict, isha:
         p.append(f"{arm}: recorded against another proof")
     if (rec.get("pins") or {}).get("head") != ((proof.get("arms") or {}).get(arm) or {}).get("head"):
         p.append(f"{arm}: record head is not the proven head")
+    want_subs = (((proof.get("arms") or {}).get(arm) or {}).get("pins") or {}).get("submodules")
+    if (rec.get("pins") or {}).get("submodules") != want_subs:
+        # v0.2.6: each record's fork pins (gitlink + checked-out commit per submodule) are the arm proof's
+        p.append(f"{arm}: the record's fork pins are not the arm proof's ({str((rec.get('pins') or {}).get('submodules'))[:160]}"
+                 f" vs {str(want_subs)[:160]})")
     procs = rec.get("processes") or []
     if [x.get("process") for x in procs] != [1, 2]:
         return p + [f"{arm}: processes {[x.get('process') for x in procs]} (need 1, 2)"]
@@ -1755,7 +2253,7 @@ def record_problems(rec: dict, arm: str, sdoc: dict, ssha: str, ids: dict, isha:
             p.append(f"{arm} process {x['process']}: rows {len(got)} {got[:3]}... != the schedule's {len(want)} (a row "
                      f"missing, extra or out of order)")
             continue
-        replies = {}
+        replies, scrubbed = {}, set()
         for r in rows:
             where = f"{arm} p{x['process']} {r['id']}"
             f = frozen[r["id"]]
@@ -1767,8 +2265,11 @@ def record_problems(rec: dict, arm: str, sdoc: dict, ssha: str, ids: dict, isha:
             except Refused as e:
                 p.append(f"{where}: its body cannot be rebuilt from the arm's own replies ({e})")
                 sent = None
-            if sent is not None and sha256_bytes(canon(sent)) != r.get("sent_body_sha256"):
+            carries_scrubbed = [c for c in f.get("carries") or [] if c in scrubbed]
+            if sent is not None and not carries_scrubbed and sha256_bytes(canon(sent)) != r.get("sent_body_sha256"):
                 p.append(f"{where}: the sent body is not its frozen template filled with this process's own replies")
+            if "sent_controls_sha256" in r and r["sent_controls_sha256"] != controls_sha256(f["body"]):
+                p.append(f"{where}: its sent controls (seed, sampling, max tokens) are not its frozen template's")
             tail = r.get("prompt_ids_tail")
             tid = list(ids[r["id"]][: f["fixed_len"]]) + (tail if isinstance(tail, list) else [])
             if not isinstance(tail, list) or sha256_bytes(canon(tid)) != r.get("ids_sha256") \
@@ -1779,8 +2280,11 @@ def record_problems(rec: dict, arm: str, sdoc: dict, ssha: str, ids: dict, isha:
             if not isinstance(b, int) or not isinstance(route.get("route"), str):
                 p.append(f"{where}: route record malformed")
                 continue
-            if r.get("prefix_fingerprint") != fingerprint(tid, b):
-                p.append(f"{where}: prefix fingerprint is not its templated ids' prefix of length {b}")
+            if prefix_label_problem(r):
+                p.append(f"{where}: {prefix_label_problem(r)}")
+            elif expected_prefix(r) != fingerprint(tid, b):
+                p.append(f"{where}: expected_prefix_sha256 (the prefix fingerprint; legacy label prefix_fingerprint) is "
+                         f"not its templated ids' prefix of length {b}")
             if r.get("partition") != [b, route.get("prefill_tokens"), route.get("replayed_tokens")]:
                 p.append(f"{where}: partition does not restate its route record")
             if f["kind"] == "cancel":
@@ -1791,8 +2295,13 @@ def record_problems(rec: dict, arm: str, sdoc: dict, ssha: str, ids: dict, isha:
             if not (isinstance(rep, dict) and isinstance(rep.get("content"), str) and isinstance(rep.get("reasoning"), str)
                     and isinstance(rep.get("tool_calls"), list)):
                 p.append(f"{where}: no recorded reply (content, reasoning, tool calls) for the turns that carry it")
+                rep = None
             else:
                 replies[r["id"]] = rep
+            flagged = r.get("reply_scrubbed") or []
+            if not isinstance(flagged, list) or not set(flagged) <= set(REPLY_DIGESTS.values()):
+                p.append(f"{where}: reply_scrubbed {flagged!r} (need a list of reply fields)")
+                flagged = []
             ident = r.get("identity")
             if not isinstance(ident, dict) or tuple(sorted(ident)) != IDENTITY_KEYS:
                 p.append(f"{where}: identity fields {sorted(ident) if isinstance(ident, dict) else ident!r}")
@@ -1801,6 +2310,17 @@ def record_problems(rec: dict, arm: str, sdoc: dict, ssha: str, ids: dict, isha:
             elif not all(isinstance(ident.get(k), str) and re.fullmatch(r"[0-9a-f]{64}", ident[k])
                          for k in ("content_sha256", "reasoning_sha256")):
                 p.append(f"{where}: content / reasoning digest missing (nothing captured is not an identity)")
+            elif rep is not None:
+                # v0.2.5: every identity digest is recomputed from the stored reply; a field the record scrub rewrote is
+                # flagged at capture (its digest is the unscrubbed text's) and must hold the scrub's placeholder
+                for k, fld in REPLY_DIGESTS.items():
+                    if fld in flagged:
+                        if SCRUB_MARK not in json.dumps(rep.get(fld), ensure_ascii=False):
+                            p.append(f"{where}: reply field {fld} flagged scrubbed but holds no {SCRUB_MARK} placeholder")
+                        else:
+                            scrubbed.add(r["id"])
+                    elif ident.get(k) != reply_digest(fld, rep.get(fld)):
+                        p.append(f"{where}: identity {k} does not hash the stored reply's {fld} (a corrupted record)")
             if not isinstance(r.get("cached_tokens"), int):
                 p.append(f"{where}: cached_tokens missing")
             if not isinstance(r.get("prompt_tokens"), int):
@@ -1815,21 +2335,65 @@ def rows_of(rec: dict) -> dict:
 
 
 def route_key(r: dict) -> tuple:
-    return (r["route"]["route"], r["route"]["restored_tokens"], r["prefix_fingerprint"], tuple(r["partition"]))
+    return (r["route"]["route"], r["route"]["restored_tokens"], expected_prefix(r), tuple(r["partition"]))
 
 
 def boundary_key(r: dict) -> tuple:
-    return (r["route"]["restored_tokens"], r["prefix_fingerprint"])
+    return (r["route"]["restored_tokens"], expected_prefix(r))
 
 
-def stability(by: dict, rid: str) -> dict:
+def input_key(r: dict, sdoc: dict | None = None) -> tuple:
+    """v0.2.5: a request's INPUT -- its recorded sent token ids (record_problems verified the hash) and its non-rendered
+    controls (the recorded `sent_controls_sha256`; records before it: the frozen template's, which record_problems bound
+    the sent body to). Two bodies differing only in fields the template does not render (a server-generated tool-call id)
+    are the same input; the raw body digest stays recorded for provenance (`inputs_report`)."""
+    ctl = r.get("sent_controls_sha256")
+    if ctl is None and sdoc is not None:
+        f = next((q for q in sdoc["requests"] if q["id"] == r.get("id")), None)
+        ctl = controls_sha256(f["body"]) if f else None
+    return (r.get("ids_sha256"), ctl)
+
+
+def stability(by: dict, rid: str, sdoc: dict | None = None) -> dict:
     a, b = by[1][rid], by[2][rid]
     return {"identity": a.get("identity_sha256") == b.get("identity_sha256"), "route": route_key(a) == route_key(b),
-            "history": a.get("sent_body_sha256") == b.get("sent_body_sha256")}
+            "history": isinstance(a.get("ids_sha256"), str) and input_key(a, sdoc) == input_key(b, sdoc),
+            "body": a.get("sent_body_sha256") == b.get("sent_body_sha256")}
+
+
+def inputs_report(sdoc: dict, by: dict) -> list:
+    """Provenance (v0.2.5): every request whose raw sent bodies differ (between the repeats of an arm, or between two arms
+    in a process) while its inputs (sent ids + controls) are equal -- compared as the same input."""
+    out = []
+    for req in sdoc["requests"]:
+        rid = req["id"]
+        for arm in ARMS:
+            a, b = by[arm][1][rid], by[arm][2][rid]
+            if a.get("sent_body_sha256") != b.get("sent_body_sha256") and input_key(a, sdoc) == input_key(b, sdoc):
+                out.append({"request": rid, "between": [f"{arm} p1", f"{arm} p2"]})
+        for k in (1, 2):
+            for i, x in enumerate(ARMS):
+                for y in ARMS[i + 1:]:
+                    a, b = by[x][k][rid], by[y][k][rid]
+                    if a.get("sent_body_sha256") != b.get("sent_body_sha256") \
+                            and input_key(a, sdoc) == input_key(b, sdoc):
+                        out.append({"request": rid, "between": [f"{x} p{k}", f"{y} p{k}"]})
+    return out
+
+
+def telemetry_reasons(arm: str, r: dict) -> list:
+    """Why a new arm's row's memory report is unusable (empty: usable): the run's recorded telemetry problems, no report,
+    and (v0.2.6) a window the route facts require missing or the windows out of the scope-7 order."""
+    if arm == "old":
+        return []
+    out = list(r.get("telemetry_problems") or [])
+    if not isinstance(r.get("apc_memory"), dict):
+        return out or ["no apc_memory report"]
+    return out + required_window_problems(r)
 
 
 def telemetry_ok(arm: str, r: dict) -> bool:
-    return arm == "old" or (not r.get("telemetry_problems") and isinstance(r.get("apc_memory"), dict))
+    return not telemetry_reasons(arm, r)
 
 
 def losses_of(r: dict) -> list:
@@ -1908,10 +2472,17 @@ def cell_violations(arm: str, req: dict, r: dict, hi_src: tuple) -> tuple[list, 
     c = r.get("cached_tokens")
     if req["kind"] != "cancel" and isinstance(c, int) and not (e["lo"] <= c <= hi):
         v.append(f"cached_tokens {c} outside [{e['lo']}, {hi}] (frozen lower bound, exact upper bound)")
+    # v0.2.6: nothing can be restored beyond the request's own prompt, whatever the slack
+    own = r.get("prompt_tokens_templated")
+    if _is_int(own):
+        if b > own:
+            v.append(f"boundary {b} above the request's own prompt length {own} (regardless of the slack)")
+        if isinstance(c, int) and c > own:
+            v.append(f"cached_tokens {c} above the request's own prompt length {own} (regardless of the slack)")
     needs_tel = e["require_windows"] or e["require_any_windows"] or e["forbid_windows"] or e["require_losses"] \
         or e["forbid_losses"]
     if needs_tel and not telemetry_ok(arm, r):
-        u.append(f"telemetry unusable ({r.get('telemetry_problems')}): window / loss expectations unobservable")
+        u.append(f"telemetry unusable ({'; '.join(telemetry_reasons(arm, r))}): window / loss expectations unobservable")
         return v, u
     kinds = window_kinds(r.get("apc_memory"))
     done = [w.get("kind") for w in conversions_of(r.get("apc_memory")) if w.get("outcome") == "done"]
@@ -1946,6 +2517,7 @@ def expectation_check(arm: str, sdoc: dict, by: dict, ids: dict, history: dict |
         his = exact_hi(sdoc, ids, by[k], (history or {}).get(k))
         par = parity_index(by[k])
         ctl = control_index(sdoc, by[k])
+        scr = set(scrubbed_rows(by[k]))
         case, upto = None, []
         for req in sdoc["requests"]:
             if req["case"] != case:
@@ -1954,6 +2526,12 @@ def expectation_check(arm: str, sdoc: dict, by: dict, ids: dict, history: dict |
             bad = parity_reasons(par, upto)
             if bad:
                 inc.append(f"p{k} {req['id']}: route / boundary / cached-token cell not judged ({'; '.join(bad)})")
+                continue
+            gone = [x for x in upto[:-1] if x in scr]
+            if gone:
+                # v0.2.6: its exact bound would need the retained rendering of a reply the record scrub rewrote
+                inc.append(f"p{k} {req['id']}: route / boundary / cached-token cell not judged (an earlier reply of the "
+                           f"case was scrubbed -- {gone} -- and contributes no retained rendering)")
                 continue
             if ctl[req["id"]]:
                 # the carried reply decides what the server retained (an empty content is not retained): the cell's
@@ -2019,11 +2597,11 @@ def empty_response(r: dict) -> bool:
     return all(ident.get(k) in (None, EMPTY_SHA256) for k in ("content_sha256", "reasoning_sha256"))
 
 
-def same_history(ba: dict, bb: dict, rid: str, k: int) -> bool:
-    """The request was sent with the same body (its whole history: user / tool text and every carried reply) on both arms
-    in process k."""
-    a, b = ba[k][rid].get("sent_body_sha256"), bb[k][rid].get("sent_body_sha256")
-    return isinstance(a, str) and a == b
+def same_history(ba: dict, bb: dict, rid: str, k: int, sdoc: dict | None = None) -> bool:
+    """The request was sent the same INPUT on both arms in process k (v0.2.5: its sent token ids -- its whole rendered
+    history -- and its non-rendered controls; `input_key`)."""
+    a, b = ba[k][rid], bb[k][rid]
+    return isinstance(a.get("ids_sha256"), str) and input_key(a, sdoc) == input_key(b, sdoc)
 
 
 def identity_items(rids, la, lb, ba, bb, key, sdoc=None) -> tuple[dict, list, list]:
@@ -2035,7 +2613,7 @@ def identity_items(rids, la, lb, ba, bb, key, sdoc=None) -> tuple[dict, list, li
     par = {(lab, k): parity_index(x[k]) for lab, x in ((la, ba), (lb, bb)) for k in (1, 2)}
     ctl = {(lab, k): control_index(sdoc, x[k]) for lab, x in ((la, ba), (lb, bb)) for k in (1, 2)} if sdoc else {}
     for rid in rids:
-        sa, sb = stability(ba, rid), stability(bb, rid)
+        sa, sb = stability(ba, rid, sdoc), stability(bb, rid, sdoc)
         ka = {key(ba[k][rid]) for k in (1, 2)}
         kb = {key(bb[k][rid]) for k in (1, 2)}
         nc = [f"{lab} p{k} {ctl[(lab, k)][rid]}" for lab, k in ctl if ctl[(lab, k)].get(rid)]
@@ -2043,12 +2621,13 @@ def identity_items(rids, la, lb, ba, bb, key, sdoc=None) -> tuple[dict, list, li
             per[rid] = {"verdict": "INCONCLUSIVE", "reason": "; ".join(nc), "non_control": True}
             continue
         if not (sa["history"] and sb["history"]):
-            per[rid] = {"verdict": "INCONCLUSIVE", "reason": "the body differs between the repeats (an earlier reply "
-                                                             "differed within the arm)"}
+            per[rid] = {"verdict": "INCONCLUSIVE", "reason": "the input history (sent token ids / controls) differs "
+                                                             "between the repeats (an earlier reply differed within the arm)"}
             continue
-        if not all(same_history(ba, bb, rid, k) for k in (1, 2)):
-            per[rid] = {"verdict": "REPORTED", "reason": "the history differs between the arms (an earlier served reply "
-                                                         "differed): reported, not compared"}
+        if not all(same_history(ba, bb, rid, k, sdoc) for k in (1, 2)):
+            per[rid] = {"verdict": "REPORTED", "reason": "the input history (sent token ids / controls) differs between "
+                                                         "the arms (an earlier served reply differed): reported, not "
+                                                         "compared"}
             continue
         bad = [f"{lab} p{k} {par[(lab, k)][rid]}" for lab, k in par if par[(lab, k)].get(rid)]
         if bad:
@@ -2081,20 +2660,70 @@ def identity_items(rids, la, lb, ba, bb, key, sdoc=None) -> tuple[dict, list, li
     return per, compared, fails
 
 
+def done_windows(r: dict, kind: str) -> bool:
+    return any(w.get("kind") == kind and w.get("outcome") == "done" for w in conversions_of(r.get("apc_memory")))
+
+
+def consumed_conversion(sdoc: dict, rows: dict, rid: str) -> str | None:
+    """v0.2.5: how the request's output consumed converted state in one process of one arm, or None: `restore` -- a
+    completed restore window in the request itself; `expanded_slot` -- a live route on the chat's hot slot whose lineage
+    (back through the chat's earlier live requests) starts at a request with a completed restore window. A request that
+    only compacted another chat consumed nothing (`compaction_only`, a separate check)."""
+    r = rows[rid]
+    if done_windows(r, "restore"):
+        return "restore"
+    if r["route"]["route"] != "live":
+        return None
+    req = next(q for q in sdoc["requests"] if q["id"] == rid)
+    order = [q for q in sdoc["requests"] if q["case"] == req["case"]]
+    earlier = [q for q in order[: order.index(req)] if q["chat"] == req["chat"] and q["kind"] != "cancel"]
+    for q in reversed(earlier):
+        e = rows[q["id"]]
+        if done_windows(e, "restore"):
+            return "expanded_slot"
+        if e["route"]["route"] != "live":
+            return None
+    return None
+
+
+def required_controls(sdoc: dict, arm: str) -> list:
+    """The (a) controls the frozen schedule counts for `arm` (the dry route model's (a) set: non-cancel, new4 control,
+    new4's nominal cell equal to the arm's): each must stay in the compared set (v0.2.5)."""
+    return [r["id"] for r in sdoc["requests"] if r["kind"] != "cancel" and r["expect"]["new4"]["control"]
+            and r["expect"]["new4"]["nominal"] is not None and r["expect"]["new4"]["nominal"] == r["expect"][arm]["nominal"]]
+
+
 def rule_a(arm: str, sdoc: dict, by: dict, by4: dict, controls: dict) -> dict:
     rids = [r["id"] for r in sdoc["requests"] if controls[r["id"]]]
     per, compared, fails = identity_items(rids, arm, "new4", by[arm], by4, boundary_key, sdoc)
-    witnesses = [rid for rid in compared if all(telemetry_ok(arm, by[arm][k][rid]) and any(
-        w.get("outcome") == "done" for w in conversions_of(by[arm][k][rid].get("apc_memory"))) for k in (1, 2))]
+    mine = by[arm]
+    # v0.2.6: a witness is only a compared request with a completed restore window of its own (both processes); a live
+    # route on a slot expanded earlier (v0.2.5's `expanded_slot`) is not one
+    how = {rid: ["restore" if telemetry_ok(arm, mine[k][rid]) and done_windows(mine[k][rid], "restore") else None
+                 for k in (1, 2)] for rid in compared}
+    witnesses = [rid for rid in compared if all(how[rid])]
+    lineage = [rid for rid in compared if rid not in witnesses
+               and all(telemetry_ok(arm, mine[k][rid]) and consumed_conversion(sdoc, mine[k], rid) for k in (1, 2))]
+    compaction_only = [rid for rid in compared if rid not in witnesses
+                       and any(telemetry_ok(arm, mine[k][rid]) and done_windows(mine[k][rid], "compact") for k in (1, 2))]
     inc = [f"{rid}: {v['reason']}" for rid, v in per.items() if v["verdict"] == "INCONCLUSIVE"]
     if len(compared) < MIN_A:
         inc.append(f"compared set {len(compared)} < the frozen minimum {MIN_A} (never PASS)")
     if not witnesses:
-        inc.append("no converted-vs-unconverted witness (a compared request with a completed conversion on "
-                   f"{arm} and none on new4)")
+        inc.append(f"no transparency witness (a compared request with a completed restore window of its own on {arm} "
+                   "at new4's boundary; a live route on a slot expanded earlier, or a request that only compacted "
+                   "another chat, is not one)")
+    # v0.2.6: every required control must be IN THE COMPARED SET (a required row reported, not compared, blocks PASS)
+    lost = [rid for rid in required_controls(sdoc, arm) if rid not in compared]
+    for rid in lost:
+        why = per.get(rid, {}).get("reason") if controls.get(rid) else \
+            "it converted on new4, or its new4 telemetry is missing"
+        inc.append(f"{rid}: a required control not in the compared set ({why}): blocks PASS")
     verdict = "FAIL" if fails else "INCONCLUSIVE" if inc else "PASS"
     return {"verdict": verdict, "pair": [arm, "new4"], "compared": len(compared), "witnesses": witnesses,
-            "controls": sum(controls.values()), "fail": fails, "inconclusive": inc, "items": per,
+            "witness_kind": {rid: how[rid] for rid in witnesses}, "compaction_only": compaction_only,
+            "lineage_only": lineage,
+            "lost_controls": lost, "controls": sum(controls.values()), "fail": fails, "inconclusive": inc, "items": per,
             "non_control": sum(1 for v in per.values() if v.get("non_control"))}
 
 
@@ -2131,7 +2760,7 @@ def rule_c(arm: str, sdoc: dict, by_old: dict, by: dict) -> dict:
                 continue
             if n["cached_tokens"] >= o["cached_tokens"]:
                 continue
-            if not same_history(by_old, by, rid, k):
+            if not same_history(by_old, by, rid, k, sdoc):
                 # an earlier reply differed: the two prompts are not the same request, their reuse is not comparable
                 shortfalls.append({"process": k, "request": rid, "new": n["cached_tokens"], "old": o["cached_tokens"],
                                    "losses": [], "why": "history differs between the arms (reported, not compared)"})
@@ -2159,22 +2788,31 @@ def rule_c(arm: str, sdoc: dict, by_old: dict, by: dict) -> dict:
                            "loss records unobservable")
                 continue
             cw = windows.get(req["case"]) or {}
-            explain = [dict(x, victim_chats=victim_chats(cw, int(x.get("chat_boundary") or 0))) for r in case_rows
-                       for x in losses_of(r) if x.get("reason") in REASONS
-                       and n["cached_tokens"] < int(x.get("chat_boundary") or 0)]
+            # v0.2.5: only a loss of THIS chat's state recorded after the request that last stored it (the chat's latest
+            # earlier non-cancelled request: a cancelled one stores nothing) and no later than the miss explains it
+            stores = [j for j, r in enumerate(case_rows[:-1]) if r["chat"] == req["chat"] and r.get("kind") != "cancel"]
+            after = case_rows[stores[-1] + 1:] if stores else []
+            # v0.2.6: ... and only when its boundary reaches the boundary OLD reused for this request (a smaller lost
+            # state cannot explain OLD's larger reuse)
+            explain = [dict(x, victim_chats=victim_chats(cw, int(x.get("chat_boundary") or 0)), recorded_in=r["id"])
+                       for r in after for x in losses_of(r) if x.get("reason") in REASONS
+                       and n["cached_tokens"] < int(x.get("chat_boundary") or 0)
+                       and int(x.get("chat_boundary") or 0) >= o["cached_tokens"]]
             explain = [x for x in explain if req["chat"] in x["victim_chats"]]
             item = {"process": k, "request": rid, "new": n["cached_tokens"], "old": o["cached_tokens"],
-                    "losses": explain}
+                    "losses": explain, "last_stored_by": case_rows[stores[-1]]["id"] if stores else None}
             if explain:
                 shortfalls.append(item)
             else:
                 unexplained.append(item)
     if unexplained:
-        fails = fails + [f"p{u['process']} {u['request']}: reuses {u['new']} < old {u['old']} without a loss naming chat "
-                         f"and reason" for u in unexplained]
+        fails = fails + [f"p{u['process']} {u['request']}: reuses {u['new']} < old {u['old']} unattributed (without a loss of the "
+                         f"chat's state recorded after {u['last_stored_by'] or 'its first store'} and no later than the "
+                         f"miss, at a boundary >= old's {u['old']})" for u in unexplained]
     verdict = "FAIL" if fails else "INCONCLUSIVE" if inc else "PASS"
     return {"verdict": verdict, "pair": ["old", arm], "compared": len(compared), "fail": fails, "inconclusive": inc,
-            "explained_shortfalls": shortfalls, "items": per, "non_control": non_control}
+            "explained_shortfalls": shortfalls, "unattributed_shortfalls": unexplained, "items": per,
+            "non_control": non_control}
 
 
 def cancel_smoke(arm: str, sdoc: dict, by: dict) -> dict:
@@ -2185,6 +2823,7 @@ def cancel_smoke(arm: str, sdoc: dict, by: dict) -> dict:
     reqs = sdoc["requests"]
     i = [r["kind"] for r in reqs].index("cancel")
     rid = reqs[i]["id"]
+    cut = reqs[i].get("cancel_after_chunks", CANCEL_AFTER_CHUNKS)
     for k in (1, 2):
         c = by[k][rid].get("cancel") or {}
         late = bool(c.get("finish_seen") or c.get("done_seen"))
@@ -2192,6 +2831,12 @@ def cancel_smoke(arm: str, sdoc: dict, by: dict) -> dict:
             inc.append(f"p{k}: no chunk received before the cancel")
         if late:
             inc.append(f"p{k}: the stream finished before the cancel (a late cancel: nothing was cancelled)")
+        # v0.2.5: affirmative evidence the client closed at the intended cut (recorded `closed_at_cut`; records before it:
+        # the cut's chunk count reached with no finish and no [DONE] -- the only way the cancel loop stopped short)
+        closed = c.get("closed_at_cut") if "closed_at_cut" in c else (
+            isinstance(c.get("chunks_received"), int) and c["chunks_received"] >= cut and not late)
+        if closed is not True and not late:
+            inc.append(f"p{k}: no affirmative evidence the client closed at the cut ({cut} chunks)")
         cl = c.get("cleanup") or {}
         if cl.get("in_flight") != 0:
             fails.append(f"p{k}: worker still had {cl.get('in_flight')!r} request(s) in flight before the retry")
@@ -2227,41 +2872,109 @@ def rates_report(recs: dict, sdoc: dict) -> dict:
     return out
 
 
+EXACT_BOUND_RULE = ("restored boundary <= max over earlier requests of the case and process of (common prefix with its "
+                    "sent ids; common prefix with its retained history rendering as the worker's canonical retention "
+                    "stores it: messages + assistant(content) + user('.') with the generation prompt, sliced at the "
+                    "dummy user turn, none for a tool-call / empty reply or a cancelled request) + HI_SLACK; no credit "
+                    "for a generated span")
+
+
 def history_bound(sdoc: dict, ids: dict, by: dict, tokenizer, why: str | None = None) -> tuple[dict | None, dict]:
-    """({arm: {process: {rid: history ids}}} or None, the verdict's `exact_bound` report): the retained history renderings
-    of spec v0.2.4 from `tokenizer` (V's, at the schedule's revision) with the schedule's template kwargs. None (the
-    prompt-only bound, stricter) when no tokenizer is given or it does not reproduce every recorded sent id list."""
-    rule = ("restored boundary <= max over earlier requests of the case and process of (common prefix with its sent ids, "
-            "+ its generated span where its whole prompt is contained; common prefix with its retained history rendering: "
-            "its messages + its carried reply, no generation prompt) + HI_SLACK")
+    """({arm: {process: {rid: retained ids}}} or None, the verdict's `exact_bound` report): the worker's retained history
+    renderings (v0.2.5) from `tokenizer` (V's, at the schedule's revision) with the schedule's template kwargs. None --
+    and `compare` REFUSES (v0.2.5: no prompt-only fallback) -- when no tokenizer is given, it does not reproduce every
+    recorded sent id list, or the worker's retention helpers cannot be imported."""
     if tokenizer is None:
-        return None, {"history_rendering": False, "reason": why or "no tokenizer given: prompt-only bound", "rule": rule}
+        return None, {"history_rendering": False, "reason": why or "no tokenizer given", "rule": EXACT_BOUND_RULE}
     memo, out = {}, {}
     try:
         for arm in ARMS:
             out[arm] = {k: history_renderings(sdoc, ids, by[arm][k], tokenizer, sdoc.get("template_kwargs"), memo)
                         for k in (1, 2)}
+        src = retention_source()
     except HistoryUnavailable as e:
-        return None, {"history_rendering": False, "reason": f"{e}: prompt-only bound", "rule": rule}
-    return out, {"history_rendering": True, "reason": None, "rule": rule,
+        return None, {"history_rendering": False, "reason": why or str(e), "detail": str(e), "rule": EXACT_BOUND_RULE}
+    return out, {"history_rendering": True, "reason": None, "rule": EXACT_BOUND_RULE, "retention": src,
                  "tokenizer": {"name": W.TOKENIZER, "revision": s34.snapshot_revision(tokenizer)[0]},
-                 "template_kwargs": sdoc.get("template_kwargs")}
+                 "template_kwargs": sdoc.get("template_kwargs"),
+                 "scrubbed_renderings": [{"arm": arm, "process": k, "request": rid,
+                                          "fields": list(by[arm][k][rid].get("reply_scrubbed") or []),
+                                          "note": "no retained rendering: the cells after it in its case are "
+                                                  "INCONCLUSIVE (v0.2.6)"}
+                                         for arm in ARMS for k in (1, 2) for rid in scrubbed_rows(by[arm][k])]}
+
+
+def scrubbed_rows(rows: dict) -> list:
+    """v0.2.6: the rows of one process whose reply has a scrubbed field (`reply_scrubbed`): no retained rendering."""
+    return [rid for rid, r in rows.items() if r.get("kind") != "cancel" and r.get("reply_scrubbed")]
+
+
+CHECK_NAMES = ([f"expectations_{a}" for a in ARMS] + [f"a_{a}" for a in LIMITED_ARMS] + [f"c_{a}" for a in NEW_ARMS]
+               + [f"cancel_{a}" for a in ARMS])
+OBSERVED = {"restored_boundary": "the worker's reported restored length (route line restored_tokens, cached_tokens)",
+            "expected_prefix_sha256": "the driver's own templated prompt slice at that length: EXPECTED, not an "
+                                      "observation of the restored tokens (the served worker reports none)",
+            "restored_content_identity": "rests on I1's in-process 3(b) check and on served output identity"}
+
+
+def refused_verdict(reason: str, bound_report: dict, base: dict) -> dict:
+    """v0.2.5: compare's refusal (library and CLI alike; the CLI exits 2 and writes nothing): no check is judged -- every
+    check is INCONCLUSIVE with the reason, `overall` REFUSED (never PASS / FAIL / VOID)."""
+    checks = {n: {"verdict": "INCONCLUSIVE", "refused": True, "fail": [], "inconclusive": [f"not judged: {reason}"]}
+              for n in CHECK_NAMES}
+    return {**base, "overall": "REFUSED", "refused": reason, "exact_bound": bound_report, "checks": checks}
+
+
+def records_report(recs: dict, record_shas: dict | None) -> dict:
+    """v0.2.5 reproducibility: each judged record's sha256 (the file's, from the CLI; else the canonical JSON's, labelled)
+    and the `instrument_sha256` it was recorded with, against this script's."""
+    mine = sha256_file(__file__)
+    out = {}
+    for arm in ARMS:
+        sha = (record_shas or {}).get(arm)
+        out[arm] = {"sha256": sha or sha256_bytes(canon(recs[arm])), "sha256_of": "file" if sha else "canonical json",
+                    "instrument_sha256": recs[arm].get("instrument_sha256"),
+                    "same_instrument": recs[arm].get("instrument_sha256") == mine}
+    return out
 
 
 def compare(recs: dict, sdoc: dict, ssha: str, ids: dict, isha: str, proof: dict, psha: str, *, tokenizer=None,
-            tokenizer_note: str | None = None) -> dict:
+            tokenizer_note: str | None = None, record_shas: dict | None = None, artifacts: dict | None = None,
+            source_reader=None) -> dict:
     bad = []
     for arm in ARMS:
         bad += record_problems(recs[arm], arm, sdoc, ssha, ids, isha, proof, psha)
+    bad += argv_problems(recs)          # v0.2.6: enforced (normalised worker argv equal across new*, but the policy keys)
     if bad:
         raise Refused("; ".join(bad[:8]))
     by = {arm: rows_of(recs[arm]) for arm in ARMS}
+    rr = records_report(recs, record_shas)
+    base = {"schema": SCHEMA_VERDICT, "model": MODEL, "at": s34.now(), "script_sha256": sha256_file(__file__),
+            "records": rr, "other_instrument": sorted(a for a, x in rr.items() if not x["same_instrument"]),
+            "artifacts": artifacts or {"schedule_sha256": ssha, "ids_sha256": isha, "proof_sha256": psha},
+            "schedule_sha256": ssha, "ids_sha256": isha, "proof_sha256": psha, "observed": OBSERVED}
+    want_rev = (sdoc.get("tokenizer") or {}).get("revision")
+    if tokenizer is not None and s34.snapshot_revision(tokenizer)[0] != want_rev:
+        # v0.2.6 (library and CLI alike): the tokenizer is the schedule's frozen revision
+        tokenizer_note = f"tokenizer revision {s34.snapshot_revision(tokenizer)[0]!r} is not the schedule's {want_rev!r}"
+        tokenizer = None
+    hist, bound_report = history_bound(sdoc, ids, by, tokenizer, tokenizer_note)
+    if hist is None:
+        return refused_verdict(f"V's tokenizer missing or not reproducing every recorded sent id list "
+                               f"({bound_report['reason']}): no prompt-only fallback (v0.2.5)", bound_report, base)
+    try:
+        ident = retention_render_identity(recs, source_reader)
+    except HistoryUnavailable as e:
+        ident = {"identical": False, "problems": [str(e)]}
+    bound_report["retention_identity"] = ident
+    if ident["problems"]:
+        return refused_verdict("the retention rendering compare imported is not the arms' (follow-up to v0.2.5): "
+                               + "; ".join(ident["problems"][:4]), bound_report, base)
     bypass = sorted({f"{arm} p{k} {rid}" for arm in ARMS for k in (1, 2) for rid, r in by[arm][k].items()
                      if r["route"]["route"] == "bypass"})
-    repeat = {arm: {rid: stability(by[arm], rid) for rid in by[arm][1]} for arm in ARMS}
+    repeat = {arm: {rid: stability(by[arm], rid, sdoc) for rid in by[arm][1]} for arm in ARMS}
     controls = control_proven(sdoc, by["new4"])
-    hist, bound_report = history_bound(sdoc, ids, by, tokenizer, tokenizer_note)
-    checks = {f"expectations_{arm}": expectation_check(arm, sdoc, by[arm], ids, (hist or {}).get(arm)) for arm in ARMS}
+    checks = {f"expectations_{arm}": expectation_check(arm, sdoc, by[arm], ids, hist.get(arm)) for arm in ARMS}
     for arm in LIMITED_ARMS:
         checks[f"a_{arm}"] = rule_a(arm, sdoc, by, by["new4"], controls)
     for arm in NEW_ARMS:
@@ -2269,11 +2982,13 @@ def compare(recs: dict, sdoc: dict, ssha: str, ids: dict, isha: str, proof: dict
     for arm in ARMS:
         checks[f"cancel_{arm}"] = cancel_smoke(arm, sdoc, by[arm])
     overall = "VOID" if bypass else combine(c["verdict"] for c in checks.values())
-    return {"schema": SCHEMA_VERDICT, "model": MODEL, "at": s34.now(),
+    return {**base,
             "level": "served response identity (sha256 of raw reasoning, content and tool calls, completion_tokens, "
-                     "finish_reason); token ids: I1 (3(b))", "schedule_sha256": ssha, "ids_sha256": isha,
-            "proof_sha256": psha, "base": proof.get("base"), "gitlinks": proof.get("gitlinks"),
-            "instrument_defaults": instrument_defaults(), "void": bypass,
+                     "finish_reason); token ids: I1 (3(b))", "base": proof.get("base"), "gitlinks": proof.get("gitlinks"),
+            "instrument_defaults": instrument_defaults(), "void": bypass, "inputs": inputs_report(sdoc, by),
+            "scrubbed": sorted({f"{arm} p{k} {rid}" for arm in ARMS for k in (1, 2) for rid, r in by[arm][k].items()
+                                if r.get("reply_scrubbed")}),
+            "runtime": runtime_report(recs),
             "controls_proven": sorted(r for r, ok in controls.items() if ok),
             "controls_disproved": sorted(r["id"] for r in sdoc["requests"] if r["expect"]["new4"]["control"]
                                          and r["kind"] != "cancel" and not controls[r["id"]]),
@@ -2317,10 +3032,75 @@ def token_parity_report(by: dict) -> list:
     return out
 
 
+ARGV_POLICY_FLAGS = ("--apc-max-hot", "--apc-memory-limit-gb")
+
+
+def argv_from_model(argv) -> list | None:
+    """The worker argv from `--model` on (the executable / interpreter part is per worktree)."""
+    a = list(argv or [])
+    return a[a.index("--model"):] if "--model" in a else None
+
+
+def strip_policy_flags(argv: list) -> list:
+    out, skip = [], False
+    for x in argv:
+        if skip:
+            skip = False
+            continue
+        if x in ARGV_POLICY_FLAGS:
+            skip = True
+            continue
+        out.append(x)
+    return out
+
+
+def argv_problems(recs: dict) -> list:
+    """v0.2.6, enforced: every process's worker argv (from `--model` on, but for `ARGV_POLICY_FLAGS`) is the same across
+    the new* arms (one normalised argv per arm and process; the first new arm's is the reference)."""
+    seen, p = {}, []
+    for arm in NEW_ARMS:
+        for x in recs[arm].get("processes") or []:
+            a = argv_from_model((x.get("worker") or {}).get("argv"))
+            if a is None:
+                p.append(f"{arm} p{x.get('process')}: no worker argv recorded (from --model)")
+                continue
+            seen[(arm, x.get("process"))] = strip_policy_flags(a)
+    if seen:
+        (ref_key, ref), *rest = list(seen.items())
+        for key, a in rest:
+            if a != ref:
+                p.append(f"{key[0]} p{key[1]}: worker argv differs from {ref_key[0]} p{ref_key[1]}'s beyond "
+                         f"{list(ARGV_POLICY_FLAGS)} (only here {sorted(set(a) - set(ref))[:4]}, only there "
+                         f"{sorted(set(ref) - set(a))[:4]})")
+    return p
+
+
+def runtime_report(recs: dict) -> dict:
+    """v0.2.5 runtime binding, as recorded by each arm's run: the resolved import paths / revisions and the worker argv
+    against its registry-derived expectation (checked at run time); here the cross-arm comparison of the worker argv but
+    for the stated keys (`ARGV_POLICY_FLAGS`) -- reported, never a verdict input (records before v0.2.5 carry no
+    runtime block)."""
+    out = {"per_arm": {}, "argv_differences": []}
+    argv = {}
+    for arm in ARMS:
+        rec = recs[arm]
+        out["per_arm"][arm] = rec.get("runtime")
+        for x in rec.get("processes") or []:
+            a = argv_from_model((x.get("worker") or {}).get("argv"))
+            if a is not None:
+                argv.setdefault(arm, strip_policy_flags(a))
+    ref = argv.get("old")
+    for arm, a in argv.items():
+        if ref is not None and a != ref:
+            out["argv_differences"].append({"arm": arm, "vs": "old", "only_here": sorted(set(a) - set(ref))[:6],
+                                            "only_old": sorted(set(ref) - set(a))[:6]})
+    return out
+
+
 def compare_tokenizer(a, sdoc: dict) -> tuple[object | None, str | None]:
     """(V's tokenizer for the retained history renderings, None) or (None, why): `--tokenizer-factory` when given, else
     V's tokenizer from the local HF cache at the schedule's recorded revision (offline: the box that ran the arms holds
-    it). A load failure or another revision leaves the prompt-only bound, recorded in the verdict -- never a refusal."""
+    it). v0.2.5: a load failure or another revision makes `compare` refuse (rc 2) -- no prompt-only fallback."""
     rev = (sdoc.get("tokenizer") or {}).get("revision")
     fac = getattr(a, "tokenizer_factory", None)
     try:
@@ -2329,31 +3109,45 @@ def compare_tokenizer(a, sdoc: dict) -> tuple[object | None, str | None]:
         else:
             from transformers import AutoTokenizer  # noqa: E402  lazy: heavy
             tok = AutoTokenizer.from_pretrained(W.TOKENIZER, local_files_only=True, **({"revision": rev} if rev else {}))
-    except Exception as e:  # noqa: BLE001  any load failure: the stricter prompt-only bound, recorded
-        return None, f"V's tokenizer unavailable ({type(e).__name__}: {e}): prompt-only bound"
+    except Exception as e:  # noqa: BLE001  any load failure: compare refuses, named
+        return None, f"V's tokenizer unavailable ({type(e).__name__}: {e})"
     got = s34.snapshot_revision(tok)[0]
     if got != rev:
-        return None, f"tokenizer revision {got!r} is not the schedule's {rev!r}: prompt-only bound"
+        return None, f"tokenizer revision {got!r} is not the schedule's {rev!r}"
     return tok, None
 
 
-def cmd_compare(a) -> int:
+def artifacts_report(a, ssha: str, isha: str, psha: str) -> dict:
+    """v0.2.5 reproducibility: the schedule, its id sidecar and the proof the verdict judged against (name + sha256), and
+    whether the schedule and sidecar sit beside the arm records (one directory: committed together). Reported."""
+    sched = Path(a.schedule).resolve()
+    rec_dirs = {str(Path(getattr(a, arm)).resolve().parent) for arm in ARMS}
+    return {"schedule": {"name": sched.name, "sha256": ssha}, "ids": {"name": ids_path(sched).name, "sha256": isha},
+            "proof": {"name": Path(a.proof).name, "sha256": psha},
+            "beside_records": len(rec_dirs) == 1 and str(sched.parent) in rec_dirs}
+
+
+def cmd_compare(a, source_reader=None) -> int:
     out = Path(a.out)
     try:
         if out.exists():
             raise Refused(f"{out} exists")
         sdoc, ssha, ids, isha = load_schedule(a.schedule)
         proof, psha = load_proof(a.proof)
-        recs = {arm: W.load_json_sha(getattr(a, arm))[0] for arm in ARMS}
+        loaded = {arm: W.load_json_sha(getattr(a, arm)) for arm in ARMS}
+        recs = {arm: x[0] for arm, x in loaded.items()}
         tok, why = compare_tokenizer(a, sdoc)
-        verdict = compare(recs, sdoc, ssha, ids, isha, proof, psha, tokenizer=tok, tokenizer_note=why)
+        verdict = compare(recs, sdoc, ssha, ids, isha, proof, psha, tokenizer=tok, tokenizer_note=why,
+                          record_shas={arm: x[1] for arm, x in loaded.items()},
+                          artifacts=artifacts_report(a, ssha, isha, psha), source_reader=source_reader)
+        if verdict["overall"] == "REFUSED":
+            raise Refused(verdict["refused"])
     except (Refused, OSError, ValueError, KeyError, TypeError) as e:
         print(f"REFUSED: {type(e).__name__}: {e}" if not isinstance(e, Refused) else f"REFUSED: {e}", file=sys.stderr)
         return EXIT_REFUSED
     write_new(out, verdict)
-    eb = verdict["exact_bound"]
-    if not eb["history_rendering"]:
-        print(f"NOTE: exact bound without the retained history renderings ({eb['reason']})", file=sys.stderr)
+    if verdict["other_instrument"]:
+        print(f"NOTE: records of another instrument version: {verdict['other_instrument']}", file=sys.stderr)
     print(json.dumps({k: v["verdict"] for k, v in verdict["checks"].items()} | {
         "overall": verdict["overall"], "non_control_rows": verdict["non_controls"]["count"],
         "non_control_inconclusive": verdict["non_controls"]["inconclusive_comparisons"]}))
@@ -2380,11 +3174,23 @@ CAP_LAYOUT = (("two", "warmup", 1, 0), ("two", "A", 1, 0), ("two", "B", 1, 0), (
 REUSE_MIN = s34.REUSE_MIN_FRAC
 
 
+# v0.2.6: the roster is bound to S35-P2's REGISTERED shape (never self-declared): its committed record
+# `benchmark/results/m76/shrink-off-s35/capacity.json` (params + roster_sha256; the S35 instrument's constants)
+S35_REGISTERED = {"target_tokens": s34.CAP_TARGET_TOKENS, "tolerance_tokens": s34.CAP_TOLERANCE_TOKENS,
+                  "window_chars": s34.CAP_WINDOW_CHARS,
+                  "roster_sha256": "c7a03e63c4b1289e04dfaa0d13b934b75c9336a2b03c98ba2b25e0a4b93f3460"}
+
+
 def cap_rid(phase, chat, turn) -> str:
     return f"capacity/{phase}/{chat}/t{turn}"
 
 
-def capacity_doc_problems(doc: dict) -> list:
+def capacity_doc_problems(doc: dict, template_kwargs: dict | None = None) -> list:
+    """The frozen roster (v0.2.5: validated by the runner before gating): the layout, each body bound to its sha, the
+    media-free proof (every request checked, no media token, its checked count = its frozen count), the session layout
+    (every request carries a session header, one per chat, distinct across chats), the template kwargs it was sized with
+    (thinking on; with `template_kwargs`, equal to the arm's deployed ones) and the sizes (every chat's turn-1 count within
+    [target - tolerance, target], later turns longer)."""
     if doc.get("schema") != SCHEMA_CAPACITY:
         return [f"schema {doc.get('schema')!r}"]
     reqs = doc.get("requests") or []
@@ -2400,6 +3206,51 @@ def capacity_doc_problems(doc: dict) -> list:
             p.append(f"{r['id']}: body missing or not hashing to body_sha256")
         if not (isinstance(r.get("frozen_prompt_tokens"), int) and r["frozen_prompt_tokens"] > 0):
             p.append(f"{r['id']}: frozen_prompt_tokens")
+    if p:
+        return p
+    mc = doc.get("media_check") or {}
+    checked = mc.get("requests") if isinstance(mc.get("requests"), dict) else {}
+    if mc.get("media_free") is not True or set(checked) != set(want):
+        p.append("media-free proof missing or not covering every request")
+    for r in reqs:
+        c = checked.get(r["id"]) or {}
+        if c.get("media_tokens") != 0 or c.get("tokens") != r["frozen_prompt_tokens"] \
+                or not isinstance(c.get("ids_sha256"), str):
+            p.append(f"{r['id']}: its media-free check is not its frozen ids (count {c.get('tokens')!r} / media "
+                     f"{c.get('media_tokens')!r})")
+    sess = {}
+    for r in reqs:
+        h = (r.get("headers") or {}).get(s34.SESSION_HEADER)
+        if not isinstance(h, str) or not h:
+            p.append(f"{r['id']}: no {s34.SESSION_HEADER} session header")
+            continue
+        sess.setdefault(r["chat"], set()).add(h)
+    if any(len(v) != 1 for v in sess.values()):
+        p.append(f"session layout: a chat with more than one session {sorted((c, sorted(v)) for c, v in sess.items())}")
+    elif len({next(iter(v)) for v in sess.values()}) != len(sess):
+        p.append("session layout: two chats share a session")
+    tk = doc.get("template_kwargs")
+    if not isinstance(tk, dict) or tk.get("enable_thinking") is not True:
+        p.append(f"template_kwargs {tk!r} (the roster is sized with the deployed template kwargs, thinking on)")
+    elif template_kwargs is not None and tk != template_kwargs:
+        p.append(f"the roster was sized with template kwargs {tk}, the arm's deployed ones are {template_kwargs}")
+    sz = doc.get("sizes") or {}
+    reg = {k: S35_REGISTERED[k] for k in ("target_tokens", "tolerance_tokens", "window_chars")}
+    if {k: sz.get(k) for k in reg} != reg:
+        # v0.2.6: never self-declared targets: the sizes are S35-P2's registered ones
+        p.append(f"sizes {sz!r} are not S35-P2's registered shape {reg} (self-declared targets are refused)")
+    if (doc.get("source_s35") or {}).get("roster_sha256") != S35_REGISTERED["roster_sha256"]:
+        p.append(f"source_s35.roster_sha256 {(doc.get('source_s35') or {}).get('roster_sha256')!r} is not S35-P2's "
+                 f"registered roster {S35_REGISTERED['roster_sha256'][:12]}")
+    target, tol = reg["target_tokens"], reg["tolerance_tokens"]        # the registered sizes, whatever the doc says
+    for r in reqs:
+        if r["chat"] != "warmup" and r["turn"] == 1 and not target - tol <= r["frozen_prompt_tokens"] <= target:
+            p.append(f"{r['id']}: {r['frozen_prompt_tokens']} tokens outside the frozen size [{target - tol}, "
+                     f"{target}] (a short or oversized chat never certifies the threshold)")
+    by = {(r["chat"], r["turn"]): r["frozen_prompt_tokens"] for r in reqs}
+    for (chat, turn), n in by.items():
+        if turn > 1 and not n > by.get((chat, turn - 1), 0):
+            p.append(f"{chat} t{turn}: {n} tokens, not longer than its turn {turn - 1}")
     return p
 
 
@@ -2442,14 +3293,49 @@ def _v_config(a) -> tuple[dict, str]:
     return json.loads(p.read_text()), sha256_file(p)
 
 
-def cap_chat_ids(tok, messages: list) -> list:
-    """V-tokenized ids of a capacity chat (S35's template call: `s34.chat_tokens` counts these)."""
+def cap_chat_ids(tok, messages: list, template_kwargs: dict | None = None) -> list:
+    """V-tokenized ids of a capacity chat. v0.2.5: with `template_kwargs`, rendered as the worker renders it (the deployed
+    template kwargs, `templated_ids`); without, S35's template call (`s34.chat_tokens` counts these)."""
+    if template_kwargs is not None:
+        return templated_ids(tok, messages, None, template_kwargs)
     ids = tok.apply_chat_template(messages, tokenize=True, add_generation_prompt=True, enable_thinking=s34.CAP_ENABLE_THINKING)
     if hasattr(ids, "keys"):
         ids = ids["input_ids"]
     if ids and isinstance(ids[0], (list, tuple)):
         ids = ids[0]
     return [int(x) for x in ids]
+
+
+def cap_size_prompt(tok, window: str, target: int, tol: int, template_kwargs: dict) -> tuple[int, int]:
+    """S35's sizing (`s34.size_prompt`: the largest prefix of `window` whose turn-1 messages count <= target tokens,
+    refused below target - tol), counted with the deployed rendering (v0.2.5)."""
+    def count(n):
+        return len(cap_chat_ids(tok, s34.cap_messages(window[:n]), template_kwargs))
+    if count(len(window)) <= target:
+        raise Refused(f"a {len(window)}-char corpus window holds <= {target} tokens: cannot size the prompt")
+    lo, hi = 1, len(window)
+    if count(lo) > target:
+        raise Refused(f"the prompt frame alone exceeds {target} tokens")
+    while lo < hi:
+        mid = (lo + hi + 1) // 2
+        if count(mid) <= target:
+            lo = mid
+        else:
+            hi = mid - 1
+    c = count(lo)
+    if not target - tol <= c <= target:
+        raise Refused(f"sized prompt has {c} tokens, outside [{target - tol}, {target}]")
+    return lo, c
+
+
+def _base_entry(a) -> dict:
+    """V's committed registry entry at `--base` of the stack repository (the deployed template kwargs' source)."""
+    repo = Path(a.repo).resolve()
+    base = W.full_sha(repo, getattr(a, "base", None) or "HEAD")
+    text = git(["show", f"{base}:{REGISTRY}"], repo)
+    import yaml  # lazy
+    doc = yaml.safe_load(text)
+    return W._v_of(doc, "base")
 
 
 def media_hits(ids: list, media: dict) -> dict:
@@ -2462,7 +3348,7 @@ def media_hits(ids: list, media: dict) -> dict:
     return out
 
 
-def cmd_freeze_capacity(a, tokenizer=None, v_config=None) -> int:
+def cmd_freeze_capacity(a, tokenizer=None, v_config=None, entry=None) -> int:
     """I3's roster (spec v0.2.4): S35-P2's sizes (target / tolerance / window), structure (warm-up; A t1, B t1, the idle,
     A t2, B t2; S35's turn builders) and session headers, with every chat built from a FRESH corpus window of S35's
     corpus (S35's committed bodies hold literal media placeholders: the worker serves such a prompt cold, outside APC).
@@ -2477,6 +3363,11 @@ def cmd_freeze_capacity(a, tokenizer=None, v_config=None) -> int:
         s35, s35_sha = W.load_json_sha(a.s35)
         if s35.get("schema") != SCHEMA_S35_CAPACITY or s34.capacity_roster_problems(s35):
             raise Refused(f"{a.s35} is not S35-P2's registered capacity roster")
+        got = {**{k: (s35.get("params") or {}).get(k) for k in ("target_tokens", "tolerance_tokens", "window_chars")},
+               "roster_sha256": s35.get("roster_sha256")}
+        if got != S35_REGISTERED:
+            # v0.2.6: bound to S35-P2's registered shape (sizes and roster), never another roster's self-declared targets
+            raise Refused(f"{a.s35}: its sizes / roster {got} are not S35-P2's registered {S35_REGISTERED}")
         by_id = {r["id"]: r for r in s35["requests"]}
         sess = {"C": {s34.SESSION_HEADER: "m87s1-capacity-C"}}
         s35_bodies = {}
@@ -2500,6 +3391,9 @@ def cmd_freeze_capacity(a, tokenizer=None, v_config=None) -> int:
         if got["sha256"] != corpus.get("sha256"):
             raise Refused("the corpus at the S35 commit does not reproduce S35's corpus sha256")
         tok = tokenizer if tokenizer is not None else _cap_tok(a)
+        # v0.2.5: sized and checked as the worker renders the bodies (the deployed template kwargs: the body omits the
+        # effort, the worker applies the registry's)
+        tkw = served_template_kwargs(entry if entry is not None else _base_entry(a))
         cfg, cfg_sha = (v_config, sha256_bytes(canon(v_config))) if v_config is not None else _v_config(a)
         media = media_token_ids(cfg)
         if not media:
@@ -2516,9 +3410,9 @@ def cmd_freeze_capacity(a, tokenizer=None, v_config=None) -> int:
                 o = rng.randint(0, len(text) - window - 1)
                 if not all(o + window <= s or o >= e for s, e in taken):
                     continue
-                n, c1 = s34.size_prompt(tok, text[o: o + window], target, tol)
+                n, c1 = cap_size_prompt(tok, text[o: o + window], target, tol, tkw)
                 m1 = s34.cap_messages(text[o: o + n])
-                hits = media_hits(cap_chat_ids(tok, m1), media)
+                hits = media_hits(cap_chat_ids(tok, m1, tkw), media)
                 if hits:
                     refused.append({"chat": chat, "draw": draw, "offset": o, "chars": n, "media_tokens": hits})
                     continue
@@ -2540,7 +3434,7 @@ def cmd_freeze_capacity(a, tokenizer=None, v_config=None) -> int:
         for (phase, chat, turn, idle) in CAP_LAYOUT:
             m = msgs[(chat, turn)]
             b = s35_bodies[("warmup", 1)] if chat == "warmup" else s34.body(m)
-            ids_ = cap_chat_ids(tok, m)
+            ids_ = cap_chat_ids(tok, m, tkw)
             hits = media_hits(ids_, media)
             rid = cap_rid(phase, chat, turn)
             if hits:
@@ -2552,16 +3446,17 @@ def cmd_freeze_capacity(a, tokenizer=None, v_config=None) -> int:
             bodies[bsha] = b
             reqs.append({"id": rid, "phase": phase, "chat": chat, "turn": turn, "idle_before_s": idle,
                          "body_sha256": bsha, "frozen_prompt_tokens": len(ids_), "headers": sess[chat]})
-    except (Refused, OSError, ValueError, KeyError) as e:
+    except (Refused, OSError, ValueError, KeyError, ImportError) as e:
         print(f"REFUSED: {e}", file=sys.stderr)
         return EXIT_REFUSED
-    doc = {"schema": SCHEMA_CAPACITY, "model": MODEL, "created": s34.now(),
+    doc = {"schema": SCHEMA_CAPACITY, "model": MODEL, "created": s34.now(), "template_kwargs": tkw,
            "source_s35": {"path": portable(Path(a.s35).resolve()), "sha256": s35_sha, "roster_sha256": s35.get("roster_sha256")},
            "corpus": {k: corpus.get(k) for k in ("commit", "sha256", "chars")},
            "sizes": {"target_tokens": target, "tolerance_tokens": tol, "window_chars": window},
            "windows": windows, "refused_windows": refused,
-           "media_check": {"rule": "every chat's V-tokenized ids (chat template, generation prompt, thinking as deployed) "
-                                   "hold no media placeholder token id of V's config", "config_keys": list(MEDIA_CONFIG_KEYS),
+           "media_check": {"rule": "every chat's V-tokenized ids (chat template with the deployed template kwargs, "
+                                   "generation prompt) hold no media placeholder token id of V's config",
+                           "config_keys": list(MEDIA_CONFIG_KEYS),
                            "token_ids": media, "config_sha256": cfg_sha,
                            "tokenizer": {"name": s34.V_TOKENIZER, "revision": s34.snapshot_revision(tok)[0]},
                            "requests": checked, "media_free": True},
@@ -2570,7 +3465,7 @@ def cmd_freeze_capacity(a, tokenizer=None, v_config=None) -> int:
                    "(capacity is not an identity measurement); the three-chat run extends the two-chat phase in the same "
                    "worker on new2",
            "requests": reqs, "bodies": bodies}
-    bad = capacity_doc_problems(doc)
+    bad = capacity_doc_problems(doc, tkw)
     if bad:
         print(f"REFUSED: built capacity roster invalid: {bad[:5]}", file=sys.stderr)
         return EXIT_REFUSED
@@ -2584,24 +3479,112 @@ def _cap_tok(a):
     return s34.load_tokenizer(s34.V_TOKENIZER, getattr(a, "tokenizer_factory", None))
 
 
+WINDOW_INT_FIELDS = ("start_active", "start_cache", "end_active", "end_cache", "peak", "cache_limit", "resident_bound")
+WINDOW_FIELDS = ("kind", *WINDOW_INT_FIELDS, "fence_failed")
+
+
+def _is_int(v) -> bool:
+    return isinstance(v, int) and not isinstance(v, bool)
+
+
 def window_bound(w: dict):
     """The window's total-resident upper bound: the report's `resident_bound`, never below the bound recomputed from the
     window's own fields (max(start total, end total, peak + max(start cache, end cache, cache limit))). None when a field
-    is missing or the fence failed (unreadable)."""
-    need = ("start_active", "start_cache", "end_active", "end_cache", "peak")
-    if not isinstance(w, dict) or w.get("fence_failed") or any(not isinstance(w.get(k), int) for k in need):
+    (`cache_limit` and `resident_bound` included, v0.2.5) is missing or the fence failed (unreadable)."""
+    if not isinstance(w, dict) or w.get("fence_failed") is not False or any(not _is_int(w.get(k)) for k in WINDOW_INT_FIELDS):
         return None
-    lim = w.get("cache_limit") if isinstance(w.get("cache_limit"), int) else 0
-    mine = max(w["start_active"] + w["start_cache"], w["end_active"] + w["end_cache"],
-               w["peak"] + max(w["start_cache"], w["end_cache"], lim))
-    rep = w.get("resident_bound")
-    return max(mine, rep) if isinstance(rep, int) else mine
+    return max(w["start_active"] + w["start_cache"], w["end_active"] + w["end_cache"],
+               w["peak"] + cache_allowance(w), w["resident_bound"])
+
+
+def cache_allowance(w: dict):
+    """The window's allocator-cache allowance: max(start cache, end cache, cache limit); None when a field is missing."""
+    if not isinstance(w, dict) or any(not _is_int(w.get(k)) for k in ("start_cache", "end_cache", "cache_limit")):
+        return None
+    return max(w["start_cache"], w["end_cache"], w["cache_limit"])
+
+
+def window_set_problems(ws) -> list:
+    """v0.2.5: a request's window set runs contiguously from `admission` to `retire` (each window starts where the one
+    before it ended: start active / cache == the previous end active / cache) with every field present and the fence
+    read (`fence_failed` false). Each problem makes that request's gate cell INCONCLUSIVE."""
+    if not isinstance(ws, list) or not ws:
+        return ["no windows"]
+    p = []
+    kinds = [w.get("kind") if isinstance(w, dict) else None for w in ws]
+    if kinds[0] != "admission" or kinds[-1] != "retire":
+        p.append(f"window set {kinds} does not run from admission to retire")
+    for i, w in enumerate(ws):
+        if not isinstance(w, dict):
+            p.append(f"window {i}: not a record")
+            continue
+        miss = [k for k in WINDOW_FIELDS if k not in w or w[k] is None]
+        miss += [k for k in WINDOW_INT_FIELDS if k not in miss and not _is_int(w[k])]
+        if miss:
+            p.append(f"window {i} ({w.get('kind')}): fields missing / not integers {miss}")
+        if w.get("fence_failed") is not False:
+            p.append(f"window {i} ({w.get('kind')}): fence failed (fence_failed {w.get('fence_failed')!r})")
+        if i and isinstance(ws[i - 1], dict):
+            prev = ws[i - 1]
+            if (w.get("start_active"), w.get("start_cache")) != (prev.get("end_active"), prev.get("end_cache")):
+                p.append(f"window {i} ({w.get('kind')}) does not start where window {i - 1} ({prev.get('kind')}) ended "
+                         f"(start {w.get('start_active')}/{w.get('start_cache')} != end "
+                         f"{prev.get('end_active')}/{prev.get('end_cache')}): a gap")
+    return p
+
+
+WINDOW_ORDER = {"admission": 0, "compact": 1, "restore": 1, "prefill": 2, "decode": 3, "retire": 4}   # scope 7
+
+
+def required_window_problems(r: dict) -> list:
+    """v0.2.6, beyond contiguity: the windows the request's own route facts require -- a `prefill` window when its route
+    line reports `prefill_tokens > 0`, a `decode` window when it generated (`completion_tokens > 0`), a `restore` window
+    when its route restored a parked / interior entry (route `apc`, restored > 0) -- and the window kinds in the scope-7
+    order (admission, then compact / restore, then prefill, decode, retire). Each problem makes the cell INCONCLUSIVE."""
+    ws = [w for w in ((r.get("apc_memory") or {}).get("windows") or []) if isinstance(w, dict)]
+    kinds = [w.get("kind") for w in ws]
+    route = r.get("route") or {}
+    comp = (r.get("identity") or {}).get("completion_tokens")
+    p = []
+    pf = route.get("prefill_tokens")
+    if _is_int(pf) and pf > 0 and "prefill" not in kinds:
+        p.append(f"the route line reports prefill_tokens {pf} > 0 but the memory report has no prefill window")
+    if _is_int(comp) and comp > 0 and "decode" not in kinds:
+        p.append(f"completion_tokens {comp} > 0 but the memory report has no decode window")
+    b = route.get("restored_tokens")
+    if route.get("route") == "apc" and _is_int(b) and b > 0 and "restore" not in kinds:
+        p.append(f"the route restored {b} tokens from a parked / interior entry (route apc) but the memory report has "
+                 f"no restore window")
+    ranks = [WINDOW_ORDER.get(k) for k in kinds]
+    if any(x is None for x in ranks) or any(a > b_ for a, b_ in zip(ranks, ranks[1:])):
+        p.append(f"window kinds {kinds} are not in the scope-7 order (admission, compact / restore, prefill, decode, "
+                 f"retire)")
+    return p
+
+
+def required_fact_problems(r: dict) -> list:
+    """Fix 8b (F16): the facts `required_window_problems` derives its requirements from -- the route line's route, its
+    `prefill_tokens` and restored boundary, the response's `completion_tokens` -- each present (route a string, the
+    counts integers); a gate cell lacking one cannot show it holds the windows they require (INCONCLUSIVE, never PASS)."""
+    route = r.get("route") if isinstance(r.get("route"), dict) else {}
+    ident = r.get("identity") if isinstance(r.get("identity"), dict) else {}
+    miss = []
+    if not isinstance(route.get("route"), str) or not route.get("route"):
+        miss.append("route.route")
+    miss += [f"route.{k}" for k in ("prefill_tokens", "restored_tokens") if not _is_int(route.get(k))]
+    if not _is_int(ident.get("completion_tokens")):
+        miss.append("identity.completion_tokens")
+    return [f"the required-window rule lacks the fact(s) {miss}: the windows the row requires are unknown"] if miss else []
 
 
 def capacity_gate(rows: list, *, limit_bytes: int, calibration_ok: bool, transport: str | None, pids: set,
-                  expected_requests: int) -> dict:
+                  expected_requests: int, frozen: dict | None = None) -> dict:
     """Criterion 4's gate: every window's total-resident upper bound <= the limit, no OOM / transport error, one worker pid;
-    VOID without a passing allocator calibration; INCONCLUSIVE on missing / unreadable telemetry."""
+    VOID without a passing allocator calibration; INCONCLUSIVE on missing / unreadable telemetry. v0.2.5: a request whose
+    window set is not contiguous admission -> retire with every field (`window_set_problems`) is INCONCLUSIVE; a FAIL
+    still dominates. v0.2.6: so is one missing a window its route facts require or out of the scope-7 order
+    (`required_window_problems`); a row whose served `prompt_tokens` differ from its frozen count (`frozen`: {request id:
+    frozen_prompt_tokens}, else the row's own `frozen_prompt_tokens`) is not judged at all (INCONCLUSIVE, never FAIL)."""
     fails, inc, peaks = [], [], []
     if not calibration_ok:
         return {"verdict": "VOID", "fail": [], "inconclusive": ["the I1 allocator calibration did not pass (its "
@@ -2620,6 +3603,15 @@ def capacity_gate(rows: list, *, limit_bytes: int, calibration_ok: bool, transpo
             continue
         if mem.get("limit_bytes") != limit_bytes:
             inc.append(f"{r['id']}: report limit_bytes {mem.get('limit_bytes')!r} != the arm's {limit_bytes}")
+        want = (frozen or {}).get(r["id"], r.get("frozen_prompt_tokens"))
+        if not _is_int(want) or r.get("prompt_tokens") != want:
+            # v0.2.6: not judged by the gate at all (its windows are another workload's): INCONCLUSIVE, recorded
+            inc.append(f"{r['id']}: served prompt_tokens {r.get('prompt_tokens')!r} != the frozen count {want!r}: "
+                       f"the row is not judged by the gate")
+            continue
+        inc.extend(f"{r['id']}: {x}" for x in window_set_problems(mem["windows"]))
+        inc.extend(f"{r['id']}: {x}" for x in required_fact_problems(r))
+        inc.extend(f"{r['id']}: {x}" for x in required_window_problems(r))
         for i, w in enumerate(mem["windows"]):
             b = window_bound(w)
             n += 1
@@ -2634,15 +3626,47 @@ def capacity_gate(rows: list, *, limit_bytes: int, calibration_ok: bool, transpo
             "max_bound_bytes": max(peaks) if peaks else None, "limit_bytes": limit_bytes}
 
 
+SWITCH_COST_UNAVAILABLE = "unavailable (no window durations)"
+SWITCH_COST_NO_REPORT = "unavailable (no or incomplete memory report)"
+
+
+def window_duration(w: dict):
+    """A window's own wall time (L25): its `elapsed_s`, else `end_s - start_s` (monotonic seconds); None when absent."""
+    if not isinstance(w, dict):
+        return None
+    e = w.get("elapsed_s")
+    if isinstance(e, (int, float)) and not isinstance(e, bool) and e >= 0:
+        return float(e)
+    s, t = w.get("start_s"), w.get("end_s")
+    if all(isinstance(x, (int, float)) and not isinstance(x, bool) for x in (s, t)) and t >= s:
+        return float(t - s)
+    return None
+
+
+def switch_cost(ws: list):
+    """v0.2.5: the conversion windows' own wall time, summed from the worker's window durations; the string
+    `SWITCH_COST_UNAVAILABLE` when any conversion window carries none (never a request-level proxy under this name).
+    0.0 when the request ran no conversion window."""
+    conv = [w for w in ws if w.get("kind") in CONVERSIONS]
+    ds = [window_duration(w) for w in conv]
+    if any(d is None for d in ds):
+        return SWITCH_COST_UNAVAILABLE
+    return round(sum(ds), 6)
+
+
 def capacity_numbers(doc: dict, rows: list) -> dict:
-    """Recorded (C424): per-window peaks / bounds, hot / warm / duplicate bytes, conversion-window bytes and the requests'
-    time proxies (the windows carry no time), reuse of every returning turn (>= 99 % or inconclusive with its reason)."""
+    """Recorded (C424): per window its active peak, cache allowance and upper bound (separately, v0.2.5) and its duration
+    when the worker records one; hot / warm / duplicate bytes; the switch cost (the conversion windows' own wall time,
+    `switch_cost`); the request's own times under `request_times` (descriptive, not the switch cost); reuse of every
+    returning turn (>= 99 % or inconclusive with its reason)."""
     by = {r["id"]: r for r in rows}
     per, reuse = {}, {}
     for r in rows:
         mem = r.get("apc_memory") or {}
         ws = [w for w in mem.get("windows") or [] if isinstance(w, dict)]
-        per[r["id"]] = {"windows": [{"kind": w.get("kind"), "peak": w.get("peak"), "bound": window_bound(w),
+        per[r["id"]] = {"windows": [{"kind": w.get("kind"), "active_peak": w.get("peak"),
+                                     "cache_allowance": cache_allowance(w), "bound": window_bound(w),
+                                     "duration_s": window_duration(w),
                                      "largest_released": w.get("largest_released"),
                                      "largest_allocated": w.get("largest_allocated"), "outcome": w.get("outcome")}
                                     for w in ws],
@@ -2650,10 +3674,13 @@ def capacity_numbers(doc: dict, rows: list) -> dict:
                                                    "duplicate_bytes", "limit_bytes")},
                         "losses": mem.get("losses"), "route": (r.get("route") or {}).get("route"),
                         "restored_tokens": (r.get("route") or {}).get("restored_tokens"),
-                        "switch_cost": {"conversion_windows": [w.get("kind") for w in ws if w.get("kind") in CONVERSIONS],
-                                        "ttft_s": r.get("ttft_s"), "prompt_eval_time_s": r.get("prompt_eval_time_s"),
-                                        "wall_s": r.get("wall_s"),
-                                        "note": "the window records carry no time: the request's ttft / prefill time"}}
+                        "conversion_windows": [w.get("kind") for w in ws if w.get("kind") in CONVERSIONS],
+                        # v0.2.6: no or an incomplete memory report -> unavailable, never 0
+                        "switch_cost": switch_cost(ws) if mem and not window_set_problems(mem.get("windows"))
+                        else SWITCH_COST_NO_REPORT,
+                        "request_times": {"ttft_s": r.get("ttft_s"), "prompt_eval_time_s": r.get("prompt_eval_time_s"),
+                                          "wall_s": r.get("wall_s"),
+                                          "note": "the request's own times (descriptive); not the switch cost"}}
     for req in doc["requests"]:
         if req["turn"] < 2 or req["chat"] == "warmup":
             continue
@@ -2673,27 +3700,105 @@ def capacity_numbers(doc: dict, rows: list) -> dict:
     return {"per_request": per, "reuse": reuse}
 
 
-def calibration_ok(path) -> tuple[bool, str]:
+SCHEMA_I1_RUN = "m87-s1-i1-run/1"
+
+
+def calibration_ok(path, runtime: dict | None = None) -> tuple[bool, dict]:
+    """The allocator calibration I3's threshold readout rests on (v0.2.5: bound to the tested runtime). OK only when the
+    record is the I1 run (`SCHEMA_I1_RUN`, status complete), its calibration re-judges PASS, its calibration MLX version
+    equals the arm's (`runtime["mlx"]`, the arm interpreter's), and the mlx-vlm fork it ran (`bindings.fork_sha`) is the
+    arm's checked-out mlx-vlm (`runtime["mlx_vlm"]["revision"]`). Returns (ok, the recorded reference: the I1 run's sha
+    and script sha, the versions compared, and every reason it is not ok)."""
+    ref = {"path": portable(path) if path else None, "sha256": None, "i1_script_sha256": None, "problems": []}
     if not path:
-        return False, "no --calibration record"
+        ref["problems"].append("no --calibration record")
+        return False, ref
     sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "spikes"))
     import m87_s1_transient as I1  # stdlib-only at import
     try:
         rec, sha = W.load_json_sha(path)
     except (OSError, ValueError) as e:
-        return False, f"calibration record unreadable: {e}"
-    v = I1.calibration_verdict(rec.get("calibration"))
-    return v["verdict"] == "PASS", sha
+        ref["problems"].append(f"calibration record unreadable: {e}")
+        return False, ref
+    ref["sha256"], ref["i1_script_sha256"] = sha, rec.get("script_sha256")
+    p = ref["problems"]
+    if rec.get("schema") != SCHEMA_I1_RUN:
+        p.append(f"schema {rec.get('schema')!r} is not the I1 run's {SCHEMA_I1_RUN!r}")
+    if rec.get("status") != "complete":
+        p.append(f"the I1 run's status is {rec.get('status')!r}, not complete")
+    cal = rec.get("calibration") if isinstance(rec.get("calibration"), dict) else {}
+    v = I1.calibration_verdict(cal or None)
+    ref["verdict"] = v["verdict"]
+    if v["verdict"] != "PASS":
+        p.append(f"the calibration re-judges {v['verdict']}")
+    rt = runtime or {}
+    got_mlx, fork = cal.get("mlx"), (rec.get("bindings") or {}).get("fork_sha")
+    want_mlx, want_vlm = rt.get("mlx"), (rt.get("mlx_vlm") or {}).get("revision")
+    ref.update({"mlx": got_mlx, "arm_mlx": want_mlx, "fork_sha": fork, "arm_mlx_vlm": want_vlm})
+    if not isinstance(want_mlx, str) or got_mlx != want_mlx:
+        p.append(f"the calibration ran on MLX {got_mlx!r}, the tested runtime is MLX {want_mlx!r}")
+    if not isinstance(want_vlm, str) or not isinstance(fork, str) or fork != want_vlm:
+        p.append(f"the I1 run's mlx-vlm {str(fork)[:12]!r} is not the arm's checked-out mlx-vlm {str(want_vlm)[:12]!r}")
+    return not p, ref
 
 
-def cmd_capacity(a, live_factory=None) -> int:
+def capacity_render_problems(cdoc: dict, tok, cfg: dict, cfg_sha: str, template_kwargs: dict) -> tuple[list, dict]:
+    """v0.2.6: before launch, every body of the roster re-rendered with V's tokenizer and the arm's deployed template
+    kwargs (`cap_chat_ids`) and re-checked against the roster's media-free proof and counts: the same media token ids
+    and config sha as V's config, the same tokenizer revision, each request's ids (count, sha256) its frozen ones, no
+    media placeholder. Returns (problems -- any one refuses --, the recorded summary)."""
+    mc = cdoc.get("media_check") or {}
+    checked = mc.get("requests") if isinstance(mc.get("requests"), dict) else {}
+    media = media_token_ids(cfg)
+    rev = s34.snapshot_revision(tok)[0]
+    p = []
+    if not media:
+        p.append("V's config names no media placeholder token id: the media-free proof cannot be re-checked")
+    if mc.get("token_ids") != media:
+        p.append(f"the roster's media token ids {mc.get('token_ids')} are not V's config's {media}")
+    if mc.get("config_sha256") != cfg_sha:
+        p.append(f"the roster's media proof was made on config {str(mc.get('config_sha256'))[:12]}, V's config is "
+                 f"{str(cfg_sha)[:12]}")
+    if (mc.get("tokenizer") or {}).get("revision") != rev:
+        p.append(f"the roster's media proof used tokenizer revision {(mc.get('tokenizer') or {}).get('revision')!r}, "
+                 f"the re-render uses {rev!r}")
+    n = 0
+    for r in cdoc.get("requests") or []:
+        body = (cdoc.get("bodies") or {}).get(r.get("body_sha256")) or {}
+        try:
+            ids = cap_chat_ids(tok, body.get("messages") or [], template_kwargs)
+        except Refused as e:
+            p.append(f"{r.get('id')}: re-render failed: {e}")
+            continue
+        n += 1
+        c = checked.get(r.get("id")) or {}
+        if len(ids) != r.get("frozen_prompt_tokens") or sha256_bytes(canon(ids)) != c.get("ids_sha256"):
+            p.append(f"{r.get('id')}: the re-render ({len(ids)} tokens) is not its frozen ids ({r.get('frozen_prompt_tokens')} "
+                     f"tokens, ids {str(c.get('ids_sha256'))[:12]})")
+        hits = media_hits(ids, media)
+        if hits:
+            p.append(f"{r.get('id')}: its re-rendered ids hold media placeholder tokens {hits} (the proof says none)")
+    return p, {"requests": n, "ok": not p, "tokenizer": {"name": s34.V_TOKENIZER, "revision": rev},
+               "config_sha256": cfg_sha, "template_kwargs": template_kwargs, "problems": p[:20]}
+
+
+def cmd_capacity(a, live_factory=None, tokenizer=None, v_config=None) -> int:
     try:
         pre = preflight(a, arms=tuple(CAP_PHASES), schedule_needed=False)
         cdoc, csha = W.load_json_sha(a.capacity)
-        bad = capacity_doc_problems(cdoc)
+        tkw = served_template_kwargs(pre["entry"])
+        bad = capacity_doc_problems(cdoc, tkw)                    # v0.2.5: validated before gating
         if bad:
             raise Refused(f"{a.capacity}: {bad[:5]}")
-        cal_ok, cal_ref = calibration_ok(a.calibration)
+        # v0.2.6: re-render every body with V's tokenizer and the deployed kwargs; re-check the media proof and counts
+        rev = ((cdoc.get("media_check") or {}).get("tokenizer") or {}).get("revision")
+        tok = tokenizer if tokenizer is not None else s34.load_tokenizer(
+            s34.V_TOKENIZER, getattr(a, "tokenizer_factory", None), revision=rev)
+        cfg, cfg_sha = (v_config, sha256_bytes(canon(v_config))) if v_config is not None else _v_config(a)
+        bad, rendered = capacity_render_problems(cdoc, tok, cfg, cfg_sha, tkw)
+        if bad:
+            raise Refused(f"{a.capacity}: the pre-launch re-render differs: {bad[:5]}")
+        cal_ok, cal_ref = calibration_ok(a.calibration, pre["runtime_record"])
         live = (live_factory or M87Live)(pre["wt"], pre["registry"], pre["doc"], pre["wt"] / "logs" / "main_model.log",
                                          extra_env=APC_ENV)
         busy = live.ports_busy()
@@ -2702,7 +3807,7 @@ def cmd_capacity(a, live_factory=None) -> int:
         bad = power_problems(live.power())
         if bad:
             raise Refused("; ".join(bad))
-    except (Refused, OSError, ValueError) as e:
+    except (Refused, OSError, ValueError, LookupError, ImportError) as e:
         print(f"REFUSED: {e}", file=sys.stderr)
         return EXIT_REFUSED
     arm, out = pre["arm"], pre["out"]
@@ -2711,6 +3816,8 @@ def cmd_capacity(a, live_factory=None) -> int:
     rec = {"schema": SCHEMA_CAPACITY_RESULT, "model": MODEL, "arm": arm, "worktree": portable(pre["wt"]),
            "registry_sha256": sha256_file(pre["registry"]), "pins": pre["pins"], "proof_sha256": pre["proof_sha256"],
            "capacity_sha256": csha, "phases": list(phases), "calibration": {"ok": cal_ok, "ref": cal_ref},
+           "re_render": rendered,
+           "runtime": pre["runtime_record"],
            "instrument_sha256": sha256_file(__file__), "apc_env": APC_ENV, "started": s34.now(),
            "power_start": live.power(), "rows": [], "status": "running"}
     watch = s34.Watch(len(reqs), f"m87s1-capacity/{arm}")
@@ -2719,7 +3826,8 @@ def cmd_capacity(a, live_factory=None) -> int:
 
     def gate_now(rows, phase_reqs):
         return capacity_gate(rows, limit_bytes=LIMIT_BYTES, calibration_ok=cal_ok, transport=transport, pids=pids,
-                             expected_requests=len(phase_reqs))
+                             expected_requests=len(phase_reqs),
+                             frozen={q["id"]: q["frozen_prompt_tokens"] for q in phase_reqs})
     try:
         launched = True
         own = launch_and_own(pre, live, rec, a.ready_timeout)
@@ -2727,7 +3835,8 @@ def cmd_capacity(a, live_factory=None) -> int:
         if not live.router_ready(a.ready_timeout):
             raise Abort(f"router /health not 200 within {a.ready_timeout} s")
         renv = own["owner"].get("env") or {}
-        info, wlog = load_process(live, pre["entry"], arm, [], getattr(a, "worker_log", None), renv)
+        info, wlog = load_process(live, pre["entry"], arm, [], getattr(a, "worker_log", None), renv,
+                                  pre["runtime"]["argv"], pre["wt"], pre["runtime"].get("python"))
         rec["worker"] = info
         pids.add(info["pid"])
         cx = Ctx(live, arm, 1, wlog, info["pid"], None, a.timeout)
@@ -2755,8 +3864,8 @@ def cmd_capacity(a, live_factory=None) -> int:
             s34.atomic_write(out.with_name(out.name + ".partial.json"), scrub(rec))   # the two-chat phase recorded first
             if transport:
                 break
-        if not transport:
-            rec["router_exit"] = scrub(live.m50(own["entry"]))
+        # v0.2.6: every verdict-producing path, a transport fault included, runs the exit M50 (and the pin check below)
+        rec["router_exit"] = scrub(live.m50(own["entry"]))
         rec["status"] = "complete"
     except Abort as e:
         rec["status"], rec["abort"] = "aborted", f"Abort: {e}"
@@ -2764,12 +3873,29 @@ def cmd_capacity(a, live_factory=None) -> int:
     except Transport as e:
         transport = transport or f"{type(e).__name__}: {e}"
         rec["status"] = "complete"
+        if owned:
+            try:
+                rec["router_exit"] = scrub(live.m50(own["entry"]))
+            except Exception as e2:  # noqa: BLE001  the exit check failed: no verdict
+                rec["status"], rec["abort"] = "aborted", f"exit M50 after the transport fault: {type(e2).__name__}: {e2}"
+                rc = EXIT_ABORT
+        else:
+            rec["status"], rec["abort"] = "aborted", f"transport fault before the router was owned: {transport}"
+            rc = EXIT_ABORT
     except Exception as e:  # noqa: BLE001
         rec["status"], rec["abort"] = "aborted", f"{type(e).__name__}: {e}"
         rc = EXIT_ABORT
     finally:
         watch.stop.set()
         rc = finish_stop(live, rec, launched, owned, rc, (EXIT_PASS,))
+    if rc == EXIT_PASS:
+        try:
+            pins_after = s34.arm_pins(pre["wt"])
+        except Refused as e:
+            pins_after = {"error": str(e)}
+        if pins_after != pre["pins"]:        # as I2: the tested runtime must be the arm's for the whole run
+            rec["status"], rec["abort"] = "aborted", f"arm worktree changed during the run: {str(pins_after)[:200]}"
+            rc = EXIT_ABORT
     if rc == EXIT_PASS:
         rec["gate"] = gate_now(rec["rows"], reqs)
         rec["recorded"] = capacity_numbers({"requests": reqs}, rec["rows"])
@@ -2789,6 +3915,8 @@ def serve_capacity_request(cx: Ctx, req: dict, body: dict) -> dict:
             "body_sha256": req["body_sha256"], "headers": req.get("headers") or {}}
     row = serve_request(cx, fake, body, req["id"], [])
     row.pop("prefix_fingerprint", None)
+    row.pop("expected_prefix_sha256", None)
+    row["frozen_prompt_tokens"] = req["frozen_prompt_tokens"]      # v0.2.5: served prompt_tokens are gated against it
     return row
 
 
@@ -2839,6 +3967,9 @@ def main(argv=None) -> int:
         else:
             p.add_argument("--capacity", required=True)
             p.add_argument("--calibration", required=True, help="the I1 run record (its allocator calibration)")
+            p.add_argument("--tokenizer-factory", default=None,
+                           help="v0.2.6: V's tokenizer for the pre-launch re-render (default: the HF cache, at the "
+                                "roster's recorded revision; may take minutes on CPU)")
     p = sub.add_parser("compare")
     for arm in ARMS:
         p.add_argument(f"--{arm}", required=True)

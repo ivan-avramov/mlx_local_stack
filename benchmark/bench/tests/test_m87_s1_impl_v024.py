@@ -52,7 +52,7 @@ def ctx(world):
 
 
 def verdict(world, recs, tok=None):
-    return MS.compare(recs, *ctx(world), tokenizer=tok)
+    return MS.compare(recs, *ctx(world), tokenizer=tok, source_reader=world["source_reader"])
 
 
 def rows(rec, rid):
@@ -71,7 +71,7 @@ def set_boundary(world, recs, arm, rid, b):
     for row in rows(recs[arm], rid):
         row["route"]["restored_tokens"] = b
         row["partition"] = [b, row["route"]["prefill_tokens"], row["route"]["replayed_tokens"]]
-        row["prefix_fingerprint"] = MS.fingerprint(sent_ids(world, row), b)
+        row["expected_prefix_sha256"] = MS.fingerprint(sent_ids(world, row), b)     # v0.2.5 label
         row["cached_tokens"] = b
 
 
@@ -150,7 +150,9 @@ def test_history_renderings_refuse_a_tokenizer_that_does_not_reproduce_the_sent_
     with pytest.raises(MS.HistoryUnavailable, match="does not reproduce"):
         MS.history_renderings(sdoc, ids, by[1], S.DriftTok(), sdoc.get("template_kwargs"))
     v = MS.compare(records, sdoc, ssha, ids, isha, proof, psha, tokenizer=S.DriftTok())
-    assert v["exact_bound"]["history_rendering"] is False and "prompt-only" in v["exact_bound"]["reason"]
+    # v0.2.5: no prompt-only fallback -- compare refuses
+    assert v["overall"] == "REFUSED" and v["exact_bound"]["history_rendering"] is False
+    assert "does not reproduce" in v["exact_bound"]["reason"]
 
 
 # ============================================================================ 1. the exact bound (served records, fakes)
@@ -158,7 +160,7 @@ def test_clean_records_pass_with_the_history_bound(world, records):
     v = verdict(world, S.deep(records), S.FakeTok())
     assert v["exact_bound"]["history_rendering"] is True, v["exact_bound"]
     assert v["overall"] == "PASS", {k: (c["verdict"], c["fail"][:2], c["inconclusive"][:2]) for k, c in v["checks"].items()}
-    assert verdict(world, S.deep(records))["exact_bound"]["history_rendering"] is False      # no tokenizer: recorded
+    assert verdict(world, S.deep(records))["overall"] == "REFUSED"      # v0.2.5: no tokenizer -> refused
 
 
 def test_a_continuation_restoring_into_the_carried_reply_passes(world, records):
@@ -175,7 +177,9 @@ def test_a_continuation_restoring_into_the_carried_reply_passes(world, records):
     ok = S.deep(records)
     set_boundary(world, ok, "new1", rid, edge)
     assert not bound_msgs(verdict(world, ok, S.FakeTok()), "new1", rid)
-    assert bound_msgs(verdict(world, ok), "new1", rid)                         # the prompt-only bound: the defect
+    sdoc, _, ids, _, _, _ = ctx(world)
+    by = MS.rows_of(ok["new1"])[1]
+    assert MS.exact_hi(sdoc, ids, by)[rid][0] < edge                          # the prompt-only bound: the defect
     bad = S.deep(records)
     set_boundary(world, bad, "new1", rid, edge + 1)
     v = verdict(world, bad, S.FakeTok())
@@ -207,7 +211,7 @@ def test_cmd_compare_uses_the_tokenizer_factory(world, records, tmp_path):
     a = argparse.Namespace(schedule=str(world["schedule"]), proof=str(world["proof"]), out=str(tmp_path / "v.json"),
                            tokenizer_factory="bench.tests.m87_s1_impl_support:fake_tok",
                            **{arm: str(p) for arm, p in paths.items()})
-    assert MS.cmd_compare(a) == MS.EXIT_PASS
+    assert MS.cmd_compare(a, source_reader=world["source_reader"]) == MS.EXIT_PASS
     assert json.loads((tmp_path / "v.json").read_text())["exact_bound"]["history_rendering"] is True
 
 
@@ -301,11 +305,19 @@ def freeze_cap(monkeypatch, tmp_path, tok, text, v_config, name="cap.json"):
     monkeypatch.setattr(s34, "corpus_text", lambda root, commit: (text, {"sha256": sha, "commit": commit,
                                                                            "chars": len(text)}))
     s35 = s35_doc(tok, text, sha)
+    # fix round 8 (v0.2.6): the roster is bound to S35-P2's registered shape; this small stand-in roster is registered
+    # for the test (`test_m87_s1_impl_v026.py` pins the real constants to the committed S35 record)
+    monkeypatch.setattr(MS, "S35_REGISTERED", {"target_tokens": TARGET, "tolerance_tokens": TOL, "window_chars": WINDOW,
+                                               "roster_sha256": s35.get("roster_sha256")})
     sp = S.dump(tmp_path / "s35.json", s35)
     out = tmp_path / name
     a = argparse.Namespace(s35=str(sp), out=str(out), repo=str(tmp_path), tokenizer_factory=None)
-    rc = MS.cmd_freeze_capacity(a, tokenizer=tok, v_config=v_config)
+    rc = MS.cmd_freeze_capacity(a, tokenizer=tok, v_config=v_config, entry=ENTRY)
     return rc, out, s35, a
+
+
+ENTRY = {"generation_defaults": {"reasoning_effort": "medium", "enable_thinking": True}}   # V's deployed defaults (shape)
+TKW = MS.served_template_kwargs(ENTRY)
 
 
 MARK = "¤"                                   # FakeTok: one char = one token; this char's id is the fake media id
@@ -344,11 +356,12 @@ def test_freeze_capacity_builds_fresh_media_free_chats_with_s35_sizes_and_header
     # every frozen chat media-free, recorded
     mc = doc["media_check"]
     assert mc["media_free"] is True and mc["token_ids"] == FAKE_CFG and set(mc["requests"]) == set(by)
+    assert doc["template_kwargs"] == TKW and MS.capacity_doc_problems(doc, TKW) == []
     for rid, r in by.items():
-        ids_ = MS.cap_chat_ids(tok, doc["bodies"][r["body_sha256"]]["messages"])
+        ids_ = MS.cap_chat_ids(tok, doc["bodies"][r["body_sha256"]]["messages"], TKW)   # v0.2.5: the deployed rendering
         assert not MS.media_hits(ids_, FAKE_CFG) and mc["requests"][rid]["tokens"] == len(ids_) == r["frozen_prompt_tokens"]
     assert by["capacity/three/A/t3"]["frozen_prompt_tokens"] > by["capacity/two/A/t2"]["frozen_prompt_tokens"]
-    assert MS.cmd_freeze_capacity(a, tokenizer=tok, v_config=FAKE_CFG) == MS.EXIT_REFUSED      # never overwritten
+    assert MS.cmd_freeze_capacity(a, tokenizer=tok, v_config=FAKE_CFG, entry=ENTRY) == MS.EXIT_REFUSED   # never overwritten
 
 
 def test_freeze_capacity_refuses_without_media_ids_or_a_media_free_window(monkeypatch, tmp_path):
@@ -394,6 +407,6 @@ def test_real_tokenizer_refuses_a_window_with_image_pad_and_freezes_media_free_c
     assert doc["refused_windows"] and doc["refused_windows"][0]["chat"] == "A"
     assert doc["refused_windows"][0]["media_tokens"].get("image_token_id", 0) >= 1
     for r in doc["requests"]:
-        ids_ = MS.cap_chat_ids(real_tok, doc["bodies"][r["body_sha256"]]["messages"])
+        ids_ = MS.cap_chat_ids(real_tok, doc["bodies"][r["body_sha256"]]["messages"], TKW)
         assert not MS.media_hits(ids_, media), r["id"]
     assert doc["media_check"]["media_free"] is True and doc["media_check"]["token_ids"] == media

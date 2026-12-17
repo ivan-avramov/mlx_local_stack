@@ -459,7 +459,7 @@ def tool_calls_text(calls: list) -> str:
                        for c in calls], ensure_ascii=False)
 
 
-def send(entry: dict, b: dict, timeout: float) -> dict:
+def send(entry: dict, b: dict, timeout: float, *, capture_ids: bool = False) -> dict:
     t0 = time.perf_counter()
     resp = post_raw("/v1/chat/completions", b, entry["headers"], timeout)
     try:
@@ -476,9 +476,11 @@ def send(entry: dict, b: dict, timeout: float) -> dict:
             finish, usage, timings = ch.get("finish_reason"), r.get("usage") or {}, r.get("timings") or {}
             ids, ids_src = token_ids_of(ch, r)
             first_byte = None
+            resp_ids = [r["id"]] if isinstance(r.get("id"), str) else []
         else:
             reasoning, content, slots, finish, usage, timings, role = "", "", {}, None, {}, {}, None
             ids, ids_src, first_byte, done = None, None, None, False
+            resp_ids = []
             for raw in resp:
                 line = raw.decode("utf-8").strip()
                 if not line.startswith("data:"):
@@ -492,6 +494,8 @@ def send(entry: dict, b: dict, timeout: float) -> dict:
                 chunk = json.loads(data)
                 if chunk.get("error"):
                     raise Transport(f"{entry['id']}: stream error {str(chunk['error'])[:300]}")
+                if isinstance(chunk.get("id"), str) and chunk["id"] not in resp_ids:
+                    resp_ids.append(chunk["id"])
                 usage = chunk.get("usage") or usage
                 timings = chunk.get("timings") or timings
                 for c in chunk.get("choices") or []:
@@ -521,6 +525,8 @@ def send(entry: dict, b: dict, timeout: float) -> dict:
         raise Transport(f"{entry['id']}: malformed / interrupted response: {type(e).__name__}: {e}") from e
     finally:
         resp.close()
+    hdrs = getattr(resp, "headers", None)
+    header_id = hdrs.get("X-Request-ID") if hdrs is not None and hasattr(hdrs, "get") else None
     wall = round(time.perf_counter() - t0, 3)
     ct = usage.get("completion_tokens")
     text = reasoning + SEP + content + SEP + (tool_calls_text(calls) if calls else "")
@@ -536,7 +542,12 @@ def send(entry: dict, b: dict, timeout: float) -> dict:
             "usage": usage, "timings": timings,
             "draft": {k: timings.get(k) for k in ("draft_kind", "draft_rounds", "draft_n", "draft_n_accepted")},
             "token_ids": ids, "token_ids_source": ids_src,
-            "wall_s": wall, "first_chunk_s": first_byte}
+            "wall_s": wall, "first_chunk_s": first_byte,
+            # additive, opt-in (M87 stage 1 v0.2.6; existing callers' rows unchanged): the response's own id (the chat
+            # API `id`; on a stream every chunk's, kept distinct), the X-Request-ID response header when the server sends
+            # one, and the raw reply fields as captured
+            **({"response_id": resp_ids[0] if len(resp_ids) == 1 else None, "response_ids": resp_ids,
+                "request_id_header": header_id, "reasoning": reasoning, "content": content} if capture_ids else {})}
 
 
 # --------------------------------------------------------------------------------------------------------- arm facts

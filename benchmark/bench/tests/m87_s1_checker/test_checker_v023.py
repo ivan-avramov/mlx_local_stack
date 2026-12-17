@@ -11,7 +11,7 @@ import pytest
 from bench import m87_s1_served as MS
 from bench.tests import m87_s1_impl_support as S
 from bench.tests.m87_s1_checker.test_checker_round2 import world  # noqa: F401
-from bench.tests.m87_s1_checker.test_checker_served import Recording, recs, verdict, rows
+from bench.tests.m87_s1_checker.test_checker_served import Recording, recs, verdict, rows, set_reply
 
 
 def run_with(world, arm, root, **knobs):
@@ -40,16 +40,22 @@ def clean(world, tmp_path_factory):
     return all_runs(world, tmp_path_factory, "v023clean")
 
 
-# ---- [I] amended (not withdrawn): the span cap is the reply budget constant, whatever its value
-@pytest.mark.parametrize("delta,expect_cap", [(0, False), (1, True), (10 ** 6, True), (-10 ** 9, True)])
-def test_generated_span_is_capped_at_the_budget_constant(delta, expect_cap):
-    cap = MS.MAX_TOKENS
-    val = cap + delta
-    want = cap if expect_cap or val < 0 else val
-    assert MS.generated_span({"identity": {"completion_tokens": val}}) == want
-    assert MS.generated_span({"identity": {"completion_tokens": None}}) == cap
-    assert MS.generated_span({"identity": None}) == cap
-    assert MS.generated_span({"identity": {"completion_tokens": cap - 1}}) == cap - 1
+# ---- [I] REPLACED in delivery 8 (spec v0.2.5: "no credit for an earlier request's generated span"): the span cap tests
+# (`test_generated_span_is_capped_at_the_budget_constant`, and round2's `test_generated_span_is_capped`) are retired with the
+# helper; what they protected (a bound that cannot be widened by a recorded reply length) is asserted below.
+@pytest.mark.parametrize("tokens", [0, 1, 511, 8192, 10 ** 9, -1, None])
+def test_the_exact_bound_gives_no_credit_for_any_recorded_reply_length(world, clean, tokens):
+    assert not hasattr(MS, "generated_span")
+    sdoc = world["schedule_doc"]
+    ids = world["ids"]
+    base = MS.rows_of(recs({a: (clean[a], None) for a in MS.ARMS})["new1"])[1]
+    want = MS.exact_hi(sdoc, ids, base)
+    import copy
+    other = copy.deepcopy(base)
+    for r in other.values():
+        if r.get("identity"):
+            r["identity"]["completion_tokens"] = tokens
+    assert MS.exact_hi(sdoc, ids, other) == want
 
 
 # ---- [I] carries: content and tool calls only, never any reasoning field
@@ -104,8 +110,7 @@ def test_digest_difference_on_a_non_control_is_not_a_fail(world, clean, tmp_path
     rr = recs({a: (clean[a], None) for a in MS.ARMS})
     rr["new1"] = run_with(world, "new1", root, length_ids={"edit/E/t1"})
     for r in rows(rr["new1"], "edit/E/t2"):
-        r["identity"]["content_sha256"] = "7" * 64
-        r["identity_sha256"] = MS.sha256_bytes(MS.canon(r["identity"]))
+        set_reply(r, "reasoning", "a different thought")      # the reply and its digest (v0.2.5)
     v = verdict(world, rr)
     assert "edit/E/t2" not in v["checks"]["c_new1"]["fail"]
     assert v["checks"]["c_new1"]["items"]["edit/E/t2"]["verdict"] == "INCONCLUSIVE"
@@ -117,8 +122,7 @@ def test_an_independent_fail_stands_next_to_non_controls(world, clean, tmp_path_
     rr = recs({a: (clean[a], None) for a in MS.ARMS})
     rr["new2"] = run_with(world, "new2", root, length_ids={"alt/A/t1"})
     for r in rows(rr["new2"], "shared_prefix/G/t1"):
-        r["identity"]["content_sha256"] = "5" * 64
-        r["identity_sha256"] = MS.sha256_bytes(MS.canon(r["identity"]))
+        set_reply(r, "reasoning", "another thought")           # the reply and its digest (v0.2.5)
     assert verdict(world, rr)["overall"] == "FAIL"
 
 

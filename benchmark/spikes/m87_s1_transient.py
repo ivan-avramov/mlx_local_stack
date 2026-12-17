@@ -23,6 +23,21 @@ the active drop and the expected ownership (which objects still hold the source)
 used packed KV, recurrent state, metadata, offsets and floor compared tensor for tensor; then one continuation per restore
 with deployed sampling, the same seed and MTP engaged: TOKEN IDS compared.
 
+v0.2.5: the known positive counts only from one completed, fenced restore window with its source released inside it
+(weak references, `source_released`); otherwise the cell is INCONCLUSIVE and its trials are not judged. A failed fence on a
+trial is INCONCLUSIVE (a measurement failure; nothing derived from that window judged). The calibration's threshold readout
+must reach start total + cache limit + spike - tol. 3(b) compares tensors bitwise (byte views), both continuations run the
+shipped generator (recorded per leg), and before any GPU work `run` proves the OLD reference (`_clone_prompt_cache_for_apc`
+and every function / class / constant it reaches inside mlx_vlm) source-identical to the OLD pin (AST segments of the loaded
+code vs `git show <OLD pin>:<path>` from the submodule's object store; the compared set and its digest recorded under
+`old_reference`), else it refuses (rc 2); `analyze` holds 3(b) INCONCLUSIVE without that proof.
+
+v0.2.6: the proof resolves every reached name at both pins (OLD's own module bindings included; a binding that differs or
+cannot be resolved refuses) and walks the shipped cache types (`REFERENCE_STARTS`) explicitly; `analyze` checks the proof
+before 3(b) is graded (a structural difference without a holding proof is INCONCLUSIVE, not FAIL); each continuation leg
+records its MTP counters from `mlx_vlm.speculative.common.speculative_stats_*` (`unavailable` when not exposed), and a leg
+with zero accepted drafts is INCONCLUSIVE.
+
 Verdict (`analyze`, pure), M = 64 MiB, per spec criterion 2:
   expansion of a parked entry   peak <= end_active + largest released layer + M;  end - start <= sum(floor_i - compact_i) + M
   compaction (release)          peak <= start_active + largest allocated layer + M; start - end >= sum(floor_i - compact_i) - M
@@ -187,6 +202,321 @@ def deep_diff(a, b, eq, *, used=None, path="", out=None, seen=None, offset=None)
     return out
 
 
+BYTE_COMPARE = "byte views (uint8), bitwise"
+
+
+def byte_equal(mx):
+    """v0.2.5: tensors compared bitwise through byte views (`x.view(uint8)`): different NaN payloads or a signed zero
+    differ, where `array_equal(..., equal_nan=True)` would call them equal."""
+    def as_bytes(x):
+        c = getattr(mx, "contiguous", None)
+        x = c(x) if c is not None else x
+        return x.view(mx.uint8)
+
+    def eq(x, y):
+        return bool(mx.array_equal(as_bytes(x), as_bytes(y)))
+
+    def used(x, y, off):
+        return x.ndim >= 3 and x.shape[2] >= off and eq(x[:, :, :off], y[:, :, :off])
+    return eq, used
+
+
+# ===================================================================================== pure: OLD-reference source proof
+def source_digest(items: list) -> str:
+    """The digest of a compared set: sha256 over the canonical [(name, NEW segment sha)] list, sorted by name."""
+    return sha256_bytes(canon(sorted([[i.get("name"), i.get("new_sha256")] for i in items if isinstance(i, dict)])))
+
+
+def _segments(src: str) -> dict:
+    """{qualname: source segment} of every module-level function / class (and every method, `Class.method`) and every
+    module-level assignment target (`NAME`) of a module's source."""
+    import ast
+    tree = ast.parse(src)
+    out = {}
+    for node in tree.body:
+        if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)):
+            out[node.name] = ast.get_source_segment(src, node, padded=False)
+            if isinstance(node, ast.ClassDef):
+                for sub in node.body:
+                    if isinstance(sub, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)):
+                        out[f"{node.name}.{sub.name}"] = ast.get_source_segment(src, sub, padded=False)
+        elif isinstance(node, (ast.Assign, ast.AnnAssign)):
+            targets = node.targets if isinstance(node, ast.Assign) else [node.target]
+            for t in targets:
+                for n in ast.walk(t):
+                    if isinstance(n, ast.Name):
+                        out.setdefault(n.id, ast.get_source_segment(src, node, padded=False))
+    return out
+
+
+def _resolve_chain(node, scope: dict):
+    """The object an `ast.Name` / `ast.Attribute` chain names in `scope`, or None."""
+    import ast
+    if isinstance(node, ast.Name):
+        return scope.get(node.id, None)
+    if isinstance(node, ast.Attribute):
+        base = _resolve_chain(node.value, scope)
+        if base is None:
+            return None
+        try:
+            return getattr(base, node.attr)
+        except Exception:  # noqa: BLE001  a dynamic attribute: unresolved
+            return None
+    return None
+
+
+def source_identity(fn, read_old, *, package: str = "mlx_vlm", old_pin: str | None = None) -> dict:
+    """v0.2.5: the OLD reference's source identity. Starting from `fn` (the loaded NEW code's
+    `_clone_prompt_cache_for_apc`), walk everything it reaches inside `package` -- module-level functions and classes named
+    by its body (names, attribute chains through modules, imports inside the function), whole classes (methods, bases),
+    and module-level constants it reads -- and compare each one's AST source segment with the same qualname's segment in
+    the OLD pin's file (`read_old(relpath) -> source text or None`: `git show <OLD pin>:<relpath>` from the submodule's
+    object store). Records the compared set, each side's segment sha, the digest of the set and `identical`."""
+    import ast
+    import importlib
+    import inspect
+    import types
+    pkg = importlib.import_module(package)
+    root = Path(pkg.__file__).resolve().parent.parent
+
+    def mod_of(obj):
+        m = getattr(obj, "__module__", None) if not isinstance(obj, types.ModuleType) else obj.__name__
+        return m if isinstance(m, str) and (m == package or m.startswith(package + ".")) else None
+
+    new_src_cache, old_seg_cache, old_text_cache = {}, {}, {}
+
+    def old_text(rel):
+        if rel not in old_text_cache:
+            t = read_old(rel)
+            old_text_cache[rel] = t if isinstance(t, str) else None
+        return old_text_cache[rel]
+
+    def old_module_text(modname):
+        """The OLD pin's source of a package module (`a/b.py` or `a/b/__init__.py`), None when absent."""
+        base = modname.replace(".", "/")
+        t = old_text(base + ".py")
+        return t if t is not None else old_text(base + "/__init__.py")
+
+    def bindings(modname, src):
+        """v0.2.6: {name: what binds it} at module level -- a definition / assignment, `from X import Y` (X resolved),
+        `import X` -- so the two pins' bindings of the names an item reads can be compared."""
+        out = {}
+        try:
+            tree = ast.parse(src)
+        except SyntaxError:
+            return None
+        for node in tree.body:
+            if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)):
+                out[node.name] = ("def", node.name)
+            elif isinstance(node, (ast.Assign, ast.AnnAssign)):
+                for t in (node.targets if isinstance(node, ast.Assign) else [node.target]):
+                    for n in ast.walk(t):
+                        if isinstance(n, ast.Name):
+                            out[n.id] = ("assign", n.id)
+            elif isinstance(node, ast.ImportFrom):
+                b = resolve_base(modname, node)
+                for al in node.names:
+                    out[al.asname or al.name] = ("from", b, al.name)
+            elif isinstance(node, ast.Import):
+                for al in node.names:
+                    out[al.asname or al.name.split(".")[0]] = ("import", al.name if al.asname else al.name.split(".")[0])
+        return out
+
+    def old_target_exists(base, attr):
+        """At the OLD pin: `from base import attr` resolves (a module-level binding of base, or a submodule)."""
+        if not (base == package or base.startswith(package + ".")):
+            return True                 # outside the package: not walked (the pinned environment's)
+        t = old_module_text(base)
+        if t is None:
+            return False
+        b = bindings(base, t)
+        return bool(b and attr in b) or old_module_text(f"{base}.{attr}") is not None
+
+    def new_segments(modname):
+        if modname not in new_src_cache:
+            m = sys.modules.get(modname) or importlib.import_module(modname)
+            path = Path(inspect.getsourcefile(m)).resolve()
+            src = path.read_text()
+            new_src_cache[modname] = (str(path.relative_to(root)), src, _segments(src), m)
+        return new_src_cache[modname]
+
+    def old_segments(rel):
+        if rel not in old_seg_cache:
+            text = old_text(rel)
+            try:
+                old_seg_cache[rel] = _segments(text) if isinstance(text, str) else None
+            except SyntaxError:         # an unparsable OLD file: nothing in it is identical (every item differs)
+                old_seg_cache[rel] = None
+        return old_seg_cache[rel]
+
+    def module_imports(modname, src):
+        """{bound name: (module, attr)} of a module's top-level `from X import Y` (constants it reads come from there)."""
+        out = {}
+        for node in ast.parse(src).body:
+            if isinstance(node, ast.ImportFrom):
+                base = resolve_base(modname, node)
+                for al in node.names:
+                    out[al.asname or al.name] = (base, al.name)
+        return out
+
+    def resolve_base(modname, node):
+        base = node.module or ""
+        if node.level:
+            parts = modname.split(".")
+            m = sys.modules.get(modname)
+            pkgname = ".".join(parts[: len(parts) - node.level + (1 if hasattr(m, "__path__") else 0)])
+            base = f"{pkgname}.{base}" if base else pkgname
+        return base
+
+    def push_constant(base, name):
+        """A module-level constant of another module of the package, imported by name (`from ..x import CONST`)."""
+        if not (base == package or base.startswith(package + ".")):
+            return
+        try:
+            segs_b = new_segments(base)[2]
+        except Exception:  # noqa: BLE001  not a module with source
+            return
+        if name in segs_b and (base, name) not in seen:
+            seen.add((base, name))
+            todo.append((base, name))
+
+    todo, seen, items, unresolved = [], set(), [], set()
+
+    def push(obj):
+        """A function -> its top-level definition (a method -> its whole class); a class -> its top-level class."""
+        obj = inspect.unwrap(obj) if callable(obj) else obj
+        modname = mod_of(obj)
+        if modname is None or isinstance(obj, types.ModuleType):
+            return
+        qual = getattr(obj, "__qualname__", None)
+        if not isinstance(qual, str) or "<locals>" in qual:
+            return
+        key = (modname, qual.split(".")[0])
+        if key not in seen:
+            seen.add(key)
+            todo.append(key)
+
+    push(fn)
+    while todo:
+        modname, qual = todo.pop()
+        rel, src, segs, mod = new_segments(modname)
+        seg = segs.get(qual)
+        if seg is None:
+            unresolved.add(f"{modname}:{qual}")
+            continue
+        olds = old_segments(rel)
+        oseg = None if olds is None else olds.get(qual)
+        item = {"name": f"{modname}:{qual}", "path": rel, "new_sha256": sha256_bytes(seg.encode()),
+                "old_sha256": None if oseg is None else sha256_bytes(oseg.encode())}
+        items.append(item)
+        scope = dict(vars(mod))
+        origin = module_imports(modname, src)
+        tree = ast.parse(seg)
+        # v0.2.6: the names the item reads resolve at BOTH pins -- its module's bindings of them (definition, import
+        # source) equal at the OLD pin, every OLD import of the package reachable there (else unresolved)
+        read = {n.id for n in ast.walk(tree) if isinstance(n, ast.Name) and isinstance(n.ctx, ast.Load)}
+        nb, ob = bindings(modname, src) or {}, (bindings(modname, old_text(rel)) if old_text(rel) else None)
+        if oseg is not None and ob is not None:
+            diff = sorted(n for n in read if n != qual and (n in nb or n in ob) and nb.get(n) != ob.get(n))
+            if diff:
+                item["binding_differs"] = diff
+            for n in sorted(read):
+                b = ob.get(n)
+                if b and b[0] == "from" and not old_target_exists(b[1], b[2]):
+                    unresolved.add(f"{modname}:{qual}: the OLD pin binds {n} from {b[1]} import {b[2]}, absent there")
+            for node in ast.walk(tree):
+                if isinstance(node, ast.ImportFrom):
+                    base = resolve_base(modname, node)
+                    for al in node.names:
+                        if not old_target_exists(base, al.name):
+                            unresolved.add(f"{modname}:{qual}: from {base} import {al.name} is absent at the OLD pin")
+        for node in ast.walk(tree):     # imports inside the function / class bind into its scope
+            if isinstance(node, ast.ImportFrom):
+                base = resolve_base(modname, node)
+                for al in node.names:
+                    origin[al.asname or al.name] = (base, al.name)
+                    try:
+                        m = importlib.import_module(base)
+                        scope[al.asname or al.name] = getattr(m, al.name) if hasattr(m, al.name) else \
+                            importlib.import_module(f"{base}.{al.name}")
+                    except Exception:  # noqa: BLE001
+                        unresolved.add(f"{modname}:{qual}: from {base} import {al.name}")
+            elif isinstance(node, ast.Import):
+                for al in node.names:
+                    try:
+                        m = importlib.import_module(al.name)
+                        scope[al.asname or al.name.split(".")[0]] = m if al.asname else \
+                            importlib.import_module(al.name.split(".")[0])
+                    except Exception:  # noqa: BLE001
+                        unresolved.add(f"{modname}:{qual}: import {al.name}")
+        for node in ast.walk(tree):
+            if isinstance(node, (ast.Name, ast.Attribute)) and isinstance(getattr(node, "ctx", None), ast.Load):
+                obj = _resolve_chain(node, scope)
+                if obj is None:
+                    continue
+                if isinstance(obj, (types.FunctionType, type)):
+                    push(obj)
+                elif isinstance(node, ast.Name) and node.id in origin and not isinstance(obj, types.ModuleType) \
+                        and not callable(obj):
+                    push_constant(*origin[node.id])     # a constant imported from another module of the package
+                elif isinstance(node, ast.Name) and node.id in segs and node.id != qual \
+                        and not isinstance(obj, types.ModuleType) and mod_of(obj) is None and not callable(obj):
+                    key = (modname, node.id)        # a module-level constant of this module
+                    if key not in seen:
+                        seen.add(key)
+                        todo.append(key)
+    items.sort(key=lambda i: i["name"])
+    differ = [i["name"] for i in items if i["old_sha256"] != i["new_sha256"] or i.get("binding_differs")]
+    return {"old_pin": old_pin, "package": package, "start": f"{getattr(fn, '__module__', None)}:"
+            f"{getattr(fn, '__qualname__', None)}", "compared": [i["name"] for i in items], "items": items,
+            "differ": differ, "unresolved": sorted(unresolved), "digest": source_digest(items),
+            "identical": bool(items) and not differ and not unresolved,
+            "method": "AST source segments (module-level defs / classes / constants) reached from the start, NEW loaded "
+                      "code vs `git show <OLD pin>:<path>`; v0.2.6: the names each item reads bound alike at both "
+                      "pins (definition / import source), OLD imports of the package reachable at the OLD pin, an "
+                      "unresolved dependency never identical"}
+
+
+class PinObjectMissing(Refused):
+    """Fix 8b: a fork pin whose commit is absent from the submodule's object store (a setup error, never a pass)."""
+
+
+def _repo_label(repo: Path) -> str:
+    """The store as a stack-relative path (never an absolute home path)."""
+    root = Path(__file__).resolve().parents[2]
+    try:
+        return str(Path(repo).resolve().relative_to(root))
+    except ValueError:
+        return Path(repo).name
+
+
+def pin_object_problem(repo: Path, rev: str) -> str | None:
+    """None when `rev` names a commit in `repo`'s object store (`git cat-file -e <rev>^{commit}`, read-only), else the
+    refusal: the pin, the store, and how to obtain it (fetch it from the sibling fork `../mlx-vlm` beside the stack)."""
+    import subprocess
+    r = subprocess.run(["git", "-C", str(repo), "cat-file", "-e", f"{rev}^{{commit}}"], capture_output=True, text=True)
+    if r.returncode == 0:
+        return None
+    label = _repo_label(repo)
+    return (f"the fork pin {rev} is not in the object store of {label} (a setup error, never a pass): obtain it by "
+            f"fetching it from the sibling fork, from the stack root `git -C {label} fetch ../../../mlx-vlm {rev}` "
+            f"(the fork `../mlx-vlm` beside the stack, or its published remote), then rerun")
+
+
+def git_show_reader(repo: Path, rev: str):
+    """`read_old` for `source_identity`: `git -C <repo> show <rev>:<relpath>` (read-only; None when the path is absent at
+    the pin). Fix 8b: a pin whose commit is not in the store raises `PinObjectMissing` naming it, the store and the fetch."""
+    import subprocess
+    problem = pin_object_problem(repo, rev)
+    if problem:
+        raise PinObjectMissing(problem)
+
+    def read(rel):
+        r = subprocess.run(["git", "-C", str(repo), "show", f"{rev}:{rel}"], capture_output=True, text=True)
+        return r.stdout if r.returncode == 0 else None
+    return read
+
+
 # =========================================================================================== pure: verdict functions
 def calibration_verdict(cal) -> dict:
     """The allocator calibration from its raw readings (A2a + the edge-invisible spike)."""
@@ -213,39 +543,71 @@ def calibration_verdict(cal) -> dict:
     if r["c3"] > r["c0"] + tol:
         fail.append(f"clear: allocator cache {r['c3']} did not empty to {r['c0']}")
     w = s.get("window") or {}
-    keys = ("start_active", "start_cache", "end_active", "end_cache", "peak", "resident_bound")
+    keys = ("start_active", "start_cache", "end_active", "end_cache", "peak", "resident_bound", "cache_limit")
     if any(not isinstance(w.get(k), int) for k in keys) or w.get("fence_failed"):
-        fail.append("spike window unreadable (a field missing or a failed fence)")
+        fail.append("spike window unreadable (a field missing, `cache_limit` included, or a failed fence)")
     else:
         st, en = w["start_active"] + w["start_cache"], w["end_active"] + w["end_cache"]
         if abs(en - st) > tol:
             fail.append(f"the spike is visible at an edge (start total {st}, end total {en}): not an edge-invisible spike")
         if w["peak"] < w["start_active"] + spike - tol:
             fail.append(f"window peak {w['peak']} missed the spike (start active {w['start_active']} + {spike})")
-        if w["resident_bound"] < st + spike - tol:
-            fail.append(f"the threshold readout (resident_bound {w['resident_bound']}) missed the edge-invisible spike "
-                        f"(start total {st} + {spike}): I3's gate would be void")
+        # v0.2.5: the readout must carry the cache allowance AND the spike (a bound dominated by the cache limit alone
+        # passes `st + spike - tol` whether or not the peak term caught the spike)
+        need_rb = st + w["cache_limit"] + spike - tol
+        if w["resident_bound"] < need_rb:
+            fail.append(f"the threshold readout (resident_bound {w['resident_bound']}) < start total {st} + cache limit "
+                        f"{w['cache_limit']} + spike {spike} - tol: it missed the edge-invisible spike, I3's gate would "
+                        f"be void")
     return {"verdict": "FAIL" if fail else "PASS", "fail": fail}
 
 
 def known_positive_verdict(kp) -> dict:
-    """Today's whole-cache restore must exceed the expansion peak bound by more than half its summed source layers."""
-    w = (kp or {}).get("window") or {}
-    src = (kp or {}).get("source_layers")
+    """Today's whole-cache restore must exceed the expansion peak bound by more than half its summed source layers.
+    v0.2.5: it counts only from ONE completed, fenced restore window (kind `restore`, outcome `done`, `fence_failed`
+    false) with the source released inside it (`source_released` true); otherwise it is a measurement failure --
+    `inconclusive` (the cell's trials are not judged), never a void or a pass."""
+    kp = kp if isinstance(kp, dict) else {}
+    w = kp.get("window") if isinstance(kp.get("window"), dict) else {}
+    src = kp.get("source_layers")
+    inc = []
+    if not w:
+        inc.append("no single restore window")
+    else:
+        if w.get("kind") != "restore":
+            inc.append(f"window kind {w.get('kind')!r} (need restore)")
+        if w.get("outcome") != "done":
+            inc.append(f"window outcome {w.get('outcome')!r} ({w.get('reason')}), not a completed restore")
+        if w.get("fence_failed") is not False:
+            inc.append(f"fence_failed {w.get('fence_failed')!r} (the readout is unusable)")
+    if kp.get("source_released") is not True:
+        inc.append(f"source_released {kp.get('source_released')!r} (no evidence the source was released inside the window)")
     if not isinstance(src, list) or not src or any(not isinstance(w.get(k), int) for k in ("peak", "end_active")):
-        return {"void": True, "reason": "known positive unreadable"}
+        inc.append("known positive unreadable (window / source layer sizes)")
+    if inc:
+        return {"void": False, "inconclusive": True, "reason": "; ".join(inc)}
     bound = w["end_active"] + max(src) + M
     excess = w["peak"] - bound
     need = sum(src) / 2
-    return {"void": not excess > need, "bound": bound, "excess": excess, "need": need,
+    return {"void": not excess > need, "inconclusive": False, "bound": bound, "excess": excess, "need": need,
             "reason": None if excess > need else f"peak exceeds the expansion bound by {excess} <= half the source {need}"}
 
 
 def trial_checks(kind: str, t: dict) -> dict:
-    """Spec criterion 2 bounds on one served conversion window (bytes from the instrument's own layer sizes)."""
+    """Spec criterion 2 bounds on one served conversion window (bytes from the instrument's own layer sizes).
+    v0.2.5: a failed fence is a measurement failure -- INCONCLUSIVE, and nothing derived from that window (its outcome,
+    the bounds, the post-clear drop) is judged; the would-be findings are recorded under `unjudged`."""
     w = t.get("window") or {}
     src, dst = t.get("source_layers"), t.get("dest_layers")
     fail, inc = [], []
+    if isinstance(w, dict) and w.get("fence_failed"):
+        unjudged = []
+        if "dest_layers" in t and dst is None:
+            unjudged.append(f"returned nothing (returned={t.get('returned')!r})")
+        if w.get("outcome") != "done":
+            unjudged.append(f"outcome {w.get('outcome')!r} ({w.get('reason')})")
+        return {"verdict": "INCONCLUSIVE", "fail": [], "bounds": {}, "margins": {}, "unjudged": unjudged,
+                "inconclusive": ["the window's fence failed (a measurement failure: readout unusable, not judged)"]}
     if "dest_layers" in t and dst is None:
         # the conversion ran and returned nothing (no destination): a candidate FAIL, never an unreadable record
         fail.append(f"the conversion returned nothing (no destination; returned={t.get('returned')!r}, outcome "
@@ -255,8 +617,6 @@ def trial_checks(kind: str, t: dict) -> dict:
     if any(not isinstance(w.get(k), int) for k in need) or not isinstance(src, list) or not isinstance(dst, list) \
             or not src or len(src) != len(dst):
         return {"verdict": "INCONCLUSIVE", "fail": [], "inconclusive": ["window / layer sizes unreadable"]}
-    if w.get("fence_failed"):
-        inc.append("the window's fence failed (readout unusable)")
     if w.get("kind") != KIND_WINDOW[kind]:
         fail.append(f"window kind {w.get('kind')!r} (need {KIND_WINDOW[kind]})")
     if w.get("outcome") != "done":
@@ -303,12 +663,84 @@ def trial_checks(kind: str, t: dict) -> dict:
             "bounds": bounds, "margins": margins}
 
 
-def identity_verdict(ident, *, completed: bool = True) -> dict:
+def old_reference_problems(ref) -> list:
+    """v0.2.5: the run's proof that the OLD reference (`_clone_prompt_cache_for_apc` and every function / class it reaches
+    inside mlx_vlm) is source-identical to the OLD pin: every compared item's NEW and OLD segment shas equal, none missing,
+    the recorded digest recomputing over the compared set. Empty: proven."""
+    if not isinstance(ref, dict):
+        return ["no OLD-reference source-identity proof recorded"]
+    items = ref.get("items")
+    if not isinstance(items, list) or not items:
+        return ["the OLD-reference proof compares nothing"]
+    p = []
+    for it in items:
+        if not isinstance(it, dict) or not isinstance(it.get("new_sha256"), str) or it.get("old_sha256") != it["new_sha256"]:
+            p.append(f"{(it or {}).get('name')!r}: source differs from (or is missing at) the OLD pin")
+        elif it.get("binding_differs"):
+            p.append(f"{it.get('name')!r}: the OLD pin binds {it['binding_differs'][:4]} otherwise (v0.2.6)")
+    unres = ref.get("unresolved")
+    if not isinstance(unres, list) or unres:
+        # v0.2.6: an unresolved dependency refuses (records before it carry the list; a missing one is not a proof)
+        p.append(f"unresolved dependencies in the OLD-reference walk: {unres if isinstance(unres, list) else 'unrecorded'}"
+                 [:300])
+    if ref.get("digest") != source_digest(items):
+        p.append("the OLD-reference digest does not recompute over its compared set")
+    if ref.get("identical") is not True:
+        p.append("the proof does not record identity")
+    return p
+
+
+def generator_problems(ident: dict) -> list:
+    """v0.2.5: both continuations ran the same shipped generator (recorded per leg: function, source sha, draft kind)."""
+    g = ident.get("generator") if isinstance(ident.get("generator"), dict) else None
+    if g is None or not all(isinstance(g.get(k), dict) for k in ("old", "new")):
+        return ["no per-leg generator record"]
+    o, n = g["old"], g["new"]
+    if not o.get("function") or not o.get("source_sha256") or o != n:
+        return [f"the legs ran different (or unrecorded) generators: {o} vs {n}"]
+    if o.get("draft_kind") != "mtp":
+        return [f"draft kind {o.get('draft_kind')!r} (need MTP engaged on both legs)"]
+    # v0.2.6: per-leg MTP counters (drafted / accepted), recorded where the generator exposes them (the drafter's
+    # speculative_total_* counters); a leg with zero accepted drafts (or no speculative round) is INCONCLUSIVE
+    m = ident.get("mtp")
+    if isinstance(m, dict):
+        p = []
+        for leg in ("old", "new"):
+            c = m.get(leg)
+            if c == "unavailable" or c is None:
+                continue                    # the generator exposes no counters: recorded, not judged
+            acc = c.get("accepted") if isinstance(c, dict) else None
+            if not (isinstance(acc, int) and acc > 0):
+                p.append(f"the {leg} leg accepted {acc!r} MTP drafts (drafted {(c or {}).get('drafted')!r}): MTP not "
+                         f"shown engaged")
+        return p
+    return []
+
+
+def identity_verdict(ident, *, completed: bool = True, old_reference=None, require_reference: bool = False) -> dict:
     """3(b). INCONCLUSIVE only for an instrument fault before the comparison (nothing recorded, or the run did not complete
     before the continuations); a counted structural difference is a FAIL whatever the ids; on a completed run, missing
-    continuation ids (incl. a NEW expansion that returned nothing) are a FAIL."""
+    continuation ids (incl. a NEW expansion that returned nothing) are a FAIL. v0.2.5 (`require_reference`): without the
+    OLD-reference source-identity proof, a bitwise (byte-view) comparison, or a shared generator record on both legs, the
+    comparison does not establish OLD/NEW identity -- INCONCLUSIVE (a FAIL still stands)."""
     if not isinstance(ident, dict) or not isinstance(ident.get("structure"), list) or not isinstance(ident.get("ids"), dict):
         return {"verdict": "INCONCLUSIVE", "reason": "3(b) not recorded", "fail": []}
+    if require_reference:
+        # v0.2.6: the proof is checked BEFORE 3(b) is graded -- without it nothing is graded (not even a structural
+        # difference: the reference itself is unproven)
+        ref_bad = old_reference_problems(old_reference)
+        if ref_bad:
+            return {"verdict": "INCONCLUSIVE", "fail": [], "reason": "3(b) not graded: the OLD-reference source-identity "
+                    "proof does not hold (" + "; ".join(ref_bad[:4]) + ")"}
+        r = identity_verdict(ident, completed=completed)
+        if r["verdict"] == "FAIL":
+            return r
+        why = generator_problems(ident)
+        if ident.get("compare") != BYTE_COMPARE:
+            why.append(f"tensors compared by {ident.get('compare')!r}, not {BYTE_COMPARE!r}")
+        if why:
+            return {**r, "verdict": "INCONCLUSIVE", "reason": "; ".join(why)}
+        return r
     counted = [d for d in ident["structure"] if not d.get("tail_only")]
     ids = ident["ids"]
     fail = []
@@ -348,6 +780,12 @@ def analyze(run: dict) -> dict:
             continue
         kp = known_positive_verdict(c.get("known_positive"))
         res = {"known_positive": kp, "trials": {}}
+        if kp.get("inconclusive"):
+            # v0.2.5: a known positive that is not a completed, fenced, source-released restore is a measurement failure;
+            # the cell's trials are not judged against an unvalidated instrument
+            out["inconclusive"].append(f"{name}: known positive not usable ({kp['reason']}): the cell's trials not judged")
+            out["cells"][name] = res
+            continue
         if kp["void"]:
             void.append(f"{name}: known positive void ({kp['reason']})")
             out["cells"][name] = res
@@ -362,7 +800,8 @@ def analyze(run: dict) -> dict:
             out["fail"] += [f"{name} {kind}: {x}" for x in r["fail"]]
             out["inconclusive"] += [f"{name} {kind}: {x}" for x in r["inconclusive"]]
         out["cells"][name] = res
-    out["identity_3b"] = identity_verdict(run.get("identity_3b"), completed=run.get("status") == "complete")
+    out["identity_3b"] = identity_verdict(run.get("identity_3b"), completed=run.get("status") == "complete",
+                                          old_reference=run.get("old_reference"), require_reference=True)
     if out["identity_3b"]["verdict"] == "FAIL":
         out["fail"] += [f"3(b): {x}" for x in out["identity_3b"]["fail"]]
     elif out["identity_3b"]["verdict"] == "INCONCLUSIVE":
@@ -604,6 +1043,10 @@ class Bench:
         self.pool.slots = [slot]
         return slot, state
 
+    def generator(self) -> dict:
+        from mlx_vlm.generate import ar
+        return generator_record(ar.generate_step, "mtp", self.drafter)
+
     def continuation(self, cache, feed: list, sampling: dict, eos: set) -> list:
         from mlx_vlm.generate import ar
         mx, w2 = self.mx, self.w2
@@ -612,13 +1055,35 @@ class Bench:
         if sampling.get("presence_penalty"):
             kw["presence_penalty"] = sampling["presence_penalty"]
         out = []
+        snap = mtp_snapshot(self.drafter)
         for t, _ in ar.generate_step(mx.array(feed)[None], self.model, None, None, prompt_cache=cache,
                                      max_tokens=CONT_TOKENS, prefill_step_size=w2.CHUNK, draft_model=self.drafter,
                                      draft_kind="mtp", seed=CONT_SEED, **w2.KV, **kw):
             out.append(int(t))
             if out[-1] in eos:
                 break
+        self.last_mtp = mtp_since(self.drafter, snap)      # v0.2.6: this leg's drafted / accepted counts
         return out
+
+
+def mtp_snapshot(drafter):
+    """The drafter's lifetime speculative counters (`mlx_vlm.speculative.common.speculative_stats_snapshot`), or None
+    when the generator exposes none (recorded `unavailable`)."""
+    try:
+        from mlx_vlm.speculative.common import speculative_stats_snapshot
+    except ImportError:
+        return None
+    return speculative_stats_snapshot(drafter)
+
+
+def mtp_since(drafter, snap):
+    """{rounds, accepted, drafted} since `snap` (`speculative_stats_since`: None counts when no speculative round ran),
+    or `unavailable` when the generator exposes no counters."""
+    if snap is None:
+        return "unavailable"
+    from mlx_vlm.speculative.common import speculative_stats_since
+    rounds, accepted, drafted = speculative_stats_since(drafter, snap)
+    return {"rounds": rounds, "accepted": accepted, "drafted": drafted}
 
 
 def _source_sha(fn) -> str | None:
@@ -627,6 +1092,28 @@ def _source_sha(fn) -> str | None:
         return sha256_bytes(inspect.getsource(fn).encode())
     except (OSError, TypeError):
         return None
+
+
+def source_refs(layers):
+    """Weak references to every source layer object (None when one cannot be weakly referenced: no evidence)."""
+    import weakref
+    try:
+        return [weakref.ref(x) for x in layers]
+    except TypeError:
+        return None
+
+
+def released(refs) -> bool | None:
+    """True when every weakly referenced source layer is gone; None without references (no evidence)."""
+    if not refs:
+        return None
+    return all(r() is None for r in refs)
+
+
+def generator_record(fn, draft_kind: str, drafter) -> dict:
+    """The continuation's generator, recorded per leg (v0.2.5: the shipped generator on both legs)."""
+    return {"function": f"{getattr(fn, '__module__', None)}.{getattr(fn, '__qualname__', None)}",
+            "source_sha256": _source_sha(fn), "draft_kind": draft_kind, "drafter": type(drafter).__name__}
 
 
 def pick(windows: list, kind: str) -> dict | None:
@@ -650,6 +1137,7 @@ def run_cell(b: Bench, layout: str, fx: dict, sampling: dict, eos: set, want_ide
     # -- the known positive: today's whole-cache restore, source unlinked inside the window
     holder = {"src": b.compact_copy(master)}
     src_l = layer_bytes(holder["src"])
+    refs = source_refs(holder["src"])
     b.settle()
 
     def kp(win):
@@ -657,10 +1145,12 @@ def run_cell(b: Bench, layout: str, fx: dict, sampling: dict, eos: set, want_ide
         out = b.floor_copy(holder["src"])
         holder["src"] = None
         gc.collect()
+        holder["released"] = released(refs)     # v0.2.5: evidence, read inside the window, that the source is gone
         return out
     out, wins = b.window(kp)
     cell["known_positive"] = {"window": pick(wins, "restore"), "windows": wins, "source_layers": src_l,
-                              "dest_layers": layer_bytes(out), "path": "apc._clone_prompt_cache_for_apc(min_capacity_tokens)"}
+                              "dest_layers": layer_bytes(out), "source_released": holder.get("released"),
+                              "path": "apc._clone_prompt_cache_for_apc(min_capacity_tokens)"}
     del out
     b.settle()
     cell["known_positive"]["verdict"] = known_positive_verdict(cell["known_positive"])
@@ -741,25 +1231,70 @@ def same_checkpoint(b: Bench, master, tokens: list, pids: list, sampling: dict, 
     if new is None:
         return {"structure": [{"path": "", "what": "NEW expansion returned None"}], "ids": {"old": None, "new": None}}
 
-    def eq(x, y):
-        return bool(mx.array_equal(x, y, equal_nan=True))
-
-    def used(x, y, off):
-        return x.ndim >= 3 and x.shape[2] >= off and bool(mx.array_equal(x[:, :, :off], y[:, :, :off], equal_nan=True))
+    eq, used = byte_equal(mx)          # v0.2.5: bitwise, through byte views
     structure = deep_diff(old, new, eq, used=used)
     feed = pids[len(tokens):]
+    gen = {"old": b.generator()}
     ids_old = b.continuation(old, feed, sampling, eos)
+    mtp = {"old": getattr(b, "last_mtp", "unavailable")}
     del old
     b.settle()
+    gen["new"] = b.generator()
     ids_new = b.continuation(new, feed, sampling, eos)
+    mtp["new"] = getattr(b, "last_mtp", "unavailable")
     del new
     b.clear_store()
-    return {"structure": structure, "ids": {"old": ids_old, "new": ids_new}, "feed": feed, "seed": CONT_SEED,
+    return {"structure": structure, "compare": BYTE_COMPARE, "generator": gen, "mtp": mtp,
+            "ids": {"old": ids_old, "new": ids_new}, "feed": feed, "seed": CONT_SEED,
             "old_path": "apc._clone_prompt_cache_for_apc(compact copy, min_capacity_tokens=262144)",
             "new_path": "SerialSlotPool._expand (parked copy)"}
 
 
-def cmd_run(a) -> int:
+def proof_old_pin(proof: dict) -> str | None:
+    return (((proof.get("gitlinks") or {}).get("old") or {}).get("src/mlx-vlm"))
+
+
+OLD_REPO = Path(__file__).resolve().parents[2] / "src" / "mlx-vlm"   # the stack's mlx-vlm submodule (its object store)
+
+
+# v0.2.6: the shipped cache types the OLD reference copies, walked explicitly (their methods dispatch through the cache
+# objects, which no name in `_clone_prompt_cache_for_apc` reaches statically)
+REFERENCE_STARTS = ("mlx_vlm.apc:_clone_prompt_cache_for_apc", "mlx_vlm.models.cache:KVCache",
+                    "mlx_vlm.models.cache:ArraysCache", "mlx_vlm.models.cache:CacheList",
+                    "mlx_vlm.models.cache:PreallocKVCache", "mlx_vlm.turboquant:TurboQuantKVCache")
+
+
+def merged_identity(starts, read_old, old_pin: str | None, package: str = "mlx_vlm") -> dict:
+    """`source_identity` from every start (`module:name`), merged: the union of the compared items and of the unresolved
+    dependencies; a start that cannot be imported is unresolved (never identical)."""
+    import importlib
+    items, unresolved = {}, set()
+    for s in starts:
+        mod, name = s.split(":")
+        try:
+            obj = getattr(importlib.import_module(mod), name)
+        except (ImportError, AttributeError) as e:
+            unresolved.add(f"{s}: cannot be imported ({type(e).__name__}: {e})")
+            continue
+        r = source_identity(obj, read_old, package=package, old_pin=old_pin)
+        for i in r["items"]:
+            items.setdefault(i["name"], i)
+        unresolved.update(r["unresolved"])
+    its = sorted(items.values(), key=lambda i: i["name"])
+    differ = [i["name"] for i in its if i["old_sha256"] != i["new_sha256"] or i.get("binding_differs")]
+    return {"old_pin": old_pin, "package": package, "starts": list(starts), "start": starts[0],
+            "compared": [i["name"] for i in its], "items": its, "differ": differ, "unresolved": sorted(unresolved),
+            "digest": source_digest(its), "identical": bool(its) and not differ and not unresolved,
+            "method": "source_identity from each start, merged (v0.2.6: the shipped cache types walked explicitly)"}
+
+
+def old_reference_proof(old_pin: str, old_repo: Path) -> dict:
+    """The OLD reference's source-identity proof against the OLD pin, from the loaded NEW code (v0.2.5; v0.2.6: from
+    `_clone_prompt_cache_for_apc` and the shipped cache types, both pins' bindings resolved)."""
+    return merged_identity(REFERENCE_STARTS, git_show_reader(old_repo, old_pin), old_pin)
+
+
+def cmd_run(a, reference_fn=None) -> int:
     out = Path(a.out)
     try:
         for p in (out, out.with_name(out.name + ".aborted.json")):
@@ -775,8 +1310,16 @@ def cmd_run(a) -> int:
         bids = [x for x in a.boundaries.split(",") if x]
         if not set(layouts) <= set(LAYOUTS) or not set(bids) <= set(BOUNDARIES):
             bad.append(f"--layouts {layouts} / --boundaries {bids}")
+        old_pin = proof_old_pin(proof)
+        if not old_pin:
+            bad.append("the proof records no OLD src/mlx-vlm pin")
         if bad:
             raise Refused("; ".join(bad))
+        # v0.2.5: the OLD reference must be source-identical to the OLD pin, proven before any GPU work, else refuse
+        old_ref = (reference_fn or old_reference_proof)(old_pin, Path(getattr(a, "old_repo", None) or OLD_REPO))
+        if not old_ref.get("identical"):
+            raise Refused(f"the OLD reference is not source-identical to the OLD pin {old_pin[:12]}: differ "
+                          f"{(old_ref.get('differ') or [])[:6]} (compared {len(old_ref.get('compared') or [])})")
         import m86_w2_teacher_forced as w2
         sampling = w2.deployed_params()
         sys.path.insert(0, str(Path(__file__).resolve().parent))
@@ -786,7 +1329,7 @@ def cmd_run(a) -> int:
         return EXIT_REFUSED
     rec = {"schema": SCHEMA_RUN, "bindings": {"proof_sha256": proof_sha, "fixtures_sha256": fsha, "fork_sha": fork_sha},
            "script_sha256": sha256_file(__file__), "started": now(), "layouts": layouts, "boundaries": bids,
-           "sampling": sampling, "status": "running", "cells": []}
+           "sampling": sampling, "status": "running", "cells": [], "old_reference": old_ref}
     partial = out.with_suffix(".partial.json")
     rc = EXIT_PASS
     try:
@@ -843,8 +1386,16 @@ def cmd_analyze(a) -> int:
         print(f"REFUSED: {e}", file=sys.stderr)
         return EXIT_REFUSED
     res = analyze(run)
+    me = sha256_file(__file__)
+    # v0.2.5 reproducibility: the verdict's own script sha, each judged record's sha and the run's instrument sha (a run
+    # from another instrument version is reported, not refused)
     write_new(out, {"schema": SCHEMA_VERDICT, "at": now(), "fixtures_sha256": fsha, "run_sha256": rsha,
-                    "script_sha256": sha256_file(__file__), "margin_bytes": M, **res})
+                    "script_sha256": me, "records": {"fixtures": fsha, "run": rsha},
+                    "instrument_sha256": {"run": run.get("script_sha256"), "fixtures": fdoc.get("script_sha256"),
+                                          "verdict": me},
+                    "other_instrument": sorted(k for k, v in (("run", run.get("script_sha256")),
+                                                              ("fixtures", fdoc.get("script_sha256"))) if v != me),
+                    "margin_bytes": M, **res})
     print(json.dumps({k: res.get(k) for k in ("verdict", "void", "fail")}))
     return VERDICT_RC[res["verdict"]]
 
@@ -861,6 +1412,8 @@ def main(argv=None) -> int:
     p.add_argument("--out", required=True)
     p.add_argument("--layouts", default=",".join(LAYOUTS))
     p.add_argument("--boundaries", default=",".join(BOUNDARIES))
+    p.add_argument("--old-repo", default=str(OLD_REPO),
+                   help="the git repository holding the OLD mlx-vlm pin (default: the stack's src/mlx-vlm submodule)")
     p = sub.add_parser("analyze")
     p.add_argument("--fixtures", required=True)
     p.add_argument("--run", required=True)

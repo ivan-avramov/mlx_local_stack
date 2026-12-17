@@ -92,7 +92,9 @@ def test_known_positive_strict_half_with_uneven_layers(extra, void):
     src = [10 * MIB, 50 * MIB, 20 * MIB, 20 * MIB]
     end = 10 * G
     bound = end + max(src) + I1.M
-    kp = {"window": {"peak": bound + sum(src) // 2 + extra, "end_active": end}, "source_layers": src}
+    # v0.2.5: a known positive counts only from a completed, fenced restore window with the source released
+    kp = {"window": {"kind": "restore", "outcome": "done", "fence_failed": False, "peak": bound + sum(src) // 2 + extra,
+                     "end_active": end}, "source_layers": src, "source_released": True}
     assert I1.known_positive_verdict(kp)["void"] is void
 
 
@@ -186,10 +188,13 @@ def test_calibration_with_a_failed_fence_is_void():
 
 # ---- [N] run order: the calibration runs before any weights load; a failed calibration stops the run (rc 5, VOID)
 def test_failed_calibration_stops_before_weights_load(tmp_path, monkeypatch):
-    proof = S.dump(tmp_path / "proof.json", {"gitlinks": {"new": {"src/mlx-vlm": "f" * 40}}})
+    # v0.2.5: the run refuses (rc 2) before calibrating unless the proof names the OLD pin and the OLD reference is proven
+    proof = S.dump(tmp_path / "proof.json", {"gitlinks": {"new": {"src/mlx-vlm": "f" * 40}, "old": {"src/mlx-vlm": "a" * 40}}})
     fx = tmp_path / "fx.json"
     I1.cmd_freeze(argparse.Namespace(proof=str(proof), out=str(fx)), tokenizer=S.FakeTok(), corpus_fn=T.corpus_fn,
                   fork_sha_fn=lambda: "f" * 40)
+    items = [{"name": "mlx_vlm.apc:_clone_prompt_cache_for_apc", "new_sha256": "c" * 64, "old_sha256": "c" * 64}]
+    reference = {"items": items, "digest": I1.source_digest(items), "identical": True, "unresolved": []}
     fake_w2 = types.ModuleType("m86_w2_teacher_forced")
     fake_w2.deployed_params = lambda: {"temperature": 0.6}
     fake_id = types.ModuleType("m86_w4_c1_identity")
@@ -206,7 +211,8 @@ def test_failed_calibration_stops_before_weights_load(tmp_path, monkeypatch):
     monkeypatch.setattr(I1, "calibrate", lambda: dict(bad, verdict=I1.calibration_verdict(bad)))
     monkeypatch.setattr(I1, "Bench", bench)
     out = tmp_path / "run.json"
-    a = argparse.Namespace(proof=str(proof), fixtures=str(fx), out=str(out), layouts="tq4,fp16", boundaries="32k,128k,255k")
-    assert I1.cmd_run(a) == I1.EXIT_VOID
+    a = argparse.Namespace(proof=str(proof), fixtures=str(fx), out=str(out), layouts="tq4,fp16", boundaries="32k,128k,255k",
+                           old_repo=str(tmp_path))
+    assert I1.cmd_run(a, reference_fn=lambda pin, repo: dict(reference, old_pin=pin)) == I1.EXIT_VOID
     assert seen["bench"] == 0
     assert json.loads(out.read_text())["status"] == "void"

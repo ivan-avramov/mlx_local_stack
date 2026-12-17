@@ -8,7 +8,7 @@ import pytest
 
 from bench import m87_s1_served as MS
 from bench.tests.m87_s1_checker.test_checker_round2 import world, runs, _set_boundary  # noqa: F401
-from bench.tests.m87_s1_checker.test_checker_served import recs, verdict, rows
+from bench.tests.m87_s1_checker.test_checker_served import recs, verdict, rows, set_reply
 
 
 def skew(rr, arm, rid, proc=1, d=1):
@@ -54,8 +54,7 @@ def test_an_independent_fail_stands(world, runs):
     rr = recs(runs)
     skew(rr, "new2", "edit/E/t2", 1, 3)
     for r in rows(rr["new2"], "tool/D/t1"):
-        r["identity"]["content_sha256"] = "9" * 64
-        r["identity_sha256"] = MS.sha256_bytes(MS.canon(r["identity"]))
+        set_reply(r, "reasoning", "a diverged thought")           # the reply and its digest (v0.2.5)
     assert verdict(world, rr)["overall"] == "FAIL"
 
 
@@ -69,7 +68,7 @@ def test_a_mismatch_in_one_case_does_not_blind_the_other_cases(world, runs):
         row["partition"] = [0, row["route"]["prefill_tokens"], row["route"]["replayed_tokens"]]
         f = next(q for q in world["schedule_doc"]["requests"] if q["id"] == "alt/A/t2")
         tid = list(world["ids"]["alt/A/t2"][: f["fixed_len"]]) + row["prompt_ids_tail"]
-        row["prefix_fingerprint"] = MS.fingerprint(tid, 0)
+        row["expected_prefix_sha256"] = MS.fingerprint(tid, 0)
         row["cached_tokens"] = 0
     v = verdict(world, rr)
     assert v["checks"]["expectations_new1"]["verdict"] == "FAIL"

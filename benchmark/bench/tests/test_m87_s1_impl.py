@@ -50,7 +50,8 @@ def ctx(world):
 
 def verdict(world, recs):
     sdoc, ssha, ids, isha, proof, psha = ctx(world)
-    return MS.compare(recs, sdoc, ssha, ids, isha, proof, psha)
+    # v0.2.5: compare refuses without V's tokenizer (no prompt-only fallback): the fake world's tokenizer
+    return MS.compare(recs, sdoc, ssha, ids, isha, proof, psha, tokenizer=S.FakeTok(), source_reader=world["source_reader"])
 
 
 def rows(rec, rid):
@@ -66,9 +67,17 @@ def sent_ids(world, row):
 def set_route(world, row, route, b):
     row["route"]["route"], row["route"]["restored_tokens"] = route, b
     row["partition"] = [b, row["route"]["prefill_tokens"], row["route"]["replayed_tokens"]]
-    row["prefix_fingerprint"] = MS.fingerprint(sent_ids(world, row), b)
+    row["expected_prefix_sha256"] = MS.fingerprint(sent_ids(world, row), b)     # v0.2.5 label
     if row.get("cached_tokens") is not None:
         row["cached_tokens"] = b
+
+
+def set_reply(row, field, text):
+    """v0.2.5: a different served response is a different stored reply AND its digest (a digest alone is a corrupted
+    record, refused)."""
+    row["reply"][field] = text
+    row["identity"][f"{field}_sha256"] = MS.reply_digest(field, text)
+    row["identity_sha256"] = MS.sha256_bytes(MS.canon(row["identity"]))
 
 
 # ================================================================================================ registry / arms
@@ -295,13 +304,15 @@ def test_clean_records_pass(world, records):
 def test_cmd_compare_exit_codes(world, records, tmp_path):
     paths = {arm: S.dump(tmp_path / f"{arm}.json", rec) for arm, rec in records.items()}
     a = argparse.Namespace(schedule=str(world["schedule"]), proof=str(world["proof"]), out=str(tmp_path / "v.json"),
+                           tokenizer_factory="bench.tests.m87_s1_impl_support:fake_tok",
                            **{arm: str(p) for arm, p in paths.items()})
-    assert MS.cmd_compare(a) == MS.EXIT_PASS
-    assert MS.cmd_compare(a) == MS.EXIT_REFUSED      # out exists
+    sr = world["source_reader"]
+    assert MS.cmd_compare(a, source_reader=sr) == MS.EXIT_PASS
+    assert MS.cmd_compare(a, source_reader=sr) == MS.EXIT_REFUSED      # out exists
     bad = S.deep(records["new2"])
     set_route(world, rows(bad, "alt/A/t1")[0], "bypass", 0)
     a.new2, a.out = str(S.dump(tmp_path / "b.json", bad)), str(tmp_path / "v2.json")
-    assert MS.cmd_compare(a) == MS.EXIT_VOID
+    assert MS.cmd_compare(a, source_reader=sr) == MS.EXIT_VOID
 
 
 def test_run_refuses_before_launch(world, tmp_path):
@@ -396,8 +407,7 @@ def test_apc_problems_disk_tier_and_old_serial():
 def test_one_digest_changed_fails(world, records):
     recs = S.deep(records)
     for r in rows(recs["new1"], "alt/A/t1"):            # a cold first turn: compared under (a) and (c)
-        r["identity"]["content_sha256"] = "0" * 64
-        r["identity_sha256"] = MS.sha256_bytes(MS.canon(r["identity"]))
+        set_reply(r, "reasoning", "a different thought")     # a different served response (reasoning: never carried)
     v = verdict(world, recs)
     assert v["overall"] == "FAIL"
     assert "alt/A/t1" in v["checks"]["a_new1"]["fail"] and "alt/A/t1" in v["checks"]["c_new1"]["fail"]
@@ -413,8 +423,7 @@ def test_a_digest_not_hashing_its_identity_refuses(world, records):
 def test_repeat_difference_is_inconclusive(world, records):
     recs = S.deep(records)
     r = rows(recs["new1"], "alt/A/t1")[1]
-    r["identity"]["content_sha256"] = "2" * 64
-    r["identity_sha256"] = MS.sha256_bytes(MS.canon(r["identity"]))
+    set_reply(r, "reasoning", "the repeat thought otherwise")
     v = verdict(world, recs)
     assert v["overall"] == "INCONCLUSIVE"
     assert v["checks"]["a_new1"]["items"]["alt/A/t1"]["verdict"] == "INCONCLUSIVE"
@@ -433,7 +442,7 @@ def test_equal_length_wrong_prefix_fingerprint_refuses(world, records):
     b = r["route"]["restored_tokens"]
     wrong = list(world["ids"]["edit/E/t2"][:b])
     wrong[-1] += 1
-    r["prefix_fingerprint"] = MS.sha256_bytes(MS.canon(wrong))
+    r["expected_prefix_sha256"] = MS.sha256_bytes(MS.canon(wrong))
     with pytest.raises(MS.Refused, match="fingerprint"):
         verdict(world, recs)
 
@@ -523,10 +532,11 @@ def _rebind(world, rec, rid):
         replies = {r["id"]: r["reply"] for r in p["rows"] if r.get("reply") is not None}
         row = next(r for r in p["rows"] if r["id"] == rid)
         body = MS.fill_body(f["body"], replies)
-        tid = MS.templated_ids(S.FakeTok(), body["messages"], body.get("tools"))
+        tid = MS.templated_ids(S.FakeTok(), body["messages"], body.get("tools"),
+                               world["schedule_doc"].get("template_kwargs"))
         row.update(sent_body_sha256=MS.sha256_bytes(MS.canon(body)), ids_sha256=MS.sha256_bytes(MS.canon(tid)),
                    prompt_tokens_templated=len(tid), prompt_ids_tail=tid[f["fixed_len"]:],
-                   prefix_fingerprint=MS.fingerprint(tid, row["route"]["restored_tokens"]))
+                   expected_prefix_sha256=MS.fingerprint(tid, row["route"]["restored_tokens"]))
 
 
 def test_rows_carry_their_sent_body_reply_and_rates(world, records):
@@ -554,7 +564,7 @@ def test_a_sent_body_not_built_from_the_arm_replies_refuses(world, records):
 def test_a_history_difference_between_arms_is_reported_not_compared(world, records):
     recs = S.deep(records)
     for r in rows(recs["new1"], "alt/A/t1"):
-        r["reply"]["content"] = "a different served reply"
+        set_reply(r, "content", "a different served reply")
     _rebind(world, recs["new1"], "alt/A/t2")
     v = verdict(world, recs)
     for check in ("a_new1", "c_new1"):
@@ -566,8 +576,9 @@ def test_an_empty_response_on_both_arms_is_not_a_witness(world, records):
     recs = S.deep(records)
     for arm in MS.ARMS:
         for r in rows(recs[arm], "alt/A/t1"):
-            r["identity"]["content_sha256"] = r["identity"]["reasoning_sha256"] = MS.EMPTY_SHA256
-            r["identity_sha256"] = MS.sha256_bytes(MS.canon(r["identity"]))
+            set_reply(r, "content", "")
+            set_reply(r, "reasoning", "")
+        _rebind(world, recs[arm], "alt/A/t2")              # the next turn carried the empty reply
     v = verdict(world, recs)
     item = v["checks"]["a_new1"]["items"]["alt/A/t1"]
     assert item["verdict"] == "INCONCLUSIVE" and "empty" in item["reason"]
@@ -656,6 +667,11 @@ def test_exact_bound_admits_a_boundary_past_a_carried_reply(world, records):
     assert _bound_msgs(v, "new1", "branch/F/t3") and v["checks"]["expectations_new1"]["verdict"] == "FAIL"
 
 
+def exact_with_history(sdoc, ids, by):
+    """The exact bound `compare` enforces (v0.2.5: always with the worker's retained histories, the fake tokenizer)."""
+    return MS.exact_hi(sdoc, ids, by, MS.history_renderings(sdoc, ids, by, S.FakeTok(), sdoc.get("template_kwargs")))
+
+
 def _synthetic(prompts: dict, gens: dict):
     """A one-case schedule with the given prompt ids (no carries: the whole ids are the fixed prefix) and recorded
     completion_tokens (None: not recorded)."""
@@ -664,27 +680,26 @@ def _synthetic(prompts: dict, gens: dict):
     return {"requests": reqs}, dict(prompts), rows_
 
 
-def test_exact_bound_extends_into_the_cached_generation_only_past_the_whole_prompt():
-    """A request diverging INSIDE an earlier request's reply (it holds the earlier prompt whole, then a templated reply
-    that matches the cached generation for a while): every boundary up to the earlier prompt + its generated span (+
-    HI_SLACK) is legitimate. A request diverging inside the earlier prompt gets no generated span."""
+def test_exact_bound_gives_no_credit_for_an_earlier_generated_span():
+    """v0.2.5 (replaces the v0.2.4 generated-span test): an earlier request's generated ids are not observed, so a request
+    holding the earlier prompt whole gets no credit for its completion_tokens -- the bound is the common prefix with the
+    earlier sent ids (or its retained history, when there is one) + HI_SLACK, whatever completion_tokens recorded."""
     j = list(range(100))
-    inside = j + [1000 + k for k in range(30)] + [9] * 50          # diverges 30 tokens into j's cached generation
+    inside = j + [1000 + k for k in range(30)] + [9] * 50          # diverges 30 tokens into j's (unobserved) generation
     edit = j[:60] + [7] * 80                                        # diverges inside j's prompt
     sdoc, ids, rows_ = _synthetic({"j": j, "inside": inside, "edit": edit}, {"j": 200, "inside": 10, "edit": 10})
     his = MS.exact_hi(sdoc, ids, rows_)
     assert his["j"] == (MS.HI_SLACK, None)
-    assert his["inside"] == (100 + 200 + MS.HI_SLACK, "j")          # admits 100 + 30 (the true divergence) and more
+    assert his["inside"] == (100 + MS.HI_SLACK, "j")                # was 100 + 200 + HI_SLACK under v0.2.4
     assert his["edit"] == (60 + MS.HI_SLACK, "j")
     sdoc, ids, rows_ = _synthetic({"j": j, "inside": inside}, {"j": None})
-    assert MS.exact_hi(sdoc, ids, rows_)["inside"][0] == 100 + MS.MAX_TOKENS + MS.HI_SLACK   # not recorded: MAX_TOKENS
+    assert MS.exact_hi(sdoc, ids, rows_)["inside"][0] == 100 + MS.HI_SLACK   # nor MAX_TOKENS when not recorded
     req = {"id": "inside", "kind": "normal", "expect": {"new1": {"route": ["live"], "lo": 0, "require_windows": [],
            "require_any_windows": [], "forbid_windows": [], "require_losses": [], "forbid_losses": []}}}
-    hi = his["inside"]
-    for b, ok in ((130, True), (300 + MS.HI_SLACK, True), (300 + MS.HI_SLACK + 1, False)):
+    for b, ok in ((100, True), (100 + MS.HI_SLACK, True), (100 + MS.HI_SLACK + 1, False), (130 + MS.HI_SLACK, False)):
         row = {"route": {"route": "live", "restored_tokens": b}, "cached_tokens": b, "telemetry_problems": [],
                "apc_memory": {"windows": [], "losses": []}}
-        v, _ = MS.cell_violations("new1", req, row, hi)
+        v, _ = MS.cell_violations("new1", req, row, his["inside"])
         assert (not v) is ok, (b, v)
 
 
@@ -720,7 +735,7 @@ def test_frozen_hi_is_not_enforced_the_exact_bound_is(world, records):
     recs = S.deep(records)
     by = {r["id"]: r for r in recs["new1"]["processes"][0]["rows"]}
     rid = "branch/F/t4"
-    exact = MS.exact_hi(sdoc, ids, by)[rid][0]
+    exact = exact_with_history(sdoc, ids, by)[rid][0]
     frozen = next(r for r in sdoc["requests"] if r["id"] == rid)["expect"]["new1"]["hi"]
     assert frozen > exact
     set_route(world, _row1(recs["new1"], rid), "live", exact + 1)
@@ -757,8 +772,28 @@ def W_(kind, **kw):
     return S.FakeLive.win(kind, **kw)
 
 
+def full_set(ws: list) -> list:
+    """v0.2.5: a request's window set runs contiguously admission -> retire: wrap the given windows (each starting where
+    the one before ended) in an admission window ending where the first starts and a retire window starting where the
+    last ends."""
+    first, last = ws[0], ws[-1]
+    adm = W_("admission", start=first["start_active"], cache=first["start_cache"], peak=first["start_active"])
+    ret = W_("retire", start=last["end_active"], cache=last["end_cache"], peak=last["end_active"])
+    return [adm, *ws, ret]
+
+
+def window_facts(ws: list) -> dict:
+    """Fix 8b (F16): the route / completion facts a gate row carries, consistent with its windows."""
+    kinds = {w.get("kind") for w in ws if isinstance(w, dict)}
+    restored = "restore" in kinds
+    return {"route": {"route": "apc" if restored else "live", "restored_tokens": 40 if restored else 0,
+                      "prefill_tokens": 50 if "prefill" in kinds else 0},
+            "identity": {"completion_tokens": 10 if "decode" in kinds else 0}}
+
+
 def cap_rows(*windows_per_row, limit=MS.LIMIT_BYTES):
-    return [{"id": f"r{i}", "apc_memory": {"windows": list(ws), "limit_bytes": limit}} for i, ws in enumerate(windows_per_row)]
+    return [{"id": f"r{i}", "prompt_tokens": 100, "frozen_prompt_tokens": 100, **window_facts(list(ws)),
+             "apc_memory": {"windows": full_set(list(ws)), "limit_bytes": limit}} for i, ws in enumerate(windows_per_row)]
 
 
 def gate(rows_, **kw):
@@ -773,7 +808,7 @@ def test_capacity_gate_at_below_above_the_limit():
     assert MS.window_bound(at) == lim
     assert gate(cap_rows([at]))["verdict"] == "PASS"
     below = W_("prefill", start=1 << 30, peak=2 << 30)
-    assert gate(cap_rows([below, at]))["verdict"] == "PASS"
+    assert gate(cap_rows([below], [at]))["verdict"] == "PASS"      # v0.2.5: each request's own contiguous set
     above = W_("prefill", start=lim - (2 << 30), peak=lim - (1 << 30) + 1, cache=1 << 30, limit=1 << 30)
     g = gate(cap_rows([below], [above]))
     assert g["verdict"] == "FAIL" and g["max_bound_bytes"] == lim + 1
@@ -802,24 +837,31 @@ def passing_calibration(**over):
     return cal(**over)
 
 
-def capacity_doc(n_tokens=1000):
-    reqs, bodies = [], {}
-    for phase, chat, turn, idle in MS.CAP_LAYOUT:
-        b = {"model": MS.MODEL, "messages": [{"role": "user", "content": f"{chat}{turn}"}], "max_tokens": 32,
-             "temperature": 0.0, "seed": 0, "stream": False}
-        sha = MS.sha256_bytes(MS.canon(b))
-        bodies[sha] = b
-        reqs.append({"id": MS.cap_rid(phase, chat, turn), "phase": phase, "chat": chat, "turn": turn, "idle_before_s": idle,
-                     "body_sha256": sha, "frozen_prompt_tokens": n_tokens + 50 * turn,
-                     "headers": {"x-session-id": f"s-{chat}"}})
-    return {"schema": MS.SCHEMA_CAPACITY, "requests": reqs, "bodies": bodies}
+def capacity_doc(template_kwargs=None):
+    """A frozen roster in the validated shape (fix round 8, v0.2.6: AT S35-P2's registered sizes, its media-free proof the
+    FakeTok re-rendering's own counts / id digests -- the runner re-renders before launch): layout, bodies, one session per
+    chat, the template kwargs it was sized with."""
+    return S.capacity_doc_rendered(template_kwargs if template_kwargs is not None else {"enable_thinking": True})
 
 
-def run_capacity(world, tmp_path, arm, cal_doc, **knobs):
-    cdoc = capacity_doc()
-    assert MS.capacity_doc_problems(cdoc) == []
+def arm_tkw(world, arm):
+    return MS.served_template_kwargs(MS.s34.registry_entry(world["arms"][arm] / MS.REGISTRY)[1])
+
+
+def i1_record(world, arm, cal_doc, **over):
+    """The I1 run record the calibration binds to: its MLX version and mlx-vlm fork = the arm's runtime."""
+    from bench.tests.test_m87_s1_impl_transient import i1_run
+    vlm = MS.s34.arm_pins(world["arms"][arm])["submodules"]["src/mlx-vlm"]["checked_out"]
+    return i1_run(cal_doc, **{"mlx": S.FAKE_MLX, "fork": vlm, **over})
+
+
+def run_capacity(world, tmp_path, arm, cal_doc, cdoc=None, cal_over=None, **knobs):
+    cdoc = cdoc if cdoc is not None else capacity_doc(template_kwargs=arm_tkw(world, arm))
+    assert MS.capacity_doc_problems(cdoc) == [] or cdoc.get("_bad")
+    cdoc.pop("_bad", None)
     cpath = S.dump(tmp_path / "capacity.json", cdoc)
-    calp = S.dump(tmp_path / "cal.json", {"calibration": cal_doc}) if cal_doc is not None else None
+    calp = S.dump(tmp_path / "cal.json", i1_record(world, arm, cal_doc, **(cal_over or {}))) if cal_doc is not None \
+        else None
     out = tmp_path / f"cap-{arm}.json"
     fakes = {}
 
@@ -832,8 +874,13 @@ def run_capacity(world, tmp_path, arm, cal_doc, **knobs):
     a = argparse.Namespace(arm=arm, arm_worktree=str(world["arms"][arm]), proof=str(world["proof"]), out=str(out),
                            capacity=str(cpath), calibration=str(calp) if calp else "", timeout=60.0, ready_timeout=5.0,
                            worker_log=None)
-    rc = MS.cmd_capacity(a, live_factory=factory)
+    rc = MS.cmd_capacity(a, live_factory=factory, **cap_render_inputs())
     return rc, out, fakes.get("f")
+
+
+def cap_render_inputs() -> dict:
+    """v0.2.6: the capacity runner re-renders every body before launch with V's tokenizer and config (here the fakes')."""
+    return {"tokenizer": S.FakeTok(), "v_config": S.CAP_CFG}
 
 
 def test_capacity_new2_runs_both_phases_and_passes(world, tmp_path):
@@ -933,7 +980,7 @@ def test_a_token_parity_mismatch_never_fails_a_violation(world, records):
     sdoc, ssha, ids, isha, proof, psha = ctx(world)
     recs = S.deep(records)
     rid = "branch/F/t4"
-    exact = MS.exact_hi(sdoc, ids, {r["id"]: r for r in recs["new1"]["processes"][0]["rows"]})[rid][0]
+    exact = exact_with_history(sdoc, ids, {r["id"]: r for r in recs["new1"]["processes"][0]["rows"]})[rid][0]
     set_route(world, _row1(recs["new1"], rid), "live", exact + 1)
     assert verdict(world, recs)["checks"]["expectations_new1"]["verdict"] == "FAIL"
     _skew(recs["new1"], rid, 1, process=1)

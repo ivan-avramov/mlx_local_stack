@@ -30,7 +30,7 @@ def calibration(*, resident_bound_missed=False, edge_visible=False, peak_missed=
     st = a0
     end_cache = 2 * G if edge_visible else 0
     w = {"kind": "prefill", "start_active": st, "start_cache": 0, "end_active": st, "end_cache": end_cache,
-         "peak": st + (0 if peak_missed else I1.SPIKE), "fence_failed": False}
+         "peak": st + (0 if peak_missed else I1.SPIKE), "fence_failed": False, "cache_limit": G}
     w["resident_bound"] = st if resident_bound_missed else max(st, st + end_cache, w["peak"] + max(0, end_cache, G))
     return {"known_bytes": known, "spike_bytes": I1.SPIKE, "tolerance_bytes": I1.TOL, "readings": r, "spike": {"window": w}}
 
@@ -40,7 +40,23 @@ def known_positive(void=False) -> dict:
     end = 10 * G
     bound = end + max(src) + I1.M
     excess = sum(src) // 2 + (-1 if void else 1)
-    return {"window": {"kind": "restore", "peak": bound + excess, "end_active": end}, "source_layers": src}
+    return {"window": {"kind": "restore", "peak": bound + excess, "end_active": end, "outcome": "done", "reason": None,
+                       "fence_failed": False}, "source_layers": src, "source_released": True}
+
+
+def identity_ok(old=(1, 2, 3), new=(1, 2, 3), structure=()) -> dict:
+    gen = {"function": "mlx_vlm.generate.ar.generate_step", "source_sha256": "ab" * 32, "draft_kind": "mtp",
+           "drafter": "MTPDrafter"}
+    return {"structure": list(structure), "ids": {"old": list(old), "new": list(new)}, "compare": I1.BYTE_COMPARE,
+            "generator": {"old": dict(gen), "new": dict(gen)}}
+
+
+def old_reference() -> dict:
+    items = [{"name": "mlx_vlm.apc:_clone_prompt_cache_for_apc", "path": "mlx_vlm/apc.py", "new_sha256": "cd" * 32,
+              "old_sha256": "cd" * 32}]
+    return {"old_pin": "4cd6fd40", "items": items, "compared": [i["name"] for i in items], "differ": [],
+            "binding_differs": [], "unresolved": [],               # v0.2.6: both pins' bindings resolved
+            "digest": I1.source_digest(items), "identical": True}
 
 
 def trial(kind: str, **over) -> dict:
@@ -80,8 +96,7 @@ def run_record(cells=None, identity=None, status="complete", cal=None) -> dict:
     return {"schema": I1.SCHEMA_RUN, "status": status, "calibration": cal or calibration(),
             "cells": [{"layout": lay, "boundary_id": b, "known_positive": known_positive(),
                        "trials": {k: trial(k) for k in I1.KINDS}} for lay, b in cells],
-            "identity_3b": identity if identity is not None else {"structure": [], "ids": {"old": [1, 2, 3],
-                                                                                          "new": [1, 2, 3]}}}
+            "identity_3b": identity if identity is not None else identity_ok(), "old_reference": old_reference()}
 
 
 # ================================================================================================== calibration
@@ -119,7 +134,8 @@ def test_failed_calibration_voids_the_run():
 def test_known_positive_threshold():
     assert I1.known_positive_verdict(known_positive())["void"] is False
     assert I1.known_positive_verdict(known_positive(void=True))["void"] is True
-    assert I1.known_positive_verdict(None)["void"] is True
+    # v0.2.5: an unreadable known positive is a measurement failure (inconclusive), not a void
+    assert I1.known_positive_verdict(None)["inconclusive"] is True
 
 
 def test_void_known_positive_voids_the_run():
@@ -219,7 +235,7 @@ def test_identity_3b():
                              "ids": {"old": [1], "new": [1]}})
     assert v["verdict"] == "PASS" and v["tail_only"] == 1
     assert I1.identity_verdict(None)["verdict"] == "INCONCLUSIVE"
-    assert I1.analyze(run_record(identity={"structure": [], "ids": {"old": [1], "new": [2]}}))["verdict"] == "FAIL"
+    assert I1.analyze(run_record(identity=identity_ok(old=[1], new=[2])))["verdict"] == "FAIL"
 
 
 # ================================================================================================ sizing / diff
@@ -335,9 +351,19 @@ def test_module_imports_no_mlx():
     importlib.invalidate_caches()
 
 
+def i1_run(cal, *, mlx="0.32.4", fork="b" * 40) -> dict:
+    """The I1 run record shape the served gate binds to (schema, status, bindings.fork_sha, calibration.mlx)."""
+    return {"schema": I1.SCHEMA_RUN, "status": "complete", "script_sha256": "5" * 64,
+            "bindings": {"fork_sha": fork}, "calibration": {**cal, "mlx": mlx}}
+
+
+RUNTIME = {"mlx": "0.32.4", "mlx_vlm": {"revision": "b" * 40}}
+
+
 def test_calibration_verdict_used_by_the_served_gate(tmp_path):
     from bench import m87_s1_served as MS
-    ok, _ = MS.calibration_ok(str(S.dump(tmp_path / "c.json", {"calibration": calibration()})))
-    bad, _ = MS.calibration_ok(str(S.dump(tmp_path / "d.json", {"calibration": calibration(resident_bound_missed=True)})))
+    ok, _ = MS.calibration_ok(str(S.dump(tmp_path / "c.json", i1_run(calibration()))), RUNTIME)
+    bad, _ = MS.calibration_ok(str(S.dump(tmp_path / "d.json", i1_run(calibration(resident_bound_missed=True)))),
+                               RUNTIME)
     assert ok is True and bad is False
     assert MS.calibration_ok("")[0] is False

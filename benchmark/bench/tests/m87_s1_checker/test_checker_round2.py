@@ -9,7 +9,7 @@ import pytest
 
 from bench import m87_s1_served as MS
 from bench.tests import m87_s1_impl_support as S
-from bench.tests.m87_s1_checker.test_checker_served import Recording, run, recs, verdict, rows  # noqa: F401
+from bench.tests.m87_s1_checker.test_checker_served import Recording, run, recs, verdict, rows, set_reply  # noqa: F401
 
 
 @pytest.fixture(scope="module")
@@ -66,7 +66,7 @@ def test_a_boundary_past_the_edit_point_is_not_expected(world, runs):
         row["route"]["restored_tokens"] = bad_b
         row["partition"] = [bad_b, row["route"]["prefill_tokens"], row["route"]["replayed_tokens"]]
         tid = list(world["ids"]["edit/E/t3"][: req["fixed_len"]]) + row["prompt_ids_tail"]
-        row["prefix_fingerprint"] = MS.fingerprint(tid, bad_b)
+        row["expected_prefix_sha256"] = MS.fingerprint(tid, bad_b)
         row["cached_tokens"] = bad_b
     v = verdict(world, rr)
     assert v["checks"]["expectations_new1"]["verdict"] == "FAIL", (v["overall"], v["checks"]["expectations_new1"])
@@ -82,7 +82,7 @@ def test_overall_verdict_of_that_stale_boundary(world, runs):
         row["route"]["restored_tokens"] = bad_b
         row["partition"] = [bad_b, row["route"]["prefill_tokens"], row["route"]["replayed_tokens"]]
         tid = list(world["ids"]["edit/E/t3"][: req["fixed_len"]]) + row["prompt_ids_tail"]
-        row["prefix_fingerprint"] = MS.fingerprint(tid, bad_b)
+        row["expected_prefix_sha256"] = MS.fingerprint(tid, bad_b)
         row["cached_tokens"] = bad_b
     assert verdict(world, rr)["overall"] != "PASS"
 
@@ -95,7 +95,7 @@ def test_a_wrong_route_or_low_boundary_fails_on_a_must_reuse_cell(world, runs):
         row["route"]["restored_tokens"] = 0
         row["partition"] = [0, row["route"]["prefill_tokens"], row["route"]["replayed_tokens"]]
         tid = list(world["ids"]["alt/A/t2"][: world["schedule_doc"]["requests"][2]["fixed_len"]]) + row["prompt_ids_tail"]
-        row["prefix_fingerprint"] = MS.fingerprint(tid, 0)
+        row["expected_prefix_sha256"] = MS.fingerprint(tid, 0)
         row["cached_tokens"] = 0
     v = verdict(world, rr)
     assert v["checks"]["expectations_new1"]["verdict"] == "FAIL"
@@ -106,20 +106,22 @@ def test_a_wrong_route_or_low_boundary_fails_on_a_must_reuse_cell(world, runs):
 def test_reuse_minimum_edge(world, runs, monkeypatch):
     sdoc, ssha, ids, isha = MS.load_schedule(world["schedule"])[:4]
     proof, psha = MS.load_proof(world["proof"])
-    n = len(MS.compare(recs(runs), sdoc, ssha, ids, isha, proof, psha)["checks"]["c_new1"]["items"])
-    got = MS.compare(recs(runs), sdoc, ssha, ids, isha, proof, psha)["checks"]["c_new1"]
+    def cmp():
+        return MS.compare(recs(runs), sdoc, ssha, ids, isha, proof, psha, tokenizer=S.FakeTok(),
+                          source_reader=world["source_reader"])
+    n = len(cmp()["checks"]["c_new1"]["items"])
+    got = cmp()["checks"]["c_new1"]
     reusing = sum(1 for k in got["items"].values() if k["verdict"] == "PASS")
     assert got["verdict"] == "PASS" and n > 0 and reusing >= MS.MIN_C_REUSE
     monkeypatch.setattr(MS, "MIN_C_REUSE", 10 ** 6)
-    assert MS.compare(recs(runs), sdoc, ssha, ids, isha, proof, psha)["checks"]["c_new1"]["verdict"] == "INCONCLUSIVE"
+    assert cmp()["checks"]["c_new1"]["verdict"] == "INCONCLUSIVE"
 
 
 # [I] an arm that serves a different reply makes later turns reported, never compared, never a PASS-by-omission
 def test_a_diverged_first_reply_fails_turn_one_and_the_run(world, runs):
     rr = recs(runs)
     for row in rows(rr["new2"], "alt/A/t1"):
-        row["identity"]["content_sha256"] = "9" * 64
-        row["identity_sha256"] = MS.sha256_bytes(MS.canon(row["identity"]))
+        set_reply(row, "reasoning", "a diverged thought")      # the reply and its digest (v0.2.5; reasoning is never carried)
     v = verdict(world, rr)
     assert v["overall"] == "FAIL"
 
@@ -140,7 +142,7 @@ def _set_boundary(world, rr, arm, rid, b, route="apc"):
         row["route"]["restored_tokens"] = b
         row["partition"] = [b, row["route"]["prefill_tokens"], row["route"]["replayed_tokens"]]
         tid = list(world["ids"][rid][: f["fixed_len"]]) + row["prompt_ids_tail"]
-        row["prefix_fingerprint"] = MS.fingerprint(tid, b)
+        row["expected_prefix_sha256"] = MS.fingerprint(tid, b)
         row["cached_tokens"] = b
 
 
@@ -172,12 +174,8 @@ def test_sources_never_cross_cases(world, runs):
 
 
 # [I] completion_tokens at / beyond MAX_TOKENS, missing, negative or a cancelled row: the span is capped at MAX_TOKENS
-@pytest.mark.parametrize("val,want", [(0, 0), (511, 511), (-1, "cap"), (None, "cap"), (10 ** 9, "cap")])
-def test_generated_span_is_capped(val, want):
-    # AMENDED in delivery 6 (spec v0.2.3 raises the reply budget): the cap is the budget constant MS.MAX_TOKENS, not 512.
-    want = MS.MAX_TOKENS if want == "cap" else want
-    assert MS.generated_span({"identity": {"completion_tokens": val}}) == want
-    assert MS.generated_span({"identity": None}) == MS.MAX_TOKENS
+# RETIRED in delivery 8: spec v0.2.5 gives no credit for an earlier request's generated span and `generated_span` is removed;
+# the no-credit property is asserted in test_checker_v023.py::test_the_exact_bound_gives_no_credit_for_any_recorded_reply_length.
 
 
 # [I] the tool turn aborts, never serves a made-up result, when the first tool call is missing

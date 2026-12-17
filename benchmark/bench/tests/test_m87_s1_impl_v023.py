@@ -54,7 +54,8 @@ def run_all(w, root, **knobs):
 def verdict(w, recs):
     sdoc, ssha, ids, isha = MS.load_schedule(w["schedule"])[:4]
     proof, psha = MS.load_proof(w["proof"])
-    return MS.compare(recs, sdoc, ssha, ids, isha, proof, psha)
+    return MS.compare(recs, sdoc, ssha, ids, isha, proof, psha, tokenizer=S.FakeTok(),
+                      source_reader=w["source_reader"])   # v0.2.5: no tokenizer -> refused
 
 
 def all_rows(rec):
@@ -231,7 +232,8 @@ def test_an_unconverged_reply_nobody_carries_changes_nothing(world, tmp_path):
 def test_a_fail_elsewhere_still_stands_with_a_non_control(world, tmp_path):
     recs = run_all(world, tmp_path / "failtoo", length_ids={"alt/A/t1"})
     for r in all_rows(recs["new2"]):
-        if r["id"] == "tool/D/t1":
-            r["identity"]["content_sha256"] = "9" * 64
+        if r["id"] == "tool/D/t1":             # v0.2.5: a different response = stored reply + its digest (reasoning)
+            r["reply"]["reasoning"] = "another thought"
+            r["identity"]["reasoning_sha256"] = MS.reply_digest("reasoning", "another thought")
             r["identity_sha256"] = MS.sha256_bytes(MS.canon(r["identity"]))
     assert verdict(world, recs)["overall"] == "FAIL"

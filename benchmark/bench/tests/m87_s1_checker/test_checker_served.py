@@ -67,11 +67,20 @@ def recs(runs):
 def verdict(world, rr):
     sdoc, ssha, ids, isha = MS.load_schedule(world["schedule"])[:4]
     proof, psha = MS.load_proof(world["proof"])
-    return MS.compare(rr, sdoc, ssha, ids, isha, proof, psha)
+    # v0.2.5: compare refuses without V's tokenizer (a reproducing fake) and checks the rendering source at the arms' pins
+    return MS.compare(rr, sdoc, ssha, ids, isha, proof, psha, tokenizer=S.FakeTok(), source_reader=world["source_reader"])
 
 
 def rows(rec, rid):
     return [r for p in rec["processes"] for r in p["rows"] if r["id"] == rid]
+
+
+def set_reply(row, field, value):
+    """v0.2.5: record validation recomputes every identity digest from the stored reply, so a different served reply is
+    written as the reply AND its digest (a digest forged alone is a corrupted record and refuses). Reasoning is never carried."""
+    row["reply"][field] = value
+    row["identity"][f"{field}_sha256"] = MS.reply_digest(field, value)
+    row["identity_sha256"] = MS.sha256_bytes(MS.canon(row["identity"]))
 
 
 # ------------------------------------------------------------------------------------- [G] v0.2.2: the served reply
@@ -159,8 +168,8 @@ def test_cmd_compare_exit_codes_pass_void_refused(world, runs, tmp_path):
             p.write_text(json.dumps(rr[a]))
             paths[a] = str(p)
         ns = argparse.Namespace(schedule=str(world["schedule"]), proof=str(world["proof"]), out=str(tmp_path / f"{name}.v.json"),
-                                **paths)
-        return MS.cmd_compare(ns)
+                                tokenizer_factory="bench.tests.m87_s1_impl_support:fake_tok", **paths)
+        return MS.cmd_compare(ns, source_reader=world["source_reader"])
     assert go("ok", recs(runs)) == MS.EXIT_PASS
     rr = recs(runs)
     rows(rr["new4"], "edit/E/t2")[0]["route"]["route"] = "bypass"
@@ -179,20 +188,22 @@ def _ctx(world):
 @pytest.mark.parametrize("name,attr", [("a_new1", "MIN_A"), ("a_new2", "MIN_A"), ("c_new1", "MIN_C"), ("c_new4", "MIN_C")])
 def test_minimum_set_size_is_the_edge_between_pass_and_inconclusive(world, runs, monkeypatch, name, attr):
     ctx = _ctx(world)                                   # loaded before the patch: the schedule's own check stays intact
-    n = MS.compare(recs(runs), *ctx)["checks"][name]["compared"]
+
+    def cmp():
+        return MS.compare(recs(runs), *ctx, tokenizer=S.FakeTok(), source_reader=world["source_reader"])
+    n = cmp()["checks"][name]["compared"]
     assert n >= 8
     monkeypatch.setattr(MS, attr, n)
-    assert MS.compare(recs(runs), *ctx)["checks"][name]["verdict"] == "PASS"
+    assert cmp()["checks"][name]["verdict"] == "PASS"
     monkeypatch.setattr(MS, attr, n + 1)
-    assert MS.compare(recs(runs), *ctx)["checks"][name]["verdict"] == "INCONCLUSIVE"
+    assert cmp()["checks"][name]["verdict"] == "INCONCLUSIVE"
 
 
 def test_repeat_difference_on_old_makes_the_c_item_inconclusive_not_fail(world, runs):
     rr = recs(runs)
     for k, p in enumerate(rr["old"]["processes"]):
         r = next(x for x in p["rows"] if x["id"] == "alt/A/t1")
-        r["identity"]["content_sha256"] = ("a" if k == 0 else "b") * 64            # old repeats differ ...
-        r["identity_sha256"] = MS.sha256_bytes(MS.canon(r["identity"]))
+        set_reply(r, "reasoning", "thought a" if k == 0 else "thought b")          # old repeats differ ...
     v = verdict(world, rr)
     item = v["checks"]["c_new1"]["items"]["alt/A/t1"]
     assert item["verdict"] == "INCONCLUSIVE"                                      # ... and neither equals new1's
@@ -210,13 +221,17 @@ def test_a_difference_against_new4_fails_each_limited_arm(world, runs):
         assert v["checks"][f"a_{arm}"]["verdict"] == "FAIL" and v["overall"] == "FAIL"
 
 
-@pytest.mark.parametrize("field,val", [("completion_tokens", 401), ("finish_reason", "stop"), ("reasoning_sha256", "c" * 64),
-                                       ("tool_calls_sha256", "d" * 64)])
+@pytest.mark.parametrize("field,val", [("completion_tokens", 401), ("finish_reason", "stop"), ("reasoning", "another thought")])
+# (tool_calls dropped in delivery 8: the only served call is carried into later bodies, so a differing call cannot be written
+#  into one row without the record failing the "body rebuilt from the arm's own replies" check; covered by inspection only)
 def test_every_identity_field_is_compared(world, runs, field, val):
     rr = recs(runs)
     for r in rows(rr["new2"], "tool/D/t1"):
-        r["identity"][field] = val
-        r["identity_sha256"] = MS.sha256_bytes(MS.canon(r["identity"]))
+        if field in ("reasoning", "tool_calls"):
+            set_reply(r, field, val)                                   # the reply and its digest (v0.2.5)
+        else:
+            r["identity"][field] = val
+            r["identity_sha256"] = MS.sha256_bytes(MS.canon(r["identity"]))
     assert verdict(world, rr)["checks"]["c_new2"]["verdict"] == "FAIL"
 
 
@@ -302,8 +317,13 @@ def W(kind, **kw):
 
 def rowset(*bounds, limit=MS.LIMIT_BYTES):
     out = []
+    # v0.2.5/0.2.6: a row is judged only with its frozen count and the full contiguous window set its route facts require
     for i, b in enumerate(bounds):
-        out.append({"id": f"r{i}", "apc_memory": {"limit_bytes": limit, "windows": [W("prefill", bound=b)]}})
+        ws = [W(k, start=21 << 30, cache=1 << 30) for k in ("admission", "prefill", "decode", "retire")]
+        ws[1] = W("prefill", start=21 << 30, cache=1 << 30, bound=b)
+        out.append({"id": f"r{i}", "prompt_tokens": 100, "frozen_prompt_tokens": 100,
+                    "route": {"route": "live", "restored_tokens": 0, "prefill_tokens": 50},
+                    "identity": {"completion_tokens": 10}, "apc_memory": {"limit_bytes": limit, "windows": ws}})
     return out
 
 
@@ -319,7 +339,9 @@ def test_gate_edge_is_exact_and_uses_the_total_resident_bound_not_the_peak():
     assert gate(rowset(L + 1))["verdict"] == "FAIL"
     # a peak at the limit with a non-empty allocator cache is a crossing even if the reported bound is understated
     w = W("prefill", peak=L, cache=1 << 29, limit=1 << 30, bound=L)
-    assert gate([{"id": "x", "apc_memory": {"limit_bytes": L, "windows": [w]}}])["verdict"] == "FAIL"
+    row = rowset(1)[0]
+    row["apc_memory"]["windows"][1] = w                       # the full window set, with this one prefill window replaced
+    assert gate([row])["verdict"] == "FAIL"
 
 
 def test_gate_any_one_bad_window_fails_the_whole_run():
