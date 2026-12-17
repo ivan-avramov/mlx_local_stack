@@ -1,9 +1,9 @@
-# Handoff — 2026-12-17 (session 40 → 41: M87 stage 1 — I1 PASS, I2 clean pending an instrument fix, I3 gate FAIL → fix round 5; quoted special tokens spec v0.3)
+# Handoff — 2026-12-17 (session 41, in progress: panel round 1 → instrument fix 7 + L25; fork fix round 5 at the checker)
 
 THE one handoff. Read this, then `docs/PLAN.md` row **M87**, then `docs/open-questions.md` top entries (newest first, down to
 L16). Model names: FULL registry names. Review rounds: 3 per artifact, then the open findings go to the operator AS A TABLE
 (one row per finding, rec + counterpoint). A finding that relaxes a requirement goes to the operator, never inside a lead call.
-In-session ids never enter records (C445); designer lead calls use `L<n>`. Decisions: next **C464**; lead calls next **L25**.
+In-session ids never enter records (C445); designer lead calls use `L<n>`. Decisions: next **C464**; lead calls next **L26**.
 Standing authority C394 / C398 / C400 / C401 / C403: practical quality, decide within authority as recorded lead calls, every
 push needs its own word.
 
@@ -13,6 +13,20 @@ round), checker Claude Sonnet 5.5 (resumable: fork checker session `f1bbad02-feb
 panel GPT-6.2 Sol High + GLM 5.2 High (cursor-agent read-only). Helpers rename themselves `claude` in `ps`: find them by PID /
 etime. The naming hook reads commit messages and added lines per line: keep each full model name on one line; the words
 "static" / "low" trip it too (rename, or mark the line `allow-shorthand`). No test suites beside a GPU leg. <!-- allow-shorthand: names the hook trigger words -->
+
+## Session 41 progress (supersedes the NEXT items it names)
+
+- NEXT 1 DONE: panel round 1 of 3 on the instruments (`$STACK_WORKDIR/reviews/s41/m87s1-instr-r1/`, `ledger.md`) → L25;
+  instruments spec v0.2.5 ("v0.2.5 rules"). Verify round (round 2) goes to the same panel on fix 7's diff.
+- NEXT 2 RUNNING: instrument fix round 7 — implementer `$STACK_WORKDIR/fe-m87s1m/impl7/stack` (copy of `e8155c3c3`),
+  brief `fe-m87s1m/brief-fix7.md`; then the instrument checker (resume `b059295f-…`).
+- NEXT 3 RUNNING: fork fix round 5 — stage 1 spec v0.3.5 (allowance + step workspace charged; class-ordered drops;
+  `elapsed_s`, L25); implementer `fe-m87s1/impl5` (session `662b9a93-…`, follow-up `brief-fix5b.md`: no capture
+  reservation at admission, served path refuses without text dims), diff `fe-m87s1/fix5-mlx-vlm.diff`; fork checker
+  delivery 6 (`brief-checker-6.md`, copy moved clean to `b46be0cd`). Workspace bound for V: 2.51 GB per 512-row chunk at
+  255K (V's config verified). Acceptance lead call still to write (records the fix-5 design decisions).
+- After both: accept fork → `m87/s1`, NEW_PINS, rebuild / prove arms, re-run I1 (bitwise 3(b)) → I3 `new2` + `new1` →
+  I2 four legs, chained.
 
 ## State
 
