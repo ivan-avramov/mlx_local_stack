@@ -318,15 +318,18 @@ def test_a_loss_recorded_before_the_last_store_does_not_explain_a_shortfall(worl
         p1["apc_memory"]["losses"] = list(p1["apc_memory"]["losses"]) + list(r["apc_memory"]["losses"])
         r["apc_memory"]["losses"] = []
     c = verdict(world, recs)["checks"]["c_new1"]
-    assert c["verdict"] == "FAIL" and any("unattributed" in x for x in c["fail"])
-    assert [u["request"] for u in c["unattributed_shortfalls"]] == ["pressure/P/t2", "pressure/P/t2"]
+    # v0.2.7 (Sol 7): the stored state with no loss recorded after it is a GATED shortfall (FAIL); `unattributed` is now
+    # the descriptive no-store case
+    assert c["verdict"] == "FAIL" and any("recorded no loss covering it" in x for x in c["fail"])
+    assert [u["request"] for u in c["gated_shortfalls"]] == ["pressure/P/t2", "pressure/P/t2"]
 
 
 def test_a_loss_after_the_last_store_and_before_the_miss_explains_it(world, records):
     c = verdict(world, _shortfall(world, S.deep(records)))["checks"]["c_new1"]
     assert c["verdict"] == "PASS" and not c["unattributed_shortfalls"]
     got = [s for s in c["explained_shortfalls"] if s["losses"]]
-    assert got and all(s["last_stored_by"] == "pressure/P/t1" for s in got)
+    # v0.2.7 (Sol 7): the store is the worker's own store event (was `last_stored_by`, inferred from the rows)
+    assert got and all([q["request"] for q in s["qualifying_stores"]] == ["pressure/P/t1"] for s in got)
     assert all({x["recorded_in"] for x in s["losses"]} == {"pressure/R/t1"} for s in got)
 
 
@@ -382,7 +385,8 @@ class Resp:
 
 
 def chunk(text="tok", finish=None):
-    return "data: " + json.dumps({"choices": [{"delta": {"content": text}, "finish_reason": finish}]})
+    # v0.2.7 (Sol 9): every data chunk carries the stream's request id (a chunk without one aborts)
+    return "data: " + json.dumps({"id": "r", "choices": [{"delta": {"content": text}, "finish_reason": finish}]})
 
 
 def live_cancel(monkeypatch, lines, after=3):
@@ -909,7 +913,9 @@ def test_source_identity_follows_a_constant_imported_from_another_module_and_an_
         assert f"{name}.marks:MARKERS" in r["compared"] and r["identical"] is True
         old[f"{name}/marks.py"] = "MARKERS = ('<v>',)\n"
         r = I1.source_identity(mod.start, old.get, package=name)
-        assert r["identical"] is False and r["differ"] == [f"{name}.marks:MARKERS"]
+        # v0.2.7 (Sol 1): module-level assignments of reached names are compared at both pins through re-exports, so
+        # start's import of MARKERS (as TOP and MARKERS) now also differs, beside the constant itself
+        assert r["identical"] is False and r["differ"] == [f"{name}.a:start", f"{name}.marks:MARKERS"]
         old[f"{name}/a.py"] = "def start(s:\n"
         r = I1.source_identity(mod.start, old.get, package=name)
         assert r["identical"] is False and f"{name}.a:start" in r["differ"]
@@ -992,7 +998,8 @@ def test_the_i1_verdict_records_its_script_the_judged_records_and_the_run_instru
     out = tmp_path / "v.json"
     assert I1.cmd_analyze(argparse.Namespace(fixtures=str(fx), run=str(run), out=str(out))) == I1.EXIT_PASS
     v = json.loads(out.read_text())
-    assert v["script_sha256"] == I1.sha256_file(Path(I1.__file__)) and v["records"]["run"] == I1.sha256_file(run)
+    # follow-up 9b: the script's sha is the loaded code's (hashed at import), never the file re-read at assertion time
+    assert v["script_sha256"] == I1.SCRIPT_SHA256 and v["records"]["run"] == I1.sha256_file(run)
     assert v["instrument_sha256"]["run"] == "9" * 64 and "run" in v["other_instrument"]
 
 
@@ -1000,7 +1007,8 @@ def test_the_served_verdict_records_its_script_the_records_and_other_instruments
     recs = S.deep(records)
     recs["new2"]["instrument_sha256"] = "8" * 64
     v = verdict(world, recs)
-    assert v["script_sha256"] == MS.sha256_file(Path(MS.__file__))
+    # follow-up 9b: the loaded code's sha (hashed at import); re-reading the file here raced edits during a run
+    assert v["script_sha256"] == MS.SCRIPT_SHA256
     assert set(v["records"]) == set(MS.ARMS) and all(x["sha256"] for x in v["records"].values())
     assert v["other_instrument"] == ["new2"]
 

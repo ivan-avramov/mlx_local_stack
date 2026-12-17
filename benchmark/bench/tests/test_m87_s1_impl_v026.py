@@ -192,8 +192,8 @@ def test_switch_cost_is_unavailable_without_a_complete_memory_report():
     for mem in (None, {}, {"windows": []}, {"windows": contiguous("admission", "prefill")}):     # missing / incomplete
         per = MS.capacity_numbers(doc, [{"id": "x", "apc_memory": mem}])["per_request"]["x"]
         assert isinstance(per["switch_cost"], str) and per["switch_cost"].startswith("unavailable"), (mem, per)
-    full = MS.capacity_numbers(doc, [{"id": "x", "apc_memory": {"windows": contiguous("admission", "prefill", "decode",
-                                                                                      "retire")}}])
+    # fix 9 (v0.2.7, Sol 13): "complete" is the gate's completeness -- the route facts included
+    full = MS.capacity_numbers(doc, [cap_row(contiguous("admission", "prefill", "decode", "retire"), id="x")])
     assert full["per_request"]["x"]["switch_cost"] == 0.0              # a complete report with no conversion: 0
 
 
@@ -230,6 +230,13 @@ def test_freeze_predicts_witnesses_by_the_same_definition():
     d = MS.dry_route([req("x/A/t1", compact_only)])
     assert d["a_witness"] == {a: 0 for a in MS.LIMITED_ARMS}, d
     d = MS.dry_route([req("x/A/t1", compact_only), req("x/A/t2", restore)])
+    # fix 9 (v0.2.7, Sol 6): a restore-requiring cell predicts a witness only when the freeze NAMES it as a
+    # direct-restore control at the boundary common with new4
+    assert d["a_witness"] == {a: 0 for a in MS.LIMITED_ARMS}, d
+    named = dict(req("x/A/t2", restore), source="x/A/t1", witness_for=list(MS.LIMITED_ARMS),
+                 witness_boundary=MS.WITNESS_BOUNDARY)
+    named["expect"]["new4"].update(route=["live"])
+    d = MS.dry_route([req("x/A/t1", compact_only), named])
     assert d["a_witness"] == {a: 1 for a in MS.LIMITED_ARMS}, d
 
 
@@ -395,7 +402,8 @@ def test_worker_argv_differing_across_new_arms_refuses_compare(world, records):
 
 def test_a_capacity_transport_fault_still_runs_the_exit_m50(world, tmp_path):
     from bench.tests.test_m87_s1_impl import passing_calibration, run_capacity
-    rc, out, f = run_capacity(world, tmp_path, "new2", passing_calibration(), cap_oom_at=3)
+    rc, out, f = run_capacity(world, tmp_path, "new2", passing_calibration(), cap_oom_at=3,
+                              failure_evidence={"oom_log"})                    # follow-up 9b: an evidenced OOM
     rec = json.loads(out.read_text())
     assert rc == MS.EXIT_FAIL and "router_exit" in rec and f.order.count("m50") == 2
 
@@ -412,7 +420,8 @@ def test_a_capacity_transport_fault_with_a_failing_exit_m50_aborts(world, tmp_pa
     real = SS.FakeLive
     try:
         SS.FakeLive = Late
-        rc, out, f = run_capacity(world, tmp_path, "new2", passing_calibration(), cap_oom_at=3)
+        rc, out, f = run_capacity(world, tmp_path, "new2", passing_calibration(), cap_oom_at=3,
+                                  failure_evidence={"oom_log"})                # follow-up 9b: an evidenced OOM
     finally:
         SS.FakeLive = real
     assert rc == MS.EXIT_ABORT and "M50" in aborted(out)["abort"]

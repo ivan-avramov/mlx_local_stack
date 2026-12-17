@@ -80,6 +80,9 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from bench.s34_carry_over import Refused, canon, sha256_bytes, sha256_file  # noqa: E402
 
+# Follow-up 9b (as I2 / I3): the instrument's identity is the code this process loaded, hashed once at import
+SCRIPT_SHA256 = sha256_bytes(Path(__file__).read_bytes())
+
 MIB = 1 << 20
 M = 64 * MIB
 CAP = 262_144
@@ -309,10 +312,13 @@ def source_identity(fn, read_old, *, package: str = "mlx_vlm", old_pin: str | No
             if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)):
                 out[node.name] = ("def", node.name)
             elif isinstance(node, (ast.Assign, ast.AnnAssign)):
+                # v0.2.7 (Sol 1): an assignment binds by its VALUE (the statement's source), so `helper = a` and
+                # `helper = b` are different bindings at the two pins
+                seg = ast.get_source_segment(src, node, padded=False) or ast.dump(node)
                 for t in (node.targets if isinstance(node, ast.Assign) else [node.target]):
                     for n in ast.walk(t):
                         if isinstance(n, ast.Name):
-                            out[n.id] = ("assign", n.id)
+                            out[n.id] = ("assign", n.id, sha256_bytes(seg.encode()))
             elif isinstance(node, ast.ImportFrom):
                 b = resolve_base(modname, node)
                 for al in node.names:
@@ -321,6 +327,38 @@ def source_identity(fn, read_old, *, package: str = "mlx_vlm", old_pin: str | No
                 for al in node.names:
                     out[al.asname or al.name.split(".")[0]] = ("import", al.name if al.asname else al.name.split(".")[0])
         return out
+
+    def in_pkg(modname):
+        return isinstance(modname, str) and (modname == package or modname.startswith(package + "."))
+
+    def new_module_text(modname):
+        try:
+            return new_segments(modname)[1]
+        except Exception:  # noqa: BLE001  not a module with source (or not importable): no binding to compare
+            return None
+
+    def reexport_diff(base, attr, depth=0, seen_=None):
+        """v0.2.7 (Sol 1): how `base` binds `attr` at the NEW and the OLD pin, followed through re-exports (`from X
+        import attr` inside the package) to the defining module. None when equal along the whole chain, else the first
+        differing link `base.attr`."""
+        seen_ = set() if seen_ is None else seen_
+        if not in_pkg(base) or (base, attr) in seen_ or depth > 16:
+            return None
+        seen_.add((base, attr))
+        nt, ot = new_module_text(base), old_module_text(base)
+        if nt is None and ot is None:
+            return None
+        nb_ = bindings(base, nt) if nt is not None else None
+        ob_ = bindings(base, ot) if ot is not None else None
+        nbv, obv = (nb_ or {}).get(attr), (ob_ or {}).get(attr)
+        if nbv is None and obv is None:
+            # a submodule reached as an attribute of its package (`pkg.sub`): no binding in the package's source
+            return None
+        if nbv != obv:
+            return f"{base}.{attr}"
+        if nbv[0] == "from":
+            return reexport_diff(nbv[1], nbv[2], depth + 1, seen_)
+        return None
 
     def old_target_exists(base, attr):
         """At the OLD pin: `from base import attr` resolves (a module-level binding of base, or a submodule)."""
@@ -418,8 +456,25 @@ def source_identity(fn, read_old, *, package: str = "mlx_vlm", old_pin: str | No
         nb, ob = bindings(modname, src) or {}, (bindings(modname, old_text(rel)) if old_text(rel) else None)
         if oseg is not None and ob is not None:
             diff = sorted(n for n in read if n != qual and (n in nb or n in ob) and nb.get(n) != ob.get(n))
+            # v0.2.7 (Sol 1): a name read through an import is followed through the re-exports of the package at both
+            # pins (`from .c import helper`, c re-exporting another function), and an attribute chain through a package
+            # module (`c.helper`) compares that module's binding of the attribute at both pins
+            for n in sorted(read):
+                b = nb.get(n)
+                if n not in diff and b is not None and b == ob.get(n) and b[0] == "from":
+                    d = reexport_diff(b[1], b[2])
+                    if d:
+                        diff.append(f"{n} (re-export {d})")
+            for node in ast.walk(tree):
+                if isinstance(node, ast.Attribute) and isinstance(node.ctx, ast.Load):
+                    base_obj = _resolve_chain(node.value, scope)
+                    if isinstance(base_obj, types.ModuleType) and in_pkg(base_obj.__name__):
+                        d = reexport_diff(base_obj.__name__, node.attr)
+                        label = f"{base_obj.__name__}.{node.attr}"
+                        if d and not any(label in x for x in diff):
+                            diff.append(f"{label} (binding {d})")
             if diff:
-                item["binding_differs"] = diff
+                item["binding_differs"] = sorted(diff)
             for n in sorted(read):
                 b = ob.get(n)
                 if b and b[0] == "from" and not old_target_exists(b[1], b[2]):
@@ -717,6 +772,34 @@ def generator_problems(ident: dict) -> list:
     return []
 
 
+def tensor_verdict(ident: dict) -> dict:
+    """v0.2.7: 3(b)'s tensor identity on its own -- the used packed KV, recurrent state, metadata, offsets and floor
+    compared bitwise (`BYTE_COMPARE`); a counted structural / tensor difference FAILs, another comparison method is
+    INCONCLUSIVE (it does not establish bitwise identity)."""
+    counted = [d for d in ident.get("structure") or [] if not d.get("tail_only")]
+    tail = len(ident.get("structure") or []) - len(counted)
+    if counted:
+        return {"verdict": "FAIL", "fail": [f"{len(counted)} structural / tensor difference(s), first {counted[0]}"],
+                "tail_only": tail}
+    if ident.get("compare") != BYTE_COMPARE:
+        return {"verdict": "INCONCLUSIVE", "fail": [], "tail_only": tail,
+                "reason": f"tensors compared by {ident.get('compare')!r}, not {BYTE_COMPARE!r}"}
+    return {"verdict": "PASS", "fail": [], "tail_only": tail}
+
+
+def continuation_verdict(ident: dict, *, completed: bool = True) -> dict:
+    """v0.2.7: 3(b)'s continuation token ids (graded only after MTP engagement is shown on both legs)."""
+    ids = ident.get("ids") if isinstance(ident.get("ids"), dict) else {}
+    if not (isinstance(ids.get("old"), list) and isinstance(ids.get("new"), list)) or not ids["old"]:
+        if completed:
+            return {"verdict": "FAIL", "fail": ["continuation token ids missing on a completed run"]}
+        return {"verdict": "INCONCLUSIVE", "fail": [], "reason": "continuation ids missing (the run did not complete)"}
+    if ids["old"] != ids["new"]:
+        i = next((k for k, (p, q) in enumerate(zip(ids["old"], ids["new"])) if p != q), min(len(ids["old"]), len(ids["new"])))
+        return {"verdict": "FAIL", "fail": [f"continuation token ids differ (first divergence {i})"]}
+    return {"verdict": "PASS", "fail": []}
+
+
 def identity_verdict(ident, *, completed: bool = True, old_reference=None, require_reference: bool = False) -> dict:
     """3(b). INCONCLUSIVE only for an instrument fault before the comparison (nothing recorded, or the run did not complete
     before the continuations); a counted structural difference is a FAIL whatever the ids; on a completed run, missing
@@ -732,15 +815,25 @@ def identity_verdict(ident, *, completed: bool = True, old_reference=None, requi
         if ref_bad:
             return {"verdict": "INCONCLUSIVE", "fail": [], "reason": "3(b) not graded: the OLD-reference source-identity "
                     "proof does not hold (" + "; ".join(ref_bad[:4]) + ")"}
-        r = identity_verdict(ident, completed=completed)
-        if r["verdict"] == "FAIL":
-            return r
-        why = generator_problems(ident)
-        if ident.get("compare") != BYTE_COMPARE:
-            why.append(f"tensors compared by {ident.get('compare')!r}, not {BYTE_COMPARE!r}")
-        if why:
-            return {**r, "verdict": "INCONCLUSIVE", "reason": "; ".join(why)}
-        return r
+        # v0.2.7 (Sol 1): tensor identity is graded on its own; MTP engagement (accepted drafts > 0 on both legs, and
+        # the shared shipped generator) is checked BEFORE the continuation ids are graded -- a leg that did not show
+        # MTP engaged leaves the continuation ungraded (INCONCLUSIVE), whatever its ids
+        tensors = tensor_verdict(ident)
+        gen_bad = generator_problems(ident)
+        if gen_bad:
+            cont = {"verdict": "INCONCLUSIVE", "fail": [], "graded": False,
+                    "reason": "continuation ids not graded: " + "; ".join(gen_bad)}
+        else:
+            cont = dict(continuation_verdict(ident, completed=completed), graded=True)
+        parts = {"tensors": tensors, "continuation": cont}
+        fail = [x for p in parts.values() for x in p["fail"]]
+        reasons = [p["reason"] for p in parts.values() if p["verdict"] == "INCONCLUSIVE" and p.get("reason")]
+        verdict = "FAIL" if fail else "INCONCLUSIVE" if reasons else "PASS"
+        out = {"verdict": verdict, "fail": fail, "tensors": tensors, "continuation": cont,
+               "tail_only": tensors.get("tail_only", 0)}
+        if reasons:
+            out["reason"] = "; ".join(reasons)
+        return out
     counted = [d for d in ident["structure"] if not d.get("tail_only")]
     ids = ident["ids"]
     fail = []
@@ -889,7 +982,7 @@ def cmd_freeze(a, tokenizer=None, corpus_fn=None, fork_sha_fn=None) -> int:
            "margin_bytes": M, "cap": CAP, "boundaries": BOUNDARIES, "layouts": list(LAYOUTS), "kinds": list(KINDS),
            "continuation": {"tokens": CONT_TOKENS, "seed": CONT_SEED, "cell": list(ID_CELL)},
            "calibration": {"known_bytes": KNOWN, "spike_bytes": SPIKE, "tolerance_bytes": TOL},
-           "corpus": corpus_meta, "script_sha256": sha256_file(__file__), "prompts": prompts}
+           "corpus": corpus_meta, "script_sha256": SCRIPT_SHA256, "prompts": prompts}
     bad = fixtures_problems(doc, proof_sha)
     if bad:
         print(f"REFUSED: built fixtures invalid: {bad[:5]}", file=sys.stderr)
@@ -1328,7 +1421,7 @@ def cmd_run(a, reference_fn=None) -> int:
         print(f"REFUSED: {e}", file=sys.stderr)
         return EXIT_REFUSED
     rec = {"schema": SCHEMA_RUN, "bindings": {"proof_sha256": proof_sha, "fixtures_sha256": fsha, "fork_sha": fork_sha},
-           "script_sha256": sha256_file(__file__), "started": now(), "layouts": layouts, "boundaries": bids,
+           "script_sha256": SCRIPT_SHA256, "started": now(), "layouts": layouts, "boundaries": bids,
            "sampling": sampling, "status": "running", "cells": [], "old_reference": old_ref}
     partial = out.with_suffix(".partial.json")
     rc = EXIT_PASS
@@ -1386,7 +1479,7 @@ def cmd_analyze(a) -> int:
         print(f"REFUSED: {e}", file=sys.stderr)
         return EXIT_REFUSED
     res = analyze(run)
-    me = sha256_file(__file__)
+    me = SCRIPT_SHA256
     # v0.2.5 reproducibility: the verdict's own script sha, each judged record's sha and the run's instrument sha (a run
     # from another instrument version is reported, not refused)
     write_new(out, {"schema": SCHEMA_VERDICT, "at": now(), "fixtures_sha256": fsha, "run_sha256": rsha,

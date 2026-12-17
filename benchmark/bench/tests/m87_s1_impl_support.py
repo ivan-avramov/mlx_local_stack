@@ -231,6 +231,39 @@ class FakeLive:
         self.dup_route_line_at = None
         self.exe_override = None            # the worker pid's OS-resolved executable (default: the arm's interpreter)
         self.reasoning_of: dict = {}        # {request id: served reasoning} (default `reason <tag>`)
+        # v0.2.7 knobs: store lines, a foreign id in the bracket, the worker's lsof text entries, transport faults
+        # outside the measured call
+        self.emit_stores = True
+        self.foreign_line_at = None
+        self.text_entries = None            # list of paths, or an exception to raise (default: the arm's .venv libraries)
+        self.metrics_fail_at = None         # {"before" | "after": request index}: /metrics raises Transport there
+        self.reset_fail = False             # the worker's /v1/cache/reset raises Transport
+        # follow-up 9b (C465): what a failed measured call leaves behind, for the driver's evidence probe -- any of
+        # "pid_gone" (the worker pid no longer exists), "oom_log" (a Metal OOM line in the worker log bracket),
+        # "router_dead" (the router's /v1/status reports the worker failed); empty: a bare transport error
+        self.failure_evidence: set = set()
+        self.dead_pids: set = set()
+        self.router_failed = False
+        self.status_fail_after = False      # the router's /v1/status raises Transport after a failed measured call
+        # follow-up 9c: the fork's store line (`store=<0|1> ... phase=<prefill|retire>`, mlx-vlm 2d30bb42): a retire
+        # capture that was not stored (`store=0`), a store line in another shape; the fork's window ordinals
+        self.emit_store0 = False
+        self.bad_store_line = False
+        # 9d: the fake world's fork pins are on neither reviewed list, so its worker emits ordinals by default
+        self.emit_ordinals = True
+
+    def _leave_evidence(self):
+        ev = set(self.failure_evidence)
+        if "pid_gone" in ev:
+            self.dead_pids.add(self.pid)
+        if "oom_log" in ev:
+            self.log += ("[METAL] Command buffer execution failed: Insufficient Memory "
+                         "(00000008:kIOGPUCommandBufferCallbackErrorOutOfMemory)\n")
+        if "router_dead" in ev:
+            self.router_failed = True
+
+    def worker_alive(self, pid):
+        return pid not in self.dead_pids
 
     # ---- lifecycle
     def ports_busy(self):
@@ -296,6 +329,17 @@ class FakeLive:
     def worker_executable(self, pid):
         return self.exe_override if self.exe_override is not None else str(self.wt / MS.ARM_PYTHON)
 
+    def worker_text_entries(self, pid):
+        """The worker's `lsof -d txt` entries (v0.2.7): by default the base interpreter, a system library and MLX's
+        native library inside the arm's .venv."""
+        if isinstance(self.text_entries, Exception):
+            raise self.text_entries
+        if self.text_entries is not None:
+            return list(self.text_entries)
+        sp = Path(self.wt) / ".venv" / "lib" / "python3.12" / "site-packages"
+        return ["/opt/base/python3.12", "/usr/lib/dyld", str(sp / "mlx" / "lib" / "libmlx.dylib"),
+                str(sp / "mlx" / "core.cpython-312-darwin.so")]
+
     def worker_health(self):
         return {"status": "healthy", "apc_enabled": True}
 
@@ -309,6 +353,12 @@ class FakeLive:
         return {"max_hot": keys["apc_max_hot"], "memory_limit_bytes": lim, "warm_budget_bytes": 18 << 30, "hot_count": 0}
 
     def worker_metrics(self):
+        f = self.metrics_fail_at or {}
+        after, self._after = getattr(self, "_after", False), False       # the first read after a response
+        if f.get("before") == self.requests and not after:
+            raise MS.Transport("TimeoutError on /metrics (before the request)")
+        if f.get("after") is not None and f["after"] == self.requests - 1 and after:
+            raise MS.Transport("TimeoutError on /metrics (after the response)")
         apc = {"enabled": True}
         if self._serial() is not None:
             apc["serial"] = self._serial()
@@ -317,12 +367,18 @@ class FakeLive:
                 **({"apc_memory_terminal": list(self.terminal)} if self.terminal else {}), "server": {"apc": apc}}
 
     def router_status(self):
+        if self.router_failed:
+            return {"subprocess": {"pid": None, "state": "failed", "failure_reason": "worker_exit"}}
+        if self.status_fail_after and getattr(self, "_failed_call", False):
+            raise MS.Transport("URLError on /v1/status")
         return {"subprocess": {"pid": self.pid + (1000 if self._shifted else 0), "state": "ready"}}
 
     def worker_port_free(self, timeout):
         return True
 
     def cache_reset(self):
+        if self.reset_fail:
+            raise MS.Transport("URLError on /v1/cache/reset")
         self.resets += 1
         return {"enabled": True, "status": "cleared"}
 
@@ -370,8 +426,16 @@ class FakeLive:
         if req["id"] == "pressure/R/t1" and self.arm in MS.LIMITED_ARMS:
             p1 = next(r for r in self.sched["requests"] if r["id"] == "pressure/P/t1")
             losses.append({"chat_boundary": p1["prompt_tokens_frozen"], "reason": "evicted"})
-        return {"windows": wins, "hot_count": 1, "hot_bytes": 5 << 30, "warm_parked_bytes": 0, "warm_interior_bytes": 0,
-                "duplicate_bytes": 0, "limit_bytes": MS.LIMIT_BYTES, "losses": losses}
+        return self._ordinals({"windows": wins, "hot_count": 1, "hot_bytes": 5 << 30, "warm_parked_bytes": 0,
+                               "warm_interior_bytes": 0, "duplicate_bytes": 0, "limit_bytes": MS.LIMIT_BYTES,
+                               "losses": losses})
+
+    def _ordinals(self, mem):
+        if self.emit_ordinals:          # follow-up 9c: the fork's `ordinal` per window and `window_count` per report
+            for j, w in enumerate(mem["windows"]):
+                w["ordinal"] = j
+            mem["window_count"] = len(mem["windows"])
+        return mem
 
     @staticmethod
     def win(kind, *, start=21 << 30, peak=26 << 30, cache=1 << 30, limit=1 << 30, bound=None):
@@ -385,6 +449,16 @@ class FakeLive:
         line = (f"SABLE_APC request={rid_worker} route={route} restored_tokens={b} prefill_tokens={P - b} layers=64 "
                 f"replayed_tokens=0 reason=none\n")
         self.log += line * (2 if i is not None and self.dup_route_line_at == i else 1)
+        if self.arm != "old" and self.emit_stores:
+            # v0.2.7: the worker's store event of the prompt-end capture (`store=1 boundary=<n> layers=<k> phase=...`)
+            if self.bad_store_line:
+                self.log += f"SABLE_APC request={rid_worker} store=yes boundary={P} layers=64 phase=prefill\n"
+            else:
+                self.log += f"SABLE_APC request={rid_worker} store=1 boundary={P} layers=64 phase=prefill\n"
+            if self.emit_store0:
+                self.log += f"SABLE_APC request={rid_worker} store=0 boundary={P + 400} layers=64 phase=retire\n"
+        if self.foreign_line_at is not None and i == self.foreign_line_at:
+            self.log += "SABLE_APC request=chatcmpl-foreign memory {\"windows\": []}\n"
         if mem is not None:
             mline = f"SABLE_APC request={rid_worker} memory {json.dumps(mem)}\n"
             self.log += mline * (2 if i is not None and self.dup_memory_line_at == i else 1)
@@ -406,7 +480,10 @@ class FakeLive:
     def chat(self, rid, headers, body, timeout):
         i = self.requests
         self.requests += 1
+        self._after = True
         if self.transport_at == i:
+            self._leave_evidence()
+            self._failed_call = True
             raise MS.Transport(f"{rid}: ConnectionResetError")
         if self.pid_change_at == i:
             self._shifted = True
@@ -444,6 +521,7 @@ class FakeLive:
     def chat_cancel(self, rid, headers, body, after_chunks, timeout):
         i = self.requests
         self.requests += 1
+        self._after = True
         req, tid = self.request_of(rid, body)
         route, b = self.decide(req, tid)
         mem = None if self.arm == "old" else self.memory(req, route, b)
@@ -461,14 +539,17 @@ class FakeLive:
         req = self.cap_by_body[bsha]
         P = req["frozen_prompt_tokens"]
         if self.cap_oom_at == i:
-            raise MS.Transport(f"{rid}: RemoteDisconnected (worker OOM)")
+            self._leave_evidence()
+            self._failed_call = True
+            raise MS.Transport(f"{rid}: RemoteDisconnected")
         b = 0 if req["turn"] == 1 else int(P * 0.995)
         route = "cold" if b == 0 else "live"
         wins = [self.win("admission"), self.win("prefill"), self.win("decode"), self.win("retire")]
         if self.cap_bound_over == i:
             wins[1] = self.win("prefill", peak=MS.LIMIT_BYTES - (1 << 29), cache=1 << 29, limit=1 << 30)
-        mem = {"windows": wins, "hot_count": 2, "hot_bytes": 10 << 30, "warm_parked_bytes": 1 << 30,
-               "warm_interior_bytes": 2 << 30, "duplicate_bytes": 1 << 30, "limit_bytes": MS.LIMIT_BYTES, "losses": []}
+        mem = self._ordinals({"windows": wins, "hot_count": 2, "hot_bytes": 10 << 30, "warm_parked_bytes": 1 << 30,
+                              "warm_interior_bytes": 2 << 30, "duplicate_bytes": 1 << 30, "limit_bytes": MS.LIMIT_BYTES,
+                              "losses": []})
         wid = f"chatcmpl-c-{i}"
         self._emit(wid, route, b, P, mem, i)
         self.completed += 1

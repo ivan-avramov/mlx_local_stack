@@ -345,7 +345,10 @@ def test_run_refuses_before_launch(world, tmp_path):
     ("descends_ok", False, "not the process this run launched"),
 ])
 def test_run_faults_abort_and_stop(world, tmp_path, knob, value, needle):
-    rc, out, live = S.run_arm(world, "new1", tmp_path, **{knob: value})
+    knobs = {knob: value}
+    if knob == "transport_at":
+        knobs["failure_evidence"] = {"pid_gone"}   # follow-up 9b: a measured transport fault aborts (1) with evidence
+    rc, out, live = S.run_arm(world, "new1", tmp_path, **knobs)
     assert rc == MS.EXIT_ABORT
     assert not out.exists()
     rec = json.loads(out.with_name(out.name + ".aborted.json").read_text())
@@ -522,7 +525,8 @@ def test_reuse_shortfall_without_a_loss_fails(world, records):
         r["apc_memory"]["losses"] = []
     v = verdict(world, recs)
     assert v["checks"]["c_new1"]["verdict"] == "FAIL"
-    assert any("without a loss" in x for x in v["checks"]["c_new1"]["fail"])
+    # v0.2.7 (Sol 7): a gated shortfall -- the worker's store event shows the state stored, no loss covers it
+    assert any("recorded no loss covering it" in x for x in v["checks"]["c_new1"]["fail"])
 
 
 def _rebind(world, rec, rid):
@@ -566,6 +570,7 @@ def test_a_history_difference_between_arms_is_reported_not_compared(world, recor
     for r in rows(recs["new1"], "alt/A/t1"):
         set_reply(r, "content", "a different served reply")
     _rebind(world, recs["new1"], "alt/A/t2")
+    _rebind(world, recs["new1"], "alt/A/t3")           # v0.2.7 (Sol 6): alt/A/t3 carries the same history
     v = verdict(world, recs)
     for check in ("a_new1", "c_new1"):
         item = v["checks"][check]["items"]["alt/A/t2"]
@@ -579,6 +584,7 @@ def test_an_empty_response_on_both_arms_is_not_a_witness(world, records):
             set_reply(r, "content", "")
             set_reply(r, "reasoning", "")
         _rebind(world, recs[arm], "alt/A/t2")              # the next turn carried the empty reply
+        _rebind(world, recs[arm], "alt/A/t3")              # v0.2.7 (Sol 6): and the turn after it
     v = verdict(world, recs)
     item = v["checks"]["a_new1"]["items"]["alt/A/t1"]
     assert item["verdict"] == "INCONCLUSIVE" and "empty" in item["reason"]
@@ -630,7 +636,11 @@ def test_missing_telemetry_is_inconclusive(world, records):
 def test_new_arm_expectation_violation_fails_old_is_inconclusive(world, records):
     recs = S.deep(records)
     for r in rows(recs["new2"], "alt/B/t1"):          # new2 must not compact there (max_hot 2)
-        r["apc_memory"]["windows"].insert(1, S.FakeLive.win("compact"))
+        ws = r["apc_memory"]["windows"]
+        ws.insert(1, S.FakeLive.win("compact"))
+        for j, w in enumerate(ws):                    # 9d: renumbered, as the emitting worker reports its windows
+            w["ordinal"] = j
+        r["apc_memory"]["window_count"] = len(ws)
     assert verdict(world, recs)["checks"]["expectations_new2"]["verdict"] == "FAIL"
     recs = S.deep(records)
     for r in rows(recs["old"], "alt/A/t2"):             # a route outside the old cell's set (bounds only on today's stack)
@@ -905,7 +915,8 @@ def test_capacity_bound_above_the_limit_fails(world, tmp_path):
 
 
 def test_capacity_oom_fails_with_a_record(world, tmp_path):
-    rc, out, f = run_capacity(world, tmp_path, "new2", passing_calibration(), cap_oom_at=3)
+    # follow-up 9b (C465): FAIL only on an evidenced OOM (here the worker log bracket's Metal OOM line)
+    rc, out, f = run_capacity(world, tmp_path, "new2", passing_calibration(), cap_oom_at=3, failure_evidence={"oom_log"})
     rec = json.loads(out.read_text())
     assert rc == MS.EXIT_FAIL and any("OOM" in x for x in rec["gate"]["fail"]) and len(rec["rows"]) == 3
     assert f.stopped == 1

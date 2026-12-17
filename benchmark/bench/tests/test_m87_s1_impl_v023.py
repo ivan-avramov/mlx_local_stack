@@ -209,7 +209,8 @@ def test_a_continuation_of_an_unconverged_reply_is_no_control(world, tmp_path, k
     recs = run_all(world, tmp_path / knob, **{knob: {"alt/A/t1"}})
     v = verdict(world, recs)
     nc = v["non_controls"]
-    assert {(r["request"]) for r in nc["rows"]} == {"alt/A/t2"} and nc["count"] == 8     # 4 arms x 2 processes
+    # v0.2.7 (Sol 6): alt/A/t3 continues alt/A/t2 (which carries the unconverged alt/A/t1): no control either
+    assert {(r["request"]) for r in nc["rows"]} == {"alt/A/t2", "alt/A/t3"} and nc["count"] == 16  # 2 x 4 arms x 2 procs
     assert {r["request"] for r in nc["unconverged_replies"]} >= {"alt/A/t1"}
     for name in ("a_new1", "a_new2", "c_new1", "c_new2", "c_new4"):
         item = v["checks"][name]["items"]["alt/A/t2"]

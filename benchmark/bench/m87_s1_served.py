@@ -1,4 +1,4 @@
-"""M87 stage 1 served instruments I2 (criterion 3) and I3 (criterion 4) -- spec `m87-s1 measure` v0.2.6 (criteria 2-4 of the
+"""M87 stage 1 served instruments I2 (criterion 3) and I3 (criterion 4) -- spec `m87-s1 measure` v0.2.7 (criteria 2-4 of the
 stage 1 spec v0.3.3). Model `Qwen3.8-27B-Fable-Distill-OptiQ-4.5bpw-mixed` (V), served through the stack as it ships
 (registry -> mlx-serve router :8000 -> mlx-vlm worker), on serial text APC.
 
@@ -38,7 +38,11 @@ Exit codes.
   run: 0 arm recorded; 2 refused BEFORE a router was launched (nothing written); 1 ABORTED after launch (transport / HTTP
        error, an M50 / ownership fault, a changed worker pid, a malformed response, a request without its route line, a
        request the worker's /metrics cannot attribute, a replaced worker log) -> <out>.aborted.json, never a verdict. The
-       router is stopped in every case it was launched.
+       router is stopped in every case it was launched. v0.2.7: 1 for a transport fault of the MEASURED request only
+       with evidence the worker failed (follow-up 9b, C465: its pid gone, an OOM / Metal allocation line in its log
+       bracket, or the router reporting it dead; `transport_fault.evidence` / `.probes`); 6 FAULT for a setup /
+       observation fault of the harness (a read before the request is sent or after its response: `fault.kind`) and
+       for a measured transport fault without such evidence -> <out>.aborted.json, never a verdict, the item is rerun.
   compare: 0 PASS; 3 FAIL; 4 INCONCLUSIVE (an undersized / empty set, a repeat difference, missing telemetry, a late cancel,
        an expectation of today's stack (old) not holding, a token-parity mismatch: a row whose worker prompt_tokens differs
        from the driver's templated length of the body it sent makes every check consuming it INCONCLUSIVE, listed with both
@@ -46,7 +50,10 @@ Exit codes.
        schedule, ids or proof inconsistent: a missing / extra row, a digest not hashing its identity or missing, a sent
        body that is not its frozen template filled with the arm's own recorded replies, a prefix fingerprint that is not
        its templated ids' prefix, a `--limit` smoke record).
-  capacity: 0 gate PASS; 3 gate FAIL (a window's total-resident upper bound above the limit, an OOM / transport error);
+  capacity: 0 gate PASS; 3 gate FAIL (a window's total-resident upper bound above the limit, an OOM / transport error of
+       a measured request WITH evidence the worker failed (follow-up 9b, C465; the evidence recorded); a setup /
+       observation fault, or a measured transport error without that evidence, is 6 FAULT: <out>.aborted.json, no
+       verdict file);
        4 INCONCLUSIVE (missing telemetry, a failed fence, a report limit other than the arm's); 5 VOID (the I1 allocator
        calibration did not catch its edge-invisible spike, or is missing); 2 refused before launch; 1 aborted (ownership /
        attribution fault, and a changed worker pid: the request bracket aborts before the gate sees it -- nonzero, never
@@ -145,6 +152,11 @@ from bench import rowschema  # noqa: E402
 from bench import s34_carry_over as s34  # noqa: E402
 from bench.s34_carry_over import Refused, Transport, canon, portable, scrub, sha256_bytes, sha256_file  # noqa: E402
 
+# Follow-up 9b: the instrument's identity is the code this process LOADED, hashed once at import -- never the file on disk
+# at the moment a record or verdict is written (an edit while a run or a test session is going would otherwise stamp
+# records and verdicts of one process with different shas; the one-time test failure of fix round 9)
+SCRIPT_SHA256 = sha256_bytes(Path(__file__).read_bytes())
+
 Abort = W.Abort
 MODEL = W.MODEL
 ROUTER, ROUTER_PORT = W.ROUTER, W.ROUTER_PORT
@@ -227,7 +239,97 @@ ROUTE_RE = re.compile(r"SABLE_APC request=(\S+) route=(\S+) restored_tokens=(\d+
                       r"(?: layers=(\d+))?(?: replayed_tokens=(-?\d+))?(?: reason=(\S+))?")
 MEMORY_RE = re.compile(r"SABLE_APC request=(\S+) memory (\{.*\})\s*$")
 ATTEMPT_RE = re.compile(r"^SABLE_MODEL_ATTEMPT id=(\S+)")
+# v0.2.7 (Sol 7): the worker's own store events (one per capture into the request's log bracket)
+# follow-up 9c (F17): exactly the fork's line (designer-verified at mlx-vlm 2d30bb42, `generate/dispatch.py`):
+# `SABLE_APC request=<id> store=<0|1> boundary=<n> layers=<k> phase=<prefill|retire>`; `store=0` is a capture that was not
+# stored (never a store event). A line that starts as a store line in any other shape is recorded unparsed.
+STORE_RE = re.compile(r"SABLE_APC request=(\S+) store=([01]) boundary=(\d+) layers=(\d+) phase=(prefill|retire)\s*$")
+STORE_LIKE_RE = re.compile(r"SABLE_APC request=\S+ store=")
+ANY_ID_RE = re.compile(r"SABLE_APC request=(\S+)")      # v0.2.7 (Sol 9): every request id the bracket's lines carry
 EXIT_PASS, EXIT_ABORT, EXIT_REFUSED, EXIT_FAIL, EXIT_INCONCLUSIVE, EXIT_VOID = 0, 1, 2, 3, 4, 5
+EXIT_FAULT = 6       # v0.2.7: a setup / observation fault of the harness (no verdict file; the item is rerun)
+
+
+class InstrumentFault(Abort):
+    """v0.2.7 (Sol "Additional"): a harness fault that is not the candidate's -- `setup` (before a measured request
+    reached the worker) or `observation` (reading telemetry after its response). Aborts with EXIT_FAULT, no verdict."""
+
+    def __init__(self, kind: str, msg: str):
+        super().__init__(f"{kind} fault: {msg}")
+        self.kind = kind
+
+
+class MeasuredTransport(Transport):
+    """v0.2.7: a transport failure of the measured request itself (the chat / stream call). Follow-up 9b (C465: "FAIL
+    only on an evidenced worker transport failure or OOM"): it carries the driver's probe right after the failure
+    (`transport_evidence`) -- `evidence` (what shows the worker failed: its pid gone, an OOM / Metal allocation line in
+    its log bracket, the router reporting it dead) and `probes` (what each source read, or its error). Without evidence
+    it is the harness's fault: exit 6, no verdict, the item rerun."""
+
+    def __init__(self, msg: str, evidence: list | None = None, probes: dict | None = None):
+        super().__init__(msg)
+        self.evidence = list(evidence or [])
+        self.probes = dict(probes or {})
+
+    def record(self, **extra) -> dict:
+        return {**extra, "where": "measured request", "error": str(self)[:500], "evidence": self.evidence,
+                "probes": self.probes}
+
+
+# Follow-up 9b: worker log lines that evidence an out-of-memory / Metal allocation failure (MLX's Metal backend and the
+# C++ / Python allocation errors it surfaces as)
+OOM_RE = re.compile(r"kIOGPUCommandBufferCallbackErrorOutOfMemory|Insufficient Memory|\[metal::malloc\]|"
+                    r"\bout of memory\b|std::bad_alloc|\bMemoryError\b|[Ff]ailed to allocate|Unable to allocate",
+                    re.IGNORECASE)
+TRANSPORT_PROBE_TRIES, TRANSPORT_PROBE_GAP_S = 3, 2.0     # the evidence may land a moment after the connection drops
+
+
+def transport_evidence(cx, rid: str, off0: int) -> tuple[list, dict]:
+    """Follow-up 9b: probe, right after a measured request's transport failure, whether the WORKER failed: (1) its pid
+    no longer exists (`live.worker_alive`), (2) its log bracket since the request was sent holds an OOM / Metal
+    allocation line (`OOM_RE`), (3) the router's /v1/status reports it dead (state `failed`, or no worker pid). A
+    source that cannot be read is recorded with its error and is never evidence. Re-probed up to
+    TRANSPORT_PROBE_TRIES times, TRANSPORT_PROBE_GAP_S apart, until evidence appears."""
+    live, pid = cx.live, cx.worker_pid
+    evidence, probes = [], {}
+    for k in range(TRANSPORT_PROBE_TRIES):
+        if k:
+            live.sleep(TRANSPORT_PROBE_GAP_S)
+        evidence, probes = [], {"tries": k + 1}
+        try:
+            alive = live.worker_alive(pid)
+            probes["worker_pid"] = {"pid": pid, "alive": alive}
+            if alive is False:
+                evidence.append(f"worker pid {pid} is gone")
+        except Exception as e:  # noqa: BLE001 -- a probe records, it never decides on an unreadable source
+            probes["worker_pid"] = {"pid": pid, "error": f"{type(e).__name__}: {e}"[:300]}
+        try:
+            end = live.log_size(cx.wlog)
+            text = live.log_window(cx.wlog, off0, end) if end is not None else None
+            if text is None:
+                probes["worker_log"] = {"error": f"worker log {portable(cx.wlog)} unreadable"}
+            else:
+                hits = [ln.strip()[:300] for ln in text.splitlines() if OOM_RE.search(ln)]
+                probes["worker_log"] = {"bracket_bytes": len(text.encode()), "oom_lines": hits[:5]}
+                if hits:
+                    evidence.append(f"worker log bracket: {hits[0]}")
+        except Exception as e:  # noqa: BLE001
+            probes["worker_log"] = {"error": f"{type(e).__name__}: {e}"[:300]}
+        try:
+            sub = (live.router_status() or {}).get("subprocess") or {}
+            probes["router"] = {"state": sub.get("state"), "pid": sub.get("pid"),
+                                "failure_reason": sub.get("failure_reason")}
+            if sub.get("state") == "failed" or sub.get("pid") is None:
+                evidence.append(f"router reports the worker dead (state {sub.get('state')!r}, pid {sub.get('pid')!r}, "
+                                f"reason {sub.get('failure_reason')!r})")
+        except Exception as e:  # noqa: BLE001
+            probes["router"] = {"error": f"{type(e).__name__}: {e}"[:300]}
+        if evidence:
+            break
+    say(f"{rid}: measured transport failure probe: {evidence or 'no evidence of a worker failure'}")
+    return evidence, probes
+
+
 VERDICT_RC = {"PASS": EXIT_PASS, "FAIL": EXIT_FAIL, "INCONCLUSIVE": EXIT_INCONCLUSIVE, "VOID": EXIT_VOID,
               "REFUSED": EXIT_REFUSED}
 
@@ -581,6 +683,9 @@ def reuse(lo: int, *, new1=("live", "apc"), new2=("live", "apc"), new4=("live", 
 
 
 RETAINED = ["live", "retained"]   # nominal: a continuation served live at the chat's retained boundary
+# v0.2.7 (Sol 6): a named direct-restore witness control restores the chat's parked entry at its retained boundary on
+# the named limited arm and is served live at that same (common) boundary on new4
+WITNESS_BOUNDARY = "the chat's retained boundary (common to the arm and new4)"
 PROBE_CALL = {"id": "call_m87_static_probe", "type": "function", "function": {"name": "probe", "arguments": "{}"}}
 PROBE_REPLY = {"content": "␀␀", "reasoning": "␀", "tool_calls": [PROBE_CALL]}
 
@@ -798,7 +903,9 @@ def retention_render_identity(recs: dict, source_reader=None) -> dict:
             _RENDER_MEMO[key] = (items, sorted(unresolved))
         items, unresolved = _RENDER_MEMO[key]
         items_new.update(items)
-        differ = sorted(n for n, i in items.items() if i["old_sha256"] != i["new_sha256"])
+        # v0.2.7 (Sol 4): a reached name bound otherwise at the pin (`binding_differs`: another helper imported or
+        # assigned under the same name, a re-export) is a difference, whatever the definitions' sources
+        differ = sorted(n for n, i in items.items() if i["old_sha256"] != i["new_sha256"] or i.get("binding_differs"))
         per_pin[pin] = {"arms": arms, "differ": differ, "unresolved": unresolved,
                         "digest": I1.source_digest(list(items.values())),
                         "identical": bool(items) and not differ and not unresolved}
@@ -974,7 +1081,7 @@ def build_schedule(tok, text: str, sampling: dict, budget: int, per_token: int,
     def user(chat, n, suffix=Q_SUFFIX):
         return W.PREFIX + code(chat, n) + suffix
 
-    def add(rid, case, chat, turn, messages, expect, *, source=None, kind="normal", tools=None):
+    def add(rid, case, chat, turn, messages, expect, *, source=None, kind="normal", tools=None, witness=()):
         seed = rowschema.sample_seed(rid, 0, base=SEED_BASE)
         body = request_body(messages, seed, sampling)
         if tools:
@@ -1006,21 +1113,33 @@ def build_schedule(tok, text: str, sampling: dict, budget: int, per_token: int,
                      "body": body, "body_sha256": sha256_bytes(canon(body)), "prompt_tokens_frozen": len(tid),
                      "ids_sha256": sha256_bytes(canon(tid)), "fixed_len": fixed, "carries": carried,
                      "lcp_source": lcp_src, "lcp_any": lcp_any, "lo_base": lo_base,
-                     **({"cancel_after_chunks": CANCEL_AFTER_CHUNKS} if kind == "cancel" else {}), "expect": expect})
+                     **({"cancel_after_chunks": CANCEL_AFTER_CHUNKS} if kind == "cancel" else {}),
+                     **({"witness_for": list(witness), "witness_boundary": WITNESS_BOUNDARY} if witness else {}),
+                     "expect": expect})
         return messages
 
     def t2(m1, src, u=T2_USER):
         return m1 + [carry(src), {"role": "user", "content": u}]
 
     L = 1  # lo placeholder: replaced by lo_base - BOUNDARY_SLACK on the arms that must reuse
-    # -- alt: two chats alternating (B one CHAT_STEP longer: no shared retained boundary length)
+    # -- alt: two chats alternating (B two CHAT_STEPs longer than A, v0.2.7: A's third turn keeps the retained
+    #    boundary windows apart), then a third chat C (one more CHAT_STEP) that compacts A on new2 (max_hot 2, A the
+    #    least recent) and B on new1, and A's third turn, which restores A's parked entry at A's retained boundary on
+    #    new1 and new2 and is served live there on new4: the named direct-restore witness control (v0.2.7, Sol 6)
     a1 = add("alt/A/t1", "alt", "A", 1, [{"role": "user", "content": user("A", ALT)}], first_turn({}))
-    b1 = add("alt/B/t1", "alt", "B", 1, [{"role": "user", "content": user("B", ALT + CHAT_STEP)}],
+    b1 = add("alt/B/t1", "alt", "B", 1, [{"role": "user", "content": user("B", ALT + 2 * CHAT_STEP)}],
              first_turn({"new1": True, "new2": False, "new4": False}))
-    add("alt/A/t2", "alt", "A", 2, t2(a1, "alt/A/t1"),
-        reuse(L, new1=("apc",), new2=("live",), new4=("live",), restore=("new1",)), source="alt/A/t1")
+    a2 = add("alt/A/t2", "alt", "A", 2, t2(a1, "alt/A/t1"),
+             reuse(L, new1=("apc",), new2=("live",), new4=("live",), restore=("new1",)), source="alt/A/t1",
+             witness=("new1",))
     add("alt/B/t2", "alt", "B", 2, t2(b1, "alt/B/t1"),
-        reuse(L, new1=("apc",), new2=("live",), new4=("live",), restore=("new1",)), source="alt/B/t1")
+        reuse(L, new1=("apc",), new2=("live",), new4=("live",), restore=("new1",)), source="alt/B/t1",
+        witness=("new1",))
+    add("alt/C/t1", "alt", "C", 1, [{"role": "user", "content": user("C", ALT + 3 * CHAT_STEP)}],
+        first_turn({"new1": True, "new2": True, "new4": False}))
+    add("alt/A/t3", "alt", "A", 3, t2(a2, "alt/A/t2", RETURN_USER),
+        reuse(L, new1=("apc",), new2=("apc",), new4=("live",), restore=("new1", "new2")), source="alt/A/t2",
+        witness=("new1", "new2"))
     # -- pressure: three chats under the 45 GB limit, sized from the warm budget so a warm drop occurs; each chat a
     #    CHAT_STEP longer than the one before (no shared retained boundary length)
     pm = {}
@@ -1075,7 +1194,8 @@ def build_schedule(tok, text: str, sampling: dict, budget: int, per_token: int,
         first_turn({"new1": True, "new2": False, "new4": False}))
     add("crossing/X/t2", "crossing", "X", 2,
         t2(x1, "crossing/X/t1", "Here is more code:\n\n" + code("X2", CROSS_ADD) + Q_SUFFIX),
-        reuse(L, new1=("apc",), new2=("live",), new4=("live",), restore=("new1",)), source="crossing/X/t1")
+        reuse(L, new1=("apc",), new2=("live",), new4=("live",), restore=("new1",)), source="crossing/X/t1",
+        witness=("new1",))
     p1, p2, c12 = len(ids["crossing/X/t1"]), len(ids["crossing/X/t2"]), lcp(ids["crossing/X/t2"], ids["crossing/X/t1"])
     if not p1 + MAX_TOKENS + LOOKAHEAD < GATE_T:
         problems.append(f"crossing/X/t1: {p1} + {MAX_TOKENS} + {LOOKAHEAD} tokens reach T {GATE_T}")
@@ -1101,11 +1221,10 @@ def dry_route(requests: list) -> dict:
     """The dry route model over the table's nominal (route, boundary) cells: (c) requests whose nominal route and boundary
     agree between old and each new arm, and of those the reuse rows (nominal route not cold); (a) new4 transparency
     controls agreeing with each limited arm, and the predicted witnesses. v0.2.6: a witness is a request with a completed
-    restore window of its own (rule (a)); predicted by the same definition -- a non-cancel new4 control whose limited-arm
-    cell requires a restore, plus one per case whose case-level expectation requires a restore on the arm among its new4
-    control rows that may route `apc` (a compaction-only cell is no predicted witness)."""
-    out = {"c": {}, "c_reuse": {}, "a": {}, "a_witness": {}}
-    ce = case_expect()
+    restore window of its own (rule (a)); predicted by the same definition. v0.2.7 (Sol 6): only the named direct-restore
+    controls (`witness_controls`, each at a boundary common to the arm and new4) are predicted witnesses -- a case-level
+    restore (the pressure case's, possibly of a shorter interior checkpoint) is not."""
+    out = {"c": {}, "c_reuse": {}, "a": {}, "a_witness": {}, "witness_controls": {}}
     for arm in NEW_ARMS:
         same = [r for r in requests if r["kind"] != "cancel" and r["expect"]["old"]["nominal"] is not None
                 and r["expect"]["old"]["nominal"] == r["expect"][arm]["nominal"]]
@@ -1115,15 +1234,30 @@ def dry_route(requests: list) -> dict:
         same = [r for r in requests if r["kind"] != "cancel" and r["expect"]["new4"]["control"]
                 and r["expect"]["new4"]["nominal"] is not None and r["expect"]["new4"]["nominal"] == r["expect"][arm]["nominal"]]
         out["a"][arm] = len(same)
-        ctl = [r for r in requests if r["kind"] != "cancel" and r["expect"]["new4"]["control"]]
-
-        def restores(e):
-            return "restore" in (e.get("require_windows") or []) or "restore" in (e.get("require_any_windows") or [])
-        own = [r for r in ctl if restores(r["expect"][arm])]
-        cases = {r["case"] for r in ctl if r not in own and "restore" in ((ce.get(r["case"]) or {}).get(arm) or {}).get(
-            "require_windows", ()) and "apc" in (r["expect"][arm].get("route") or [])}
-        out["a_witness"][arm] = len(own) + len(cases)
+        # v0.2.7 (Sol 6): only the NAMED direct-restore controls count -- a request the freeze names for the arm
+        # (`witness_for`) that satisfies `witness_control_problems` (a restore of its own at the chat's retained
+        # boundary on the arm, live there on new4); a case-level restore that may be a shorter interior one is none
+        named = [r["id"] for r in requests if arm in (r.get("witness_for") or []) and not witness_control_problems(r, arm)]
+        out["witness_controls"][arm] = named
+        out["a_witness"][arm] = len(named)
     return out
+
+
+def witness_control_problems(r: dict, arm: str) -> list:
+    """v0.2.7 (Sol 6): a named direct-restore witness control of `arm`: a non-cancel request continuing its chat
+    (`source` set) whose new4 cell is a control served `live` only, whose arm cell routes `apc` only with a required
+    restore window of its own, the frozen boundary rule `WITNESS_BOUNDARY` (common to the arm and new4)."""
+    e, e4 = (r.get("expect") or {}).get(arm) or {}, (r.get("expect") or {}).get("new4") or {}
+    p = []
+    if r.get("kind") != "normal" or not r.get("source"):
+        p.append("not a continuation of its chat")
+    if not e4.get("control") or list(e4.get("route") or []) != ["live"]:
+        p.append(f"new4 cell {e4.get('route')} (control {e4.get('control')}) is not a live control")
+    if list(e.get("route") or []) != ["apc"] or "restore" not in (e.get("require_windows") or []):
+        p.append(f"{arm} cell {e.get('route')} / {e.get('require_windows')} is not a required direct restore")
+    if r.get("witness_boundary") != WITNESS_BOUNDARY:
+        p.append(f"witness boundary {r.get('witness_boundary')!r} (need {WITNESS_BOUNDARY!r})")
+    return p
 
 
 def dry_problems(dry: dict) -> list:
@@ -1132,7 +1266,8 @@ def dry_problems(dry: dict) -> list:
     p += [f"(c) old vs {arm}: the dry route model predicts {n} equal-route requests reusing a cache (< {MIN_C_REUSE})"
           for arm, n in (dry.get("c_reuse") or {arm: 0 for arm in NEW_ARMS}).items() if n < MIN_C_REUSE]
     p += [f"(a) {arm} vs new4: {n} predicted control comparisons (< {MIN_A})" for arm, n in dry["a"].items() if n < MIN_A]
-    p += [f"(a) {arm}: no predicted converted-vs-unconverted witness" for arm, n in dry["a_witness"].items() if n < 1]
+    p += [f"(a) {arm}: no named direct-restore witness control (a restore of its own at a boundary common with new4)"
+          for arm, n in dry["a_witness"].items() if n < 1]
     return p
 
 def ids_blob(ids: dict) -> bytes:
@@ -1190,6 +1325,11 @@ def schedule_problems(doc: dict, ids: dict | None = None) -> list:
             p.append(f"{r.get('id')}: expectation cells for {sorted(e)} (need {sorted(ARMS)})")
         if r.get("source") is not None and r.get("source") not in rids[: rids.index(r.get("id"))]:
             p.append(f"{r.get('id')}: source {r.get('source')!r} is not an earlier request")
+        for arm in r.get("witness_for") or []:
+            # v0.2.7 (Sol 6): a named witness control the table does not make a direct restore at the common boundary
+            bad = ["not a limited arm"] if arm not in LIMITED_ARMS else witness_control_problems(r, arm)
+            if bad:
+                p.append(f"{r.get('id')}: named witness control of {arm}: {'; '.join(bad)}")
         msgs = b.get("messages") or []
         if any(isinstance(m, dict) and m.get("role") == "assistant" and "carry" not in m for m in msgs):
             p.append(f"{r.get('id')}: a frozen assistant message (multi-turn bodies carry the served reply)")
@@ -1366,6 +1506,27 @@ class M87Live(W.Live):
         except (OSError, subprocess.SubprocessError, ValueError):
             return None
 
+    @staticmethod
+    def worker_alive(pid: int) -> bool:
+        """Follow-up 9b: whether the worker pid still exists (a zombie counts as gone). Other psutil errors (access
+        denied) propagate: the probe records them, never reads them as the worker dead."""
+        import psutil  # lazy
+        try:
+            return psutil.Process(int(pid)).status() != psutil.STATUS_ZOMBIE
+        except psutil.NoSuchProcess:
+            return False
+
+    @staticmethod
+    def worker_text_entries(pid: int) -> list:
+        """v0.2.7 (Sol 10): the worker pid's text mappings (its executable and loaded native libraries) as `lsof -a -p
+        <pid> -d txt -Fn` lists them, run by the driver. Unparseable output raises `LsofUnparseable` (fail closed)."""
+        try:
+            r = subprocess.run(["lsof", "-a", "-p", str(int(pid)), "-d", "txt", "-Fn"], capture_output=True, text=True,
+                               timeout=60)
+        except (OSError, subprocess.SubprocessError, ValueError) as e:
+            raise LsofUnparseable(f"lsof did not run: {type(e).__name__}: {e}") from e
+        return parse_lsof_text(r.returncode, r.stdout, pid)
+
     def cache_reset(self) -> dict:
         import urllib.error
         import urllib.request
@@ -1400,7 +1561,11 @@ class M87Live(W.Live):
                 chunk = json.loads(data)
                 if chunk.get("error"):
                     raise Transport(f"{rid}: stream error {str(chunk['error'])[:300]}")
-                if isinstance(chunk.get("id"), str) and chunk["id"] not in ids:
+                if not (isinstance(chunk.get("id"), str) and chunk["id"]):
+                    # v0.2.7 (Sol 9): every data chunk carries the stream's request id; one without it is unattributable
+                    raise Abort(f"{rid}: a stream data chunk without its request id (chunk {chunks + 1}): attribution "
+                                f"fault")
+                if chunk["id"] not in ids:
                     ids.append(chunk["id"])         # v0.2.6: the stream's own request id (every chunk carries it)
                 for c in chunk.get("choices") or []:
                     d = c.get("delta") or {}
@@ -1442,6 +1607,60 @@ class M87Live(W.Live):
 
     def sleep(self, s: float) -> None:
         time.sleep(s)
+
+
+class LsofUnparseable(Exception):
+    """v0.2.7: `lsof` output the driver cannot read (never skipped: the worker's venv binding refuses)."""
+
+
+def parse_lsof_text(rc: int, stdout: str, pid) -> list:
+    """The absolute paths of `lsof -Fn` text entries for `pid`: exactly one `p<pid>` record, then only `f` / `n`
+    fields, at least one name, every name an absolute path. Anything else raises LsofUnparseable."""
+    if rc != 0:
+        raise LsofUnparseable(f"lsof exited {rc}")
+    lines = [ln for ln in (stdout or "").splitlines() if ln]
+    ps = [ln for ln in lines if ln.startswith("p")]
+    if ps != [f"p{int(pid)}"]:
+        raise LsofUnparseable(f"lsof process records {ps[:3]} (need exactly p{pid})")
+    names = []
+    for ln in lines:
+        if ln[0] == "p" or ln[0] == "f":
+            continue
+        if ln[0] != "n":
+            raise LsofUnparseable(f"unexpected lsof field {ln[:40]!r}")
+        if not ln[1:].startswith("/"):
+            raise LsofUnparseable(f"lsof name {ln[1:60]!r} is not an absolute path")
+        names.append(ln[1:])
+    if not names:
+        raise LsofUnparseable("lsof lists no text entry for the worker")
+    return names
+
+
+SITE_PACKAGES = os.sep + "site-packages" + os.sep
+
+
+def venv_library_record(names: list, wt: Path) -> dict:
+    """v0.2.7 (Sol 10): the worker's loaded native libraries from installed packages (text entries under a
+    `site-packages` directory) must lie under the arm's `.venv` (by realpath), and at least one must (MLX's own native
+    library among them): another virtualenv over the same base interpreter loads other packages. Entries outside any
+    site-packages (the base interpreter, its stdlib extensions, system libraries) are listed, not judged."""
+    venv = os.path.realpath(Path(wt) / ".venv")
+    pkg = [n for n in names if SITE_PACKAGES in n]
+    outside = [n for n in pkg if not _inside(n, Path(venv))]
+    inside = [n for n in pkg if n not in outside]
+    p = []
+    if outside:
+        p.append(f"{len(outside)} loaded native librar(ies) from installed packages lie outside the arm's .venv "
+                 f"({[portable(x) for x in outside[:3]]})")
+    if not inside:
+        p.append("no loaded native library under the arm's .venv site-packages (the worker's packages are not shown "
+                 "to be the arm's)")
+    elif not any(os.sep + "mlx" + os.sep in n for n in inside):
+        p.append("MLX's native library is not among the worker's loaded libraries under the arm's .venv")
+    return {"venv": portable(venv), "text_entries": len(names), "site_packages": len(pkg),
+            "inside_venv": len(inside), "outside_venv": [portable(x) for x in outside[:10]],
+            "other": [portable(x) for x in names if SITE_PACKAGES not in x][:20], "problems": p,
+            "how": "lsof -a -p <pid> -d txt -Fn (driver), site-packages entries under realpath(<arm>/.venv)"}
 
 
 def worker_log_path(router_env: dict, override: str | None) -> Path:
@@ -1726,24 +1945,86 @@ def stream_id(rid: str, cancel: dict) -> str:
     return response_id(rid, cancel)
 
 
+def _setup(rid: str, fn, *args):
+    """v0.2.7: a telemetry / status read BEFORE the measured request is sent; a transport failure there is a setup fault
+    (abort, no verdict, the item rerun), never the candidate's."""
+    try:
+        return fn(*args)
+    except Transport as e:
+        raise InstrumentFault("setup", f"{rid}: before the request was sent: {e}") from e
+
+
+def _observe(rid: str, fn, *args):
+    """v0.2.7: a telemetry / status read AFTER the measured response; a transport failure there is an observation
+    fault (abort, no verdict, the item rerun), never the candidate's."""
+    try:
+        return fn(*args)
+    except Transport as e:
+        raise InstrumentFault("observation", f"{rid}: reading telemetry after the response: {e}") from e
+
+
+def terminal_records(rid: str, m: dict) -> list:
+    """The worker's bounded terminal snapshot (`apc_memory_terminal`); every entry must carry its request id."""
+    term = m.get("apc_memory_terminal") or []
+    if not isinstance(term, list) or any(not isinstance(t, dict) or not isinstance(t.get("request_id"), str)
+                                         for t in term):
+        raise Abort(f"{rid}: a terminal apc_memory record without a request id: attribution fault")
+    return term
+
+
+def parse_stores(text: str) -> list:
+    """v0.2.7 (Sol 7): the worker's store events in a bracket (`SABLE_APC request=<id> store=1 boundary=<n> layers=<k>
+    phase=<p>`), in order: the request id, the stored boundary, the layer count and the phase."""
+    out = []
+    for ln in text.splitlines():
+        m = STORE_RE.search(ln)
+        if m and m.group(2) == "1":
+            out.append({"request_id": m.group(1), "boundary": int(m.group(3)), "layers": int(m.group(4)),
+                        "phase": m.group(5)})
+    return out
+
+
+def unparsed_store_lines(text: str) -> list:
+    """Follow-up 9c (F17): the bracket's lines that start as a store line but are not the fork's shape (`STORE_RE`) --
+    recorded on the row (a store the driver could not read is never silently absent)."""
+    return [ln.strip()[:300] for ln in text.splitlines() if STORE_LIKE_RE.search(ln) and not STORE_RE.search(ln)]
+
+
+def bracket_id_problems(text: str, wid: str) -> list:
+    """v0.2.7 (Sol 9): every request id the bracket's worker lines carry (route, memory, store and any other SABLE_APC
+    request line) is the request's own; another id is an attribution fault."""
+    other = sorted({m.group(1) for m in ANY_ID_RE.finditer(text)} - {wid})
+    return [f"worker log lines of request id(s) {other[:3]} inside the bracket of {wid}"] if other else []
+
+
 def serve_request(cx: Ctx, req: dict, body: dict, rid: str, tid: list) -> dict:
-    """One bracketed request (abort rules as W4 + attribution through the worker log and /metrics). Returns the row."""
+    """One bracketed request (abort rules as W4 + attribution through the worker log and /metrics). Returns the row.
+    v0.2.7: a transport failure before the request is sent is a setup fault, after the response an observation fault
+    (`InstrumentFault`); one of the measured call itself is `MeasuredTransport`."""
     live, arm = cx.live, cx.arm
-    m0 = live.worker_metrics()
-    s_0 = summary_of(m0)
-    term0 = len(m0.get("apc_memory_terminal") or [])
-    off0 = live.log_size(cx.wlog)
+    m0 = _setup(rid, live.worker_metrics)
+    try:
+        s_0 = summary_of(m0)
+    except Abort as e:
+        raise InstrumentFault("setup", f"{rid}: {e}") from e
+    term_ids0 = {t["request_id"] for t in terminal_records(rid, m0)}     # v0.2.7 (Sol 9): the pre-request id set
+    off0 = _setup(rid, live.log_size, cx.wlog)
     if off0 is None:
-        raise Abort(f"worker log {portable(cx.wlog)} unreadable before {rid}")
-    st0 = W.status_pid(live.router_status())
+        raise InstrumentFault("setup", f"worker log {portable(cx.wlog)} unreadable before {rid}")
+    st0 = W.status_pid(_setup(rid, live.router_status))
     headers = dict(req.get("headers") or {})
     cancel = None
-    if req.get("kind") == "cancel":
-        cancel = live.chat_cancel(rid, headers, body, req.get("cancel_after_chunks", CANCEL_AFTER_CHUNKS), cx.timeout)
-        res = None
-    else:
-        res = live.chat(rid, headers, body, cx.timeout)
-    st1 = W.status_pid(live.router_status())
+    try:
+        if req.get("kind") == "cancel":
+            cancel = live.chat_cancel(rid, headers, body, req.get("cancel_after_chunks", CANCEL_AFTER_CHUNKS), cx.timeout)
+            res = None
+        else:
+            res = live.chat(rid, headers, body, cx.timeout)
+    except Transport as e:
+        # follow-up 9b (C465): probe at once whether the worker failed; the evidence (or its absence) travels with it
+        ev, probes = transport_evidence(cx, rid, off0)
+        raise MeasuredTransport(f"during the measured request: {e}", ev, probes) from e
+    st1 = W.status_pid(_observe(rid, live.router_status))
     bad_pid = [x for x in (st0, st1) if x != cx.worker_pid]
     if bad_pid:
         raise Abort(f"{rid}: worker pid changed {cx.worker_pid} -> {bad_pid}")
@@ -1751,32 +2032,44 @@ def serve_request(cx: Ctx, req: dict, body: dict, rid: str, tid: list) -> dict:
         sid = stream_id(rid, cancel)
         # v0.2.6: the route line already written names the request; a stream id that is not it is an attribution fault
         # now (waiting for a terminal record of an id the worker never served would only time out)
-        off_c = live.log_size(cx.wlog)
-        early = ({r["request_id"] for r in parse_routes(live.log_window(cx.wlog, off0, off_c) or "")}
+        off_c = _observe(rid, live.log_size, cx.wlog)
+        early = ({r["request_id"] for r in parse_routes(_observe(rid, live.log_window, cx.wlog, off0, off_c) or "")}
                  if off_c is not None else set())
         if early and sid not in early:
             raise Abort(f"{rid}: the cancelled stream's response id {sid} is not the route line's request id "
                         f"{sorted(early)[:3]}: attribution fault")
+        if sid in term_ids0:
+            # v0.2.7 (Sol 9): the bounded snapshot is searched by id; an entry of this id before the request is stale
+            raise Abort(f"{rid}: a terminal apc_memory record of {sid} existed before the request was sent (a stale "
+                        f"entry): attribution fault")
         t0 = time.time()
         while True:
-            m1 = live.worker_metrics()
-            s_1 = summary_of(m1)
-            term = (m1.get("apc_memory_terminal") or [])
-            mine = [t for t in term[term0:] if isinstance(t, dict) and t.get("request_id") == sid]
+            m1 = _observe(rid, live.worker_metrics)
+            try:
+                s_1 = summary_of(m1)
+            except Abort as e:
+                raise InstrumentFault("observation", f"{rid}: {e}") from e
+            term = terminal_records(rid, m1)
+            mine = [t for t in term if t["request_id"] == sid]
+            if len(mine) > 1:
+                raise Abort(f"{rid}: {len(mine)} terminal apc_memory records carry {sid} (duplicated): attribution fault")
             # v0.2.6: the cleanup is awaited for THIS request's id (a terminal record of another request is not it)
             if s_1["in_flight"] == 0 and (arm == "old" or mine):
                 break
             if time.time() - t0 > CANCEL_CLEANUP_S:
                 # v0.2.5: a cleanup timeout aborts before any retry is sent
                 raise Abort(f"{rid}: the worker did not clean up the cancelled request {sid} within {CANCEL_CLEANUP_S} s "
-                            f"(in flight {s_1['in_flight']}, terminal records {len(term) - term0}, of it "
-                            f"{len(mine)}): the retry is not sent")
+                            f"(in flight {s_1['in_flight']}, terminal records {len(term)}, of it {len(mine)}): the retry "
+                            f"is not sent")
             live.sleep(1.0)
-        cancel["cleanup"] = {"in_flight": s_1["in_flight"], "terminal_records": len(term) - term0, "request_id": sid,
+        cancel["cleanup"] = {"in_flight": s_1["in_flight"], "terminal_records": len(mine), "request_id": sid,
                              "waited_s": round(time.time() - t0, 1)}
     else:
-        m1 = live.worker_metrics()
-        s_1 = summary_of(m1)
+        m1 = _observe(rid, live.worker_metrics)
+        try:
+            s_1 = summary_of(m1)
+        except Abort as e:
+            raise InstrumentFault("observation", f"{rid}: {e}") from e
         p = [f"malformed response: {q}" for q in s34.answer_problems(res)]
         if not isinstance(res.get("prompt_tokens"), int) or not isinstance(res.get("cached_tokens"), int):
             p.append(f"usage lacks integer prompt_tokens / cached_tokens ({res.get('prompt_tokens')!r} / "
@@ -1789,8 +2082,8 @@ def serve_request(cx: Ctx, req: dict, body: dict, rid: str, tid: list) -> dict:
                      f"this response's ({res['prompt_tokens']}, {res['cached_tokens']})")
         if p:
             raise Abort(f"{rid}: " + "; ".join(p))
-    off1 = live.log_size(cx.wlog)
-    text = live.log_window(cx.wlog, off0, off1)
+    off1 = _observe(rid, live.log_size, cx.wlog)
+    text = _observe(rid, live.log_window, cx.wlog, off0, off1)
     routes = parse_routes(text)
     if not routes:
         raise Abort(f"{rid}: no SABLE_APC route line in the worker log window ({portable(cx.wlog)}): route unobservable")
@@ -1808,18 +2101,19 @@ def serve_request(cx: Ctx, req: dict, body: dict, rid: str, tid: list) -> dict:
     resp_id = sid if cancel is not None else response_id(rid, res)
     if resp_id != wid:
         raise Abort(f"{rid}: the response id {resp_id!r} is not the route line's request id {wid}: attribution fault")
+    bad_ids = bracket_id_problems(text, wid)                    # v0.2.7 (Sol 9): every id in the bracket
+    if bad_ids:
+        raise Abort(f"{rid}: {bad_ids[0]}: attribution fault")
     mem, src, join = None, None, None
     # the route line, the response and the memory report are joined by the worker's request id (v0.2.6: the memory
     # report's id is required -- the terminal record's, /metrics latest's, or the one stderr memory line's)
     if cancel is not None:
-        term = (m1.get("apc_memory_terminal") or [])[term0:]
-        if term:
-            if any(not isinstance(t, dict) or not isinstance(t.get("request_id"), str) for t in term):
-                raise Abort(f"{rid}: a terminal apc_memory record without a request id: attribution fault")
-            mine = [t for t in term if t["request_id"] == wid]
+        # v0.2.7 (Sol 9): found by the request id in the bounded snapshot (never by position: it may roll over)
+        mine = [t for t in terminal_records(rid, m1) if t["request_id"] == wid]
+        if mine:
             if len(mine) != 1:
-                raise Abort(f"{rid}: {len(mine)} terminal apc_memory records carry the route's request id {wid} "
-                            f"({len(term)} new; ids {[t.get('request_id') for t in term][:3]}): attribution fault")
+                raise Abort(f"{rid}: {len(mine)} terminal apc_memory records carry the route's request id {wid}: "
+                            f"attribution fault")
             pick = mine[0]
             mem, src, join = pick.get("apc_memory"), "terminal", "request_id"
             cancel["terminal_outcome"] = pick.get("outcome")
@@ -1851,7 +2145,11 @@ def serve_request(cx: Ctx, req: dict, body: dict, rid: str, tid: list) -> dict:
            # v0.2.5: the worker reports the restored boundary's LENGTH, never its tokens: this is the driver's own prompt
            # slice at that length (expected), not an observation of the restored prefix
            "expected_prefix_sha256": fingerprint(tid, boundary), "apc_memory": mem, "apc_memory_source": src,
-           "apc_memory_join": join, "response_id": resp_id, "status_pid": [st0, st1], "telemetry_problems": problems}
+           "apc_memory_join": join, "response_id": resp_id, "status_pid": [st0, st1], "telemetry_problems": problems,
+           # v0.2.7 (Sol 7): the worker's own store events of this request; (12) whether its pin reports ordinals
+           "stores": [{k: v for k, v in x.items() if k != "request_id"} for x in parse_stores(text)],
+           "store_lines_unparsed": unparsed_store_lines(text),
+           "ordinals": ordinals_state(mem) if arm != "old" else ORDINALS_UNAVAILABLE}
     if cancel is not None:
         row.update(cancel=cancel, identity=None, identity_sha256=None, prompt_tokens=None, cached_tokens=None, reply=None,
                    prefill_tok_s=None, decode_tok_s=None, finish_reason=None)
@@ -1886,6 +2184,15 @@ def load_process(live, entry: dict, arm: str, prior_pids: list, wlog_override, r
     if expect_python is not None and not exe["matches_probe"]:
         bad.append(f"the listener's executable {portable(exe['resolved'])} (OS-resolved, pid {w.get('pid')}) is not the "
                    f"arm interpreter the probe ran ({portable(exe['probe_resolved'])})")
+    libs = None
+    if wt is not None:
+        # v0.2.7 (Sol 10): the worker's loaded native libraries lie under the arm's .venv; unparseable lsof refuses
+        try:
+            libs = venv_library_record(live.worker_text_entries(w.get("pid")), wt)
+        except LsofUnparseable as e:
+            libs = {"problems": [f"the worker's lsof text entries are unparseable ({e}): the venv binding is not shown "
+                                 f"(fail closed)"]}
+        bad += libs["problems"]
     if w.get("pid") in prior_pids:
         bad.append(f"worker pid {w.get('pid')} is the earlier process's (no fresh worker)")
     if bad:
@@ -1897,7 +2204,7 @@ def load_process(live, entry: dict, arm: str, prior_pids: list, wlog_override, r
     info = {"pid": w["pid"], "argv": scrub(w.get("argv")), "cwd": portable(w.get("cwd")),
             "env": {k: (w.get("env") or {}).get(k) for k in list(APC_ENV) + ["MLX_VLM_CACHE_SESSION_MAX"]},
             "apc_block": apc_block_of(metrics), "apc_enabled": health.get("apc_enabled"), "worker_log": portable(wlog),
-            "attempt": head, "executable": exe}
+            "attempt": head, "executable": exe, "native_libraries": libs}
     return info, wlog
 
 
@@ -1930,6 +2237,8 @@ def run_process(live, k: int, arm: str, schedule: dict, ids: dict, entry: dict, 
         rid = req["id"]                       # the request id the client sends (the process is this loop's k)
         try:
             row = serve_scheduled(cx, req, rid)
+        except InstrumentFault as e:
+            raise InstrumentFault(e.kind, f"process {k}: {e}") from e
         except Abort as e:
             raise Abort(f"process {k}: {e}") from e
         rec["rows"].append(row)
@@ -2030,19 +2339,45 @@ def runtime_record(rt: dict, wt: Path, pins: dict) -> dict:
             "expected_worker_argv": scrub(rt.get("argv")), "resolved_by": f"{ARM_PYTHON} -I -c (the arm's interpreter)"}
 
 
+WT_MARK = "<arm-worktree>"
+
+
+def normalise_argv(argv, roots) -> list:
+    """v0.2.7 (Sol 10): an argv with only the per-worktree paths normalised -- an element that is the worktree or lies
+    inside it (textually, or by realpath) becomes `<arm-worktree>/<relative path>`; everything else (the prefix before
+    `--model` included: interpreter, `-m`, the module) stays as is. `roots`: the worktree path(s), as recorded."""
+    rs = [str(r) for r in (roots if isinstance(roots, (list, tuple)) else [roots]) if r]
+    out = []
+    for x in list(argv or []):
+        y = x
+        if isinstance(x, str):
+            for r in rs:
+                cands = [(x, r)]
+                if os.path.isabs(x) and os.path.isabs(r):
+                    cands.append((os.path.realpath(x), os.path.realpath(r)))
+                hit = next(((xx, rr) for xx, rr in cands if xx == rr or xx.startswith(rr.rstrip(os.sep) + os.sep)), None)
+                if hit:
+                    rel = hit[0][len(hit[1].rstrip(os.sep)):].lstrip(os.sep)
+                    y = WT_MARK + (("/" + rel) if rel else "")
+                    break
+        out.append(y)
+    return out
+
+
 def worker_argv_problems(argv, expected, wt: Path) -> list:
-    """v0.2.5: the worker's full argv against the arm's registry-derived expectation (its own mlx-serve's builder): equal
-    from `--model` on (every flag: prefill step size, KV and drafter settings, the policy keys), and the worker entry point
-    (an absolute `mlx_vlm*` path before it) inside the arm worktree (the interpreter path is recorded, not checked: a venv
-    interpreter may be a symlink the process table shows resolved)."""
+    """v0.2.5: the worker's full argv against the arm's registry-derived expectation (its own mlx-serve's builder).
+    v0.2.7 (Sol 10): the WHOLE argv is compared -- the prefix before `--model` included (interpreter, launcher, module)
+    -- with only the per-worktree paths normalised (`normalise_argv`); and the worker entry point (an absolute
+    `mlx_vlm*` path before `--model`) inside the arm worktree."""
     a, e = argv_from_model(argv), argv_from_model(expected)
     p = []
     if a is None or e is None:
         return [f"worker argv without --model ({(argv or [])[:3]})"]
-    if a != e:
-        diff = next((i for i, (x, y) in enumerate(zip(a, e)) if x != y), min(len(a), len(e)))
-        p.append(f"worker argv differs from the registry-derived expectation at {diff}: {a[diff:diff + 2]} vs "
-                 f"{e[diff:diff + 2]}")
+    na, ne = normalise_argv(argv, wt), normalise_argv(expected, wt)
+    if na != ne:
+        diff = next((i for i, (x, y) in enumerate(zip(na, ne)) if x != y), min(len(na), len(ne)))
+        p.append(f"worker argv differs from the registry-derived expectation at {diff}: {scrub(na[diff:diff + 2])} vs "
+                 f"{scrub(ne[diff:diff + 2])} (per-worktree paths normalised)")
     for x in (argv or [])[: (argv or []).index("--model")]:
         if os.path.isabs(x) and os.path.basename(x).startswith("mlx_vlm") and not _inside(x, wt, resolve=False):
             p.append(f"worker executable {portable(x)} is outside the arm worktree")
@@ -2145,7 +2480,7 @@ def execute(pre: dict, live, timeout: float, ready_timeout: float, wlog_override
            "schedule_sha256": pre["schedule_sha256"], "ids_sha256": pre["ids_sha256"], "proof_sha256": pre["proof_sha256"],
            "limited": pre["limit"], "apc_env": APC_ENV, "tokenizer": pre["tokenizer"],
            "template_kwargs": pre["template_kwargs"], "max_tokens": MAX_TOKENS, "timeout_s": timeout,
-           "instrument_sha256": sha256_file(__file__), "runtime": pre["runtime_record"], "started": s34.now(),
+           "instrument_sha256": SCRIPT_SHA256, "runtime": pre["runtime_record"], "started": s34.now(),
            "power_start": live.power(), "processes": [], "status": "running"}
     n = len(pre["schedule"]["requests"]) if pre["limit"] is None else min(pre["limit"], len(pre["schedule"]["requests"]))
     watch = s34.Watch(2 * n, f"m87s1/{arm}")
@@ -2171,7 +2506,30 @@ def execute(pre: dict, live, timeout: float, ready_timeout: float, wlog_override
             rec["processes"].append(prec)
         rec["router"]["exit"] = scrub(live.m50(own["entry"]))
         rec["status"] = "complete"
-    except (Abort, Transport) as e:
+    except InstrumentFault as e:
+        # v0.2.7: a setup / observation fault of the harness: aborted, a distinct exit code, the item rerun
+        watch.errors += 1
+        rec["status"], rec["abort"] = "aborted", f"InstrumentFault: {e}"
+        rec["fault"] = {"kind": e.kind, "rerun": True}
+        rc = EXIT_FAULT
+        say(f"FAULT {arm}: {e}")
+    except Transport as e:
+        if isinstance(e, MeasuredTransport):
+            rec["transport_fault"] = e.record()
+            if e.evidence:
+                rc = EXIT_ABORT          # the worker failed during a measured request: aborted with its evidence
+            else:
+                # follow-up 9b (C465): no evidence the worker failed -- the harness's fault, the item rerun
+                rec["fault"] = {"kind": "measured request without evidence of a worker failure", "rerun": True}
+                rc = EXIT_FAULT
+        else:
+            # v0.2.7: a transport failure outside the measured requests (load, case reset, exit M50): the harness's
+            rec["fault"] = {"kind": "setup / observation (outside a measured request)", "rerun": True}
+            rc = EXIT_FAULT
+        watch.errors += 1
+        rec["status"], rec["abort"] = "aborted", f"{type(e).__name__}: {e}"
+        say(f"ABORT {arm}: {e}")
+    except Abort as e:
         watch.errors += 1
         rec["status"], rec["abort"] = "aborted", f"{type(e).__name__}: {e}"
         rc = EXIT_ABORT
@@ -2454,6 +2812,22 @@ def control_index(sdoc: dict, rows: dict) -> dict:
     return out
 
 
+def over_prompt_violations(r: dict) -> list:
+    """v0.2.6: nothing can be restored beyond the request's own prompt, whatever the slack. v0.2.7 (Sol 4): checked on
+    EVERY row, whether or not its exact (retention) bound is computable -- in the worker's own coordinate (its reported
+    `prompt_tokens`; a cancelled stream reports none: the driver's templated length)."""
+    route = r.get("route") if isinstance(r.get("route"), dict) else {}
+    b, c = route.get("restored_tokens"), r.get("cached_tokens")
+    own = r.get("prompt_tokens") if _is_int(r.get("prompt_tokens")) else r.get("prompt_tokens_templated")
+    v = []
+    if _is_int(own):
+        if _is_int(b) and b > own:
+            v.append(f"boundary {b} above the request's own prompt length {own} (regardless of the slack)")
+        if _is_int(c) and c > own:
+            v.append(f"cached_tokens {c} above the request's own prompt length {own} (regardless of the slack)")
+    return v
+
+
 def cell_violations(arm: str, req: dict, r: dict, hi_src: tuple) -> tuple[list, list]:
     """(violations, unobservable) of one row against its expectation cell: the frozen route and lower bound, and the exact
     upper bound `hi_src` = (bound, source) of `exact_hi` from the recorded ids (the frozen `hi` is an estimate, never
@@ -2472,13 +2846,7 @@ def cell_violations(arm: str, req: dict, r: dict, hi_src: tuple) -> tuple[list, 
     c = r.get("cached_tokens")
     if req["kind"] != "cancel" and isinstance(c, int) and not (e["lo"] <= c <= hi):
         v.append(f"cached_tokens {c} outside [{e['lo']}, {hi}] (frozen lower bound, exact upper bound)")
-    # v0.2.6: nothing can be restored beyond the request's own prompt, whatever the slack
-    own = r.get("prompt_tokens_templated")
-    if _is_int(own):
-        if b > own:
-            v.append(f"boundary {b} above the request's own prompt length {own} (regardless of the slack)")
-        if isinstance(c, int) and c > own:
-            v.append(f"cached_tokens {c} above the request's own prompt length {own} (regardless of the slack)")
+    v += over_prompt_violations(r)
     needs_tel = e["require_windows"] or e["require_any_windows"] or e["forbid_windows"] or e["require_losses"] \
         or e["forbid_losses"]
     if needs_tel and not telemetry_ok(arm, r):
@@ -2523,20 +2891,26 @@ def expectation_check(arm: str, sdoc: dict, by: dict, ids: dict, history: dict |
             if req["case"] != case:
                 case, upto = req["case"], []
             upto.append(req["id"])
+            # v0.2.7 (Sol 4): the over-prompt check runs on every row, whether or not its retention bound is computable
+            op = [f"p{k} {req['id']}: {x}" for x in over_prompt_violations(by[k][req["id"]])]
             bad = parity_reasons(par, upto)
             if bad:
                 inc.append(f"p{k} {req['id']}: route / boundary / cached-token cell not judged ({'; '.join(bad)})")
+                (inc if arm == "old" else fails).extend(op)
                 continue
             gone = [x for x in upto[:-1] if x in scr]
             if gone:
-                # v0.2.6: its exact bound would need the retained rendering of a reply the record scrub rewrote
+                # v0.2.6: its exact bound would need the retained rendering of a reply the record scrub rewrote;
+                # v0.2.7 (Sol 8, residual): every later cell of the case is INCONCLUSIVE, recorded
                 inc.append(f"p{k} {req['id']}: route / boundary / cached-token cell not judged (an earlier reply of the "
                            f"case was scrubbed -- {gone} -- and contributes no retained rendering)")
+                (inc if arm == "old" else fails).extend(op)
                 continue
             if ctl[req["id"]]:
                 # the carried reply decides what the server retained (an empty content is not retained): the cell's
                 # route / boundary expectation is not judged
                 inc.append(f"p{k} {req['id']}: route / boundary / cached-token cell not judged ({ctl[req['id']]})")
+                (inc if arm == "old" else fails).extend(op)
                 non_control += 1
                 continue
             v, u = cell_violations(arm, req, by[k][req["id"]], his[req["id"]])
@@ -2690,7 +3064,16 @@ def required_controls(sdoc: dict, arm: str) -> list:
     """The (a) controls the frozen schedule counts for `arm` (the dry route model's (a) set: non-cancel, new4 control,
     new4's nominal cell equal to the arm's): each must stay in the compared set (v0.2.5)."""
     return [r["id"] for r in sdoc["requests"] if r["kind"] != "cancel" and r["expect"]["new4"]["control"]
-            and r["expect"]["new4"]["nominal"] is not None and r["expect"]["new4"]["nominal"] == r["expect"][arm]["nominal"]]
+            and ((r["expect"]["new4"]["nominal"] is not None
+                  and r["expect"]["new4"]["nominal"] == r["expect"][arm]["nominal"])
+                 or r["id"] in named_witnesses(sdoc, arm))]
+
+
+def named_witnesses(sdoc: dict, arm: str) -> list:
+    """v0.2.7 (Sol 6): the direct-restore witness controls the freeze named for `arm` (as the dry route model counts
+    them: `witness_for` naming the arm, the cell a direct restore at the common boundary)."""
+    return [r["id"] for r in sdoc["requests"] if arm in (r.get("witness_for") or [])
+            and not witness_control_problems(r, arm)]
 
 
 def rule_a(arm: str, sdoc: dict, by: dict, by4: dict, controls: dict) -> dict:
@@ -2719,8 +3102,18 @@ def rule_a(arm: str, sdoc: dict, by: dict, by4: dict, controls: dict) -> dict:
         why = per.get(rid, {}).get("reason") if controls.get(rid) else \
             "it converted on new4, or its new4 telemetry is missing"
         inc.append(f"{rid}: a required control not in the compared set ({why}): blocks PASS")
+    # v0.2.7 (Sol 6): every named direct-restore control must be a witness -- compared at new4's boundary (a shorter
+    # restore is reported, not compared) with a completed restore window of its own in both processes
+    named = named_witnesses(sdoc, arm)
+    unmet = [rid for rid in named if rid not in witnesses]
+    for rid in unmet:
+        why = per.get(rid, {}).get("reason") or "no completed restore window of its own in both processes"
+        inc.append(f"{rid}: a named direct-restore witness control not witnessed ({why}): blocks PASS")
+    if not named:
+        inc.append(f"the frozen schedule names no direct-restore witness control for {arm}: blocks PASS")
     verdict = "FAIL" if fails else "INCONCLUSIVE" if inc else "PASS"
     return {"verdict": verdict, "pair": [arm, "new4"], "compared": len(compared), "witnesses": witnesses,
+            "named_witnesses": named, "unmet_named_witnesses": unmet,
             "witness_kind": {rid: how[rid] for rid in witnesses}, "compaction_only": compaction_only,
             "lineage_only": lineage,
             "lost_controls": lost, "controls": sum(controls.values()), "fail": fails, "inconclusive": inc, "items": per,
@@ -2733,7 +3126,7 @@ def victim_chats(windows: dict, boundary: int) -> list:
     return sorted(c for c, (lo, hi) in (windows or {}).items() if lo <= boundary <= hi)
 
 
-def rule_c(arm: str, sdoc: dict, by_old: dict, by: dict) -> dict:
+def rule_c(arm: str, sdoc: dict, by_old: dict, by: dict, ids: dict | None = None, hist: dict | None = None) -> dict:
     rids = [r["id"] for r in sdoc["requests"] if r["kind"] != "cancel"]
     per, compared, fails = identity_items(rids, "old", arm, by_old, by, route_key, sdoc)
     inc = [f"{rid}: {v['reason']}" for rid, v in per.items() if v["verdict"] == "INCONCLUSIVE"]
@@ -2745,7 +3138,7 @@ def rule_c(arm: str, sdoc: dict, by_old: dict, by: dict) -> dict:
         inc.append(f"{len(reusing)} compared rows reuse a cache on both arms (< the frozen minimum {MIN_C_REUSE}: a set of "
                    "cold rows never PASSes)")
     windows = sdoc.get("retained_windows") or {}
-    shortfalls, unexplained = [], []
+    shortfalls, unexplained, gated = [], [], []
     par = {k: parity_index(by[k]) for k in (1, 2)}
     ctl = {(x, k): control_index(sdoc, b[k]) for x, b in (("old", by_old), (arm, by)) for k in (1, 2)}
     non_control = sum(1 for v in per.values() if v.get("non_control"))
@@ -2788,31 +3181,88 @@ def rule_c(arm: str, sdoc: dict, by_old: dict, by: dict) -> dict:
                            "loss records unobservable")
                 continue
             cw = windows.get(req["case"]) or {}
-            # v0.2.5: only a loss of THIS chat's state recorded after the request that last stored it (the chat's latest
-            # earlier non-cancelled request: a cancelled one stores nothing) and no later than the miss explains it
-            stores = [j for j, r in enumerate(case_rows[:-1]) if r["chat"] == req["chat"] and r.get("kind") != "cancel"]
-            after = case_rows[stores[-1] + 1:] if stores else []
-            # v0.2.6: ... and only when its boundary reaches the boundary OLD reused for this request (a smaller lost
-            # state cannot explain OLD's larger reuse)
-            explain = [dict(x, victim_chats=victim_chats(cw, int(x.get("chat_boundary") or 0)), recorded_in=r["id"])
-                       for r in after for x in losses_of(r) if x.get("reason") in REASONS
-                       and n["cached_tokens"] < int(x.get("chat_boundary") or 0)
-                       and int(x.get("chat_boundary") or 0) >= o["cached_tokens"]]
-            explain = [x for x in explain if req["chat"] in x["victim_chats"]]
-            item = {"process": k, "request": rid, "new": n["cached_tokens"], "old": o["cached_tokens"],
-                    "losses": explain, "last_stored_by": case_rows[stores[-1]]["id"] if stores else None}
-            if explain:
+            ev = shortfall_events(sdoc, ids, (hist or {}).get(k), by[k], case_rows, req, n["cached_tokens"],
+                                  o["cached_tokens"], cw)
+            item = {"process": k, "request": rid, "new": n["cached_tokens"], "old": o["cached_tokens"], **ev}
+            if ev["status"] == "explained":
                 shortfalls.append(item)
+            elif ev["status"] == "gated":
+                gated.append(item)
             else:
                 unexplained.append(item)
-    if unexplained:
-        fails = fails + [f"p{u['process']} {u['request']}: reuses {u['new']} < old {u['old']} unattributed (without a loss of the "
-                         f"chat's state recorded after {u['last_stored_by'] or 'its first store'} and no later than the "
-                         f"miss, at a boundary >= old's {u['old']})" for u in unexplained]
+    judged = [x for x in shortfalls + gated + unexplained if "status" in x]     # judged on the worker's events
+    if judged:
+        # follow-up 9c (F17): store lines absent or not in the fork's shape would turn every shortfall `unattributed`
+        # (descriptive) and let the rule PASS silently -- not judgeable then
+        arm_rows = [r for k in (1, 2) for r in by[k].values()]
+        if not any(r.get("stores") for r in arm_rows):
+            inc.append(f"{len(judged)} reuse shortfall(s) to judge on the worker's events, but no store event was parsed "
+                       f"on any row of {arm} (store lines absent or not in the fork's shape): not judgeable")
+        unp = [r["id"] for r in arm_rows if r.get("store_lines_unparsed")]
+        if unp:
+            inc.append(f"{len(judged)} reuse shortfall(s) to judge while {len(unp)} row(s) of {arm} carry an unparsed "
+                       f"store line ({sorted(set(unp))[:3]}): the store events are incomplete")
+    if gated:
+        # v0.2.7 (Sol 7): FAIL only when the worker's own events show the chat's state stored (at a prefix of this
+        # request reaching old's reuse) and no loss covering it
+        fails = fails + [f"p{u['process']} {u['request']}: reuses {u['new']} < old {u['old']} although the worker stored "
+                         f"the chat's state ({[(s['request'], s['boundary'], s['phase']) for s in u['uncovered']][:3]}) "
+                         f"and recorded no loss covering it" for u in gated]
     verdict = "FAIL" if fails else "INCONCLUSIVE" if inc else "PASS"
     return {"verdict": verdict, "pair": ["old", arm], "compared": len(compared), "fail": fails, "inconclusive": inc,
-            "explained_shortfalls": shortfalls, "unattributed_shortfalls": unexplained, "items": per,
-            "non_control": non_control}
+            "explained_shortfalls": shortfalls, "gated_shortfalls": gated,
+            # v0.2.7: reported descriptively (never FAIL): no store event shows the chat's state stored
+            "unattributed_shortfalls": unexplained, "items": per, "non_control": non_control}
+
+
+def shortfall_events(sdoc: dict, ids: dict | None, hist: dict | None, rows: dict, case_rows: list, req: dict,
+                     new_cached: int, old_cached: int, cw: dict) -> dict:
+    """v0.2.7 (Sol 7, the operator's relaxation of criterion 3(c)): a reuse shortfall judged on the worker's OWN events.
+    Store events (`row["stores"]`, parsed from the worker's `store=1 boundary=... phase=...` lines -- never inferred
+    from a reply) of the chat's earlier non-cancel requests of the case qualify when the stored boundary reaches old's
+    reuse and is a prefix of this request (at most its common prefix with that request's sent ids or retained
+    rendering, + HI_SLACK; without the recorded ids no store qualifies). A loss covers a qualifying store when it names
+    the chat (by its retained-boundary window), its boundary is the store's (within HI_SLACK) and >= old's reuse, and
+    it is recorded after the storing request and no later than the miss. `gated` (FAIL): a qualifying store with no covering loss;
+    `explained`: every qualifying store covered; `unattributed` (descriptive): no qualifying store -- the events are
+    listed either way."""
+    by_id = {f["id"]: f for f in sdoc["requests"]}
+    f_miss = by_id[req["id"]]
+    miss_ids = sent_ids(f_miss, ids, rows[req["id"]]) if ids is not None else None
+    stores_all, qualifying = [], []
+    for j, r in enumerate(case_rows[:-1]):
+        for s in r.get("stores") or []:
+            if not (isinstance(s, dict) and _is_int(s.get("boundary"))):
+                continue
+            ev = {"request": r["id"], "row": j, "boundary": s["boundary"], "phase": s.get("phase"),
+                  "chat": r["chat"]}
+            stores_all.append(ev)
+            if r["chat"] != req["chat"] or r.get("kind") == "cancel" or s["boundary"] < old_cached \
+                    or miss_ids is None:
+                continue
+            g_ids = sent_ids(by_id[r["id"]], ids, r)
+            reach = lcp(miss_ids, g_ids)
+            if isinstance((hist or {}).get(r["id"]), list):
+                reach = max(reach, lcp(miss_ids, hist[r["id"]]))
+            if s["boundary"] <= reach + HI_SLACK:
+                qualifying.append(dict(ev, reach=reach))
+    losses = [dict(x, recorded_in=r["id"], row=j, victim_chats=victim_chats(cw, int(x.get("chat_boundary") or 0)))
+              for j, r in enumerate(case_rows) for x in losses_of(r)
+              if x.get("reason") in REASONS and _is_int(x.get("chat_boundary"))]
+    uncovered, covering = [], []
+    for s in qualifying:
+        # recorded AFTER the request that stored it (spec: "recorded after the request that last stored it")
+        cov = [x for x in losses if req["chat"] in x["victim_chats"] and x["row"] > s["row"]
+               and abs(x["chat_boundary"] - s["boundary"]) <= HI_SLACK and x["chat_boundary"] >= old_cached
+               and x["chat_boundary"] > new_cached]
+        (covering.extend(cov) if cov else uncovered.append(s))
+    status = "unattributed" if not qualifying else "gated" if uncovered else "explained"
+    strip = ("row",)
+    return {"status": status, "stores": [{k: v for k, v in s.items() if k not in strip} for s in stores_all],
+            "qualifying_stores": [{k: v for k, v in s.items() if k not in strip} for s in qualifying],
+            "uncovered": [{k: v for k, v in s.items() if k not in strip} for s in uncovered],
+            "losses": [{k: v for k, v in x.items() if k not in strip} for x in (covering if qualifying else losses)],
+            "events": "the worker's store lines and loss records of the case up to the miss"}
 
 
 def cancel_smoke(arm: str, sdoc: dict, by: dict) -> dict:
@@ -2928,7 +3378,7 @@ def refused_verdict(reason: str, bound_report: dict, base: dict) -> dict:
 def records_report(recs: dict, record_shas: dict | None) -> dict:
     """v0.2.5 reproducibility: each judged record's sha256 (the file's, from the CLI; else the canonical JSON's, labelled)
     and the `instrument_sha256` it was recorded with, against this script's."""
-    mine = sha256_file(__file__)
+    mine = SCRIPT_SHA256
     out = {}
     for arm in ARMS:
         sha = (record_shas or {}).get(arm)
@@ -2947,12 +3397,16 @@ def compare(recs: dict, sdoc: dict, ssha: str, ids: dict, isha: str, proof: dict
     bad += argv_problems(recs)          # v0.2.6: enforced (normalised worker argv equal across new*, but the policy keys)
     if bad:
         raise Refused("; ".join(bad[:8]))
-    by = {arm: rows_of(recs[arm]) for arm in ARMS}
+    # follow-up 9c (F18): whether each arm's cells must carry window ordinals, from its recorded mlx-vlm pin; judged on
+    # marked copies of the rows (the records are not changed)
+    oreq = {arm: ordinals_requirement(recs[arm], arm) for arm in ARMS}
+    by = {arm: with_ordinals_required(rows_of(recs[arm]), oreq[arm]["emits"]) for arm in ARMS}
     rr = records_report(recs, record_shas)
-    base = {"schema": SCHEMA_VERDICT, "model": MODEL, "at": s34.now(), "script_sha256": sha256_file(__file__),
+    base = {"schema": SCHEMA_VERDICT, "model": MODEL, "at": s34.now(), "script_sha256": SCRIPT_SHA256,
             "records": rr, "other_instrument": sorted(a for a, x in rr.items() if not x["same_instrument"]),
             "artifacts": artifacts or {"schedule_sha256": ssha, "ids_sha256": isha, "proof_sha256": psha},
-            "schedule_sha256": ssha, "ids_sha256": isha, "proof_sha256": psha, "observed": OBSERVED}
+            "schedule_sha256": ssha, "ids_sha256": isha, "proof_sha256": psha, "observed": OBSERVED,
+            "ordinals": oreq, "ordinal_predating_vlm_pins": list(ORDINAL_PREDATING_VLM_PINS)}
     want_rev = (sdoc.get("tokenizer") or {}).get("revision")
     if tokenizer is not None and s34.snapshot_revision(tokenizer)[0] != want_rev:
         # v0.2.6 (library and CLI alike): the tokenizer is the schedule's frozen revision
@@ -2978,7 +3432,7 @@ def compare(recs: dict, sdoc: dict, ssha: str, ids: dict, isha: str, proof: dict
     for arm in LIMITED_ARMS:
         checks[f"a_{arm}"] = rule_a(arm, sdoc, by, by["new4"], controls)
     for arm in NEW_ARMS:
-        checks[f"c_{arm}"] = rule_c(arm, sdoc, by["old"], by[arm])
+        checks[f"c_{arm}"] = rule_c(arm, sdoc, by["old"], by[arm], ids, hist.get(arm))
     for arm in ARMS:
         checks[f"cancel_{arm}"] = cancel_smoke(arm, sdoc, by[arm])
     overall = "VOID" if bypass else combine(c["verdict"] for c in checks.values())
@@ -3054,6 +3508,11 @@ def strip_policy_flags(argv: list) -> list:
     return out
 
 
+def recorded_argv(rec: dict, proc: dict) -> list:
+    """v0.2.7: a process's recorded worker argv (scrubbed at capture) with the arm's recorded worktree normalised."""
+    return normalise_argv((proc.get("worker") or {}).get("argv"), [rec.get("worktree")])
+
+
 def argv_problems(recs: dict) -> list:
     """v0.2.6, enforced: every process's worker argv (from `--model` on, but for `ARGV_POLICY_FLAGS`) is the same across
     the new* arms (one normalised argv per arm and process; the first new arm's is the reference)."""
@@ -3064,7 +3523,8 @@ def argv_problems(recs: dict) -> list:
             if a is None:
                 p.append(f"{arm} p{x.get('process')}: no worker argv recorded (from --model)")
                 continue
-            seen[(arm, x.get("process"))] = strip_policy_flags(a)
+            # v0.2.7 (Sol 10): the whole argv (the prefix before --model included), per-worktree paths normalised
+            seen[(arm, x.get("process"))] = strip_policy_flags(recorded_argv(recs[arm], x))
     if seen:
         (ref_key, ref), *rest = list(seen.items())
         for key, a in rest:
@@ -3088,7 +3548,7 @@ def runtime_report(recs: dict) -> dict:
         for x in rec.get("processes") or []:
             a = argv_from_model((x.get("worker") or {}).get("argv"))
             if a is not None:
-                argv.setdefault(arm, strip_policy_flags(a))
+                argv.setdefault(arm, strip_policy_flags(recorded_argv(rec, x)))
     ref = argv.get("old")
     for arm, a in argv.items():
         if ref is not None and a != ref:
@@ -3555,10 +4015,116 @@ def required_window_problems(r: dict) -> list:
     if route.get("route") == "apc" and _is_int(b) and b > 0 and "restore" not in kinds:
         p.append(f"the route restored {b} tokens from a parked / interior entry (route apc) but the memory report has "
                  f"no restore window")
-    ranks = [WINDOW_ORDER.get(k) for k in kinds]
-    if any(x is None for x in ranks) or any(a > b_ for a, b_ in zip(ranks, ranks[1:])):
+    bad = window_order_problem(kinds)
+    if bad:
         p.append(f"window kinds {kinds} are not in the scope-7 order (admission, compact / restore, prefill, decode, "
-                 f"retire)")
+                 f"retire; after a compact / restore the interrupted phase may resume): {bad}")
+    return p + ordinal_problems(r.get("apc_memory"), bool(r.get(ORDINALS_REQUIRED_KEY)))
+
+
+def window_order_problem(kinds: list) -> str | None:
+    """v0.2.7 (12a): the scope-7 order with the worker's legal resume. Between two windows of phases (admission,
+    prefill, decode, retire) the phase never goes back; a compact / restore may interrupt a phase, and after it the
+    interrupted phase's window may resume (`admission -> compact -> admission`, `prefill -> compact -> prefill`, ...);
+    otherwise the scope-7 order holds (after conversions that interrupted `admission`: prefill, decode or retire; after
+    conversions that interrupted a later phase: only that phase resumes). None when legal, else the first offence."""
+    if any(k not in WINDOW_ORDER for k in kinds):
+        return f"unknown window kind(s) {sorted({str(k) for k in kinds if k not in WINDOW_ORDER})}"
+    phase = None                      # the latest phase window (non-conversion)
+    after_conv = False                # a conversion window since `phase`
+    for i, k in enumerate(kinds):
+        if k in CONVERSIONS:
+            if phase is None:
+                return f"window {i} ({k}) before any admission window"
+            if phase == "retire":
+                return f"window {i} ({k}) after retire"
+            after_conv = True
+            continue
+        if phase is not None:
+            if after_conv and phase != "admission":
+                if k != phase:
+                    return (f"window {i} ({k}) after a conversion that interrupted {phase}: only {phase} may resume "
+                            f"there")
+            elif WINDOW_ORDER[k] < WINDOW_ORDER[phase]:
+                return f"window {i} ({k}) after {phase}"
+        phase, after_conv = k, False
+    return None
+
+
+WINDOW_ORDINAL = "ordinal"            # v0.2.7 (12): a window's ordinal within its request (the fix-round-6 fork)
+WINDOW_COUNT = "window_count"         # ... and the request report's window count
+ORDINALS_UNAVAILABLE = "unavailable"
+ORDINALS_MISSING = "missing"
+# Follow-up 9d (F18, fail closed), a REVIEWED constant: the mlx-vlm pins that PREDATE window ordinals (`ordinal` per
+# window, `window_count` per report; emitted from 2d30bb42), matched as a prefix of the arm's recorded pin. An arm on
+# any other pin -- a later fork commit included, or no recorded pin -- must carry them (absent -> INCONCLUSIVE).
+ORDINAL_PREDATING_VLM_PINS = ("4cd6fd40", "b46be0cd", "274a5fe0")
+ORDINALS_REQUIRED_KEY = "_ordinals_required"      # judge-side, on COPIES of the rows (never written into a record)
+
+
+def pin_predates_ordinals(pin) -> bool:
+    return isinstance(pin, str) and bool(pin) and any(pin.startswith(p) for p in ORDINAL_PREDATING_VLM_PINS)
+
+
+def pin_emits_ordinals(pin) -> bool:
+    """Every pin but the reviewed predating ones (fail closed)."""
+    return not pin_predates_ordinals(pin)
+
+
+def ordinals_requirement(rec: dict, arm: str) -> dict:
+    """Follow-up 9c / 9d (F18): whether `arm`'s cells must carry window ordinals, decided from its RECORDED mlx-vlm pin
+    (`arm_vlm_pin`) alone: required unless the pin is one of `ORDINAL_PREDATING_VLM_PINS` (old's 4cd6fd40 is)."""
+    pin = arm_vlm_pin(rec)
+    return {"pin": pin, "emits": pin_emits_ordinals(pin)}
+
+
+def with_ordinals_required(rows, required: bool):
+    """Shallow copies of `rows` (a list, or {process: {rid: row}}) marked for the ordinal check; unchanged when not
+    required."""
+    if not required:
+        return rows
+    if isinstance(rows, list):
+        return [dict(r, **{ORDINALS_REQUIRED_KEY: True}) for r in rows]
+    return {k: {rid: dict(r, **{ORDINALS_REQUIRED_KEY: True}) for rid, r in v.items()} for k, v in rows.items()}
+
+
+def ordinals_state(mem, required: bool = False) -> str:
+    """`reported` when the memory report carries window ordinals or a window count (any), else `unavailable` (a pin
+    that reports none: recorded, v0.2.7) -- or `missing` when the arm's pin emits them (follow-up 9c, F18)."""
+    if isinstance(mem, dict):
+        ws = [w for w in mem.get("windows") or [] if isinstance(w, dict)]
+        if WINDOW_COUNT in mem or any(WINDOW_ORDINAL in w for w in ws):
+            return "reported"
+    return ORDINALS_MISSING if required else ORDINALS_UNAVAILABLE
+
+
+def ordinal_problems(mem, required: bool = False) -> list:
+    """v0.2.7 (12): where the worker reports window ordinals and a count, a gap, a repeat, a window without its
+    ordinal, or a count other than the windows reported makes the cell INCONCLUSIVE (an omitted window cannot hide
+    behind equal edge readings). A pin that reports none: no problem here (`ordinals_state` records `unavailable`).
+    Follow-up 9c (F18): on an arm whose pin emits them (`required`), a report without them is a problem."""
+    state = ordinals_state(mem, required)
+    if state == ORDINALS_MISSING:
+        return [f"the arm's mlx-vlm pin emits window ordinals (it is none of the predating "
+                f"{'/'.join(ORDINAL_PREDATING_VLM_PINS)}) but this report carries no `{WINDOW_ORDINAL}` / "
+                f"`{WINDOW_COUNT}`"]
+    if state != "reported":
+        return []
+    ws = [w for w in mem.get("windows") or [] if isinstance(w, dict)]
+    ords = [w.get(WINDOW_ORDINAL) for w in ws]
+    count = mem.get(WINDOW_COUNT)
+    p = []
+    if any(not _is_int(o) for o in ords):
+        p.append(f"window ordinals {ords}: a window without an integer ordinal")
+    else:
+        if len(set(ords)) != len(ords):
+            p.append(f"window ordinals {ords}: a repeat")
+        if ords and (ords[0] not in (0, 1) or any(b != a + 1 for a, b in zip(ords, ords[1:]))):
+            p.append(f"window ordinals {ords}: a gap (not consecutive from 0 or 1)")
+    if not _is_int(count):
+        p.append(f"window count {count!r}: missing (ordinals reported without the request's count)")
+    elif count != len(ws) or (ords and all(_is_int(o) for o in ords) and ords[-1] - ords[0] + 1 != count):
+        p.append(f"window count {count} != the {len(ws)} windows reported (ordinals {ords}): a window omitted")
     return p
 
 
@@ -3577,15 +4143,29 @@ def required_fact_problems(r: dict) -> list:
     return [f"the required-window rule lacks the fact(s) {miss}: the windows the row requires are unknown"] if miss else []
 
 
+def completeness_problems(r: dict) -> list:
+    """v0.2.7 (Sol 13): the gate's completeness checks of one row's memory report, shared by the gate and the switch
+    cost: windows contiguous admission -> retire with every field, the route facts present, the windows they require,
+    the scope-7 order with the legal resume, the ordinals / count where reported."""
+    mem = r.get("apc_memory")
+    if not isinstance(mem, dict) or not isinstance(mem.get("windows"), list) or not mem["windows"]:
+        return ["no apc_memory windows"]
+    return window_set_problems(mem["windows"]) + required_fact_problems(r) + required_window_problems(r)
+
+
 def capacity_gate(rows: list, *, limit_bytes: int, calibration_ok: bool, transport: str | None, pids: set,
-                  expected_requests: int, frozen: dict | None = None) -> dict:
+                  expected_requests: int, frozen: dict | None = None, ordinals_required: bool = False) -> dict:
     """Criterion 4's gate: every window's total-resident upper bound <= the limit, no OOM / transport error, one worker pid;
     VOID without a passing allocator calibration; INCONCLUSIVE on missing / unreadable telemetry. v0.2.5: a request whose
     window set is not contiguous admission -> retire with every field (`window_set_problems`) is INCONCLUSIVE; a FAIL
     still dominates. v0.2.6: so is one missing a window its route facts require or out of the scope-7 order
     (`required_window_problems`); a row whose served `prompt_tokens` differ from its frozen count (`frozen`: {request id:
-    frozen_prompt_tokens}, else the row's own `frozen_prompt_tokens`) is not judged at all (INCONCLUSIVE, never FAIL)."""
-    fails, inc, peaks = [], [], []
+    frozen_prompt_tokens}, else the row's own `frozen_prompt_tokens`) is not judged at all (INCONCLUSIVE, never FAIL).
+    Follow-up 9c / 9d (F18): `ordinals_required` (the arm's recorded mlx-vlm pin is none of the predating pins,
+    `ordinals_requirement`)
+    makes a report without them INCONCLUSIVE (`missing`), never `unavailable`."""
+    fails, inc, peaks, ords = [], [], [], {}
+    rows = with_ordinals_required(rows, ordinals_required)
     if not calibration_ok:
         return {"verdict": "VOID", "fail": [], "inconclusive": ["the I1 allocator calibration did not pass (its "
                 "edge-invisible spike was not caught): the threshold readout is void"], "windows": 0}
@@ -3609,9 +4189,9 @@ def capacity_gate(rows: list, *, limit_bytes: int, calibration_ok: bool, transpo
             inc.append(f"{r['id']}: served prompt_tokens {r.get('prompt_tokens')!r} != the frozen count {want!r}: "
                        f"the row is not judged by the gate")
             continue
-        inc.extend(f"{r['id']}: {x}" for x in window_set_problems(mem["windows"]))
-        inc.extend(f"{r['id']}: {x}" for x in required_fact_problems(r))
-        inc.extend(f"{r['id']}: {x}" for x in required_window_problems(r))
+        # v0.2.7 (12): `unavailable` on a pin that reports none (recorded); 9c: `missing` on a pin that emits them
+        ords[r["id"]] = ordinals_state(mem, ordinals_required)
+        inc.extend(f"{r['id']}: {x}" for x in completeness_problems(r))
         for i, w in enumerate(mem["windows"]):
             b = window_bound(w)
             n += 1
@@ -3623,9 +4203,10 @@ def capacity_gate(rows: list, *, limit_bytes: int, calibration_ok: bool, transpo
                 fails.append(f"{r['id']} window {i} ({w.get('kind')}): total-resident upper bound {b} > limit {limit_bytes}")
     verdict = "FAIL" if fails else "INCONCLUSIVE" if inc else "PASS"
     return {"verdict": verdict, "fail": fails, "inconclusive": inc, "windows": n,
-            "max_bound_bytes": max(peaks) if peaks else None, "limit_bytes": limit_bytes}
+            "max_bound_bytes": max(peaks) if peaks else None, "limit_bytes": limit_bytes, "ordinals": ords}
 
 
+REUSE_LABEL = "non-representative (fresh ≈ 255K prefills, fixed echo)"     # v0.2.7 (C464): I3's reuse numbers
 SWITCH_COST_UNAVAILABLE = "unavailable (no window durations)"
 SWITCH_COST_NO_REPORT = "unavailable (no or incomplete memory report)"
 
@@ -3654,11 +4235,12 @@ def switch_cost(ws: list):
     return round(sum(ds), 6)
 
 
-def capacity_numbers(doc: dict, rows: list) -> dict:
+def capacity_numbers(doc: dict, rows: list, ordinals_required: bool = False) -> dict:
     """Recorded (C424): per window its active peak, cache allowance and upper bound (separately, v0.2.5) and its duration
     when the worker records one; hot / warm / duplicate bytes; the switch cost (the conversion windows' own wall time,
     `switch_cost`); the request's own times under `request_times` (descriptive, not the switch cost); reuse of every
     returning turn (>= 99 % or inconclusive with its reason)."""
+    rows = with_ordinals_required(rows, ordinals_required)          # follow-up 9c (F18): as the gate
     by = {r["id"]: r for r in rows}
     per, reuse = {}, {}
     for r in rows:
@@ -3675,9 +4257,11 @@ def capacity_numbers(doc: dict, rows: list) -> dict:
                         "losses": mem.get("losses"), "route": (r.get("route") or {}).get("route"),
                         "restored_tokens": (r.get("route") or {}).get("restored_tokens"),
                         "conversion_windows": [w.get("kind") for w in ws if w.get("kind") in CONVERSIONS],
-                        # v0.2.6: no or an incomplete memory report -> unavailable, never 0
-                        "switch_cost": switch_cost(ws) if mem and not window_set_problems(mem.get("windows"))
+                        # v0.2.6: no or an incomplete memory report -> unavailable, never 0; v0.2.7 (Sol 13): complete
+                        # by the GATE's checks (contiguity, the facts and the windows they require, order, ordinals)
+                        "switch_cost": switch_cost(ws) if mem and not completeness_problems(r)
                         else SWITCH_COST_NO_REPORT,
+                        "ordinals": ordinals_state(mem, ordinals_required),
                         "request_times": {"ttft_s": r.get("ttft_s"), "prompt_eval_time_s": r.get("prompt_eval_time_s"),
                                           "wall_s": r.get("wall_s"),
                                           "note": "the request's own times (descriptive); not the switch cost"}}
@@ -3697,7 +4281,9 @@ def capacity_numbers(doc: dict, rows: list) -> dict:
         else:
             reuse[req["id"]] = {"status": "inconclusive", "fraction": round(c / p, 5),
                                 "reason": f"reuse {c}/{p} < {REUSE_MIN:.0%}", "losses": (x.get("apc_memory") or {}).get("losses")}
-    return {"per_request": per, "reuse": reuse}
+    for v in reuse.values():
+        v["label"] = REUSE_LABEL
+    return {"per_request": per, "reuse": reuse, "reuse_label": REUSE_LABEL}
 
 
 SCHEMA_I1_RUN = "m87-s1-i1-run/1"
@@ -3817,17 +4403,23 @@ def cmd_capacity(a, live_factory=None, tokenizer=None, v_config=None) -> int:
            "registry_sha256": sha256_file(pre["registry"]), "pins": pre["pins"], "proof_sha256": pre["proof_sha256"],
            "capacity_sha256": csha, "phases": list(phases), "calibration": {"ok": cal_ok, "ref": cal_ref},
            "re_render": rendered,
+           # v0.2.7 (Sol 13): the replay input committed beside the record (name, sha256, whether it sits there)
+           "artifacts": {"capacity_roster": {"name": Path(a.capacity).name, "sha256": csha,
+                                             "beside_record": Path(a.capacity).resolve().parent == out.resolve().parent}},
            "runtime": pre["runtime_record"],
-           "instrument_sha256": sha256_file(__file__), "apc_env": APC_ENV, "started": s34.now(),
+           "instrument_sha256": SCRIPT_SHA256, "apc_env": APC_ENV, "started": s34.now(),
            "power_start": live.power(), "rows": [], "status": "running"}
+    # follow-up 9c (F18): ordinals required on this arm by its recorded mlx-vlm pin (recorded with the pin)
+    rec["ordinals_required"] = ordinals_requirement(rec, arm)
     watch = s34.Watch(len(reqs), f"m87s1-capacity/{arm}")
     launched = owned = False
-    rc, transport, pids = EXIT_PASS, None, set()
+    rc, transport, pids, measured = EXIT_PASS, None, set(), 0
 
     def gate_now(rows, phase_reqs):
         return capacity_gate(rows, limit_bytes=LIMIT_BYTES, calibration_ok=cal_ok, transport=transport, pids=pids,
                              expected_requests=len(phase_reqs),
-                             frozen={q["id"]: q["frozen_prompt_tokens"] for q in phase_reqs})
+                             frozen={q["id"]: q["frozen_prompt_tokens"] for q in phase_reqs},
+                             ordinals_required=rec["ordinals_required"]["emits"])
     try:
         launched = True
         own = launch_and_own(pre, live, rec, a.ready_timeout)
@@ -3850,10 +4442,18 @@ def cmd_capacity(a, live_factory=None, tokenizer=None, v_config=None) -> int:
                 body = cdoc["bodies"][r["body_sha256"]]
                 try:
                     row = serve_capacity_request(cx, r, body)
-                except Transport as e:
-                    transport = f"{r['id']}: {e}"
+                except MeasuredTransport as e:
+                    # v0.2.7: only the measured request's own transport failure reaches the gate; follow-up 9b (C465):
+                    # and only with evidence the worker failed (pid gone / OOM line / router reports it dead)
+                    rec["transport_fault"] = e.record(request=r["id"])
                     watch.errors += 1
+                    if not e.evidence:
+                        raise InstrumentFault("measured request without evidence of a worker failure",
+                                              f"{r['id']}: {e} (worker pid alive or unreadable, no OOM / Metal "
+                                              "allocation line in its log bracket, the router not reporting it dead)")
+                    transport = f"{r['id']}: {e} (evidence: {'; '.join(e.evidence)})"
                     break
+                measured += 1
                 rec["rows"].append(row)
                 watch.rows.append({"finish_reason": (row.get("identity") or {}).get("finish_reason"),
                                    "completion_tokens": (row.get("identity") or {}).get("completion_tokens")})
@@ -3867,21 +4467,21 @@ def cmd_capacity(a, live_factory=None, tokenizer=None, v_config=None) -> int:
         # v0.2.6: every verdict-producing path, a transport fault included, runs the exit M50 (and the pin check below)
         rec["router_exit"] = scrub(live.m50(own["entry"]))
         rec["status"] = "complete"
+    except InstrumentFault as e:
+        # v0.2.7 (Sol "Additional"): a setup / observation fault is the harness's: no verdict, the item is rerun
+        rec["status"], rec["abort"] = "aborted", f"{e}"
+        rec["fault"] = {"kind": e.kind, "measured_requests": measured, "rerun": True}
+        rc = EXIT_FAULT
     except Abort as e:
         rec["status"], rec["abort"] = "aborted", f"Abort: {e}"
         rc = EXIT_ABORT
     except Transport as e:
-        transport = transport or f"{type(e).__name__}: {e}"
-        rec["status"] = "complete"
-        if owned:
-            try:
-                rec["router_exit"] = scrub(live.m50(own["entry"]))
-            except Exception as e2:  # noqa: BLE001  the exit check failed: no verdict
-                rec["status"], rec["abort"] = "aborted", f"exit M50 after the transport fault: {type(e2).__name__}: {e2}"
-                rc = EXIT_ABORT
-        else:
-            rec["status"], rec["abort"] = "aborted", f"transport fault before the router was owned: {transport}"
-            rc = EXIT_ABORT
+        # v0.2.7: a transport failure outside a measured request (launch, load, the case reset, an idle wait, the exit
+        # M50) is a setup / observation fault -- never the candidate's FAIL
+        kind = "setup" if measured == 0 else "setup / observation (outside a measured request)"
+        rec["status"], rec["abort"] = "aborted", f"{kind} fault: transport outside a measured request: {e}"
+        rec["fault"] = {"kind": kind, "measured_requests": measured, "rerun": True}
+        rc = EXIT_FAULT
     except Exception as e:  # noqa: BLE001
         rec["status"], rec["abort"] = "aborted", f"{type(e).__name__}: {e}"
         rc = EXIT_ABORT
@@ -3898,7 +4498,7 @@ def cmd_capacity(a, live_factory=None, tokenizer=None, v_config=None) -> int:
             rc = EXIT_ABORT
     if rc == EXIT_PASS:
         rec["gate"] = gate_now(rec["rows"], reqs)
-        rec["recorded"] = capacity_numbers({"requests": reqs}, rec["rows"])
+        rec["recorded"] = capacity_numbers({"requests": reqs}, rec["rows"], rec["ordinals_required"]["emits"])
         rc = VERDICT_RC[rec["gate"]["verdict"]]
         write_new(out, scrub(rec))
         say(f"capacity {arm}: gate {rec['gate']['verdict']} -> {out}")
