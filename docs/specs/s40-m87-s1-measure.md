@@ -1,6 +1,8 @@
 # M87 stage 1 — the measurement instruments (criteria 2–4 of `s40-m87-s1-lazy-compaction.md`)
 
-Version 0.2.3 (2026-12-16, designer, session 40; four-eyes LIGHT: benchmark instruments, no serving change — L16). v0.2.3:
+Version 0.2.4 (2026-12-17, designer, session 40; four-eyes LIGHT: benchmark instruments, no serving change — L16). v0.2.4:
+the certified chain (L24): the exact restored-boundary bound includes the source's retained history rendering of its carried
+reply; I3 builds media-free chats instead of replaying S35's bodies. v0.2.3:
 the I2 smoke on `new2` (L23): render with the served template kwargs; carry `content` only; converging turns; measured
 pressure inputs. v0.2.2:
 multi-turn bodies carry the served reply (not a fixed echo); pressure-fixture inputs fixed from the L22 previews. v0.2.1:
@@ -62,7 +64,9 @@ them (descriptive only: `old` vs `new*` rates on the same requests, reported wit
 latency claim — stage 1 residual R6, the allocator-cache limit lowered during serial requests). **Expectations** are a frozen, reviewed per-request per-arm table
 written at `freeze` from each policy and the templated prefixes — never a second implementation of the policy, never learned
 from the run being judged; pressure fixtures are sized from the policy's byte budget so the warm drop actually occurs.
-**Rendering = the server's:** the driver templates with the same kwargs the worker applies (the deployed `reasoning_effort`
+**The exact bound (v0.2.4):** a request's restored boundary is at most its longest common prefix with any earlier request of the
+same case and process **or with that request's retained history rendering** (its messages + the carried reply rendered as
+history, as the server's canonical retention stores it) + the 64-token slack. **Rendering = the server's:** the driver templates with the same kwargs the worker applies (the deployed `reasoning_effort`
 the worker defaults to when a body omits it — `medium` for V — and the server's per-message normaliser); token parity on
 every row is the check. **Multi-turn bodies carry the served reply's `content` and tool calls, not its reasoning** — what the
 server's canonical retention renders (it strips thinking: clients echo `content`; an empty content is not retained); turns ask
@@ -88,6 +92,11 @@ cancel, the expected loss or preservation, worker cleanup before the next reques
 hermetic tests. A within-arm repeat difference makes the affected comparisons INCONCLUSIVE, never PASS.
 
 ## I3 — threshold and capacity (criterion 4)
+
+**v0.2.4:** S35's committed bodies are not replayed — one contains literal media placeholder tokens (`<|image_pad|>`,
+`<|vision_start|>`; S35's corpus is mlx-vlm's own source), which the worker's media guard turns into an APC-ineligible request
+(served cold, no route line). The two-chat phase uses S35's sizes, structure and session headers with fresh corpus windows whose
+token ids contain no media placeholder token of V's config (checked with V's tokenizer at freeze; refuse otherwise).
 
 Five cold ≈ 255K prefills: the three-chat run extends the exact two-chat phase on `new2` after that phase is recorded.
 
