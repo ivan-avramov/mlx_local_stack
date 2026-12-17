@@ -1,6 +1,9 @@
 # M87 stage 1 — the hot / warm / cold policy on serial APC: lazy compaction, incremental restore, phase memory telemetry
 
-Version 0.3.4 (2026-12-15, designer, session 40; four-eyes STRICT: a cache-memory data path and a changed cache contract).
+Version 0.3.5 (2026-12-17, designer, session 41; four-eyes STRICT: a cache-memory data path and a changed cache contract).
+v0.3.5: C462 — criterion 4's gated run on `new2` FAILed in five ≈ 255K prefill windows (active peak ≤ 47.93 GB, resident
+upper bound ≤ 49.01 GB > 48.32 GB): G1 is decided — scope 5 charges the allocator-cache allowance and every step's transient
+workspace; the warm store evicts by class (fifth fix round).
 v0.3.4: C459 — residuals R1, R2 (cancel check through decode admission and retire), R3, R4, R5 move back into stage 1's
 scope (fourth fix round, checker-verified); R2's recency part stays declined; R6, G1, G2 as before.
 v0.3.3: change review round 3 of 3 (the cap) — residuals carried to stage 2 ("Residuals"); scope 6: the mlx-serve registry
@@ -77,13 +80,20 @@ today's whole-cache restore failing that bound; the configured threshold never c
 5. **Warm store and admission.** The warm store is bounded by bytes only. Room is made, in order: release the allocator
    cache; compact the least recently used idle hot slot when the hot count would exceed `max_hot` or when its net saving is
    needed (the compaction's own cost charged before its savings are counted; a slot whose saving does not cover its cost is
-   not compacted); drop warm entries in LRU order (`evicted`); else the next admissible candidate, else cold, else today's
+   not compacted); drop warm entries by class, oldest first within a class (`evicted`): interior checkpoints of a hot chat
+   (their bytes duplicate its slot), then other interior checkpoints, then parked entries (C462); else the next admissible
+   candidate, else cold, else today's
    rejection. The need for room covers a new floor (expansion, cold start) and the working set of a request on an existing
    slot. Every allocation the serial path admits — a conversion, an interior-checkpoint capture, suffix prefill, MTP verify,
    canonical replay — is charged against the threshold before it is made; a release is credited only once it is reclaimable;
    actual headroom is re-read after each release. Accounting starts from synchronised MLX active + allocator-cache bytes
    (which already include weights and every resident buffer); the store's accounting projects changes and never adds the same
-   bytes twice. Interior checkpoints keep today's capture schedule and selection; their bytes that duplicate a hot slot's
+   bytes twice. **The threshold is held as the windows' total-resident bound (C462):** every charge counts the allocator-cache
+   allowance in force (the cache limit during the request, which the cache may fill at any point of the window) as resident —
+   the working-set reserve is that allowance, not slack for workspace — and the transient workspace of the step it admits — the suffix prefill per chunk at the
+   request's context (activations, the growing floor, captures made inside the prefill while their sources live), MTP verify,
+   capture and preservation copies — so that every window's active peak plus that allowance stays ≤ the threshold. A
+   workspace estimate is an upper bound derived from the model and the step (never learned from the request it admits). Interior checkpoints keep today's capture schedule and selection; their bytes that duplicate a hot slot's
    prefix are reported (scope 7), not removed (O3).
 6. **Configuration.** The serial policy has exactly two knobs, on the worker (CLI flag + environment, as the fork's other
    serving flags) and as `mlx-serve` registry keys passed as flags only when set: `apc_max_hot` (int ≥ 1, default 2) and
@@ -303,7 +313,7 @@ to keep the resident bound valid) and restores it after: a possible prefill / de
 stage 1 beyond the descriptive rates of the measurement instruments; stage 3 measures it under the latency rules before a slower
 APC path is read as a caching problem (alternative if it costs: bound the cache by sampling instead of lowering the limit). Decided by the
 GPU instruments (criteria 2 / 4), a crossing or a void calibration being a defect: (G1) prefill / verify workspace charging
-(Sol 4); (G2) the resident upper bound on the deployed MLX (Sol 6). Declined: a cancelled unwritten request refreshing its
+(Sol 4) — decided by I3 (FAIL, C462; scope 5 v0.3.5); (G2) the resident upper bound on the deployed MLX (Sol 6). Declined: a cancelled unwritten request refreshing its
 chat's recency; a failed restore falling to cold rather than to a newly parked shorter hit (correct output, a rare fault);
 the terminal peak sampled before retire (still monotone); N2 of the decode-charge refusal; image / diffusion peak readers;
 `clear()` with a lease out (unreachable served).
