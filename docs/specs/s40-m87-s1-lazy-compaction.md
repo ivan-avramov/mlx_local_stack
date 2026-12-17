@@ -3,7 +3,7 @@
 Version 0.3.5 (2026-12-17, designer, session 41; four-eyes STRICT: a cache-memory data path and a changed cache contract).
 v0.3.5: C462 — criterion 4's gated run on `new2` FAILed in five ≈ 255K prefill windows (active peak ≤ 47.93 GB, resident
 upper bound ≤ 49.01 GB > 48.32 GB): G1 is decided — scope 5 charges the allocator-cache allowance and every step's transient
-workspace; the warm store evicts by class (fifth fix round).
+workspace; the warm store evicts by class (fifth fix round); scope 7 windows carry their wall time (L25).
 v0.3.4: C459 — residuals R1, R2 (cancel check through decode admission and retire), R3, R4, R5 move back into stage 1's
 scope (fourth fix round, checker-verified); R2's recency part stays declined; R6, G1, G2 as before.
 v0.3.3: change review round 3 of 3 (the cap) — residuals carried to stage 2 ("Residuals"); scope 6: the mlx-serve registry
@@ -113,7 +113,8 @@ today's whole-cache restore failing that bound; the configured threshold never c
    `admission`, then per conversion attempt `compact` / `restore`, then `prefill`, `decode`, `retire` — each an ordered
    attempt record: kind, start / end active and allocator-cache bytes (every stream the serial path uses synchronised at the
    edge), the absolute window peak, the largest released and the largest allocated layer bytes (conversions), and the outcome
-   (`done` / `cancelled` / `failed` + reason). At request end: hot count and bytes, warm bytes (parked / interior), duplicate
+   (`done` / `cancelled` / `failed` + reason), and its wall time `elapsed_s` (monotonic, begin to close incl. the fence; L25).
+   At request end: hot count and bytes, warm bytes (parked / interior), duplicate
    bytes, the threshold, and the reason codes of scope 4. Published in the per-request `/metrics` envelope (`apc_memory`) and
    one `SABLE_APC request=<id> memory …` stderr line. Every existing peak readout — the envelope's `peak_memory_gb`,
    `GenerationResult.peak_memory` and the streaming chunks' peak, on every route (serial, batched, legacy) — reads one process
