@@ -3,7 +3,7 @@
 THE one handoff. Read this, then `docs/PLAN.md` row **M87**, then `docs/open-questions.md` top entries (newest first, down to
 L16). Model names: FULL registry names. Review rounds: 3 per artifact, then the open findings go to the operator AS A TABLE
 (one row per finding, rec + counterpoint). A finding that relaxes a requirement goes to the operator, never inside a lead call.
-In-session ids never enter records (C445); designer lead calls use `L<n>`. Decisions: next **C464**; lead calls next **L30**.
+In-session ids never enter records (C445); designer lead calls use `L<n>`. Decisions: next **C464**; lead calls next **L35**.
 Standing authority C394 / C398 / C400 / C401 / C403: practical quality, decide within authority as recorded lead calls, every
 push needs its own word.
 
@@ -16,21 +16,24 @@ etime. The naming hook reads commit messages and added lines per line: keep each
 
 ## Session 41 progress (supersedes the NEXT items it names)
 
-- NEXT 1 DONE: panel round 1 → L25 (spec v0.2.5); verify round 2 → L28 (spec v0.2.6). Round 3 of 3 = the cap, after the
-  checker's delivery 8 (`fe-m87s1m/brief-checker-8.md`, running): anything open then goes to the operator as a table; a
-  third crop of new attribution edges → bring a step-back (a simpler judge), not a fourth round.
-- NEXT 2: instrument fix rounds 7 + 8 done (implementer `fe-m87s1m/impl7/stack`, session `1d907fa3-…`; candidate
-  `fe-m87s1m/fix78.diff` on `e8155c3c3`, report `impl7/stack/fix7-report.md`). The checker copy moved clean to `e8155c3c3`
-  with the candidate applied. After merge: commit onto `main`, re-freeze I2 schedule + I3 capacity roster (v0.2.6 changed
-  witness prediction; deployed kwargs), offline `compare` of the S40 I2 records as a diagnostic.
-- NEXT 3: fork fix round 5 ACCEPTED (L26): `mlx-vlm` `m87/s1` = `274a5fe0`; NEW_PINS bumped (`53620d66f`); arms
-  `$STACK_WORKDIR/m87s1b/arms` (base `53620d66f`, proof `m87s1b/proof.json`). L27 preview I3 `new2`
-  (`m87s1b/i3p-new2.json`): gate PASS (43.68 GB max bound), reuse 0 on every return → L29: C462 (2)'s class order drops the
-  prompt-end interiors returning chats need (gated-delta rewind; the capacity bodies' fixed echo; every tool-call turn).
-  **OPEN for the operator: amend C462 (2)** (designer rec: interval interiors first, then entries the request supersedes,
-  then other chats by LRU; fork fix round 6) — blocks the certified I3 / I2.
-- Then: the certified chain I1 (bitwise 3(b), OLD proof) → I3 `new2` + `new1` → I2 four legs, on arms rebuilt at the final
-  pins and the fix-8 instruments. Archive refs for S40 arm heads (`m87s1/arms/*`) and the m87s1b preview arms (C420).
+- **Two operator calls open (block the certified I3 / I2):** (P5) amend C462 (2) — eviction order: interval interiors first,
+  then entries the request supersedes, then other chats by LRU (L29: the class order drops the prompt-end interiors returning
+  chats need); (P6) the instrument findings at the review cap (L32; the table in the session-41 reply: fix now 12a, the
+  transport / setup fault, 1, 4, 9, 10, 13, 6 as instrument fix round 9; step-back on 7; 8 residual; 12's window ordinals
+  in fork fix round 6). In-session ids never enter records: ask again from L29 / L32 if the answer is lost.
+- NEXT 1 DONE: panel rounds 1–3 of 3 (L25, L28, L32; `$STACK_WORKDIR/reviews/s41/m87s1-instr-r{1,2,3}/`).
+- NEXT 2 DONE up to the cap: instrument fix rounds 7 + 8 merged (`45a332cc5`, L30). Next: fix round 9 per the operator's P6
+  answer (implementer session `1d907fa3-…` in `fe-m87s1m/impl7/stack`, checker `b059295f-…` in `fe-m87s1m/checker/stack`
+  — its copy at `e8155c3c3` + candidate; its `plug_oldpin.py` stays uncommitted), then re-freeze I2 / I3 (fixtures bound
+  to the proof).
+- NEXT 3: fork fix round 5 accepted (L26, `m87/s1` `274a5fe0`); NEW_PINS `53620d66f`; arms `$STACK_WORKDIR/m87s1b/arms`
+  (proof `m87s1b/proof.json`). Preview I3 `new2` (L27 / L29): gate PASS 43.68 GB, reuse 0 on every return. **I1 certified
+  PASS** (L31 / L33, `benchmark/results/m87/s1/i1-s41/`). Next: fork fix round 6 on the P5 answer (+ window ordinals);
+  I1 carries if its diff leaves the conversion code source-identical (L31); then I3 `new2` + `new1`, I2 four legs.
+- NEXT 5 STARTED: quoted special tokens, spec v0.3.1, Go L34; `$STACK_WORKDIR/fe-stl/` —
+  implementer `impl` (Claude Opus 5.5) delivery 1 (encoder + V's profile) and checker / test-writer `checker`
+  (Claude Sonnet 5.5; tests from the spec before the candidate) running; copies at `mlx-vlm` `4cd6fd40` / `mlx-serve` `19159d1`. Their test suites never run beside a
+  GPU leg — schedule the M87 legs around them.
 
 ## State
 
