@@ -3,7 +3,7 @@
 THE one handoff. Read this, then `docs/PLAN.md` row **M87**, then `docs/open-questions.md` top entries (newest first, down to
 L16). Model names: FULL registry names. Review rounds: 3 per artifact, then the open findings go to the operator AS A TABLE
 (one row per finding, rec + counterpoint). A finding that relaxes a requirement goes to the operator, never inside a lead call.
-In-session ids never enter records (C445); designer lead calls use `L<n>`. Decisions: next **C463**; lead calls next **L25**.
+In-session ids never enter records (C445); designer lead calls use `L<n>`. Decisions: next **C464**; lead calls next **L25**.
 Standing authority C394 / C398 / C400 / C401 / C403: practical quality, decide within authority as recorded lead calls, every
 push needs its own word.
 
@@ -48,11 +48,13 @@ etime. The naming hook reads commit messages and added lines per line: keep each
    (≈ 5 h; chain them with `$STACK_WORKDIR/m87s1/chain.sh` patterns).
 4. Close stage 1: records + readouts, PLAN M87, README per-scenario configuration draft (C434) from I3's numbers; the stack
    gate; ask the operator to push (main + the fork branches + archive refs for arm heads cited by records, C420).
-5. **Quoted special tokens (C461):** spec `docs/specs/s40-special-token-literals.md` v0.3 (design review round 1 applied).
-   Open for the operator: release coverage (O3 — rec: every served model; the work: one encoder plus an audited profile per
-   template family — V and `Qwen3.8-27B-mlx-uniform-4bit` share one; `Qwen3.6-27B-Opus-Distill-OptiQ-4bit` and `Qwen2.5-1.5B-Instruct-4bit` close
-   relatives; `Ornith-1.0-35B-mlx-uniform-4bit` and `NVIDIA-Nemotron-3.5-Lightning-30B-A3B-4bit` real audits; ≈ 2× the V-only
-   work). Then Go → build (four-eyes strict). Build only when no GPU leg runs.
+5. **Quoted special tokens (C461, C463):** spec `docs/specs/s40-special-token-literals.md` v0.3 (design review round 1
+   applied). Coverage RULED (C463): every model the shipped registry serves, one release, staged V's profile first — V and
+   `Qwen3.8-27B-mlx-uniform-4bit` share one profile; `Qwen3.6-27B-Opus-Distill-OptiQ-4bit` and `Qwen2.5-1.5B-Instruct-4bit` are
+   close Qwen relatives; `Ornith-1.0-35B-mlx-uniform-4bit` and `NVIDIA-Nemotron-3.5-Lightning-30B-A3B-4bit` need real template
+   audits (≈ 2× the V-only work). Next: Go (lead call) → build (four-eyes strict; the implementer builds the encoder + V's
+   profile, then one profile per template family) → recertification identity check per model → served smoke. Build only when
+   no GPU leg runs.
 6. C458 chain-test timers; M87 stage 2 spec (legacy parity + C460 lazy interiors + R6 speed + the silent media bypass route line).
 
 ## Open residuals worth knowing

@@ -109,7 +109,7 @@ path (offline tools may keep today's behaviour); M87's own work.
 ## Open questions (designer's recommendation each)
 
 - O1. Resolved by the step-back: replayed assistant content is text (scope 1).
-- O3. Release coverage. Rec: every model the shipped registry serves — V and `Qwen3.8-27B-mlx-uniform-4bit` (one template
+- O3. RULED C463: every model the shipped registry serves, staged V first, one release. Was: Release coverage. Rec: every model the shipped registry serves — V and `Qwen3.8-27B-mlx-uniform-4bit` (one template
   family), `Qwen3.6-27B-Opus-Distill-OptiQ-4bit`, `Ornith-1.0-35B-mlx-uniform-4bit`,
   `NVIDIA-Nemotron-3.5-Lightning-30B-A3B-4bit` and the task model `Qwen2.5-1.5B-Instruct-4bit` — each with an audited profile
   before release (the fix is for the served stack, and any pick can be selected). Counterpoint: four or five templates to
