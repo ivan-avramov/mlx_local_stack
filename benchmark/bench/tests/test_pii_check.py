@@ -382,3 +382,21 @@ def test_s34_r2_the_reproduced_cases_report_the_exempt_name(name):
 def test_s34_r2_ordinary_punctuation_still_leaves_the_name_standing_alone(name, added):
     """[I] r2 must not over-widen: quotes, brackets, commas, whitespace, `/` keep the exemption."""
     assert _s34_found(added.format(n=name)) == [], added
+
+
+# ---- L40: the M87 stage 1 corpus (mlx-vlm source quoted verbatim in the I2 schedule / I3 roster) holds two Python forms the
+# mDNS pattern matches: `threading.local()` and `self.local.submit(`. Exactly those literals are exempt; hosts stay flagged.
+import pytest as _pytest  # noqa: E402
+
+
+@_pytest.mark.parametrize("line,flagged", [
+    ("        self._local = threading.local()  # suspended", False),
+    ('first = self.local.submit("in', False),
+    ("        self.local.wait(", False),
+    ("ping myhost.local now", True),
+    ("ssh threading.local.example now", True),
+    ("x = self.local.submitter.local", True),
+])
+def test_the_m87_corpus_python_local_names_are_not_hosts_L40(line, flagged):
+    diff = f"+++ b/benchmark/results/m87/s1/s40/i2-schedule.json\n@@ -0,0 +1 @@\n+{line}\n"
+    assert bool([v for v in piicheck.diff_violations(diff) if v.why == piicheck._MDNS_WHY]) is flagged

@@ -69,7 +69,11 @@ PLACEHOLDER_USERS = frozenset({"remoteuser", "user", "username", "youruser", "me
 #   * `self.local` (S34-P7): a Python attribute (`self.local = local`, from `unittest.mock`) in a recorded tool
 #     output on the `evidence` branch; scrubbing it would falsify the recording.
 # Residual: a real mDNS host of either name, standing alone, would pass.
-EXEMPT_LOCAL_NAMES = frozenset({"exercism.local", "self.local"})
+#   * `threading.local` (L40): the Python stdlib class (`threading.local()`), in the M87 stage 1 corpus (mlx-vlm source).
+EXEMPT_LOCAL_NAMES = frozenset({"exercism.local", "self.local", "threading.local"})
+# Exact attribute chains through a `.local` name (L40: `self.local.submit(` and `self.local.wait(` in the M87 corpus): exempt only as that complete
+# token standing alone; a longer chain (`self.local.submitter.local`) or any other host stays flagged.
+EXEMPT_LOCAL_TOKENS = frozenset({"self.local.submit", "self.local.wait"})
 _MDNS_WHY = "mDNS hostname"
 
 # A line whose PURPOSE is this check's own pattern name, kept separate from the `why` string a
@@ -165,6 +169,12 @@ def _denies_standalone(ch: str) -> bool:
 
 def _is_exempt_local_name(s: str, start: int, end: int) -> bool:
     """True if `s[start:end]` is an `EXEMPT_LOCAL_NAMES` name standing alone in `s` as a complete hostname."""
+    tok_end = end
+    while tok_end < len(s) and (s[tok_end].isalnum() or s[tok_end] in "._"):
+        tok_end += 1
+    if s[start:tok_end] in EXEMPT_LOCAL_TOKENS:
+        return not ((start > 0 and _denies_standalone(s[start - 1]))
+                    or (tok_end < len(s) and _denies_standalone(s[tok_end])))
     if s[start:end] not in EXEMPT_LOCAL_NAMES:
         return False
     return not ((start > 0 and _denies_standalone(s[start - 1]))
