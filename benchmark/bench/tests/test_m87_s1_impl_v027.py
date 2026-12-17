@@ -909,3 +909,54 @@ def test_a_resolved_and_an_unresolved_spelling_of_the_arm_dir_both_match_L43(tmp
     assert MS.worker_argv_problems([str(wt_link / ".venv/bin/python")] + exp, exp, wt_real) == []
     exp_l = [str(wt_link / ".venv/bin/mlx_vlm.server"), "--model", "m"]
     assert MS.worker_argv_problems([str(wt_real / ".venv/bin/python")] + exp_l, exp_l, wt_link) == []
+
+
+# ============================================================================ Follow-up 9e: the stderr memory report
+def _new_rows(out):
+    return [r for p in json.loads(out.read_text())["processes"] for r in p["rows"] if r["kind"] != "cancel"]
+
+
+def test_a_latest_without_request_id_is_joined_through_the_stderr_report(world, tmp_path):
+    """The real worker (mlx-vlm 2d30bb42): /metrics `latest` never carries a request id; every serial request's memory
+    report is on stderr as `SABLE_APC request=<id> memory {...}`. The report is the stderr line with the route line's
+    id; a latest without an id is no abort by itself (the certified chain's first I3 request aborted on it)."""
+    rc, out, _ = run_arm_with(world, "new1", tmp_path, latest_without_id=True)
+    assert rc == MS.EXIT_PASS, aborted(out)["abort"] if rc else rc
+    rows_ = _new_rows(out)
+    assert all(r["apc_memory_source"] == "stderr" and r["apc_memory_join"] == "request_id" for r in rows_)
+    assert all(isinstance(r["apc_memory"], dict) and not r["telemetry_problems"] for r in rows_)
+
+
+def test_a_capacity_run_on_the_real_latest_shape_passes(world, tmp_path):
+    rc, out, _ = _cap(world, tmp_path, latest_without_id=True)
+    assert rc == MS.EXIT_PASS, (aborted(out)["abort"] if not out.exists() else json.loads(out.read_text())["gate"])
+    assert {r["apc_memory_source"] for r in json.loads(out.read_text())["rows"]} == {"stderr"}
+
+
+@pytest.mark.parametrize("with_id", [True, False])
+def test_a_latest_report_differing_from_the_stderr_report_aborts(world, tmp_path, with_id):
+    rc, out, _ = run_arm_with(world, "new1", tmp_path, latest_memory_differs_at=1, latest_without_id=not with_id)
+    assert rc == MS.EXIT_ABORT and "contradict" in aborted(out)["abort"], (rc, aborted(out)["abort"] if rc else None)
+
+
+def test_without_a_stderr_report_the_row_has_none_and_its_gate_cell_is_inconclusive(world, tmp_path):
+    """/metrics latest's report alone (no stderr line with the id) is not joined: the row has no report."""
+    rc, out, _ = _cap(world, tmp_path, no_memory_line_at=2)
+    rec = json.loads(out.read_text())
+    r = rec["rows"][2]
+    assert r["apc_memory"] is None and r["apc_memory_source"] is None
+    assert any("no apc_memory report" in x for x in r["telemetry_problems"])
+    assert rc == MS.EXIT_INCONCLUSIVE and any(r["id"] in x and "no apc_memory" in x for x in rec["gate"]["inconclusive"])
+
+
+def test_a_duplicated_stderr_report_still_aborts_beside_a_latest_report(world, tmp_path):
+    rc, out, _ = run_arm_with(world, "new1", tmp_path, dup_memory_line_at=0, latest_without_id=True)
+    assert rc == MS.EXIT_ABORT and "duplicat" in aborted(out)["abort"]
+
+
+def test_a_latest_naming_another_request_still_aborts(world, tmp_path):
+    class Other(S.FakeLive):
+        def _latest(self, wid, mem, **kw):
+            return dict(super()._latest(wid, mem, **kw), request_id="chatcmpl-other")
+    rc, out, _ = run_arm_with(world, "new1", tmp_path, cls=Other)
+    assert rc == MS.EXIT_ABORT and "/metrics latest is request" in aborted(out)["abort"]

@@ -290,7 +290,8 @@ def test_run_records_both_processes(world, records):
         for p in rec["processes"]:
             assert len(p["resets"]) == len(MS.CASES)
     r = rows(records["new1"], "alt/B/t1")[0]
-    assert r["apc_memory_source"] == "metrics" and "compact" in MS.window_kinds(r["apc_memory"])
+    # 9e: the report is the stderr memory line carrying the route line's id (latest's, when present, must equal it)
+    assert r["apc_memory_source"] == "stderr" and "compact" in MS.window_kinds(r["apc_memory"])
     c = rows(records["new1"], "cancel/C/t2")[0]
     assert c["cancel"]["terminal_outcome"] == "cancelled" and c["apc_memory_source"] == "terminal"
 

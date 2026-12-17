@@ -273,7 +273,8 @@ def test_a_loss_below_olds_reused_boundary_does_not_explain_the_shortfall(world,
 @pytest.mark.parametrize("knobs,needle", [
     ({"response_id_at": {0: "chatcmpl-other"}}, "response id"),
     ({"response_id_at": {0: None}}, "response id"),
-    ({"latest_without_id": True}, "request id"),
+    # 9e: a /metrics latest without its request id is no abort by itself (the real worker never sends one; the report
+    # is the stderr line with the route's id) -- see test_m87_s1_impl_v027.py
     ({"dup_route_line_at": 0}, "route line"),
 ])
 def test_the_response_id_joins_the_route_line_and_the_memory_report(world, tmp_path, knobs, needle):

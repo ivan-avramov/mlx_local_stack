@@ -2105,8 +2105,13 @@ def serve_request(cx: Ctx, req: dict, body: dict, rid: str, tid: list) -> dict:
     if bad_ids:
         raise Abort(f"{rid}: {bad_ids[0]}: attribution fault")
     mem, src, join = None, None, None
-    # the route line, the response and the memory report are joined by the worker's request id (v0.2.6: the memory
-    # report's id is required -- the terminal record's, /metrics latest's, or the one stderr memory line's)
+    lines = parse_memory_all(text).get(wid) or []
+    if len(lines) > 1:
+        raise Abort(f"{rid}: {len(lines)} stderr memory reports carry request id {wid} (duplicated): attribution fault")
+    # the route line, the response and the memory report are joined by the worker's request id (v0.2.6: wherever it is
+    # exposed -- the terminal record's for a cancel; follow-up 9e: for any other request the ONE stderr memory line
+    # carrying the route line's id, since the worker's /metrics `latest` never carries a request id (mlx-vlm 2d30bb42,
+    # `ServerMetricsStore.record_success`) while every serial request's report is printed on stderr)
     if cancel is not None:
         # v0.2.7 (Sol 9): found by the request id in the bounded snapshot (never by position: it may roll over)
         mine = [t for t in terminal_records(rid, m1) if t["request_id"] == wid]
@@ -2117,22 +2122,21 @@ def serve_request(cx: Ctx, req: dict, body: dict, rid: str, tid: list) -> dict:
             pick = mine[0]
             mem, src, join = pick.get("apc_memory"), "terminal", "request_id"
             cancel["terminal_outcome"] = pick.get("outcome")
+        if mem is None and lines:
+            mem, src, join = lines[0], "stderr", "request_id"
     else:
         latest = m1.get("latest") or {}
         lid = latest.get("request_id")
         if lid is not None and lid != wid:
             raise Abort(f"{rid}: /metrics latest is request {lid}, the route line is {wid}: attribution fault")
+        if lines:
+            mem, src, join = lines[0], "stderr", "request_id"
         lat = latest.get("apc_memory")
-        if lat is not None:
-            if lid is None:
-                raise Abort(f"{rid}: /metrics latest carries a memory report without its request id (the route line is "
-                            f"{wid}): a missing id, attribution fault")
-            mem, src, join = lat, "metrics", "request_id"
-    lines = parse_memory_all(text).get(wid) or []
-    if len(lines) > 1:
-        raise Abort(f"{rid}: {len(lines)} stderr memory reports carry request id {wid} (duplicated): attribution fault")
-    if mem is None and lines:
-        mem, src, join = lines[0], "stderr", "request_id"
+        if lat is not None and lines and canon(lat) != canon(lines[0]):
+            # 9e: two reports of one request that differ: a contradiction (a latest without an id is no abort by
+            # itself; without a stderr report the row has none -- latest's alone is never joined)
+            raise Abort(f"{rid}: /metrics latest's memory report contradicts the stderr report of request {wid}: "
+                        f"attribution fault")
     problems = []
     if arm != "old" and not isinstance(mem, dict):
         problems.append("no apc_memory report (envelope, terminal record or stderr line)")

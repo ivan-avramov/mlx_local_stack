@@ -228,6 +228,11 @@ class FakeLive:
         self.latest_without_id = False
         self.latest_without_memory = False
         self.dup_memory_line_at = None
+        # 9e: the real worker (mlx-vlm 2d30bb42) prints every serial request's memory report on stderr; its /metrics
+        # latest never carries a request id (`latest_without_id`). Knobs: latest's report differing from stderr's at a
+        # request index, no stderr memory line at a request index
+        self.latest_memory_differs_at = None
+        self.no_memory_line_at = None
         self.dup_route_line_at = None
         self.exe_override = None            # the worker pid's OS-resolved executable (default: the arm's interpreter)
         self.reasoning_of: dict = {}        # {request id: served reasoning} (default `reason <tag>`)
@@ -459,7 +464,7 @@ class FakeLive:
                 self.log += f"SABLE_APC request={rid_worker} store=0 boundary={P + 400} layers=64 phase=retire\n"
         if self.foreign_line_at is not None and i == self.foreign_line_at:
             self.log += "SABLE_APC request=chatcmpl-foreign memory {\"windows\": []}\n"
-        if mem is not None:
+        if mem is not None and not (i is not None and self.no_memory_line_at == i):
             mline = f"SABLE_APC request={rid_worker} memory {json.dumps(mem)}\n"
             self.log += mline * (2 if i is not None and self.dup_memory_line_at == i else 1)
 
@@ -467,6 +472,8 @@ class FakeLive:
         out = dict(kw)
         if mem is not None and not self.latest_without_memory:
             out["apc_memory"] = mem
+            if self.latest_memory_differs_at is not None and self.latest_memory_differs_at == self.requests - 1:
+                out["apc_memory"] = dict(mem, hot_bytes=mem.get("hot_bytes", 0) + 1)
         if self.arm != "old" and not self.latest_without_id:
             out["request_id"] = wid                 # the NEW worker's /metrics latest names its request
         return out
