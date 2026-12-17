@@ -93,7 +93,7 @@ def make_world(root: Path, monkeypatch) -> dict:
 
 # The real arm pins of src/mlx-vlm (the committed I1 proof's gitlinks): OLD for `old`, the stage 1 fork for new*
 REAL_VLM_OLD = "4cd6fd40dc154103c837381f478a19bb10d7d4a3"
-REAL_VLM_NEW = "274a5fe0c2944f1549af219836809e2eaeb8e627"
+REAL_VLM_NEW = "2d30bb42ced276dd2162ca0ee7b643e205aada68"
 
 
 def world_source_reader(fake_vlm_pins) -> object:

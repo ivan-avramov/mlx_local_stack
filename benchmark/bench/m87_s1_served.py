@@ -7,7 +7,7 @@ reason; the chat API returns no token ids). Strict token identity (3(b)) is I1's
 
 Arms (four worktrees under $STACK_WORKDIR, each ONE local commit on the base = this repository's HEAD):
   old   gitlinks -> today's forks (mlx-vlm 4cd6fd40 / mlx-serve 19159d1); registry unchanged
-  new1  gitlinks -> the stage 1 forks (m87/s1: mlx-vlm 274a5fe0 / mlx-serve f1e0dfc); V gains apc_max_hot 1, apc_memory_limit_gb 45
+  new1  gitlinks -> the stage 1 forks (m87/s1: mlx-vlm 2d30bb42 / mlx-serve f1e0dfc); V gains apc_max_hot 1, apc_memory_limit_gb 45
   new2  as new1 with apc_max_hot 2, apc_memory_limit_gb 45
   new4  as new1 with apc_max_hot 4 and NO apc_memory_limit_gb (the worker's default = the device working set: "ample")
 Every served arm runs with APC_ENABLED=1 MLX_VLM_SERIAL_TEXT_APC=1 APC_DEFAULT_TENANT=m87s1 APC_DISK_ENABLED=0 on the launch
@@ -164,7 +164,7 @@ REGISTRY = W.REGISTRY
 SUBMODULES = W.SUBMODULES
 GATE_T = W.GATE_T
 OLD_PINS = {"vlm": "4cd6fd40", "serve": "19159d1"}
-NEW_PINS = {"vlm": "274a5fe0", "serve": "f1e0dfc"}
+NEW_PINS = {"vlm": "2d30bb42", "serve": "f1e0dfc"}
 ARMS = ("old", "new1", "new2", "new4")
 NEW_ARMS = ("new1", "new2", "new4")
 LIMITED_ARMS = ("new1", "new2")
