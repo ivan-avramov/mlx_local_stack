@@ -1,6 +1,8 @@
 # M87 stage 1 — the measurement instruments (criteria 2–4 of `s40-m87-s1-lazy-compaction.md`)
 
-Version 0.2.5 (2026-12-17, designer, session 41; four-eyes LIGHT: benchmark instruments, no serving change — L16). v0.2.5:
+Version 0.2.6 (2026-12-17, designer, session 41; four-eyes LIGHT: benchmark instruments, no serving change — L16). v0.2.6:
+the panel verify (round 2 of 3, `$STACK_WORKDIR/reviews/s41/m87s1-instr-r2/`) — "v0.2.6 rules" below, applied on top of
+v0.2.5 (L28). v0.2.5:
 the outside panel review (round 1 of 3, GPT-6.2 Sol High + GLM 5.2 High, `$STACK_WORKDIR/reviews/s41/m87s1-instr-r1/`) —
 see "v0.2.5 rules" below; they override earlier wording where they differ. v0.2.4:
 the certified chain (L24): the exact restored-boundary bound includes the source's retained history rendering of its carried
@@ -151,6 +153,40 @@ time of the conversion windows), reuse (`cached_tokens` / turn-1 prompt ≥ 99 %
 - **Reproducibility.** Every verdict records its own script sha, each judged record's sha and `instrument_sha256` (a record
   from another instrument version is reported in the verdict), and the schedule, id sidecar and capacity roster are committed
   beside the records.
+
+## v0.2.6 rules (panel round 2; each test-first)
+
+- **Required windows (I3, I2).** Beyond contiguity: a request whose route line reports `prefill_tokens > 0` has a `prefill`
+  window, one with `completion_tokens > 0` a `decode` window, one whose route restored from a parked / interior entry a
+  `restore` window; window kinds appear in the scope-7 order. A missing required window makes the cell INCONCLUSIVE (never
+  PASS). A row whose served `prompt_tokens` differs from its frozen count is not judged by the gate (INCONCLUSIVE, recorded).
+- **Capacity workload (I3).** The roster is bound to S35-P2's registered shape (two chats ≈ 255K, the three-chat phase,
+  sizes within the frozen tolerance of the S35 targets, never self-declared targets); before launch the runner re-renders
+  every body with V's tokenizer and the deployed kwargs and re-checks the media proof and the counts (refuse on any
+  difference).
+- **Controls and witnesses (I2 rule (a)).** Every required control of the frozen (a) set must be in the compared set (a
+  required row reported-not-compared blocks PASS). Witnesses are only requests with a completed `restore` window of their
+  own; `freeze` predicts witnesses by the same definition.
+- **Loss attribution (I2).** A loss explains a reuse shortfall only when it names that chat, is recorded after the request
+  that last stored that chat's state and no later than the miss, and its boundary is ≥ the boundary OLD (or the reference arm)
+  reused for that request; otherwise the shortfall is unattributed.
+- **Request ids (I2, I3).** The response's own id (the chat API `id` = the worker's `serial_request_id`; `X-Request-ID` on a
+  stream) is captured and must equal the route line's and the memory report's request id; a missing or duplicated id in any
+  source aborts. Cancel cleanup is awaited for that id.
+- **Runtime (I2, I3).** The listener's executable (the worker pid's resolved executable path) must be the arm's virtualenv
+  interpreter that the probe ran; normalised worker argv is equal across `new*` arms except `--apc-max-hot` /
+  `--apc-memory-limit-gb` (enforced); every verdict-producing path, transport faults included, runs the exit M50 and pin
+  checks.
+- **Rendering provenance (I2).** The tokenizer's revision equals the schedule's frozen revision (library and CLI); each
+  record's fork pins equal the arm proof's; a reached dependency that cannot be resolved makes the rendering-identity check
+  refuse; a restored boundary or `cached_tokens` above the request's own prompt length FAILs regardless of the slack. A
+  reply with a scrubbed field contributes no retained rendering (comparisons that need it are INCONCLUSIVE, recorded); reply
+  fields are captured as separate response fields, never split out of one text.
+- **I1 reference proof.** Dependencies resolve at both pins (OLD's own bindings included) and the shipped cache types'
+  methods are walked explicitly; an unresolved dependency refuses; the proof is checked before 3(b) is graded; per-leg MTP
+  counters (drafted / accepted) are recorded where the generator exposes them, and a leg with zero accepted drafts is
+  INCONCLUSIVE.
+- **Switch cost.** A request with no or an incomplete memory report has switch cost `unavailable`, never 0.
 
 ## Run rules
 
