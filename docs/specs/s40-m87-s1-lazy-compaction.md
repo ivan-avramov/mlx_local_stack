@@ -1,6 +1,9 @@
 # M87 stage 1 — the hot / warm / cold policy on serial APC: lazy compaction, incremental restore, phase memory telemetry
 
-Version 0.3.6 (2026-12-17, designer, session 41; four-eyes STRICT: a cache-memory data path and a changed cache contract).
+Version 0.3.7 (2026-12-17, designer, session 41; four-eyes STRICT: a cache-memory data path and a changed cache contract).
+v0.3.7: fix round 6's checker findings — chat lineage (a request continues a chat only from its hot slot, parked entry or
+latest prompt-end interior; any other restore starts a branch) and branch roots last in class (1) (L36).
+v0.3.6 (2026-12-17, designer, session 41; four-eyes STRICT: a cache-memory data path and a changed cache contract).
 v0.3.6: C464 — warm drops by value for continuations (interval interiors, then entries the request supersedes, then other
 chats by LRU, the active chat's latest prompt-end interior last); the warm budget reserves no step workspace; windows carry
 an ordinal and the report a count (C465); judged on continuation reuse (fix round 6).
@@ -88,7 +91,12 @@ today's whole-cache restore failing that bound; the configured threshold never c
    (not at a request's prompt end), oldest first; (2) entries of the requesting chat that the current request supersedes,
    other than its restore source; (3) other chats by least-recent use — within a chat, older prompt-end interiors, then its
    parked entry, then its latest prompt-end interior (on a gated-delta model the rewind point of every tool-call turn and
-   edit: its recurrent snapshot is not a duplicate of the hot slot, only its KV is); else the next admissible
+   edit: its recurrent snapshot is not a duplicate of the hot slot, only its KV is). Within class (1) branch roots (a shared
+   prefix two chats diverge from) go last; they never outrank any chat's latest prompt-end interior. **Chat lineage:** a
+   request continues a chat only when it routes from that chat's hot slot, its parked entry or its latest prompt-end
+   interior; a restore from any other interior starts a branch (an edit or a regenerate from an older prompt end is one; the
+   old branch then ranks as another chat's, by least-recent use, never as superseded); a restore source is superseded once
+   the request stores a newer prompt end of its chat. One ranking serves every drop path (pool and manager); else the next admissible
    candidate, else cold, else today's
    rejection. The need for room covers a new floor (expansion, cold start) and the working set of a request on an existing
    slot. Every allocation the serial path admits — a conversion, an interior-checkpoint capture, suffix prefill, MTP verify,
@@ -312,6 +320,11 @@ per switch (C430 sets default 2). None found that meets the need with less.
 | 18 | reason code for a chat lost by abnormal exit (N, scope request) | adopted as part of T3 (scope 4 reason codes), not a scope widening |
 
 ## Residuals (accepted at the review cap, L21; stage 2's entry list unless the GPU runs reach them first)
+
+(R7, fix round 6, L36) A model that rewinds a hot slot in place lets an unrelated chat sharing ≥ 1 024 prompt tokens
+route through another chat's hot slot and continue its lineage (that chat's prompt end then ranks as superseded); on a
+gated-delta model it needs a ring snapshot at the shared cut. Lineage is inferred from routing, not from a chat id — stage 2's
+chat-id hints make it exact.
 
 Confirmed in round 3, outside output and residency on the served path, each to be fixed with a failing test first in stage 2
 (its cancel / unload / clear parity work): (R1) unload whose 10 s join times out clears the warm store on the HTTP thread
