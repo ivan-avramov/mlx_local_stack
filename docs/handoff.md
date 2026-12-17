@@ -1,65 +1,74 @@
-# Handoff — 2026-12-16 (session 40 → 41: M87 stage 1 built, accepted on the fork branches, I1 PASS; I2 / I3 chain running)
+# Handoff — 2026-12-17 (session 40 → 41: M87 stage 1 — I1 PASS, I2 clean pending an instrument fix, I3 gate FAIL → fix round 5; quoted special tokens spec v0.3)
 
 THE one handoff. Read this, then `docs/PLAN.md` row **M87**, then `docs/open-questions.md` top entries (newest first, down to
 L16). Model names: FULL registry names. Review rounds: 3 per artifact, then the open findings go to the operator AS A TABLE
-(one row per finding, rec + counterpoint) — session 40 missed this once (L21 → C459). In-session ids never enter records
-(C445); designer lead calls use `L<n>`. Decisions: next **C460**; lead calls next **L24**. Standing authority C394 / C398 /
-C400 / C401 / C403; the operator's stance: practical quality, decide within authority as recorded lead calls, every push needs
-its own word, a requirement relaxation goes to the operator (session 40 applied one inside L16 → ratified by C457).
+(one row per finding, rec + counterpoint). A finding that relaxes a requirement goes to the operator, never inside a lead call.
+In-session ids never enter records (C445); designer lead calls use `L<n>`. Decisions: next **C463**; lead calls next **L25**.
+Standing authority C394 / C398 / C400 / C401 / C403: practical quality, decide within authority as recorded lead calls, every
+push needs its own word.
 
-Reply format: the global `~/.config/AGENTS.md`. Four-eyes cast on this box: implementer Claude Opus 5.5 (fresh `claude -p`
-per round), checker Claude Sonnet 5.5 (resumable), panel GPT-6.2 Sol High + GLM 5.2 High (cursor-agent read-only). Helper
-processes rename themselves `claude` in `ps`: find them by PID / etime, never assume one is gone (S40 launched a duplicate).
-Commit messages: keep each full model name on ONE line (the naming hook reads per line; "static" / "low" also trip it).  <!-- allow-shorthand: names the hook trigger words -->
+Reply format: the global `~/.config/AGENTS.md`. Four-eyes cast on this box: implementer Claude Opus 5.5 (fresh `claude -p` per
+round), checker Claude Sonnet 5.5 (resumable: fork checker session `f1bbad02-feb5-40e5-a094-3bef428e941c` in
+`$STACK_WORKDIR/fe-m87s1/checker`, instrument checker `b059295f-8778-4597-a25e-405e6523ccc7` in `$STACK_WORKDIR/fe-m87s1m/checker/stack`),
+panel GPT-6.2 Sol High + GLM 5.2 High (cursor-agent read-only). Helpers rename themselves `claude` in `ps`: find them by PID /
+etime. The naming hook reads commit messages and added lines per line: keep each full model name on one line; the words
+"static" / "low" trip it too (rename, or mark the line `allow-shorthand`). No test suites beside a GPU leg. <!-- allow-shorthand: names the hook trigger words -->
 
 ## State
 
-- origin `main` = `4f36b72c7` (docs pushed under C455). Local `main` = `075e9fd65`, 15 commits ahead: docs + rulings
-  (C456–C459, L16–L23) + the M87 stage 1 instruments (`486013377`, fixes `242a8d20c`, `e92389fb9`, `ee21ce6db`, `075e9fd65`) +
-  the I1 records (`ff9a05091`). **Code commits are ungated: a push needs the stack gate on the pushed head first** (and the
-  operator's word).
-- **M87 stage 1 fork (accepted, local, unpushed):** `../mlx-vlm` branch `m87/s1` = `b46be0cd` (on W4 `4cd6fd40`:
-  `044abf1a` L17 test fix, `31b7b6e9` L20 test fix, `f98644e5` stage 1, `b46be0cd` fix round 4 / C459); `../mlx-serve` branch
-  `m87/s1` = `f1e0dfc` (the two registry keys). Not in the stack's submodules; APC stays off everywhere.
-- Spec `docs/specs/s40-m87-s1-lazy-compaction.md` v0.3.4 (residuals R6, G1, G2; R1–R5 fixed under C459); instruments spec
-  `docs/specs/s40-m87-s1-measure.md` v0.2.3.
-- **Criterion 2 + 3(b) PASS** (I1, L23): `benchmark/results/m87/s1/i1/I1.md` — 24 / 24 trials, calibration PASS, known
-  positive trips in every cell, same-checkpoint token ids equal.
-- **Running (detached chain, gated):** `$STACK_WORKDIR/m87s1/chain.sh` — I2 legs `old` → `new1` → `new2` → `new4` (10 min idle
-  between) → `compare` → I3 capacity `new2` → `new1`. Progress `$STACK_WORKDIR/m87s1/chain.status`, per-leg `*.log` /
-  `*.watch`. Schedule `i2-schedule.json` (29 requests, frozen on the arms' base `486013377`, warm budget 22.24 GB, 70 KB per
-  token), capacity roster `i3-capacity.json`, arm proof `proof.json`. The `new2` smoke 3 was clean (no parity notice, all
-  `stop`, turn 2 `live` at the retained boundary).
+- origin `main` = `4f36b72c7`. Local `main` = this handoff's commit, ≈ 30 commits ahead: docs + rulings C455–C462, L16–L24, the
+  M87 stage 1 instruments (`486013377` + fixes through `e94d20f88`), the I1 records (`ff9a05091`), two specs. **The instrument
+  code is ungated: a push needs the stack gate on the pushed head first, and the operator's word.**
+- **M87 stage 1 fork (local, unpushed):** `../mlx-vlm` branch `m87/s1` = `b46be0cd`; `../mlx-serve` branch `m87/s1` = `f1e0dfc`.
+  Spec `docs/specs/s40-m87-s1-lazy-compaction.md` v0.3.4; instruments `docs/specs/s40-m87-s1-measure.md` v0.2.4.
+- **Criterion 2 + 3(b) PASS** (I1, L23, `benchmark/results/m87/s1/i1/`).
+- **Criterion 3 (I2):** all four arm legs ran (records `$STACK_WORKDIR/m87s1/i2-{old,new1,new2,new4}.json`, UNCOMMITTED — keep
+  the directory). Offline re-`compare` with the v0.2.4 bound (`i2-verdict-v024.json`): expectations PASS on all four arms, cancel
+  smokes PASS, identity 18–22 compared requests per pair with 0 differences; INCONCLUSIVE only on `tool/D/t2`, `tool/D/t3` —
+  the server's random tool-call UUID differs between repeats, but V's template does not render tool-call ids (verified: the
+  prompts are identical), so the rule must compare repeats on recorded token ids, not raw JSON.
+- **Criterion 4 (I3, `new2`, `i3b-new2.json`): gate FAIL** — see C462. `new1` not run.
 
 ## NEXT (in order)
 
-1. When the chain ends: read `chain.status`; `compare`'s verdict (`i2-verdict.json`) and I3's gate (`i3-new2.json`,
-   `i3-new1.json`). Commit the records under `benchmark/results/m87/s1/{i2,i3}/` with readouts (PII / path check first);
-   logs to `evidence` at the next harvest. A FAIL is a candidate defect → its own fix round (four-eyes strict) before
-   anything builds on stage 1. G1 (prefill / verify workspace charging) and G2 (the resident bound) are decided by I3's gate.
-2. Stage 1 closes when criteria 2–4 pass: record the lead note, update PLAN M87 and README's per-scenario configuration draft
-   (C434) from I3's numbers. Then the stack gate on local `main` and ask the operator to push (main + the fork branches
-   `m87/s1` + an archive ref if records cite arm heads).
-3. C458: contention-tolerant chain-test timers (one-sided timers + a guard test), after the GPU chain (needs quiet-box gates).
-4. M87 stage 2 spec (legacy parity + residual R6 speed check plan); the P28 round trace rides stage 3 (L18).
+1. **Outside review of the instruments (four-eyes light step 6, skipped in S40):** panel opinion (GPT-6.2 Sol High + GLM 5.2
+   High) on `benchmark/bench/m87_s1_served.py` + `benchmark/spikes/m87_s1_transient.py` and their tests, with the spec v0.2.4,
+   the checker reports (`$STACK_WORKDIR/fe-m87s1m/checker/stack/checker-report-*.md`) and L23 / L24's real-stack corrections.
+   No GPU. Required before any stage 1 PASS is recorded.
+2. **Instrument fix 7** (fresh implementer + the instrument checker): repeats and cross-arm history compared on recorded token
+   ids (bodies differing only in fields the template does not render are identical inputs); F15 — `compare` refuses (rc 2)
+   when V's tokenizer is missing or does not reproduce the recorded ids, instead of a stricter fallback (the checker's failing
+   probe `test_checker_v024.py` sits in `$STACK_WORKDIR/fe-m87s1m/checker/stack/benchmark/bench/tests/m87_s1_checker/`). Then
+   offline `compare` on the four I2 records; commit them under `benchmark/results/m87/s1/i2/` with a readout.
+3. **M87 stage 1 fix round 5 (C462)**, four-eyes strict on the fork (fresh implementer copy at `b46be0cd` via
+   `$STACK_WORKDIR/fe-m87s1/setup-copies4.sh`; fork checker resumable): admission charges prefill / verify workspace + the
+   allocator-cache allowance; class-ordered warm eviction. Re-accept (fork CI, commit on `m87/s1`, update the instruments'
+   `NEW_PINS`, rebuild arms `make-arms` / `prove-arms`, re-freeze I2 / I3 on the new base). Re-run I3 on `new2` and `new1`
+   (≈ 3 h GPU) — and I2 if the fork change could touch its routes (it can: eviction order), so re-run the four I2 legs too
+   (≈ 5 h; chain them with `$STACK_WORKDIR/m87s1/chain.sh` patterns).
+4. Close stage 1: records + readouts, PLAN M87, README per-scenario configuration draft (C434) from I3's numbers; the stack
+   gate; ask the operator to push (main + the fork branches + archive refs for arm heads cited by records, C420).
+5. **Quoted special tokens (C461):** spec `docs/specs/s40-special-token-literals.md` v0.3 (design review round 1 applied).
+   Open for the operator: release coverage (O3 — rec: every served model; the work: one encoder plus an audited profile per
+   template family — V and `Qwen3.8-27B-mlx-uniform-4bit` share one; `Qwen3.6-27B-Opus-Distill-OptiQ-4bit` and `Qwen2.5-1.5B-Instruct-4bit` close
+   relatives; `Ornith-1.0-35B-mlx-uniform-4bit` and `NVIDIA-Nemotron-3.5-Lightning-30B-A3B-4bit` real audits; ≈ 2× the V-only
+   work). Then Go → build (four-eyes strict). Build only when no GPU leg runs.
+6. C458 chain-test timers; M87 stage 2 spec (legacy parity + C460 lazy interiors + R6 speed + the silent media bypass route line).
 
-## Open residuals worth knowing (recorded, not blocking)
+## Open residuals worth knowing
 
-- R6: during serial requests the pool lowers MLX's allocator-cache limit to the 1 GiB reserve — possible speed cost, stage 3.
-- O3 measured (L23): interior checkpoints duplicate a hot chat's prefix, ≈ 45 KB per prompt token.
-- Fork tests are order-dependent across files in arbitrary one-process orders (L20 residual); run regression groups A / B / C.
-- Declined round-3 items (C459): a cancelled unwritten request refreshing recency; a failed restore falling to cold; terminal
-  peak sampled before retire; the registry refusing a malformed key with APC off.
+- R6: during serial requests the pool lowers MLX's allocator-cache limit to the 1 GiB reserve — possible speed cost (stage 3).
+- C460: interior checkpoints duplicate ≈ 45–49 KB per prompt token of a hot chat (≈ 10.3 GB at 255K) — stage 2.
+- A text chat quoting VLM special tokens is served outside APC silently (C461 fixes the cause; stage 2 the route line).
+- Fork tests are order-dependent across files in arbitrary one-process orders (L20); run regression groups A / B / C.
 
 ## Worktrees and scratch (each: resolution)
 
-- Stack arms `$STACK_WORKDIR/m87s1/arms/{old,new1,new2,new4}` (detached, heads `3e78e428` / `19e3f3d5` / `67d17a8b` /
-  `73bb2b49`): in use by the chain → after the records are committed, archive the heads under `refs/archive/s40/m87s1-<arm>`
-  (C420; records cite them), then remove.
-- `../mlx-vlm` worktrees `$STACK_WORKDIR/wt-mlx-vlm-m87s1` (branch `m87/s1`, the accepted fork; keep until pushed) and
-  `wt-mlx-vlm-pristine` (detached `31b7b6e9`, a clean test copy; remove when convenient). `../mlx-serve` worktree
-  `wt-mlx-serve-m87s1` (branch `m87/s1`; keep until pushed).
-- Four-eyes dirs `$STACK_WORKDIR/fe-m87s1/` (fork) and `fe-m87s1m/` (instruments): briefs, diffs, reports — keep; their
-  `impl*/` and `checker/` copies (≈ several GB) can go once stage 1 closes. Reviews `$STACK_WORKDIR/reviews/s40/`: keep.
-  Previews `fe-m87s1/preview/` (L22): keep.
+- Stack arms `$STACK_WORKDIR/m87s1/arms/{old,new1,new2,new4}` (base `486013377`): rebuilt in NEXT 3; archive heads cited by
+  records under `refs/archive/s40/m87s1-<arm>` before removal (C420). `$STACK_WORKDIR/m87s1/`: all I1 / I2 / I3 records, logs,
+  watches, schedules — keep until committed / harvested.
+- `../mlx-vlm` worktrees `$STACK_WORKDIR/wt-mlx-vlm-m87s1` (branch `m87/s1`; keep), `wt-mlx-vlm-pristine` (detached `31b7b6e9`;
+  remove when convenient); `../mlx-serve` worktree `wt-mlx-serve-m87s1` (branch `m87/s1`; keep).
+- Four-eyes dirs `$STACK_WORKDIR/fe-m87s1/` (fork; copies `impl`, `impl4`, `checker`), `fe-m87s1m/` (instruments): keep until
+  stage 1 closes. Reviews `$STACK_WORKDIR/reviews/s40/`: keep. L22 previews `fe-m87s1/preview/`: keep.
 - Fork local branch `s37/main-merge-unload-fix`: until the 0.8.4 adoption.
