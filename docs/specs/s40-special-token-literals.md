@@ -74,7 +74,8 @@ special, and every prompt that contains no such literal is tokenized exactly as 
 
 ## Settled constraints
 
-- Prompts without special-token literals: token ids unchanged (C461's recertification is this mechanical identity, designer).
+- Prompts without special-token literals: token ids unchanged (C461's recertification is this mechanical identity, designer);
+  thinking-marker spellings of any registry family in replayed assistant content count as literals (C466).
 - No sampling, template or registry change; the fix is in the fork's prompt path (`../mlx-vlm`), test-first (AGENTS).
 - Real media requests keep working exactly as today (vision is a supported serving mode for V's family).
 
