@@ -1,6 +1,7 @@
 # M87 stage 1 — the measurement instruments (criteria 2–4 of `s40-m87-s1-lazy-compaction.md`)
 
-Version 0.2.6 (2026-12-17, designer, session 41; four-eyes LIGHT: benchmark instruments, no serving change — L16). v0.2.6:
+Version 0.2.7 (2026-12-17, designer, session 41; four-eyes LIGHT: benchmark instruments, no serving change — L16). v0.2.7:
+the operator's ruling on the review-cap table (C465) — "v0.2.7 rules" below, on top of v0.2.6. v0.2.6:
 the panel verify (round 2 of 3, `$STACK_WORKDIR/reviews/s41/m87s1-instr-r2/`) — "v0.2.6 rules" below, applied on top of
 v0.2.5 (L28). v0.2.5:
 the outside panel review (round 1 of 3, GPT-6.2 Sol High + GLM 5.2 High, `$STACK_WORKDIR/reviews/s41/m87s1-instr-r1/`) —
@@ -187,6 +188,37 @@ time of the conversion windows), reuse (`cached_tokens` / turn-1 prompt ≥ 99 %
   counters (drafted / accepted) are recorded where the generator exposes them, and a leg with zero accepted drafts is
   INCONCLUSIVE.
 - **Switch cost.** A request with no or an incomplete memory report has switch cost `unavailable`, never 0.
+
+## v0.2.7 rules (C465; each test-first, checker-verified, no further panel round)
+
+- **Legal resume (12a).** After a `compact` / `restore` window the interrupted phase's window may resume (`admission →
+  compact → admission`, `prefill → compact → prefill`, …); otherwise the scope-7 order. Tested on the archived S40
+  `capacity/two/B/t1` sequence unmodified.
+- **Window ordinals (12).** Where the worker reports window ordinals and a count (the fix-round-6 fork), a gap, a repeat or a
+  count mismatch makes the cell INCONCLUSIVE; on a pin that reports none the record says `ordinals: unavailable`.
+- **Faults (Sol "Additional").** A setup or observation failure (before a measured request reaches the worker, or reading
+  telemetry after it) aborts with no verdict, the item rerun; FAIL only on an evidenced worker transport failure or OOM during
+  a measured request.
+- **I1 (Sol 1).** MTP engagement (accepted drafts > 0 on both legs) is checked before continuation ids are graded; tensor
+  identity is graded on its own; module-level assignments and re-exports of reached names compared at both pins.
+- **Rendering proof (Sol 4).** `binding_differs` makes the rendering-identity check refuse; the over-prompt check runs on every
+  row whether or not its retention bound is computable.
+- **Ids (Sol 9).** Every request id in the bracket (stderr memory lines, data chunks, route lines) is validated; a data chunk
+  without an id aborts; the cancel terminal record is found by the request id, with the pre-request id set detecting stale or
+  duplicate entries.
+- **Venv (Sol 10).** The worker's loaded native libraries (`lsof -p` text entries) must lie under the arm's `.venv`; argv
+  compared with the per-worktree paths normalised (the prefix before `--model` included).
+- **Switch cost and replay (Sol 13).** Switch cost uses the gate's completeness checks; the schedule, id sidecar and capacity
+  roster are committed beside the records.
+- **Witness controls (Sol 6).** `freeze` names the specific direct-restore controls with a common boundary for `new1`, `new2`
+  and `new4`; a shorter restore does not satisfy the prediction.
+- **Reuse shortfalls (Sol 7, step-back; the operator's relaxation of criterion 3(c)).** The driver parses the worker's own
+  store lines (`store=1 boundary=… phase=…`) and loss records; a shortfall is gated (FAIL) only when those events show the
+  chat's state stored and no loss covering it; otherwise it is reported descriptively as `unattributed` with the events
+  listed.
+- **Residual (Sol 8).** A scrubbed reply marks later cells of its case INCONCLUSIVE (recorded).
+- **I3 reuse is labelled (C464).** The capacity run's reuse numbers are recorded as `non-representative (fresh ≈ 255K
+  prefills, fixed echo)`.
 
 ## Run rules
 

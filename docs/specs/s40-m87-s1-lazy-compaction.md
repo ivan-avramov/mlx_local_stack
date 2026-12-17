@@ -1,6 +1,10 @@
 # M87 stage 1 — the hot / warm / cold policy on serial APC: lazy compaction, incremental restore, phase memory telemetry
 
-Version 0.3.5 (2026-12-17, designer, session 41; four-eyes STRICT: a cache-memory data path and a changed cache contract).
+Version 0.3.6 (2026-12-17, designer, session 41; four-eyes STRICT: a cache-memory data path and a changed cache contract).
+v0.3.6: C464 — warm drops by value for continuations (interval interiors, then entries the request supersedes, then other
+chats by LRU, the active chat's latest prompt-end interior last); the warm budget reserves no step workspace; windows carry
+an ordinal and the report a count (C465); judged on continuation reuse (fix round 6).
+v0.3.5 (2026-12-17, designer, session 41; four-eyes STRICT: a cache-memory data path and a changed cache contract).
 v0.3.5: C462 — criterion 4's gated run on `new2` FAILed in five ≈ 255K prefill windows (active peak ≤ 47.93 GB, resident
 upper bound ≤ 49.01 GB > 48.32 GB): G1 is decided — scope 5 charges the allocator-cache allowance and every step's transient
 workspace; the warm store evicts by class (fifth fix round); scope 7 windows carry their wall time (L25).
@@ -80,8 +84,11 @@ today's whole-cache restore failing that bound; the configured threshold never c
 5. **Warm store and admission.** The warm store is bounded by bytes only. Room is made, in order: release the allocator
    cache; compact the least recently used idle hot slot when the hot count would exceed `max_hot` or when its net saving is
    needed (the compaction's own cost charged before its savings are counted; a slot whose saving does not cover its cost is
-   not compacted); drop warm entries by class, oldest first within a class (`evicted`): interior checkpoints of a hot chat
-   (their bytes duplicate its slot), then other interior checkpoints, then parked entries (C462); else the next admissible
+   not compacted); drop warm entries (`evicted`) in this order (C464, amending C462): (1) interval interior checkpoints
+   (not at a request's prompt end), oldest first; (2) entries of the requesting chat that the current request supersedes,
+   other than its restore source; (3) other chats by least-recent use — within a chat, older prompt-end interiors, then its
+   parked entry, then its latest prompt-end interior (on a gated-delta model the rewind point of every tool-call turn and
+   edit: its recurrent snapshot is not a duplicate of the hot slot, only its KV is); else the next admissible
    candidate, else cold, else today's
    rejection. The need for room covers a new floor (expansion, cold start) and the working set of a request on an existing
    slot. Every allocation the serial path admits — a conversion, an interior-checkpoint capture, suffix prefill, MTP verify,
@@ -93,7 +100,10 @@ today's whole-cache restore failing that bound; the configured threshold never c
    the working-set reserve is that allowance, not slack for workspace — and the transient workspace of the step it admits — the suffix prefill per chunk at the
    request's context (activations, the growing floor, captures made inside the prefill while their sources live), MTP verify,
    capture and preservation copies — so that every window's active peak plus that allowance stays ≤ the threshold. A
-   workspace estimate is an upper bound derived from the model and the step (never learned from the request it admits). Interior checkpoints keep today's capture schedule and selection; their bytes that duplicate a hot slot's
+   workspace estimate is an upper bound derived from the model and the step (never learned from the request it admits). The
+   warm budget reserves no step workspace (C464): the workspace is charged when a step is admitted, dropping warm entries then.
+   **Evaluation (C464):** the policy is judged on continuation reuse — agentic tool-call turns, canonical continuations, chats
+   alternating — never tuned on fresh-prefill workloads. Interior checkpoints keep today's capture schedule and selection; their bytes that duplicate a hot slot's
    prefix are reported (scope 7), not removed (O3).
 6. **Configuration.** The serial policy has exactly two knobs, on the worker (CLI flag + environment, as the fork's other
    serving flags) and as `mlx-serve` registry keys passed as flags only when set: `apc_max_hot` (int ≥ 1, default 2) and
@@ -113,7 +123,8 @@ today's whole-cache restore failing that bound; the configured threshold never c
    `admission`, then per conversion attempt `compact` / `restore`, then `prefill`, `decode`, `retire` — each an ordered
    attempt record: kind, start / end active and allocator-cache bytes (every stream the serial path uses synchronised at the
    edge), the absolute window peak, the largest released and the largest allocated layer bytes (conversions), and the outcome
-   (`done` / `cancelled` / `failed` + reason), and its wall time `elapsed_s` (monotonic, begin to close incl. the fence; L25).
+   (`done` / `cancelled` / `failed` + reason), its wall time `elapsed_s` (monotonic, begin to close incl. the fence; L25)
+   and its ordinal within the request; the request report carries the window count (C465).
    At request end: hot count and bytes, warm bytes (parked / interior), duplicate
    bytes, the threshold, and the reason codes of scope 4. Published in the per-request `/metrics` envelope (`apc_memory`) and
    one `SABLE_APC request=<id> memory …` stderr line. Every existing peak readout — the envelope's `peak_memory_gb`,
