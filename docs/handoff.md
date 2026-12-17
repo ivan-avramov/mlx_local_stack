@@ -3,7 +3,7 @@
 THE one handoff. Read this, then `docs/PLAN.md` row **M87**, then `docs/open-questions.md` top entries (newest first, down to
 L16). Model names: FULL registry names. Review rounds: 3 per artifact, then the open findings go to the operator AS A TABLE
 (one row per finding, rec + counterpoint). A finding that relaxes a requirement goes to the operator, never inside a lead call.
-In-session ids never enter records (C445); designer lead calls use `L<n>`. Decisions: next **C464**; lead calls next **L35**.
+In-session ids never enter records (C445); designer lead calls use `L<n>`. Decisions: next **C466**; lead calls next **L42**.
 Standing authority C394 / C398 / C400 / C401 / C403: practical quality, decide within authority as recorded lead calls, every
 push needs its own word.
 
@@ -16,24 +16,24 @@ etime. The naming hook reads commit messages and added lines per line: keep each
 
 ## Session 41 progress (supersedes the NEXT items it names)
 
-- **Two operator calls open (block the certified I3 / I2):** (P5) amend C462 (2) — eviction order: interval interiors first,
-  then entries the request supersedes, then other chats by LRU (L29: the class order drops the prompt-end interiors returning
-  chats need); (P6) the instrument findings at the review cap (L32; the table in the session-41 reply: fix now 12a, the
-  transport / setup fault, 1, 4, 9, 10, 13, 6 as instrument fix round 9; step-back on 7; 8 residual; 12's window ordinals
-  in fork fix round 6). In-session ids never enter records: ask again from L29 / L32 if the answer is lost.
-- NEXT 1 DONE: panel rounds 1–3 of 3 (L25, L28, L32; `$STACK_WORKDIR/reviews/s41/m87s1-instr-r{1,2,3}/`).
-- NEXT 2 DONE up to the cap: instrument fix rounds 7 + 8 merged (`45a332cc5`, L30). Next: fix round 9 per the operator's P6
-  answer (implementer session `1d907fa3-…` in `fe-m87s1m/impl7/stack`, checker `b059295f-…` in `fe-m87s1m/checker/stack`
-  — its copy at `e8155c3c3` + candidate; its `plug_oldpin.py` stays uncommitted), then re-freeze I2 / I3 (fixtures bound
-  to the proof).
-- NEXT 3: fork fix round 5 accepted (L26, `m87/s1` `274a5fe0`); NEW_PINS `53620d66f`; arms `$STACK_WORKDIR/m87s1b/arms`
-  (proof `m87s1b/proof.json`). Preview I3 `new2` (L27 / L29): gate PASS 43.68 GB, reuse 0 on every return. **I1 certified
-  PASS** (L31 / L33, `benchmark/results/m87/s1/i1-s41/`). Next: fork fix round 6 on the P5 answer (+ window ordinals);
-  I1 carries if its diff leaves the conversion code source-identical (L31); then I3 `new2` + `new1`, I2 four legs.
-- NEXT 5 STARTED: quoted special tokens, spec v0.3.1, Go L34; `$STACK_WORKDIR/fe-stl/` —
-  implementer `impl` (Claude Opus 5.5) delivery 1 (encoder + V's profile) and checker / test-writer `checker`
-  (Claude Sonnet 5.5; tests from the spec before the candidate) running; copies at `mlx-vlm` `4cd6fd40` / `mlx-serve` `19159d1`. Their test suites never run beside a
-  GPU leg — schedule the M87 legs around them.
+- **Running: the certified M87 stage 1 chain (L41)** — `$STACK_WORKDIR/m87s1c/chain-cert.sh`, status `m87s1c/chain.status`:
+  I1 → I3 `new2`, `new1` → I2 `old`, `new1`, `new2`, `new4` → `compare`, ≈ 10 h, on `mlx-vlm` `m87/s1` `2d30bb42` with the
+  v0.2.7 instruments (`main` `f0d3c804d`). Policy: VOID / ABORT / REFUSED stop; exit 6 reruns a leg once. On completion:
+  read the verdicts, commit the records under `benchmark/results/m87/s1/` (+ schedule, sidecar, roster, proof) with
+  generated readouts; README per-scenario draft (C434) from I3; I3 reuse labelled non-representative (C464).
+- Decided this session: C464 (warm drops by continuation value; no workspace in the warm budget; judged on continuation
+  reuse), C465 (instrument findings at the review cap). Fork: fix round 5 (L26) and 6 (L36) accepted → `2d30bb42`.
+  Instruments: fix rounds 7–9 merged (L30, L39), panel rounds 1–3 done (the cap). I1 certified PASS at `274a5fe0` (L33);
+  re-runs at `2d30bb42` in the chain. Guards: naming / PII exemptions for the M87 data files (L40; the naming parser's
+  pre-existing weaknesses recorded there). Recorded: L38 (pre-existing legacy anchor defect).
+- **Quoted special tokens (NEXT 5, L34 / L37):** `$STACK_WORKDIR/fe-stl/`; implementer session `c615c1da-…`, checker
+  `b550ef06-…`. Change review round 1 of 3 done (`reviews/s41/stl-change-r1/`); fix round 2 (profile keyed on file contents,
+  holds under the serving transformers 5.15.0; identity on complete requests against `4cd6fd40`; …) checker "fix then merge"
+  (F1: an assistant-only `<think>` request must still get 400) → fix round 3 running WITHOUT CI. Next: checker delivery 5,
+  panel verify (round 2 of 3, read-only — may run beside the chain), then the acceptance CI and commit only AFTER the chain
+  (no test suites beside a GPU leg); later deliveries add the other served models' profiles (spec v0.3.2 scope 5).
+- Worktrees / scratch: `m87s1/` (S40 arms + records — records committed; arms' heads to archive under
+  `refs/archive/s40/m87s1-<arm>` before removal), `m87s1b/` (preview arms; archive heads too), `m87s1c/` (certified).
 
 ## State
 
