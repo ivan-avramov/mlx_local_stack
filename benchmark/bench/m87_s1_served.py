@@ -1,4 +1,4 @@
-"""M87 stage 1 served instruments I2 (criterion 3) and I3 (criterion 4) -- spec `m87-s1 measure` v0.2.3 (criteria 2-4 of the
+"""M87 stage 1 served instruments I2 (criterion 3) and I3 (criterion 4) -- spec `m87-s1 measure` v0.2.4 (criteria 2-4 of the
 stage 1 spec v0.3.3). Model `Qwen3.8-27B-Fable-Distill-OptiQ-4.5bpw-mixed` (V), served through the stack as it ships
 (registry -> mlx-serve router :8000 -> mlx-vlm worker), on serial text APC.
 
@@ -24,7 +24,11 @@ request), MLX_VLM_CACHE_SESSION_MAX=1, a lean router, M50 ownership as W4 (`benc
              (V's tokenizer at the schedule's recorded revision: each body is built from the arm's own served replies and
              templated before it is sent, for its prefix fingerprint)
   compare    --old <f> --new1 <f> --new2 <f> --new4 <f> --schedule <s> --proof <p> --out <verdict.json>
+             [--tokenizer-factory m:c]  (V's tokenizer, default from the local HF cache at the schedule's revision: the
+             retained history renderings of the exact bound; unavailable -> the stricter prompt-only bound, recorded)
   freeze-capacity --s35 <benchmark/results/m76/shrink-off-s35/capacity.json> --out <capacity.json> [--tokenizer-factory m:c]
+             (S35's sizes / structure / session headers, fresh media-free corpus windows; V's config.json for the
+             media placeholder token ids)
   capacity   --arm new1|new2 --arm-worktree <dir> --capacity <c> --proof <p> --calibration <I1 run record> --out <cap.json>
              [--timeout S] [--ready-timeout S] [--worker-log <path>]
 
@@ -64,6 +68,18 @@ Converging turns (v0.2.3): each turn asks for a short answer; a continuation car
 (`finish_reason` not `stop` / `tool_calls`, or an empty content) is no control: every comparison consuming it is
 INCONCLUSIVE with that reason, and `compare` reports how many (`non_controls`).
 
+The exact bound (v0.2.4): a request's restored boundary / cached_tokens is at most its longest common prefix with any
+earlier request of its case and process -- that request's sent ids (+ its generated span where its whole prompt is
+contained) OR its retained history rendering (its messages + its carried reply as the next request carries it, through
+`templated_ids`' normaliser and the schedule's kwargs, no generation prompt: the server's canonical retention) -- +
+HI_SLACK. `compare` derives the renderings with V's tokenizer only after it reproduces every recorded sent id list;
+otherwise the prompt-only bound applies (stricter), recorded under `exact_bound`.
+
+I3's roster (v0.2.4): S35-P2's committed bodies are not replayed (one holds literal media placeholders, served cold outside
+APC); every chat (A, B, C) is built with S35's builders and sizes from a fresh window of S35's corpus whose V-tokenized
+ids hold no media placeholder token id of V's config (`MEDIA_CONFIG_KEYS`); a window holding one is refused (recorded under
+`refused_windows`) and the chat's next disjoint draw taken; every frozen chat's check is recorded under `media_check`.
+
 Per-request prefill / decode rates (spec v0.2.1): each row records the worker's `prefill_tok_s` / `decode_tok_s` beside
 `cached_tokens`; `compare` reports them per arm with the arm's run order and power state, descriptive only, never in a
 verdict.
@@ -79,7 +95,8 @@ Values chosen here (the spec does not fix them; listed in the implementer report
   refuses overlapping per-chat retained-boundary windows); BOUNDARY_SLACK 4096 tokens (two interior-checkpoint intervals of
   2048) below a reuse source's common prefix; the upper bound `compare` enforces is exact, from the recorded ids
   (`exact_hi`: the longest common prefix with any earlier request of the case in that process, extended by that
-  request's completion_tokens only where the whole earlier prompt is matched, + HI_SLACK 64 tokens, a generated token
+  request's completion_tokens only where the whole earlier prompt is matched, or with that request's retained history
+  rendering (v0.2.4), + HI_SLACK 64 tokens, a generated token
   matching the template); the frozen `hi` is the freeze-time estimate shown in the table (+ REPLY_SPAN = MAX_TOKENS +
   HI_SLACK per carried reply, + one for the source's generation, only where the match can reach a carried reply);
   minimum compared sets
@@ -88,7 +105,10 @@ Values chosen here (the spec does not fix them; listed in the implementer report
   calls (CARRIED_FIELDS); converged: CONVERGED; the short-answer turn texts (Q_SUFFIX, T2_USER, TOOL_T3_USER,
   EDIT_SUFFIX, BRANCH_USER, RETURN_USER, SHARED_Q, TOOL_USER); the cancel after 8
   streamed content chunks, worker cleanup awaited 120 s; `POST /v1/cache/reset` on the worker between cases (identical on
-  every arm); APC_DEFAULT_TENANT `m87s1` on every arm; --ready-timeout 300 s (capacity: --timeout 3600 s, unchanged).
+  every arm); APC_DEFAULT_TENANT `m87s1` on every arm; --ready-timeout 300 s (capacity: --timeout 3600 s, unchanged);
+  v0.2.4: CAP_WINDOW_SEEDS A 3511 / B 3512 / C 3503 (C's earlier seed), CAP_WINDOW_TRIES 200 draws per chat,
+  MEDIA_CONFIG_KEYS (the worker's image / video id / index set plus vision start / end and audio); S35's warm-up body
+  (no corpus text) kept and checked.
 """
 from __future__ import annotations
 
@@ -459,12 +479,15 @@ def served_template_kwargs(entry: dict) -> dict:
     return kw
 
 
-def templated_ids(tok, messages: list, tools=None, template_kwargs: dict | None = None) -> list:
-    """V's chat template over the messages as the server normalises them (`served_messages`), generation prompt added,
-    with the template kwargs the worker applies (`served_template_kwargs`; thinking on when none are given), tools when
-    the request carries them -- their schema keys sorted as the served path sorts them before templating (the pinned
-    mlx_vlm's own `prompt_utils._sort_tool_schema_keys`). Refused (named) when the template fails."""
-    kw = {"enable_thinking": True, **(template_kwargs or {}), "tokenize": True, "add_generation_prompt": True}
+def templated_ids(tok, messages: list, tools=None, template_kwargs: dict | None = None, *,
+                  add_generation_prompt: bool = True) -> list:
+    """V's chat template over the messages as the server normalises them (`served_messages`), generation prompt added
+    (unless `add_generation_prompt=False`: a history rendering, v0.2.4), with the template kwargs the worker applies
+    (`served_template_kwargs`; thinking on when none are given), tools when the request carries them -- their schema keys
+    sorted as the served path sorts them before templating (the pinned mlx_vlm's own
+    `prompt_utils._sort_tool_schema_keys`). Refused (named) when the template fails."""
+    kw = {"enable_thinking": True, **(template_kwargs or {}), "tokenize": True,
+          "add_generation_prompt": bool(add_generation_prompt)}
     if tools:
         try:
             from mlx_vlm.prompt_utils import _sort_tool_schema_keys  # noqa: E402  lazy: heavy
@@ -631,15 +654,20 @@ def generated_span(r: dict) -> int:
     return c if isinstance(c, int) and 0 <= c <= MAX_TOKENS else MAX_TOKENS
 
 
-def exact_hi(sdoc: dict, ids: dict, rows: dict) -> dict:
+def exact_hi(sdoc: dict, ids: dict, rows: dict, history: dict | None = None) -> dict:
     """{rid: (bound, source rid or None)} for one process of one arm, from the recorded token ids: the longest prefix the
     request shares with any state of an earlier request of its case in that process (the cache is reset between cases, the
     processes are separate workers) -- the common prefix with that request's sent ids, extended by its generated span only
     when the request contains the whole earlier prompt (the match can continue into the cached generation only past the
-    earlier prompt's end) -- plus HI_SLACK. A restored boundary or cached_tokens above it reuses KV of a history the
-    request does not have (stale KV)."""
+    earlier prompt's end), OR (spec v0.2.4) the common prefix with that request's retained history rendering
+    (`history[g]`: its messages + its carried reply rendered as history, `history_renderings`; the server's canonical
+    retention stores the turn so, and a continuation never contains the earlier prompt whole: its generation prompt
+    renders differently as history) -- plus HI_SLACK. A restored boundary or cached_tokens above it reuses KV of a history
+    the request does not have (stale KV). Without `history` (no tokenizer reproducing the recorded ids) the bound is the
+    prompt-only one (stricter: never a PASS the full rule would not give)."""
     out, seen = {}, []
     case = None
+    hist = history or {}
     for f in sdoc["requests"]:
         if f["case"] != case:
             case, seen = f["case"], []
@@ -649,10 +677,51 @@ def exact_hi(sdoc: dict, ids: dict, rows: dict) -> dict:
         for g, gid in seen:
             n = lcp(tid, gid)
             reach = n + (generated_span(rows[g]) if n == len(gid) else 0)
+            if isinstance(hist.get(g), list):
+                reach = max(reach, lcp(tid, hist[g]))
             if reach > best:
                 best, src = reach, g
         out[f["id"]] = (best + HI_SLACK, src)
         seen.append((f["id"], tid))
+    return out
+
+
+class HistoryUnavailable(Exception):
+    """The retained history renderings cannot be derived (no tokenizer, or one that does not reproduce the recorded ids)."""
+
+
+def history_renderings(sdoc: dict, ids: dict, rows: dict, tok, template_kwargs: dict | None, memo: dict | None = None) \
+        -> dict:
+    """{rid: ids} for one process of one arm (spec v0.2.4): each served request's retained history rendering -- the body
+    it was sent (its frozen template filled with this process's own recorded replies) + its own reply as the next request
+    carries it (`carried_message`: content and tool calls, never reasoning), through `templated_ids`' normaliser, tools
+    and the schedule's template kwargs, WITHOUT the generation prompt. A cancelled request (no reply) has none. Raises
+    HistoryUnavailable when `tok` does not reproduce a row's recorded sent ids (a different tokenizer / template: its
+    renderings would not be the server's)."""
+    memo = {} if memo is None else memo
+    replies = {rid: r["reply"] for rid, r in rows.items() if isinstance(r.get("reply"), dict)}
+    out = {}
+    for f in sdoc["requests"]:
+        r, rep = rows.get(f["id"]), replies.get(f["id"])
+        if r is None or f.get("kind") == "cancel" or rep is None:
+            continue
+        try:
+            msgs = fill_messages((f.get("body") or {}).get("messages") or [], replies)
+        except Refused as e:
+            raise HistoryUnavailable(f"{f['id']}: {e}") from e
+        tools = (f.get("body") or {}).get("tools")
+        key = sha256_bytes(canon({"m": msgs, "t": tools, "r": carried_message(rep)}))
+        if key not in memo:
+            try:
+                sent = templated_ids(tok, msgs, tools, template_kwargs)
+                hist = templated_ids(tok, msgs + [carried_message(rep)], tools, template_kwargs, add_generation_prompt=False)
+            except Refused as e:
+                raise HistoryUnavailable(f"{f['id']}: {e}") from e
+            memo[key] = (sha256_bytes(canon(sent)), hist)
+        sent_sha, hist = memo[key]
+        if sent_sha != sha256_bytes(canon(sent_ids(f, ids, r))):
+            raise HistoryUnavailable(f"{f['id']}: the tokenizer does not reproduce the recorded sent ids")
+        out[f["id"]] = hist
     return out
 
 
@@ -1834,8 +1903,8 @@ def cell_violations(arm: str, req: dict, r: dict, hi_src: tuple) -> tuple[list, 
     if b < e["lo"]:
         v.append(f"boundary {b} below the frozen lower bound {e['lo']}")
     if b > hi:
-        v.append(f"boundary {b} above the exact bound {hi} (common prefix with {src or 'no earlier request'} + "
-                 f"{HI_SLACK}): stale KV")
+        v.append(f"boundary {b} above the exact bound {hi} (common prefix with {src or 'no earlier request'} -- its "
+                 f"prompt or its retained history rendering -- + {HI_SLACK}): stale KV")
     c = r.get("cached_tokens")
     if req["kind"] != "cancel" and isinstance(c, int) and not (e["lo"] <= c <= hi):
         v.append(f"cached_tokens {c} outside [{e['lo']}, {hi}] (frozen lower bound, exact upper bound)")
@@ -1864,16 +1933,17 @@ def cell_violations(arm: str, req: dict, r: dict, hi_src: tuple) -> tuple[list, 
     return v, u
 
 
-def expectation_check(arm: str, sdoc: dict, by: dict, ids: dict) -> dict:
+def expectation_check(arm: str, sdoc: dict, by: dict, ids: dict, history: dict | None = None) -> dict:
     """Every request's route, boundary, cached tokens, windows and losses against the frozen table (both processes), plus
     the case-level expectations. A new arm's violation is a FAIL of the candidate; old's (today's stack) makes the table
     INCONCLUSIVE; an unobservable cell INCONCLUSIVE. A cell consumes its own row and every earlier row of its case (the
     sources `exact_hi` scans): a token-parity mismatch on any of them makes the cell INCONCLUSIVE, as a case expectation
-    with one on any row of the case."""
+    with one on any row of the case. `history`: {process: {rid: retained history rendering ids}} (v0.2.4), None when
+    unavailable (the prompt-only bound)."""
     fails, inc = [], []
     non_control = 0
     for k in (1, 2):
-        his = exact_hi(sdoc, ids, by[k])
+        his = exact_hi(sdoc, ids, by[k], (history or {}).get(k))
         par = parity_index(by[k])
         ctl = control_index(sdoc, by[k])
         case, upto = None, []
@@ -2157,7 +2227,29 @@ def rates_report(recs: dict, sdoc: dict) -> dict:
     return out
 
 
-def compare(recs: dict, sdoc: dict, ssha: str, ids: dict, isha: str, proof: dict, psha: str) -> dict:
+def history_bound(sdoc: dict, ids: dict, by: dict, tokenizer, why: str | None = None) -> tuple[dict | None, dict]:
+    """({arm: {process: {rid: history ids}}} or None, the verdict's `exact_bound` report): the retained history renderings
+    of spec v0.2.4 from `tokenizer` (V's, at the schedule's revision) with the schedule's template kwargs. None (the
+    prompt-only bound, stricter) when no tokenizer is given or it does not reproduce every recorded sent id list."""
+    rule = ("restored boundary <= max over earlier requests of the case and process of (common prefix with its sent ids, "
+            "+ its generated span where its whole prompt is contained; common prefix with its retained history rendering: "
+            "its messages + its carried reply, no generation prompt) + HI_SLACK")
+    if tokenizer is None:
+        return None, {"history_rendering": False, "reason": why or "no tokenizer given: prompt-only bound", "rule": rule}
+    memo, out = {}, {}
+    try:
+        for arm in ARMS:
+            out[arm] = {k: history_renderings(sdoc, ids, by[arm][k], tokenizer, sdoc.get("template_kwargs"), memo)
+                        for k in (1, 2)}
+    except HistoryUnavailable as e:
+        return None, {"history_rendering": False, "reason": f"{e}: prompt-only bound", "rule": rule}
+    return out, {"history_rendering": True, "reason": None, "rule": rule,
+                 "tokenizer": {"name": W.TOKENIZER, "revision": s34.snapshot_revision(tokenizer)[0]},
+                 "template_kwargs": sdoc.get("template_kwargs")}
+
+
+def compare(recs: dict, sdoc: dict, ssha: str, ids: dict, isha: str, proof: dict, psha: str, *, tokenizer=None,
+            tokenizer_note: str | None = None) -> dict:
     bad = []
     for arm in ARMS:
         bad += record_problems(recs[arm], arm, sdoc, ssha, ids, isha, proof, psha)
@@ -2168,7 +2260,8 @@ def compare(recs: dict, sdoc: dict, ssha: str, ids: dict, isha: str, proof: dict
                      if r["route"]["route"] == "bypass"})
     repeat = {arm: {rid: stability(by[arm], rid) for rid in by[arm][1]} for arm in ARMS}
     controls = control_proven(sdoc, by["new4"])
-    checks = {f"expectations_{arm}": expectation_check(arm, sdoc, by[arm], ids) for arm in ARMS}
+    hist, bound_report = history_bound(sdoc, ids, by, tokenizer, tokenizer_note)
+    checks = {f"expectations_{arm}": expectation_check(arm, sdoc, by[arm], ids, (hist or {}).get(arm)) for arm in ARMS}
     for arm in LIMITED_ARMS:
         checks[f"a_{arm}"] = rule_a(arm, sdoc, by, by["new4"], controls)
     for arm in NEW_ARMS:
@@ -2186,7 +2279,7 @@ def compare(recs: dict, sdoc: dict, ssha: str, ids: dict, isha: str, proof: dict
                                          and r["kind"] != "cancel" and not controls[r["id"]]),
             "repeat": {arm: sorted(rid for rid, s in v.items() if not (s["identity"] and s["route"] and s["history"]))
                        for arm, v in repeat.items()},
-            "token_parity": token_parity_report(by),
+            "token_parity": token_parity_report(by), "exact_bound": bound_report,
             "non_controls": non_control_report(sdoc, by, checks),
             "checks": checks, "overall": overall, "rates": rates_report(recs, sdoc)}
 
@@ -2224,6 +2317,26 @@ def token_parity_report(by: dict) -> list:
     return out
 
 
+def compare_tokenizer(a, sdoc: dict) -> tuple[object | None, str | None]:
+    """(V's tokenizer for the retained history renderings, None) or (None, why): `--tokenizer-factory` when given, else
+    V's tokenizer from the local HF cache at the schedule's recorded revision (offline: the box that ran the arms holds
+    it). A load failure or another revision leaves the prompt-only bound, recorded in the verdict -- never a refusal."""
+    rev = (sdoc.get("tokenizer") or {}).get("revision")
+    fac = getattr(a, "tokenizer_factory", None)
+    try:
+        if fac:
+            tok = s34.load_tokenizer(W.TOKENIZER, fac)
+        else:
+            from transformers import AutoTokenizer  # noqa: E402  lazy: heavy
+            tok = AutoTokenizer.from_pretrained(W.TOKENIZER, local_files_only=True, **({"revision": rev} if rev else {}))
+    except Exception as e:  # noqa: BLE001  any load failure: the stricter prompt-only bound, recorded
+        return None, f"V's tokenizer unavailable ({type(e).__name__}: {e}): prompt-only bound"
+    got = s34.snapshot_revision(tok)[0]
+    if got != rev:
+        return None, f"tokenizer revision {got!r} is not the schedule's {rev!r}: prompt-only bound"
+    return tok, None
+
+
 def cmd_compare(a) -> int:
     out = Path(a.out)
     try:
@@ -2232,11 +2345,15 @@ def cmd_compare(a) -> int:
         sdoc, ssha, ids, isha = load_schedule(a.schedule)
         proof, psha = load_proof(a.proof)
         recs = {arm: W.load_json_sha(getattr(a, arm))[0] for arm in ARMS}
-        verdict = compare(recs, sdoc, ssha, ids, isha, proof, psha)
+        tok, why = compare_tokenizer(a, sdoc)
+        verdict = compare(recs, sdoc, ssha, ids, isha, proof, psha, tokenizer=tok, tokenizer_note=why)
     except (Refused, OSError, ValueError, KeyError, TypeError) as e:
         print(f"REFUSED: {type(e).__name__}: {e}" if not isinstance(e, Refused) else f"REFUSED: {e}", file=sys.stderr)
         return EXIT_REFUSED
     write_new(out, verdict)
+    eb = verdict["exact_bound"]
+    if not eb["history_rendering"]:
+        print(f"NOTE: exact bound without the retained history renderings ({eb['reason']})", file=sys.stderr)
     print(json.dumps({k: v["verdict"] for k, v in verdict["checks"].items()} | {
         "overall": verdict["overall"], "non_control_rows": verdict["non_controls"]["count"],
         "non_control_inconclusive": verdict["non_controls"]["inconclusive_comparisons"]}))
@@ -2246,6 +2363,14 @@ def cmd_compare(a) -> int:
 # ================================================================================================== I3: capacity
 CAP_PHASES = {"new1": ("two",), "new2": ("two", "three")}
 CAP_C_SEED = 3503
+# v0.2.4: every chat from a fresh corpus window (S35's bodies hold literal media placeholders); one seeded draw sequence per
+# chat, the next disjoint window taken when a sized prompt's V-tokenized ids hold a media placeholder token id of V's config
+CAP_WINDOW_SEEDS = {"A": 3511, "B": 3512, "C": CAP_C_SEED}
+CAP_WINDOW_TRIES = 200
+# V's config keys naming media placeholder tokens: the worker's own set (`mlx_vlm.apc.multimodal_token_ids_from_config`:
+# image / video token id / index) plus the vision span markers and audio (stricter: none of them may appear)
+MEDIA_CONFIG_KEYS = ("image_token_id", "image_token_index", "video_token_id", "video_token_index", "vision_start_token_id",
+                     "vision_end_token_id", "audio_token_id", "audio_token_index")
 CAP_IDLE_S = s34.CAP_IDLE_S
 S35_IDS = {("warmup", 1): "capacity/warmup/warmup/t1", ("A", 1): "capacity/session-A/first/t1",
            ("B", 1): "capacity/session-B/first/t1", ("A", 2): "capacity/session-A/first/t2",
@@ -2293,9 +2418,58 @@ def corpus_root(corpus: dict, repo: Path) -> Path:
     return Path(repo).resolve()
 
 
-def cmd_freeze_capacity(a, tokenizer=None) -> int:
-    """S35-P2's exact two-chat phase (its committed bodies, sha-pinned) + the three-chat extension: chat C sized like A / B
-    from S35's corpus (a window disjoint from A's and B's), then A t3, B t3, C t2."""
+def media_token_ids(config: dict) -> dict:
+    """{config key: token id} of V's media placeholder tokens (`MEDIA_CONFIG_KEYS`, top level and `text_config`)."""
+    out = {}
+    for blk in (config, (config or {}).get("text_config") or {}):
+        for k in MEDIA_CONFIG_KEYS:
+            v = blk.get(k) if isinstance(blk, dict) else None
+            if isinstance(v, int) and not isinstance(v, bool) and k not in out:
+                out[k] = v
+    return out
+
+
+def _v_config(a) -> tuple[dict, str]:
+    """V's committed model config (config.json of its HF repository, the worker's `model.config`) and its sha256."""
+    try:
+        from huggingface_hub import hf_hub_download  # noqa: E402  lazy: heavy
+    except ImportError as e:
+        raise Refused(f"huggingface_hub unavailable: V's config (media token ids) cannot be read: {e}") from e
+    try:
+        p = Path(hf_hub_download(s34.V_TOKENIZER, "config.json"))
+    except Exception as e:  # noqa: BLE001  any hub / cache failure refuses, named
+        raise Refused(f"V's config.json cannot be read ({type(e).__name__}: {e})") from e
+    return json.loads(p.read_text()), sha256_file(p)
+
+
+def cap_chat_ids(tok, messages: list) -> list:
+    """V-tokenized ids of a capacity chat (S35's template call: `s34.chat_tokens` counts these)."""
+    ids = tok.apply_chat_template(messages, tokenize=True, add_generation_prompt=True, enable_thinking=s34.CAP_ENABLE_THINKING)
+    if hasattr(ids, "keys"):
+        ids = ids["input_ids"]
+    if ids and isinstance(ids[0], (list, tuple)):
+        ids = ids[0]
+    return [int(x) for x in ids]
+
+
+def media_hits(ids: list, media: dict) -> dict:
+    """{config key: count} of the media placeholder token ids found in `ids` (empty: media-free)."""
+    out = {}
+    for k, v in media.items():
+        n = sum(1 for t in ids if t == v)
+        if n:
+            out[k] = n
+    return out
+
+
+def cmd_freeze_capacity(a, tokenizer=None, v_config=None) -> int:
+    """I3's roster (spec v0.2.4): S35-P2's sizes (target / tolerance / window), structure (warm-up; A t1, B t1, the idle,
+    A t2, B t2; S35's turn builders) and session headers, with every chat built from a FRESH corpus window of S35's
+    corpus (S35's committed bodies hold literal media placeholders: the worker serves such a prompt cold, outside APC).
+    Each chat (A, B, C) draws from its own seeded sequence the next window disjoint from the chosen ones, sized with V's
+    tokenizer; a window whose V-tokenized turn-1 ids contain a media placeholder token id of V's config is refused
+    (recorded) and the next disjoint window taken. Every frozen chat's ids are checked media-free (recorded); then the
+    three-chat extension A t3, B t3, C t2. S35's warm-up body (no corpus text) is kept, checked like the rest."""
     out = Path(a.out)
     try:
         if out.exists():
@@ -2304,61 +2478,97 @@ def cmd_freeze_capacity(a, tokenizer=None) -> int:
         if s35.get("schema") != SCHEMA_S35_CAPACITY or s34.capacity_roster_problems(s35):
             raise Refused(f"{a.s35} is not S35-P2's registered capacity roster")
         by_id = {r["id"]: r for r in s35["requests"]}
-        bodies, reqs = {}, []
-        src, sess = {}, {"C": {s34.SESSION_HEADER: "m87s1-capacity-C"}}
+        sess = {"C": {s34.SESSION_HEADER: "m87s1-capacity-C"}}
+        s35_bodies = {}
         for key, sid in S35_IDS.items():
             r = by_id[sid]
             b = s35["bodies"][r["body_sha256"]]
             if sha256_bytes(canon(b)) != r["body_sha256"]:
                 raise Refused(f"S35 body {sid} does not hash to its sha")
-            if not isinstance(r.get("frozen_prompt_tokens"), int):
-                raise Refused(f"S35 request {sid} lacks its frozen_prompt_tokens")
-            src[key] = (b, r["frozen_prompt_tokens"])
+            s35_bodies[key] = b
             sess[key[0]] = r.get("headers") or {}
+        # S35's structure, proven on its own bodies: each body is `s34.body` of its messages, turn 2 is `cap_turn2` of
+        # turn 1 -- so the fresh chats built with the same builders keep it
+        for chat in "AB":
+            b1, b2 = s35_bodies[(chat, 1)], s35_bodies[(chat, 2)]
+            if s34.body(b1["messages"]) != b1 or s34.body(b2["messages"]) != b2 \
+                    or b2["messages"] != s34.cap_turn2(b1["messages"]):
+                raise Refused(f"S35 chat {chat}'s bodies are not S35's builders' (s34.body / cap_turn2): its structure "
+                              f"cannot be kept")
         corpus = s35.get("corpus") or {}
         text, got = s34.corpus_text(corpus_root(corpus, Path(a.repo)), corpus.get("commit") or "")
         if got["sha256"] != corpus.get("sha256"):
             raise Refused("the corpus at the S35 commit does not reproduce S35's corpus sha256")
         tok = tokenizer if tokenizer is not None else _cap_tok(a)
+        cfg, cfg_sha = (v_config, sha256_bytes(canon(v_config))) if v_config is not None else _v_config(a)
+        media = media_token_ids(cfg)
+        if not media:
+            raise Refused(f"V's config names no media placeholder token id ({list(MEDIA_CONFIG_KEYS)}): the media-free "
+                          f"check cannot be made")
         params = s35["params"]
         target, tol, window = params["target_tokens"], params["tolerance_tokens"], params["window_chars"]
-        taken = [(z["offset"], z["offset"] + z["chars"]) for z in s35["sized"].values()]
-        rng = random.Random(CAP_C_SEED)
-        off = None
-        for _ in range(200):
-            o = rng.randint(0, len(text) - window - 1)
-            if all(o + window <= s or o >= e for s, e in taken):
-                off = o
+        if len(text) < window + 2:
+            raise Refused(f"corpus ({len(text)} chars) is shorter than one {window}-char window")
+        windows, refused, taken, t1 = {}, [], [], {}
+        for chat in "ABC":
+            rng = random.Random(CAP_WINDOW_SEEDS[chat])
+            for draw in range(CAP_WINDOW_TRIES):
+                o = rng.randint(0, len(text) - window - 1)
+                if not all(o + window <= s or o >= e for s, e in taken):
+                    continue
+                n, c1 = s34.size_prompt(tok, text[o: o + window], target, tol)
+                m1 = s34.cap_messages(text[o: o + n])
+                hits = media_hits(cap_chat_ids(tok, m1), media)
+                if hits:
+                    refused.append({"chat": chat, "draw": draw, "offset": o, "chars": n, "media_tokens": hits})
+                    continue
+                windows[chat] = {"seed": CAP_WINDOW_SEEDS[chat], "draw": draw, "offset": o, "chars": n, "t1_tokens": c1}
+                taken.append((o, o + n))
+                t1[chat] = m1
                 break
-        if off is None:
-            raise Refused("no corpus window disjoint from S35's A and B windows")
-        n, c1 = s34.size_prompt(tok, text[off: off + window], target, tol)
-        c_t1 = s34.cap_messages(text[off: off + n])
-        new = {("C", 1): c_t1, ("C", 2): s34.cap_turn2(c_t1)}
-        for chat in "AB":
-            m2 = src[(chat, 2)][0]["messages"]
-            new[(chat, 3)] = m2 + [{"role": "assistant", "content": ECHO}, {"role": "user", "content": T3_USER}]
-        for (phase, chat, turn, idle) in CAP_LAYOUT:
-            if (chat, turn) in src:
-                b, ntok = src[(chat, turn)]
             else:
-                b = s34.body(new[(chat, turn)])
-                ntok = s34.chat_tokens(tok, new[(chat, turn)])
-                if ntok + s34.MAX_TOKENS > KV_CAP:
-                    raise Refused(f"{chat} t{turn}: {ntok} tokens + max_tokens exceed the {KV_CAP} cap")
+                raise Refused(f"chat {chat}: no media-free corpus window disjoint from the chosen ones in "
+                              f"{CAP_WINDOW_TRIES} draws")
+        msgs = {("warmup", 1): s35_bodies[("warmup", 1)]["messages"]}
+        for chat in "ABC":
+            msgs[(chat, 1)] = t1[chat]
+            msgs[(chat, 2)] = s34.cap_turn2(t1[chat])
+        for chat in "AB":
+            msgs[(chat, 3)] = msgs[(chat, 2)] + [{"role": "assistant", "content": ECHO},
+                                                 {"role": "user", "content": T3_USER}]
+        bodies, reqs, checked = {}, [], {}
+        for (phase, chat, turn, idle) in CAP_LAYOUT:
+            m = msgs[(chat, turn)]
+            b = s35_bodies[("warmup", 1)] if chat == "warmup" else s34.body(m)
+            ids_ = cap_chat_ids(tok, m)
+            hits = media_hits(ids_, media)
+            rid = cap_rid(phase, chat, turn)
+            if hits:
+                raise Refused(f"{rid}: its V-tokenized ids hold media placeholder tokens {hits}")
+            if len(ids_) + s34.MAX_TOKENS > KV_CAP:
+                raise Refused(f"{chat} t{turn}: {len(ids_)} tokens + max_tokens exceed the {KV_CAP} cap")
+            checked[rid] = {"tokens": len(ids_), "ids_sha256": sha256_bytes(canon(ids_)), "media_tokens": 0}
             bsha = sha256_bytes(canon(b))
             bodies[bsha] = b
-            reqs.append({"id": cap_rid(phase, chat, turn), "phase": phase, "chat": chat, "turn": turn, "idle_before_s": idle,
-                         "body_sha256": bsha, "frozen_prompt_tokens": ntok, "headers": sess[chat]})
+            reqs.append({"id": rid, "phase": phase, "chat": chat, "turn": turn, "idle_before_s": idle,
+                         "body_sha256": bsha, "frozen_prompt_tokens": len(ids_), "headers": sess[chat]})
     except (Refused, OSError, ValueError, KeyError) as e:
         print(f"REFUSED: {e}", file=sys.stderr)
         return EXIT_REFUSED
     doc = {"schema": SCHEMA_CAPACITY, "model": MODEL, "created": s34.now(),
            "source_s35": {"path": portable(Path(a.s35).resolve()), "sha256": s35_sha, "roster_sha256": s35.get("roster_sha256")},
            "corpus": {k: corpus.get(k) for k in ("commit", "sha256", "chars")},
-           "c_window": {"seed": CAP_C_SEED, "offset": off, "chars": n, "t1_tokens": c1},
-           "note": "the two-chat phase replays S35-P2's committed bodies verbatim (temperature 0, seed 0: capacity is not an "
-                   "identity measurement); the three-chat run extends it in the same worker on new2",
+           "sizes": {"target_tokens": target, "tolerance_tokens": tol, "window_chars": window},
+           "windows": windows, "refused_windows": refused,
+           "media_check": {"rule": "every chat's V-tokenized ids (chat template, generation prompt, thinking as deployed) "
+                                   "hold no media placeholder token id of V's config", "config_keys": list(MEDIA_CONFIG_KEYS),
+                           "token_ids": media, "config_sha256": cfg_sha,
+                           "tokenizer": {"name": s34.V_TOKENIZER, "revision": s34.snapshot_revision(tok)[0]},
+                           "requests": checked, "media_free": True},
+           "note": "v0.2.4: S35-P2's sizes, structure and session headers with fresh media-free corpus windows (S35's "
+                   "committed bodies hold literal media placeholders, served cold outside APC); temperature 0, seed 0 "
+                   "(capacity is not an identity measurement); the three-chat run extends the two-chat phase in the same "
+                   "worker on new2",
            "requests": reqs, "bodies": bodies}
     bad = capacity_doc_problems(doc)
     if bad:
@@ -2635,6 +2845,7 @@ def main(argv=None) -> int:
     p.add_argument("--schedule", required=True)
     p.add_argument("--proof", required=True)
     p.add_argument("--out", required=True)
+    p.add_argument("--tokenizer-factory", default=None)
     p = sub.add_parser("freeze-capacity")
     common(p)
     p.add_argument("--s35", required=True)

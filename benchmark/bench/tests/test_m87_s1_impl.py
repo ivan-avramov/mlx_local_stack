@@ -880,52 +880,9 @@ def test_capacity_refuses_old_and_a_bad_roster(world, tmp_path):
     assert MS.capacity_doc_problems(doc)
 
 
-def test_freeze_capacity_replays_s35_bodies(world, tmp_path):
-    s34 = MS.s34
-    text, corpus = s34.corpus_text(world["repo"].parent / "mlx-vlm", world["forks"]["mlx-vlm"][1])
-    repo = world["repo"].parent / "mlx-vlm"
-    tok = S.FakeTok()
-    window = 20_000
-    target = 2000
-    sized, reqs, bodies = {}, [], {}
-    for i, s in enumerate("AB"):
-        off = 1000 + i * 30_000
-        n, t1 = s34.size_prompt(tok, text[off: off + window], target, 200)
-        sized[s] = {"seed": 3501 + i, "offset": off, "chars": n, "t1_tokens": t1}
-    for i, w in enumerate(s34.capacity_layout()):
-        if w["fixture"] == "warmup":
-            msgs = [{"role": "user", "content": "hi"}]
-        else:
-            s = w["fixture"][-1]
-            m1 = s34.cap_messages(text[sized[s]["offset"]: sized[s]["offset"] + sized[s]["chars"]])
-            msgs = m1 if w["turn"] == 1 else s34.cap_turn2(m1)
-        b = s34.body(msgs, max_tokens=32 if w["fixture"] == "warmup" else s34.MAX_TOKENS)
-        sha = MS.sha256_bytes(MS.canon(b))
-        bodies[sha] = b
-        reqs.append({"id": s34.request_id(w), "order": i, **{k: w[k] for k in ("phase", "fixture", "kind", "role", "turn",
-                                                                                "idle_before_s")},
-                     "headers": {s34.SESSION_HEADER: w["session"]}, "stream": False, "body_sha256": sha,
-                     "frozen_prompt_tokens": s34.chat_tokens(tok, msgs)})
-    s35 = {"schema": MS.SCHEMA_S35_CAPACITY, "params": {"target_tokens": target, "tolerance_tokens": 200,
-                                                        "window_chars": window},
-           "corpus": {"commit": world["forks"]["mlx-vlm"][1], "sha256": corpus["sha256"], "chars": corpus.get("chars")},
-           "sized": sized, "requests": reqs, "bodies": bodies}
-    bad = s34.capacity_roster_problems(s35)
-    if bad:
-        pytest.skip(f"the S35 roster check needs fields this fake does not model: {bad[:2]}")
-    sp = S.dump(tmp_path / "s35.json", s35)
-    out = tmp_path / "cap.json"
-    a = argparse.Namespace(s35=str(sp), out=str(out), repo=str(repo), tokenizer_factory=None)
-    assert MS.cmd_freeze_capacity(a, tokenizer=tok) == MS.EXIT_PASS
-    doc = json.loads(out.read_text())
-    assert MS.capacity_doc_problems(doc) == []
-    by = {r["id"]: r for r in doc["requests"]}
-    assert by["capacity/two/A/t1"]["body_sha256"] == reqs[1]["body_sha256"]
-    assert by["capacity/two/A/t1"]["headers"] == reqs[1]["headers"]
-    assert by["capacity/three/A/t3"]["frozen_prompt_tokens"] > by["capacity/two/A/t2"]["frozen_prompt_tokens"]
-    c = doc["c_window"]
-    assert all(c["offset"] + window <= z["offset"] or c["offset"] >= z["offset"] + z["chars"] for z in sized.values())
-    assert MS.cmd_freeze_capacity(a, tokenizer=tok) == MS.EXIT_REFUSED      # never overwritten
+# REPLACED (fix round 6, spec v0.2.4): `test_freeze_capacity_replays_s35_bodies` asserted that I3 replays S35-P2's
+# committed bodies; v0.2.4 builds every chat from a fresh media-free corpus window instead -- see
+# `test_m87_s1_impl_v024.py::test_freeze_capacity_builds_fresh_media_free_chats_with_s35_sizes_and_headers`.
 
 
 # ================================================================================================ token parity (fix 3)
