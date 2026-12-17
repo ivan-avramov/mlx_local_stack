@@ -876,3 +876,36 @@ def test_capacity_decides_ordinals_from_the_arms_recorded_pin(world, records, tm
     rc, out, _ = _cap(world, tmp_path / "predating", emit_ordinals=False)
     assert rc == MS.EXIT_PASS and set(json.loads(out.read_text())["gate"]["ordinals"].values()) == {"unavailable"}
 
+
+
+# ---- L43: a console-script worker is launched through its shebang, so `ps` shows the arm venv's interpreter first:
+# `[<wt>/.venv/bin/python, <wt>/.venv/bin/mlx_vlm.server, --model, ...]` against the builder's
+# `[<wt>/.venv/bin/mlx_vlm.server, --model, ...]` (the certified chain's first I3 leg aborted on it, `m87s1c/i3-new2.log`).
+def test_a_shebang_launched_worker_matches_its_expectation_L43(tmp_path):
+    wt = tmp_path / "arm"
+    exp = [str(wt / ".venv/bin/mlx_vlm.server"), "--model", "m", "--port", "1"]
+    got = [str(wt / ".venv/bin/python"), str(wt / ".venv/bin/mlx_vlm.server"), "--model", "m", "--port", "1"]
+    assert MS.worker_argv_problems(got, exp, wt) == []
+    assert MS.worker_argv_problems([str(wt / ".venv/bin/python3.12")] + exp, exp, wt) == []
+
+
+def test_only_the_arms_own_interpreter_and_the_exact_rest_pass_L43(tmp_path):
+    wt = tmp_path / "arm"
+    exp = [str(wt / ".venv/bin/mlx_vlm.server"), "--model", "m", "--port", "1"]
+    other = tmp_path / "other"
+    assert MS.worker_argv_problems([str(other / ".venv/bin/python")] + exp, exp, wt)          # another venv's python
+    assert MS.worker_argv_problems(["/usr/bin/python3"] + exp, exp, wt)                         # a system python
+    assert MS.worker_argv_problems([str(wt / ".venv/bin/python")] + exp[:-1] + ["2"], exp, wt)  # a differing flag
+    assert MS.worker_argv_problems([str(wt / ".venv/bin/python"), "-m", "mlx_vlm.server"] + exp[1:], exp, wt)  # another entry
+
+
+def test_a_resolved_and_an_unresolved_spelling_of_the_arm_dir_both_match_L43(tmp_path):
+    real = tmp_path / "real" / "arm"
+    (real / ".venv" / "bin").mkdir(parents=True)
+    link = tmp_path / "link"
+    link.symlink_to(tmp_path / "real")
+    wt_link, wt_real = link / "arm", real
+    exp = [str(wt_real / ".venv/bin/mlx_vlm.server"), "--model", "m"]
+    assert MS.worker_argv_problems([str(wt_link / ".venv/bin/python")] + exp, exp, wt_real) == []
+    exp_l = [str(wt_link / ".venv/bin/mlx_vlm.server"), "--model", "m"]
+    assert MS.worker_argv_problems([str(wt_real / ".venv/bin/python")] + exp_l, exp_l, wt_link) == []

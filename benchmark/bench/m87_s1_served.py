@@ -2364,6 +2364,19 @@ def normalise_argv(argv, roots) -> list:
     return out
 
 
+def _is_arm_venv_python(x, wt: Path) -> bool:
+    """L43: `x` is the arm worktree's own virtualenv interpreter (`<wt>/.venv/bin/python` or `python3[.N]`), by path."""
+    if not isinstance(x, str) or not os.path.isabs(x):
+        return False
+    if re.fullmatch(r"python(3(\.\d+)?)?", Path(x).name) is None:
+        return False
+    # The parent directory is compared resolved (a `/var` vs `/private/var` spelling); the interpreter itself is never
+    # resolved (a venv's `python` is a symlink to its base interpreter, outside the arm).
+    if Path(x).parent.resolve() == (Path(wt) / ".venv" / "bin").resolve():
+        return True
+    return normalise_argv([x], wt)[0] == f"<arm-worktree>/.venv/bin/{Path(x).name}"
+
+
 def worker_argv_problems(argv, expected, wt: Path) -> list:
     """v0.2.5: the worker's full argv against the arm's registry-derived expectation (its own mlx-serve's builder).
     v0.2.7 (Sol 10): the WHOLE argv is compared -- the prefix before `--model` included (interpreter, launcher, module)
@@ -2374,6 +2387,8 @@ def worker_argv_problems(argv, expected, wt: Path) -> list:
     if a is None or e is None:
         return [f"worker argv without --model ({(argv or [])[:3]})"]
     na, ne = normalise_argv(argv, wt), normalise_argv(expected, wt)
+    if na != ne and len(argv) == len(expected) + 1 and _is_arm_venv_python(argv[0], wt) and na[1:] == ne:
+        na = ne   # L43: a console script launched through its shebang shows the arm venv's own interpreter first
     if na != ne:
         diff = next((i for i, (x, y) in enumerate(zip(na, ne)) if x != y), min(len(na), len(ne)))
         p.append(f"worker argv differs from the registry-derived expectation at {diff}: {scrub(na[diff:diff + 2])} vs "
