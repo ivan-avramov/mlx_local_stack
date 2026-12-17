@@ -508,6 +508,25 @@ def test_the_s34_carry_over_records_are_DATA_not_prose_S34_P18(path):
                                                "benchmark/results/m76/carry-over-s34/notes.json"]
 
 
+@pytest.mark.parametrize("path", [
+    "benchmark/results/m87/s1/s40/i2-schedule.json",
+    "benchmark/results/m87/s1/s40/i3-capacity.json",
+    "benchmark/results/m87/s1/s40/i3b-new2.json",
+    "benchmark/results/m87/s1/preview-s41/i3p-new2.json",
+    "benchmark/bench/tests/fixtures/m87_s1_s40_capacity_two_B_t1.json",
+])
+def test_the_m87_s1_served_records_are_DATA_not_prose_L39(path):
+    """L39: the M87 stage 1 I2 schedule and I3 capacity roster quote mlx-vlm source verbatim (the corpus), and the I3 records
+    hold model output; the fixture is one I3 row copied verbatim. Data, as the other verbatim records. Prose and any other
+    file beside them stay checked; this rule adds no other exemption."""
+    diff = (f"+++ b/{path}\n@@ -0,0 +1 @@\n+\"content\": \"the 6bit variant\"\n"
+            "+++ b/benchmark/results/m87/s1/s40/README.md\n@@ -0,0 +1 @@\n+the 6bit variant\n"
+            "+++ b/benchmark/results/m87/s1/s40/notes.json\n@@ -0,0 +1 @@\n+\"the 6bit variant\"\n")
+    found = MN.diff_violations(diff)
+    assert sorted({v.path for v in found}) == ["benchmark/results/m87/s1/s40/README.md",
+                                               "benchmark/results/m87/s1/s40/notes.json"]
+
+
 # ---- S35-P9 (Sol P28 of W1's verify): the A/A panel (`m76/panel.aa/<AA member>/…`, S34-P5) holds the same verbatim packets,
 # verdicts and generated records as the V − X panel; only the six pre-registered member ids, the writer's layout only.
 _AA = "benchmark/results/m76/panel.aa"

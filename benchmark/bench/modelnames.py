@@ -51,6 +51,11 @@ _M76_WAVE2 = re.compile(r"^benchmark/results/m76/wave2(\.[a-z0-9][a-z0-9.-]*)?/(
 _M76_CARRY_OVER_S34 = re.compile(r"^benchmark/results/m76/carry-over-s34/(requests|old|new|smoke)\.json$|^benchmark/results/m76/carry-over-s34/compare\.txt$"
                                  r"|^benchmark/results/m76/shrink-off-s35/(capacity|old|new|proof|capacity-result|smoke)\.json$"   # S35-P14: the S35-P2 record, same data
                                  r"|^benchmark/results/m76/shrink-off-s35/compare\.txt$")
+# L39: the M87 stage 1 served records — the I2 schedule and I3 capacity roster quote mlx-vlm source verbatim (the corpus),
+# the I3 records hold model output, the fixture is one I3 row verbatim. Exactly these files; prose beside them stays checked.
+_M87_S1_SERVED = re.compile(r"^benchmark/results/m87/s1/s40/(i2-schedule|i3-capacity|i3b-new2)\.json$"
+                            r"|^benchmark/results/m87/s1/preview-s41/i3p-new2\.json$"
+                            r"|^benchmark/bench/tests/fixtures/m87_s1_s40_capacity_two_B_t1\.json$")
 _M76_TG2_POSITIVES = re.compile(r"^benchmark/results/m76/tg2/positives-\d{8}(-[a-z0-9][a-z0-9.-]*)?/(positives\.json|run/[a-z0-9_+-]+/[^/]+\.jsonl?)$")
 # S26-P16b: a frozen panel packet (the verbatim answers a judge sees) and a judge verdict are data; README_JUDGE.md / FROZEN.json stay checked.
 # S26-P16c: a panel member's generated, sha-bound FROZEN.json (it embeds each item's task prompt verbatim) is data too.
@@ -321,7 +326,7 @@ def diff_violations(diff: str, *, root: str | None = None) -> list[Violation]:
             # EvalPlus grader output *_samples_eval_results.json, which embeds the
             # model's solution code ('low' blocked the S2b mbpp commit, 2026-09-07).
             # P437: harvested Wave-1 evidence is a verbatim, sha-manifested copy (registry, receipts, logs) — data too.
-            is_result_rows = _P426_WAVE1.match(path) or _M76_CARRY_OVER_S34.match(path) or _P426_WAVE2.match(path) or _M76_WAVE2.match(path) or _M76_TG2_POSITIVES.match(path) or _panel_res()[1].match(path) or _panel_res()[0].match(path) or _REVIEW_OUTPUT.match(path) or path.startswith(_PINNED_OFF_FIXTURE) or _M76_B3_REGISTRY_FIXTURE.match(path) or _M76_B4B2_PILOT_FIXTURE.match(path) or path.startswith("benchmark/results/") and (
+            is_result_rows = _P426_WAVE1.match(path) or _M76_CARRY_OVER_S34.match(path) or _M87_S1_SERVED.match(path) or _P426_WAVE2.match(path) or _M76_WAVE2.match(path) or _M76_TG2_POSITIVES.match(path) or _panel_res()[1].match(path) or _panel_res()[0].match(path) or _REVIEW_OUTPUT.match(path) or path.startswith(_PINNED_OFF_FIXTURE) or _M76_B3_REGISTRY_FIXTURE.match(path) or _M76_B4B2_PILOT_FIXTURE.match(path) or path.startswith("benchmark/results/") and (
                 path.endswith(".jsonl")
                 or path.endswith("_samples_eval_results.json")
                 or ("/result/" in path and path.endswith("_result.json"))
