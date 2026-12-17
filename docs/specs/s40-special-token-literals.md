@@ -1,6 +1,8 @@
 # Quoted special tokens stay text — the served prompt path (C461)
 
-Version 0.3.1 (2026-12-17, designer, session 41; four-eyes STRICT: the prompt data path of every served request). v0.3.1:
+Version 0.3.2 (2026-12-17, designer, session 41; four-eyes STRICT: the prompt data path of every served request). v0.3.2:
+correction — `Qwen3.8-27B-mlx-uniform-4bit` does not share V's profile (its template and processor hashes differ, delivery 1
+and its checker); it gets its own profile in a later delivery. v0.3.1:
 O2 verified and closed (no shipped system prompt carries a special-token literal), O3 ruled (C463), build staging (scope 5);
 Go L34. v0.3: design
 review round 1 of 3 (GPT-6.2 Sol High, GLM 5.2 High, Claude Sonnet 5.5; `$STACK_WORKDIR/reviews/s40/stl-spec-r1/`) applied, not
@@ -64,9 +66,9 @@ special, and every prompt that contains no such literal is tokenized exactly as 
    prints `route=bypass` with `reason=media` (today it falls back silently).
 
 5. **Build staging (C463).** Delivery 1: the shared encoder, the provenance render, every integration point of 2b, the
-   P10 route line and V's profile (`Qwen3.8-27B-Fable-Distill-OptiQ-4.5bpw-mixed`; `Qwen3.8-27B-mlx-uniform-4bit` shares its
-   template, tokenizer and processor revisions — the profile key proves it or it gets its own). Later deliveries: one profile per
-   template family (`Qwen3.6-27B-Opus-Distill-OptiQ-4bit`, `Qwen2.5-1.5B-Instruct-4bit`, `Ornith-1.0-35B-mlx-uniform-4bit`,
+   P10 route line and V's profile (`Qwen3.8-27B-Fable-Distill-OptiQ-4.5bpw-mixed`). Later deliveries: one profile per
+   template family (`Qwen3.8-27B-mlx-uniform-4bit` — its template and processor differ from V's —,
+   `Qwen3.6-27B-Opus-Distill-OptiQ-4bit`, `Qwen2.5-1.5B-Instruct-4bit`, `Ornith-1.0-35B-mlx-uniform-4bit`,
    `NVIDIA-Nemotron-3.5-Lightning-30B-A3B-4bit`), each with its template output-site audit and the acceptance tests of
    criterion 1 on its real tokenizer / template / processor. Release (submodule bump) only with every profile accepted.
 
