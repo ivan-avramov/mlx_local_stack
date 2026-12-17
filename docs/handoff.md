@@ -3,7 +3,7 @@
 THE one handoff. Read this, then `docs/PLAN.md` row **M87**, then `docs/open-questions.md` top entries (newest first, down to
 L16). Model names: FULL registry names. Review rounds: 3 per artifact, then the open findings go to the operator AS A TABLE
 (one row per finding, rec + counterpoint). A finding that relaxes a requirement goes to the operator, never inside a lead call.
-In-session ids never enter records (C445); designer lead calls use `L<n>`. Decisions: next **C464**; lead calls next **L26**.
+In-session ids never enter records (C445); designer lead calls use `L<n>`. Decisions: next **C464**; lead calls next **L30**.
 Standing authority C394 / C398 / C400 / C401 / C403: practical quality, decide within authority as recorded lead calls, every
 push needs its own word.
 
@@ -16,17 +16,21 @@ etime. The naming hook reads commit messages and added lines per line: keep each
 
 ## Session 41 progress (supersedes the NEXT items it names)
 
-- NEXT 1 DONE: panel round 1 of 3 on the instruments (`$STACK_WORKDIR/reviews/s41/m87s1-instr-r1/`, `ledger.md`) → L25;
-  instruments spec v0.2.5 ("v0.2.5 rules"). Verify round (round 2) goes to the same panel on fix 7's diff.
-- NEXT 2 RUNNING: instrument fix round 7 — implementer `$STACK_WORKDIR/fe-m87s1m/impl7/stack` (copy of `e8155c3c3`),
-  brief `fe-m87s1m/brief-fix7.md`; then the instrument checker (resume `b059295f-…`).
-- NEXT 3 RUNNING: fork fix round 5 — stage 1 spec v0.3.5 (allowance + step workspace charged; class-ordered drops;
-  `elapsed_s`, L25); implementer `fe-m87s1/impl5` (session `662b9a93-…`, follow-up `brief-fix5b.md`: no capture
-  reservation at admission, served path refuses without text dims), diff `fe-m87s1/fix5-mlx-vlm.diff`; fork checker
-  delivery 6 (`brief-checker-6.md`, copy moved clean to `b46be0cd`). Workspace bound for V: 2.51 GB per 512-row chunk at
-  255K (V's config verified). Acceptance lead call still to write (records the fix-5 design decisions).
-- After both: accept fork → `m87/s1`, NEW_PINS, rebuild / prove arms, re-run I1 (bitwise 3(b)) → I3 `new2` + `new1` →
-  I2 four legs, chained.
+- NEXT 1 DONE: panel round 1 → L25 (spec v0.2.5); verify round 2 → L28 (spec v0.2.6). Round 3 of 3 = the cap, after the
+  checker's delivery 8 (`fe-m87s1m/brief-checker-8.md`, running): anything open then goes to the operator as a table; a
+  third crop of new attribution edges → bring a step-back (a simpler judge), not a fourth round.
+- NEXT 2: instrument fix rounds 7 + 8 done (implementer `fe-m87s1m/impl7/stack`, session `1d907fa3-…`; candidate
+  `fe-m87s1m/fix78.diff` on `e8155c3c3`, report `impl7/stack/fix7-report.md`). The checker copy moved clean to `e8155c3c3`
+  with the candidate applied. After merge: commit onto `main`, re-freeze I2 schedule + I3 capacity roster (v0.2.6 changed
+  witness prediction; deployed kwargs), offline `compare` of the S40 I2 records as a diagnostic.
+- NEXT 3: fork fix round 5 ACCEPTED (L26): `mlx-vlm` `m87/s1` = `274a5fe0`; NEW_PINS bumped (`53620d66f`); arms
+  `$STACK_WORKDIR/m87s1b/arms` (base `53620d66f`, proof `m87s1b/proof.json`). L27 preview I3 `new2`
+  (`m87s1b/i3p-new2.json`): gate PASS (43.68 GB max bound), reuse 0 on every return → L29: C462 (2)'s class order drops the
+  prompt-end interiors returning chats need (gated-delta rewind; the capacity bodies' fixed echo; every tool-call turn).
+  **OPEN for the operator: amend C462 (2)** (designer rec: interval interiors first, then entries the request supersedes,
+  then other chats by LRU; fork fix round 6) — blocks the certified I3 / I2.
+- Then: the certified chain I1 (bitwise 3(b), OLD proof) → I3 `new2` + `new1` → I2 four legs, on arms rebuilt at the final
+  pins and the fix-8 instruments. Archive refs for S40 arm heads (`m87s1/arms/*`) and the m87s1b preview arms (C420).
 
 ## State
 
