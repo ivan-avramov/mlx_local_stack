@@ -42,12 +42,8 @@ Session 42 trial (C469, provisional — review with the operator at its end): CP
   instruments: I1, I3 `new2` / `new1`, I2 four arms + `compare` (L45, L46, L48; the I2 contact corrections checker-verified,
   L49). Records + generated readout `benchmark/results/m87/s1/s41/S41.md` (`make_readout.py`), S40 records
   `…/s40/`, preview `…/preview-s41/`. README evidence row + C434 per-scenario draft; PLAN M87 updated.
-- **Close stage 1 (next):** the stack gate on `main`'s head (`bench.local_gate run --repo stack`, ≈ 90 min, no suite beside
-  it; launcher pattern `$STACK_WORKDIR/gate-s41/run-gate.sh`), then ASK the operator to push: `main`, the fork branches
-  `mlx-vlm` `m87/s1` (`2d30bb42`) and `stl/v` (delivery 1 — or keep it local until its release), `mlx-serve` `m87/s1`
-  (`f1e0dfc`), and archive refs (C420) for every arm head a record cites — `m87s1/arms/*` (S40), `m87s1b/arms/*` (preview),
-  `m87s1c/arms/*` (certified), via `scripts/c420_archive_manifest.py`. Then remove the arms and worktrees per their resolutions.
-- Rulings this session: C464, C465, C466. Lead calls L25–L49. Stage 2 entry list (PLAN M87): legacy parity, C460 lazy interiors
+- **Stage 1 close-out:** stack gate PASS and push done (C467); fork pushes per "State" and NEXT 1 (C470).
+- Rulings this session: C464–C470. Lead calls L25–L50. Stage 2 entry list (PLAN M87): legacy parity, C460 lazy interiors
   (removes L45's three-long-chat thrash), L45's parked-entry priority, R1–R7, chat-id hints, the media-id hardening (L49).
   Next instrument round: `run --limit` samples one request per case (L47).
 - **Quoted special tokens (NEXT 5):** delivery 1 (encoder, integration points, V's profile) ACCEPTED onto fork branch
@@ -56,7 +52,7 @@ Session 42 trial (C469, provisional — review with the operator at its end): CP
   `Qwen3.6-27B-Opus-Distill-OptiQ-4bit`, `Qwen2.5-1.5B-Instruct-4bit`, `Ornith-1.0-35B-mlx-uniform-4bit`,
   `NVIDIA-Nemotron-3.5-Lightning-30B-A3B-4bit` profiles (four-eyes strict, `fe-stl/` sessions resumable); then recertification
   (criterion 2, `recertify_request` over the certified corpora) and the served smoke (criterion 3); release only with every
-  profile; the merge with `m87/s1` (both touch `server/openai.py`, `generate/dispatch.py`) at release.
+  profile; merged into fork `main` with `m87/s1` and 0.8.4 (C468) before the profiles are built.
 
 ## State (end of session 41)
 
