@@ -58,63 +58,57 @@ Session 42 trial (C469, provisional — review with the operator at its end): CP
   (criterion 2, `recertify_request` over the certified corpora) and the served smoke (criterion 3); release only with every
   profile; the merge with `m87/s1` (both touch `server/openai.py`, `generate/dispatch.py`) at release.
 
-## State
+## State (end of session 41)
 
-- origin `main` = `4f36b72c7`. Local `main` = this handoff's commit, ≈ 30 commits ahead: docs + rulings C455–C462, L16–L24, the
-  M87 stage 1 instruments (`486013377` + fixes through `e94d20f88`), the I1 records (`ff9a05091`), two specs. **The instrument
-  code is ungated: a push needs the stack gate on the pushed head first, and the operator's word.**
-- **M87 stage 1 fork (local, unpushed):** `../mlx-vlm` branch `m87/s1` = `b46be0cd`; `../mlx-serve` branch `m87/s1` = `f1e0dfc`.
-  Spec `docs/specs/s40-m87-s1-lazy-compaction.md` v0.3.4; instruments `docs/specs/s40-m87-s1-measure.md` v0.2.4.
-- **Criterion 2 + 3(b) PASS** (I1, L23, `benchmark/results/m87/s1/i1/`).
-- **Criterion 3 (I2):** all four arm legs ran (records `$STACK_WORKDIR/m87s1/i2-{old,new1,new2,new4}.json`, UNCOMMITTED — keep
-  the directory). Offline re-`compare` with the v0.2.4 bound (`i2-verdict-v024.json`): expectations PASS on all four arms, cancel
-  smokes PASS, identity 18–22 compared requests per pair with 0 differences; INCONCLUSIVE only on `tool/D/t2`, `tool/D/t3` —
-  the server's random tool-call UUID differs between repeats, but V's template does not render tool-call ids (verified: the
-  prompts are identical), so the rule must compare repeats on recorded token ids, not raw JSON.
-- **Criterion 4 (I3, `new2`, `i3b-new2.json`): gate FAIL** — see C462. `new1` not run.
+- origin `main` = `5a000ff53` (gate PASS, full level). Local `main` = this handoff's commit, 11 commits ahead (docs, C467–C470,
+  the `mlx-vlm` gate skip baseline `fc118feb3`) — they go out with session 42's first stack push (re-gate first: C470 edits
+  `local_gate.py`, which rolls the gate policy digest).
+- Pushed archive refs (C420): `refs/archive/s40/m87s1-*`, `s41/m87s1b-*`, `s41/m87s1c-*` (the 12 arm heads the M87 records cite).
+- Forks: `mlx-serve` `m87/s1` = `85ca4d9` PUSHED (ruff-format commit on `f1e0dfc`). `mlx-vlm` `m87/s1` = `77160f22` (pre-commit
+  formatting commit on `2d30bb42`), gate PASS, push blocked → C470; `mlx-vlm` `stl/v` = `c1c46a87` (formatting commit on
+  `df2439f0`), not gated yet. Every commit a record cites stays reachable as a parent.
+- Fork `main` lines: `mlx-vlm` `origin/main` `b2b4a97e` carries upstream 0.8.4 ("for evaluation", 2026-12-07); the stack pins
+  `4cd6fd40` (on `w4/gated-verify`); `mlx-serve` `origin/main` `1c3a69f5`, the stack pins `19159d1`. **The parent `../mlx-vlm`
+  checkout is on branch `fix/unload-clears-session-caches` (`3b604471`), not `main`** — check it (and the local branch
+  `s37/main-merge-unload-fix`) before C468's merge: either part of 0.8.4's adoption or its own item.
+- M87 stage 1: every measured criterion PASS on `2d30bb42` (L45, L46, L48, L49); records `benchmark/results/m87/s1/s41/`.
+  Quoted special tokens: delivery 1 accepted on `stl/v` (L50); not released.
 
-## NEXT (in order)
+## NEXT (in order — session 42)
 
-1. **Outside review of the instruments (four-eyes light step 6, skipped in S40):** panel opinion (GPT-6.2 Sol High + GLM 5.2
-   High) on `benchmark/bench/m87_s1_served.py` + `benchmark/spikes/m87_s1_transient.py` and their tests, with the spec v0.2.4,
-   the checker reports (`$STACK_WORKDIR/fe-m87s1m/checker/stack/checker-report-*.md`) and L23 / L24's real-stack corrections.
-   No GPU. Required before any stage 1 PASS is recorded.
-2. **Instrument fix 7** (fresh implementer + the instrument checker): repeats and cross-arm history compared on recorded token
-   ids (bodies differing only in fields the template does not render are identical inputs); F15 — `compare` refuses (rc 2)
-   when V's tokenizer is missing or does not reproduce the recorded ids, instead of a stricter fallback (the checker's failing
-   probe `test_checker_v024.py` sits in `$STACK_WORKDIR/fe-m87s1m/checker/stack/benchmark/bench/tests/m87_s1_checker/`). Then
-   offline `compare` on the four I2 records; commit them under `benchmark/results/m87/s1/i2/` with a readout.
-3. **M87 stage 1 fix round 5 (C462)**, four-eyes strict on the fork (fresh implementer copy at `b46be0cd` via
-   `$STACK_WORKDIR/fe-m87s1/setup-copies4.sh`; fork checker resumable): admission charges prefill / verify workspace + the
-   allocator-cache allowance; class-ordered warm eviction. Re-accept (fork CI, commit on `m87/s1`, update the instruments'
-   `NEW_PINS`, rebuild arms `make-arms` / `prove-arms`, re-freeze I2 / I3 on the new base). Re-run I3 on `new2` and `new1`
-   (≈ 3 h GPU) — and I2 if the fork change could touch its routes (it can: eviction order), so re-run the four I2 legs too
-   (≈ 5 h; chain them with `$STACK_WORKDIR/m87s1/chain.sh` patterns).
-4. Close stage 1: records + readouts, PLAN M87, README per-scenario configuration draft (C434) from I3's numbers; the stack
-   gate; ask the operator to push (main + the fork branches + archive refs for arm heads cited by records, C420).
-5. **Quoted special tokens (C461, C463):** spec `docs/specs/s40-special-token-literals.md` v0.3 (design review round 1
-   applied). Coverage RULED (C463): every model the shipped registry serves, one release, staged V's profile first — V and
-   `Qwen3.8-27B-mlx-uniform-4bit` share one profile; `Qwen3.6-27B-Opus-Distill-OptiQ-4bit` and `Qwen2.5-1.5B-Instruct-4bit` are
-   close Qwen relatives; `Ornith-1.0-35B-mlx-uniform-4bit` and `NVIDIA-Nemotron-3.5-Lightning-30B-A3B-4bit` need real template
-   audits (≈ 2× the V-only work). Next: Go (lead call) → build (four-eyes strict; the implementer builds the encoder + V's
-   profile, then one profile per template family) → recertification identity check per model → served smoke. Build only when
-   no GPU leg runs.
-6. C458 chain-test timers; M87 stage 2 spec (legacy parity + C460 lazy interiors + R6 speed + the silent media bypass route line).
+1. **C470** (first): the sha-bound naming exceptions for `274a5fe0`, `f98644e5`, `df2439f0` — test-first, one cold read; widen
+   the exception scope to every `origin` ref of `mlx-vlm`; re-gate stack `main`, `mlx-vlm` `m87/s1` (`77160f22`, paired with
+   `mlx-serve` `85ca4d9`) and `stl/v` (`c1c46a87`, paired with `19159d1`); push them (C467's approval covers these pushes;
+   the stack push needs the operator's word again). Pattern: `$STACK_WORKDIR/gate-s41/fork-gates.sh`; gate launches source the
+   machine config; zsh: brace `${sha}:refs/...` (`:r` is a modifier); run the forks' own `pre-commit run --all-files` before
+   any fork commit, never hand-formatted black.
+2. **Plan step 1.2 (C468):** merge the certified lineage into each fork's `main` (with 0.8.4), conflicts by behaviour review
+   (the fork's merge rules, `../mlx-vlm/AGENTS.md`), fork CI + gate. Large design task — do it in a clear context.
+3. **Plan step 1.3:** the five special-token profiles as 2–3 parallel four-eyes tracks (C469 trial) on the merged `main`.
+4. **Plan step 1.4:** served identity check of every served model (today vs bumped, APC off); special-token recertification
+   (`recertify_request` over the certified corpora) and the served smoke. A one-request-per-case smoke before any chain (L47).
+5. **Plan step 1.5:** the stack gate, the bump, the operator's push.
+6. Housekeeping (any CPU window): harvest the raw logs of `m87s1/`, `m87s1b/`, `m87s1c/` (driver logs, watchers, the certified
+   chain's worker log excerpts) to the `evidence` branch, scrubbed (AGENTS); then remove the 12 arm worktrees (heads archived)
+   and `wt-mlx-vlm-pristine`. C458's timers (shortens every gate). Review the C469 trial with the operator at session end.
 
 ## Open residuals worth knowing
 
-- R6: during serial requests the pool lowers MLX's allocator-cache limit to the 1 GiB reserve — possible speed cost (stage 3).
-- C460: interior checkpoints duplicate ≈ 45–49 KB per prompt token of a hot chat (≈ 10.3 GB at 255K) — stage 2.
-- A text chat quoting VLM special tokens is served outside APC silently (C461 fixes the cause; stage 2 the route line).
+- Stage 2 entry list (PLAN M87): legacy parity; C460 lazy interiors (removes L45's three-long-chat thrash); L45 parked-entry
+  priority; R1–R7 (R6 the allocator-cache limit during serial requests — speed, stage 3; R7 lineage by routing); chat-id hints.
+- Instruments: media ids trusted from the schedule (L49); `run --limit` should sample one request per case (L47).
+- Guards: the naming parser's three pre-existing weaknesses (L40).
+- Special tokens: Sol 4's two reuse-only retention cases; an assistant-only foreign-family thinking block answered 400 (as the
+  base); L38's pre-existing legacy anchor defect.
 - Fork tests are order-dependent across files in arbitrary one-process orders (L20); run regression groups A / B / C.
 
 ## Worktrees and scratch (each: resolution)
 
-- Stack arms `$STACK_WORKDIR/m87s1/arms/{old,new1,new2,new4}` (base `486013377`): rebuilt in NEXT 3; archive heads cited by
-  records under `refs/archive/s40/m87s1-<arm>` before removal (C420). `$STACK_WORKDIR/m87s1/`: all I1 / I2 / I3 records, logs,
-  watches, schedules — keep until committed / harvested.
-- `../mlx-vlm` worktrees `$STACK_WORKDIR/wt-mlx-vlm-m87s1` (branch `m87/s1`; keep), `wt-mlx-vlm-pristine` (detached `31b7b6e9`;
-  remove when convenient); `../mlx-serve` worktree `wt-mlx-serve-m87s1` (branch `m87/s1`; keep).
-- Four-eyes dirs `$STACK_WORKDIR/fe-m87s1/` (fork; copies `impl`, `impl4`, `checker`), `fe-m87s1m/` (instruments): keep until
-  stage 1 closes. Reviews `$STACK_WORKDIR/reviews/s40/`: keep. L22 previews `fe-m87s1/preview/`: keep.
-- Fork local branch `s37/main-merge-unload-fix`: until the 0.8.4 adoption.
+- Stack arms `$STACK_WORKDIR/m87s1/arms/*`, `m87s1b/arms/*`, `m87s1c/arms/*`: heads archived on the remote; remove after the
+  logs are harvested (NEXT 6). The directories hold the raw logs / watchers — keep until harvested.
+- `../mlx-vlm` worktrees: `wt-mlx-vlm-m87s1` (`m87/s1`; keep), `wt-mlx-vlm-stl` (`stl/v`; keep), `wt-mlx-vlm-pristine` (remove).
+  `../mlx-serve` worktree `wt-mlx-serve-m87s1` (`m87/s1`; keep).
+- Four-eyes dirs: `fe-m87s1/` (fork; checker session `f1bbad02-…`), `fe-m87s1m/` (instruments; implementer `b0865941-…`, checker
+  `b059295f-…`), `fe-stl/` (special tokens; implementer `c615c1da-…`, checker `b550ef06-…`): keep — resumable for stage 2 /
+  the profiles. Reviews `$STACK_WORKDIR/reviews/s40/`, `s41/`: keep. Gate scratch `gate-s41/`: keep until the pushes are done.
+- Fork local branches `s37/main-merge-unload-fix`, `fix/unload-clears-session-caches` (the parent checkout's): resolve in step 1.2.
