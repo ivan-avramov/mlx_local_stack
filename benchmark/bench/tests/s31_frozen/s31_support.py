@@ -102,7 +102,9 @@ def baseline() -> types.ModuleType:
 _JOINERS = ".-_"
 # S34-P7 (C417, spec s34-pii-self-local v1.2): the exempt names, and the neighbours that also withhold the exemption (a backslash,
 # `%`, the IDNA full stops, the dot look-alikes U+2024 / U+FE52, any Unicode format character). Test-only update (S34-P20).
-NAMES = frozenset({NAME, mdns("self")})
+NAMES = frozenset({NAME, mdns("self"), mdns("threading")})   # L40: `threading.local` (the M87 corpus) — test-only update
+# L40: exact attribute chains through an exempt name, exempt only as that complete token standing alone.
+TOKENS = frozenset({mdns("self") + ".submit", mdns("self") + ".wait"})
 _BREAKERS = "\\%\u3002\uff0e\uff61\u2024\ufe52"
 
 
@@ -113,7 +115,16 @@ def _joins(ch: str) -> bool:
 
 def rule_exempts(scanned: str, start: int, end: int, why: str) -> bool:
     """The specification's rule on a match `scanned[start:end]` of class `why`."""
-    if why != WHY_MDNS or scanned[start:end] not in NAMES:
+    if why != WHY_MDNS:
+        return False
+    tok_end = end
+    while tok_end < len(scanned) and (scanned[tok_end].isalnum() or scanned[tok_end] in "._"):
+        tok_end += 1
+    if scanned[start:tok_end] in TOKENS:   # L40
+        before = scanned[start - 1] if start > 0 else ""
+        after = scanned[tok_end] if tok_end < len(scanned) else ""
+        return not (before and _joins(before)) and not (after and _joins(after))
+    if scanned[start:end] not in NAMES:
         return False
     before = scanned[start - 1] if start > 0 else ""
     after = scanned[end] if end < len(scanned) else ""
