@@ -527,6 +527,27 @@ def test_the_m87_s1_served_records_are_DATA_not_prose_L39(path):
                                                "benchmark/results/m87/s1/s40/notes.json"]
 
 
+@pytest.mark.parametrize("path", [
+    "benchmark/results/m87/s1/s41/i2-schedule.json",
+    "benchmark/results/m87/s1/s41/i3-capacity.json",
+    "benchmark/results/m87/s1/s41/i3-new1.json",
+    "benchmark/results/m87/s1/s41/i3-new2.json",
+    "benchmark/results/m87/s1/s41/i2-old.json",
+    "benchmark/results/m87/s1/s41/i2-new1.json",
+    "benchmark/results/m87/s1/s41/i2-new2.json",
+    "benchmark/results/m87/s1/s41/i2-new4.json",
+])
+def test_the_m87_s1_s41_certified_records_are_DATA_not_prose_L48(path):
+    """L48: the certified S41 run's schedule / roster (the corpus) and its I2 / I3 records (model output) are data, as L40's
+    S40 records. Prose and any other file beside them stay checked."""
+    diff = (f"+++ b/{path}\n@@ -0,0 +1 @@\n+\"content\": \"the 6bit variant\"\n"
+            "+++ b/benchmark/results/m87/s1/s41/S41.md\n@@ -0,0 +1 @@\n+the 6bit variant\n"
+            "+++ b/benchmark/results/m87/s1/s41/i2-verdict.json\n@@ -0,0 +1 @@\n+\"the 6bit variant\"\n")
+    found = MN.diff_violations(diff)
+    assert sorted({v.path for v in found}) == ["benchmark/results/m87/s1/s41/S41.md",
+                                               "benchmark/results/m87/s1/s41/i2-verdict.json"]
+
+
 # ---- S35-P9 (Sol P28 of W1's verify): the A/A panel (`m76/panel.aa/<AA member>/…`, S34-P5) holds the same verbatim packets,
 # verdicts and generated records as the V − X panel; only the six pre-registered member ids, the writer's layout only.
 _AA = "benchmark/results/m76/panel.aa"

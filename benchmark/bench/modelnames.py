@@ -55,6 +55,7 @@ _M76_CARRY_OVER_S34 = re.compile(r"^benchmark/results/m76/carry-over-s34/(reques
 # the I3 records hold model output, the fixture is one I3 row verbatim. Exactly these files; prose beside them stays checked.
 _M87_S1_SERVED = re.compile(r"^benchmark/results/m87/s1/s40/(i2-schedule|i3-capacity|i3b-new2)\.json$"
                             r"|^benchmark/results/m87/s1/preview-s41/i3p-new2\.json$"
+                            r"|^benchmark/results/m87/s1/s41/(i2-schedule|i3-capacity|i3-new1|i3-new2|i2-old|i2-new1|i2-new2|i2-new4)\.json$"  # L48
                             r"|^benchmark/bench/tests/fixtures/m87_s1_s40_capacity_two_B_t1\.json$")
 _M76_TG2_POSITIVES = re.compile(r"^benchmark/results/m76/tg2/positives-\d{8}(-[a-z0-9][a-z0-9.-]*)?/(positives\.json|run/[a-z0-9_+-]+/[^/]+\.jsonl?)$")
 # S26-P16b: a frozen panel packet (the verbatim answers a judge sees) and a judge verdict are data; README_JUDGE.md / FROZEN.json stay checked.
