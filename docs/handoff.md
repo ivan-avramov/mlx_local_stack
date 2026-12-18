@@ -3,7 +3,7 @@
 THE one handoff. Read this, then `docs/PLAN.md` row **M87**, then `docs/open-questions.md` top entries (newest first, down to
 L16). Model names: FULL registry names. Review rounds: 3 per artifact, then the open findings go to the operator AS A TABLE
 (one row per finding, rec + counterpoint). A finding that relaxes a requirement goes to the operator, never inside a lead call.
-In-session ids never enter records (C445); designer lead calls use `L<n>`. Decisions: next **C469**; lead calls next **L51**.
+In-session ids never enter records (C445); designer lead calls use `L<n>`. Decisions: next **C470**; lead calls next **L51**.
 Standing authority C394 / C398 / C400 / C401 / C403: practical quality, decide within authority as recorded lead calls, every
 push needs its own word.
 
@@ -28,6 +28,8 @@ identity check of every served model (today vs bumped, APC off) + special-token 
 the bump, the operator's push.
 
 **Where (end of session 41): Phase 1 of 6 (Release R1), step 1 of 5 (finishing).**
+
+Session 42 trial (C469, provisional — review with the operator at its end): CPU-only suites beside identity / capacity GPU legs only, never beside perf legs, recorded per leg; the special-token profiles as 2–3 parallel four-eyes tracks; C458's timers to shorten gates; a one-request-per-case smoke before any certified chain.
 
 ## Session 41 result (supersedes the NEXT items it names)
 
