@@ -257,6 +257,15 @@ class FakeLive:
         self.bad_store_line = False
         # 9d: the fake world's fork pins are on neither reviewed list, so its worker emits ordinals by default
         self.emit_ordinals = True
+        # 9g: the worker's own cancel acknowledgement (`SABLE_APC request=<id> cancellation_consumed=1 stage=<stage>
+        # emitted_tokens=<n>`, mlx-vlm `_report_serial_cancel`, every pin) is written LATE: on the `cancel_line_delay`-th
+        # /metrics poll after the cancel (None: never). A request sent while it is still pending gets it written first,
+        # inside its own bracket (the I2 old leg's abort); `cancel_line_raced` records that
+        self.cancel_line_delay = 2
+        self.cancel_stage, self.cancel_emitted = "running", 9
+        self.cancel_line_dup = False
+        self._pending_cancel = None
+        self.cancel_line_raced = False
 
     def _leave_evidence(self):
         ev = set(self.failure_evidence)
@@ -323,6 +332,7 @@ class FakeLive:
             self.log = f"SABLE_MODEL_ATTEMPT id=att{self.process}\n"
             self.completed, self.latest, self.terminal = 0, None, []
             self.sent_ids = {}
+            self._pending_cancel = None
             return {"status": "ready"}
         if path == "/v1/models/unload":
             return {"status": "unloaded"}
@@ -358,7 +368,22 @@ class FakeLive:
         lim = MS.LIMIT_BYTES if "apc_memory_limit_gb" in keys else 100 << 30
         return {"max_hot": keys["apc_max_hot"], "memory_limit_bytes": lim, "warm_budget_bytes": 18 << 30, "hot_count": 0}
 
+    def _cancel_line(self, wid):
+        line = (f"SABLE_APC request={wid} cancellation_consumed=1 stage={self.cancel_stage} "
+                f"emitted_tokens={self.cancel_emitted}\n")
+        self.log += line * (2 if self.cancel_line_dup else 1)
+
+    def _flush_pending_cancel(self, *, raced):
+        if self._pending_cancel is not None:
+            self._cancel_line(self._pending_cancel[0])
+            self._pending_cancel = None
+            self.cancel_line_raced = self.cancel_line_raced or raced
+
     def worker_metrics(self):
+        if self._pending_cancel is not None and self.cancel_line_delay is not None:
+            self._pending_cancel[1] += 1
+            if self._pending_cancel[1] >= self.cancel_line_delay:
+                self._flush_pending_cancel(raced=False)
         f = self.metrics_fail_at or {}
         after, self._after = getattr(self, "_after", False), False       # the first read after a response
         if f.get("before") == self.requests and not after:
@@ -486,6 +511,8 @@ class FakeLive:
                 "request_id_header": rid if stream else None}
 
     def chat(self, rid, headers, body, timeout):
+        if self.cancel_line_delay is not None:
+            self._flush_pending_cancel(raced=True)          # the worker writes it now: inside this request's bracket
         i = self.requests
         self.requests += 1
         self._after = True
@@ -539,6 +566,8 @@ class FakeLive:
             self.terminal.append({"request_id": wid, "outcome": "cancelled", "reason": None, "apc_memory": mem})
         self._emit(wid, route, b, len(tid), None, i)
         ids = self._ids(i, wid, stream=True)
+        if not self.late_cancel:
+            self._pending_cancel = [wid, 0]              # a finished stream had nothing to cancel: no acknowledgement
         if self.late_cancel:
             return {"chunks_received": 300, "finish_seen": "length", "done_seen": True, "wall_s": 9.0, **ids}
         return {"chunks_received": after_chunks, "finish_seen": None, "done_seen": False, "wall_s": 2.0, **ids}

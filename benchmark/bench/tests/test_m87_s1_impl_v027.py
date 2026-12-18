@@ -421,7 +421,8 @@ class Rolling(S.FakeLive):
 
 def test_the_cancel_terminal_record_is_found_by_id_in_a_rolling_snapshot(world, tmp_path, monkeypatch):
     monkeypatch.setattr(MS, "CANCEL_CLEANUP_S", 0.0)
-    rc, out, _ = run_arm_with(world, "new1", tmp_path, cls=Rolling)
+    # 9g: a zero cleanup budget allows one poll, so the worker acknowledges the cancel on the first one
+    rc, out, _ = run_arm_with(world, "new1", tmp_path, cls=Rolling, cancel_line_delay=1)
     assert rc == MS.EXIT_PASS, aborted(out)["abort"] if rc != MS.EXIT_PASS else rc
     c = rows(json.loads(out.read_text()), "cancel/C/t2")[0]["cancel"]
     assert c["terminal_outcome"] == "cancelled" and c["cleanup"]["terminal_records"] == 1
@@ -1208,3 +1209,73 @@ def test_real_tokenizer_freeze_bodies_carry_no_media_id(world, tmp_path, monkeyp
         for m in r["body"]["messages"]:
             if isinstance(m.get("content"), str):
                 assert not MS.media_hits(MS.W.encode(real_tok, m["content"]), media), r["id"]
+
+
+# ============================================== Follow-up 9g: the retry waits for the cancel's own acknowledgement
+# The I2 old leg's worker lines (`.m87m-material/i2-old-abort2-worker-lines.txt`): the cancelled request's line, exactly
+CANCEL_LINE = ("SABLE_APC request=chatcmpl-9787e691-68f4-4642-9333-9d6774b8b363 cancellation_consumed=1 stage=running "
+               "emitted_tokens=9")
+CANCEL_ID = "chatcmpl-9787e691-68f4-4642-9333-9d6774b8b363"
+RETRY_ROUTE = ("SABLE_APC request=chatcmpl-256d1c0f-83ed-485e-84c3-6de43e301d84 route=apc restored_tokens=8320 "
+               "prefill_tokens=1 layers=64 replayed_tokens=0 reason=none")
+
+
+def _cancel_row(out):
+    return next(r for p in json.loads(out.read_text())["processes"] for r in p["rows"] if r["id"] == "cancel/C/t2")
+
+
+def test_the_cancel_acknowledgement_parses_in_the_workers_exact_shape():
+    got = MS.parse_cancellations(CANCEL_LINE + "\n" + RETRY_ROUTE + "\n")
+    assert got == {CANCEL_ID: [{"stage": "running", "emitted_tokens": 9}]}
+    assert MS.parse_cancellations(RETRY_ROUTE) == {}
+
+
+def test_the_bracket_rule_stays_strict_for_a_late_acknowledgement():
+    """The old leg's abort, as a unit: the cancelled request's acknowledgement inside the retry's bracket is another
+    request's line -- an attribution fault, never tolerated."""
+    wid = "chatcmpl-256d1c0f-83ed-485e-84c3-6de43e301d84"
+    assert MS.bracket_id_problems(CANCEL_LINE + "\n" + RETRY_ROUTE + "\n", wid)
+    assert MS.bracket_id_problems(RETRY_ROUTE + "\n", wid) == []
+
+
+@pytest.mark.parametrize("arm", ["old", "new1"])            # old: no terminal record; new1: a terminal record too
+def test_the_retry_waits_for_the_cancelled_requests_acknowledgement(world, tmp_path, arm):
+    """The acknowledgement arrives on a later /metrics poll than in_flight 0 (and than new1's terminal record): the
+    retry is sent only after it, so it lands in the cancel's own bracket, never the retry's."""
+    rc, out, live = run_arm_with(world, arm, tmp_path, cancel_line_delay=4)
+    assert rc == MS.EXIT_PASS, aborted(out)["abort"] if rc else rc
+    assert live.cancel_line_raced is False
+    c = _cancel_row(out)["cancel"]
+    assert c["cancellation_consumed"] == {"stage": "running", "emitted_tokens": 9, "request_id": c["cleanup"]["request_id"]}
+
+
+@pytest.mark.parametrize("arm", ["old", "new1"])
+def test_the_acknowledgements_stage_and_emitted_tokens_are_recorded(world, tmp_path, arm):
+    rc, out, _ = run_arm_with(world, arm, tmp_path, cancel_stage="queued", cancel_emitted=0)
+    assert rc == MS.EXIT_PASS, aborted(out)["abort"] if rc else rc
+    c = _cancel_row(out)["cancel"]
+    assert (c["cancellation_consumed"]["stage"], c["cancellation_consumed"]["emitted_tokens"]) == ("queued", 0)
+
+
+@pytest.mark.parametrize("arm", ["old", "new1"])
+def test_no_acknowledgement_times_out_before_any_retry(world, tmp_path, monkeypatch, arm):
+    monkeypatch.setattr(MS, "CANCEL_CLEANUP_S", 0.05)
+    rc, out, live = run_arm_with(world, arm, tmp_path, cancel_line_delay=None)
+    assert rc == MS.EXIT_ABORT
+    rec = aborted(out)
+    assert "retry is not sent" in rec["abort"] and "cancellation_consumed" in rec["abort"]
+    served = [r["id"] for p in rec.get("processes") or [] for r in p.get("rows") or []]
+    assert "cancel/C/t2r" not in served
+
+
+def test_a_duplicated_acknowledgement_aborts(world, tmp_path):
+    rc, out, _ = run_arm_with(world, "old", tmp_path, cancel_line_dup=True)
+    assert rc == MS.EXIT_ABORT and "cancellation_consumed" in aborted(out)["abort"] and "attribution" in aborted(out)["abort"]
+
+
+def test_a_late_cancel_needs_no_acknowledgement(world, tmp_path):
+    """A stream that finished before the cut had nothing to cancel: the worker writes no acknowledgement; the cleanup
+    does not wait for one (the compare rules judge the late cancel)."""
+    rc, out, _ = run_arm_with(world, "old", tmp_path, late_cancel=True)
+    assert rc == MS.EXIT_PASS, aborted(out)["abort"] if rc else rc
+    assert _cancel_row(out)["cancel"]["cancellation_consumed"] is None

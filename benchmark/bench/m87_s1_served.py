@@ -128,7 +128,8 @@ Values chosen here (the spec does not fix them; listed in the implementer report
   continuations edit/E/t2, branch/F/t2, tool/D/t2, tool/D/t3 -- old nominally `live` there); carried: content + tool
   calls (CARRIED_FIELDS); converged: CONVERGED; the short-answer turn texts (Q_SUFFIX, T2_USER, TOOL_T3_USER,
   EDIT_SUFFIX, BRANCH_USER, RETURN_USER, SHARED_Q, TOOL_USER); the cancel after 8
-  streamed content chunks, worker cleanup awaited 120 s; `POST /v1/cache/reset` on the worker between cases (identical on
+  streamed content chunks, worker cleanup awaited 120 s (9g: in flight 0, the terminal record where the pin publishes
+  one, and on every pin the cancelled request's own `cancellation_consumed=1` log line, recorded on the row); `POST /v1/cache/reset` on the worker between cases (identical on
   every arm); APC_DEFAULT_TENANT `m87s1` on every arm; --ready-timeout 300 s (capacity: --timeout 3600 s, unchanged);
   v0.2.4: CAP_WINDOW_SEEDS A 3511 / B 3512 / C 3503 (C's earlier seed), CAP_WINDOW_TRIES 200 draws per chat,
   MEDIA_CONFIG_KEYS (the worker's image / video id / index set plus vision start / end and audio); S35's warm-up body
@@ -2088,6 +2089,19 @@ def unparsed_store_lines(text: str) -> list:
     return [ln.strip()[:300] for ln in text.splitlines() if STORE_LIKE_RE.search(ln) and not STORE_RE.search(ln)]
 
 
+# Follow-up 9g: the worker's own acknowledgement of a consumed cancellation (mlx-vlm `_report_serial_cancel`, every pin:
+# `SABLE_APC request=<id> cancellation_consumed=1 stage=<stage> emitted_tokens=<n>`)
+CANCEL_ACK_RE = re.compile(r"SABLE_APC request=(\S+) cancellation_consumed=1 stage=(\S+) emitted_tokens=(\d+)\s*$", re.M)
+
+
+def parse_cancellations(text: str) -> dict:
+    """{request id: [{stage, emitted_tokens}, ...]} of the cancel acknowledgements in a worker log window."""
+    out = {}
+    for m in CANCEL_ACK_RE.finditer(text or ""):
+        out.setdefault(m.group(1), []).append({"stage": m.group(2), "emitted_tokens": int(m.group(3))})
+    return out
+
+
 def bracket_id_problems(text: str, wid: str) -> list:
     """v0.2.7 (Sol 9): every request id the bracket's worker lines carry (route, memory, store and any other SABLE_APC
     request line) is the request's own; another id is an attribution fault."""
@@ -2140,6 +2154,11 @@ def serve_request(cx: Ctx, req: dict, body: dict, rid: str, tid: list) -> dict:
             # v0.2.7 (Sol 9): the bounded snapshot is searched by id; an entry of this id before the request is stale
             raise Abort(f"{rid}: a terminal apc_memory record of {sid} existed before the request was sent (a stale "
                         f"entry): attribution fault")
+        # follow-up 9g: on every pin the cleanup also waits for the cancelled request's own acknowledgement in the worker
+        # log (`cancellation_consumed=1`, by its id) -- the old pin publishes no terminal record, and in_flight 0 alone
+        # let the retry go before the worker wrote it (the I2 old leg's abort). A stream that finished before the cut
+        # (a late cancel) had nothing to cancel: the worker writes none, and none is awaited
+        late = bool(cancel.get("finish_seen") or cancel.get("done_seen"))
         t0 = time.time()
         while True:
             m1 = _observe(rid, live.worker_metrics)
@@ -2151,17 +2170,23 @@ def serve_request(cx: Ctx, req: dict, body: dict, rid: str, tid: list) -> dict:
             mine = [t for t in term if t["request_id"] == sid]
             if len(mine) > 1:
                 raise Abort(f"{rid}: {len(mine)} terminal apc_memory records carry {sid} (duplicated): attribution fault")
+            off_a = _observe(rid, live.log_size, cx.wlog)
+            acks = (parse_cancellations(_observe(rid, live.log_window, cx.wlog, off0, off_a) or "").get(sid) or []) \
+                if off_a is not None else []
+            if len(acks) > 1:
+                raise Abort(f"{rid}: {len(acks)} cancellation_consumed lines carry {sid} (duplicated): attribution fault")
             # v0.2.6: the cleanup is awaited for THIS request's id (a terminal record of another request is not it)
-            if s_1["in_flight"] == 0 and (arm == "old" or mine):
+            if s_1["in_flight"] == 0 and (arm == "old" or mine) and (acks or late):
                 break
             if time.time() - t0 > CANCEL_CLEANUP_S:
                 # v0.2.5: a cleanup timeout aborts before any retry is sent
                 raise Abort(f"{rid}: the worker did not clean up the cancelled request {sid} within {CANCEL_CLEANUP_S} s "
-                            f"(in flight {s_1['in_flight']}, terminal records {len(term)}, of it {len(mine)}): the retry "
-                            f"is not sent")
+                            f"(in flight {s_1['in_flight']}, terminal records {len(term)}, of it {len(mine)}, "
+                            f"cancellation_consumed lines of it {len(acks)}): the retry is not sent")
             live.sleep(1.0)
         cancel["cleanup"] = {"in_flight": s_1["in_flight"], "terminal_records": len(mine), "request_id": sid,
-                             "waited_s": round(time.time() - t0, 1)}
+                             "cancellation_consumed_lines": len(acks), "waited_s": round(time.time() - t0, 1)}
+        cancel["cancellation_consumed"] = dict(acks[0], request_id=sid) if acks else None
     else:
         m1 = _observe(rid, live.worker_metrics)
         try:
