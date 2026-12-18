@@ -3,7 +3,7 @@
 THE one handoff. Read this, then `docs/PLAN.md` row **M87**, then `docs/open-questions.md` top entries (newest first, down to
 L16). Model names: FULL registry names. Review rounds: 3 per artifact, then the open findings go to the operator AS A TABLE
 (one row per finding, rec + counterpoint). A finding that relaxes a requirement goes to the operator, never inside a lead call.
-In-session ids never enter records (C445); designer lead calls use `L<n>`. Decisions: next **C467**; lead calls next **L42**.
+In-session ids never enter records (C445); designer lead calls use `L<n>`. Decisions: next **C467**; lead calls next **L48**.
 Standing authority C394 / C398 / C400 / C401 / C403: practical quality, decide within authority as recorded lead calls, every
 push needs its own word.
 
@@ -16,24 +16,25 @@ etime. The naming hook reads commit messages and added lines per line: keep each
 
 ## Session 41 progress (supersedes the NEXT items it names)
 
-- **Running: the certified M87 stage 1 chain (L41)** — `$STACK_WORKDIR/m87s1c/chain-cert.sh`, status `m87s1c/chain.status`:
-  I1 → I3 `new2`, `new1` → I2 `old`, `new1`, `new2`, `new4` → `compare`, ≈ 10 h, on `mlx-vlm` `m87/s1` `2d30bb42` with the
-  v0.2.7 instruments (`main` `f0d3c804d`). Policy: VOID / ABORT / REFUSED stop; exit 6 reruns a leg once. On completion:
-  read the verdicts, commit the records under `benchmark/results/m87/s1/` (+ schedule, sidecar, roster, proof) with
-  generated readouts; README per-scenario draft (C434) from I3; I3 reuse labelled non-representative (C464).
-- Decided this session: C464 (warm drops by continuation value; no workspace in the warm budget; judged on continuation
-  reuse), C465 (instrument findings at the review cap). Fork: fix round 5 (L26) and 6 (L36) accepted → `2d30bb42`.
-  Instruments: fix rounds 7–9 merged (L30, L39), panel rounds 1–3 done (the cap). I1 certified PASS at `274a5fe0` (L33);
-  re-runs at `2d30bb42` in the chain. Guards: naming / PII exemptions for the M87 data files (L40; the naming parser's
-  pre-existing weaknesses recorded there). Recorded: L38 (pre-existing legacy anchor defect).
-- **Quoted special tokens (NEXT 5, L34 / L37):** `$STACK_WORKDIR/fe-stl/`; implementer session `c615c1da-…`, checker
-  `b550ef06-…`. Change review round 1 of 3 done (`reviews/s41/stl-change-r1/`); fix round 2 (profile keyed on file contents,
-  holds under the serving transformers 5.15.0; identity on complete requests against `4cd6fd40`; …) checker "fix then merge"
-  (F1: an assistant-only `<think>` request must still get 400) → fix round 3 running WITHOUT CI. Next: checker delivery 5,
-  panel verify (round 2 of 3, read-only — may run beside the chain), then the acceptance CI and commit only AFTER the chain
-  (no test suites beside a GPU leg); later deliveries add the other served models' profiles (spec v0.3.2 scope 5).
-- Worktrees / scratch: `m87s1/` (S40 arms + records — records committed; arms' heads to archive under
-  `refs/archive/s40/m87s1-<arm>` before removal), `m87s1b/` (preview arms; archive heads too), `m87s1c/` (certified).
+- **Certified M87 stage 1 results on `mlx-vlm` `m87/s1` `2d30bb42`, v0.2.7 instruments (`$STACK_WORKDIR/m87s1c/`, all
+  UNCOMMITTED records — commit them with generated readouts):** I1 PASS (calibration, all trials, 3(b) bitwise; `i1-*`);
+  I3 `new2` PASS (L45: max bound 43.68 GB ≤ 48.32; two-chat reuse 100 %, 0.2 s restores; three-chat phase thrashes —
+  non-representative, the parked-entry finding is a stage 2 item) and I3 `new1` PASS (L46: 43.62 GB; reuse 100 %).
+- **Running: the four I2 legs + `compare`** (`chain-cert3.sh`, status `chain.status`; the 3rd attempt after two contact
+  corrections: media-free schedule L46, cancel cleanup L47; earlier I3 contact fixes L43 / L44). Aborted attempts are kept
+  (`*.abort*`). On completion: `compare` → criterion 3's verdict; then records + readouts under
+  `benchmark/results/m87/s1/s41/`, PLAN M87, README per-scenario draft (C434: 45 GB, `max_hot` 1 / 2, two long chats
+  restore in ≈ 0.2 s; three ≈ 255K chats thrash until stage 2), the stack gate, then ask the operator to push (main + fork
+  branches + archive refs for every arm head a record cites, C420: `m87s1/arms/*`, `m87s1b/arms/*`, `m87s1c/arms/*`).
+- Rulings this session: C464 (warm drops by continuation value; no workspace in the warm budget), C465 (instrument findings at
+  the cap), C466 (foreign thinking markers count as literals). Fork rounds 5 (L26) and 6 (L36); instrument rounds 7–9 + contact
+  follow-ups (L30, L39, L43, L44, L46, L47); guards' data exemptions (L40); L38 (pre-existing legacy anchor defect).
+- **Quoted special tokens (NEXT 5):** `$STACK_WORKDIR/fe-stl/` (implementer `c615c1da-…`, checker `b550ef06-…`); change
+  review round 1 and verify round 2 done (L37, L42 — the panel budget is spent); **fix round 4 is armed to start when the I2
+  chain ends** (`fe-stl/launch-fix4.sh`; it stops if the chain aborts — re-arm after a relaunch); then checker delivery 5, the
+  fork's `dev/ci.py`, acceptance onto a fork branch off `4cd6fd40`; later deliveries add the other served models' profiles;
+  recertification (criterion 2) and the served smoke (criterion 3) are the designer's.
+- Process notes for the next instrument round: `run --limit` should sample one request per case (L47).
 
 ## State
 
