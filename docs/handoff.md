@@ -14,6 +14,21 @@ panel GPT-6.2 Sol High + GLM 5.2 High (cursor-agent read-only). Helpers rename t
 etime. The naming hook reads commit messages and added lines per line: keep each full model name on one line; the words
 "static" / "low" trip it too (rename, or mark the line `allow-shorthand`). No test suites beside a GPU leg. <!-- allow-shorthand: names the hook trigger words -->
 
+## Plan map (rewrite each session; every reply's status block opens with its **Where:** line)
+
+Phases: **1 Release R1** (upstream 0.8.4 + M87 stage 1 + quoted special tokens, C468) → 2 M87 stage 2 (legacy parity, C460
+lazy interiors, L45 parked-entry priority, R1–R7, chat-id hints) → 3 M87 stage 3 (certify V on APC: real sessions, capacity,
+latency R6, the L18 MTP trace) → 4 M87 stage 4 (switch the daily driver, bench routers, harness to APC) → 5 M87 stage 5
+(multi-user: tenant from the OWUI user, isolation) → 6 M87 stage 6 (retire the legacy cache). Side queue: C458 test timers
+(shortens every gate), the L40 naming-parser hardening, instrument hardening (L47 / L49).
+
+Phase 1 steps: 1 fork branch pushes (C467; `mlx-serve` done, `mlx-vlm` `m87/s1` / `stl/v` gating) → 2 merge the certified
+lineage into each fork's `main` (with 0.8.4), fork CI + gate → 3 the five remaining special-token profiles (C463) → 4 served
+identity check of every served model (today vs bumped, APC off) + special-token recertification and served smoke → 5 stack gate,
+the bump, the operator's push.
+
+**Where (end of session 41): Phase 1 of 6 (Release R1), step 1 of 5 (finishing).**
+
 ## Session 41 result (supersedes the NEXT items it names)
 
 - **M87 stage 1 MEASURED — every criterion PASSES** on `mlx-vlm` `m87/s1` `2d30bb42` / `mlx-serve` `f1e0dfc` with the v0.2.7
