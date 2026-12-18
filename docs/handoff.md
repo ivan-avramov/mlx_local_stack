@@ -14,7 +14,7 @@ panel GPT-6.2 Sol High + GLM 5.2 High (cursor-agent read-only). Helpers rename t
 etime. The naming hook reads commit messages and added lines per line: keep each full model name on one line; the words
 "static" / "low" trip it too (rename, or mark the line `allow-shorthand`). No test suites beside a GPU leg. <!-- allow-shorthand: names the hook trigger words -->
 
-## Plan map (rewrite each session; every reply's status block opens with this table, current phase expanded)
+## Plan map (rewrite each session; shown on request for the roadmap)
 
 | # | Phase / step | |
 |---|---|---|
