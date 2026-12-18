@@ -19,7 +19,7 @@ etime. The naming hook reads commit messages and added lines per line: keep each
 | # | Phase / step | |
 |---|---|---|
 | **1** | **Release R1 — upstream 0.8.4 + M87 stage 1 + quoted special tokens (C468)** | **◀ current** |
-| | **1.1 Fork branch pushes (C467): `mlx-serve` `m87/s1` done; `mlx-vlm` `m87/s1` / `stl/v` gating** | **◀ now** |
+| | **1.1 Fork branch pushes (C467): `mlx-serve` `m87/s1` `85ca4d9` PUSHED; `mlx-vlm` `m87/s1` `77160f22` gate PASS but the push is BLOCKED by naming findings (see below); `stl/v` `c1c46a87` not yet gated** | **◀ now** |
 | | 1.2 Merge the certified lineage into each fork's `main` (with 0.8.4); fork CI + fork gate | |
 | | 1.3 The five remaining special-token profiles (C463; parallel tracks, C469) | |
 | | 1.4 Served identity check of every served model (today vs bumped, APC off) + special-token recertification and smoke | |
@@ -31,6 +31,8 @@ etime. The naming hook reads commit messages and added lines per line: keep each
 | 6 | M87 stage 6 — retire the legacy session cache | |
 
 Side queue: C458 test timers (shortens every gate), the L40 naming-parser hardening, instrument hardening (L47 / L49).
+
+**Blocker for 1.1 (open for the operator):** a fork code push blocks on naming findings in its introduced commits; the gate accepts only sha-bound, operator-approved fingerprints (`local_gate.MLX_VLM_UPSTREAM_SCAN_EXCEPTIONS`, today only upstream-sync commits to fork `main`). Ours are code false positives — `m87/s1`: `274a5fe0` ×5 (bisection `low` / `high`, `Qwen3.8-27B` in a comment), `f98644e5` ×2 ("The tiny hybrid model", `low`); `stl/v`: `df2439f0` ×23 (`Gemma` in tests that quote other families' markers, `low` as a `reasoning_effort` value). History cannot be rewritten (records cite `274a5fe0` / `2d30bb42`, C420). Designer's rec: approve sha-bound fingerprints for exactly these three commits, applied to every `origin` push of the fork (branches and `main`, which C468's merge will need too); editing `local_gate.py` rolls the gate policy digest, so the stack and both fork branches re-gate after it (≈ 2 h + 2 × 30 min). The full finding lists: run `bench.local_gate check` with the push line (see `$STACK_WORKDIR/gate-s41/fork-gates.sh`). <!-- allow-shorthand: quotes the flagged words -->
 
 Session 42 trial (C469, provisional — review with the operator at its end): CPU-only suites beside identity / capacity GPU legs only, never beside perf legs, recorded per leg; the special-token profiles as 2–3 parallel four-eyes tracks; C458's timers to shorten gates; a one-request-per-case smoke before any certified chain.
 
