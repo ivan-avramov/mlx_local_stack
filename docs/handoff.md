@@ -1,9 +1,9 @@
-# Handoff — 2026-12-17 (session 41, in progress: panel round 1 → instrument fix 7 + L25; fork fix round 5 at the checker)
+# Handoff — 2026-12-18 (session 41 → 42: M87 stage 1 MEASURED — every criterion PASSES on `2d30bb42`; quoted special tokens delivery 1 accepted onto `stl/v`)
 
 THE one handoff. Read this, then `docs/PLAN.md` row **M87**, then `docs/open-questions.md` top entries (newest first, down to
 L16). Model names: FULL registry names. Review rounds: 3 per artifact, then the open findings go to the operator AS A TABLE
 (one row per finding, rec + counterpoint). A finding that relaxes a requirement goes to the operator, never inside a lead call.
-In-session ids never enter records (C445); designer lead calls use `L<n>`. Decisions: next **C467**; lead calls next **L48**.
+In-session ids never enter records (C445); designer lead calls use `L<n>`. Decisions: next **C467**; lead calls next **L51**.
 Standing authority C394 / C398 / C400 / C401 / C403: practical quality, decide within authority as recorded lead calls, every
 push needs its own word.
 
@@ -14,27 +14,27 @@ panel GPT-6.2 Sol High + GLM 5.2 High (cursor-agent read-only). Helpers rename t
 etime. The naming hook reads commit messages and added lines per line: keep each full model name on one line; the words
 "static" / "low" trip it too (rename, or mark the line `allow-shorthand`). No test suites beside a GPU leg. <!-- allow-shorthand: names the hook trigger words -->
 
-## Session 41 progress (supersedes the NEXT items it names)
+## Session 41 result (supersedes the NEXT items it names)
 
-- **Certified M87 stage 1 results on `mlx-vlm` `m87/s1` `2d30bb42`, v0.2.7 instruments (`$STACK_WORKDIR/m87s1c/`, all
-  UNCOMMITTED records — commit them with generated readouts):** I1 PASS (calibration, all trials, 3(b) bitwise; `i1-*`);
-  I3 `new2` PASS (L45: max bound 43.68 GB ≤ 48.32; two-chat reuse 100 %, 0.2 s restores; three-chat phase thrashes —
-  non-representative, the parked-entry finding is a stage 2 item) and I3 `new1` PASS (L46: 43.62 GB; reuse 100 %).
-- **Running: the four I2 legs + `compare`** (`chain-cert3.sh`, status `chain.status`; the 3rd attempt after two contact
-  corrections: media-free schedule L46, cancel cleanup L47; earlier I3 contact fixes L43 / L44). Aborted attempts are kept
-  (`*.abort*`). On completion: `compare` → criterion 3's verdict; then records + readouts under
-  `benchmark/results/m87/s1/s41/`, PLAN M87, README per-scenario draft (C434: 45 GB, `max_hot` 1 / 2, two long chats
-  restore in ≈ 0.2 s; three ≈ 255K chats thrash until stage 2), the stack gate, then ask the operator to push (main + fork
-  branches + archive refs for every arm head a record cites, C420: `m87s1/arms/*`, `m87s1b/arms/*`, `m87s1c/arms/*`).
-- Rulings this session: C464 (warm drops by continuation value; no workspace in the warm budget), C465 (instrument findings at
-  the cap), C466 (foreign thinking markers count as literals). Fork rounds 5 (L26) and 6 (L36); instrument rounds 7–9 + contact
-  follow-ups (L30, L39, L43, L44, L46, L47); guards' data exemptions (L40); L38 (pre-existing legacy anchor defect).
-- **Quoted special tokens (NEXT 5):** `$STACK_WORKDIR/fe-stl/` (implementer `c615c1da-…`, checker `b550ef06-…`); change
-  review round 1 and verify round 2 done (L37, L42 — the panel budget is spent); **fix round 4 is armed to start when the I2
-  chain ends** (`fe-stl/launch-fix4.sh`; it stops if the chain aborts — re-arm after a relaunch); then checker delivery 5, the
-  fork's `dev/ci.py`, acceptance onto a fork branch off `4cd6fd40`; later deliveries add the other served models' profiles;
-  recertification (criterion 2) and the served smoke (criterion 3) are the designer's.
-- Process notes for the next instrument round: `run --limit` should sample one request per case (L47).
+- **M87 stage 1 MEASURED — every criterion PASSES** on `mlx-vlm` `m87/s1` `2d30bb42` / `mlx-serve` `f1e0dfc` with the v0.2.7
+  instruments: I1, I3 `new2` / `new1`, I2 four arms + `compare` (L45, L46, L48; the I2 contact corrections checker-verified,
+  L49). Records + generated readout `benchmark/results/m87/s1/s41/S41.md` (`make_readout.py`), S40 records
+  `…/s40/`, preview `…/preview-s41/`. README evidence row + C434 per-scenario draft; PLAN M87 updated.
+- **Close stage 1 (next):** the stack gate on `main`'s head (`bench.local_gate run --repo stack`, ≈ 90 min, no suite beside
+  it; launcher pattern `$STACK_WORKDIR/gate-s41/run-gate.sh`), then ASK the operator to push: `main`, the fork branches
+  `mlx-vlm` `m87/s1` (`2d30bb42`) and `stl/v` (delivery 1 — or keep it local until its release), `mlx-serve` `m87/s1`
+  (`f1e0dfc`), and archive refs (C420) for every arm head a record cites — `m87s1/arms/*` (S40), `m87s1b/arms/*` (preview),
+  `m87s1c/arms/*` (certified), via `scripts/c420_archive_manifest.py`. Then remove the arms and worktrees per their resolutions.
+- Rulings this session: C464, C465, C466. Lead calls L25–L49. Stage 2 entry list (PLAN M87): legacy parity, C460 lazy interiors
+  (removes L45's three-long-chat thrash), L45's parked-entry priority, R1–R7, chat-id hints, the media-id hardening (L49).
+  Next instrument round: `run --limit` samples one request per case (L47).
+- **Quoted special tokens (NEXT 5):** delivery 1 (encoder, integration points, V's profile) ACCEPTED onto fork branch
+  `mlx-vlm` `stl/v` off `4cd6fd40` (worktree `$STACK_WORKDIR/wt-mlx-vlm-stl`; spec v0.3.2 + C466; panel budget spent, L37 /
+  L42; checker "merge" delivery 5) — see L50. Next: later deliveries add `Qwen3.8-27B-mlx-uniform-4bit`,
+  `Qwen3.6-27B-Opus-Distill-OptiQ-4bit`, `Qwen2.5-1.5B-Instruct-4bit`, `Ornith-1.0-35B-mlx-uniform-4bit`,
+  `NVIDIA-Nemotron-3.5-Lightning-30B-A3B-4bit` profiles (four-eyes strict, `fe-stl/` sessions resumable); then recertification
+  (criterion 2, `recertify_request` over the certified corpora) and the served smoke (criterion 3); release only with every
+  profile; the merge with `m87/s1` (both touch `server/openai.py`, `generate/dispatch.py`) at release.
 
 ## State
 
