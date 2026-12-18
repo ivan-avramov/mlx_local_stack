@@ -960,3 +960,251 @@ def test_a_latest_naming_another_request_still_aborts(world, tmp_path):
             return dict(super()._latest(wid, mem, **kw), request_id="chatcmpl-other")
     rc, out, _ = run_arm_with(world, "new1", tmp_path, cls=Other)
     assert rc == MS.EXIT_ABORT and "/metrics latest is request" in aborted(out)["abort"]
+
+
+# ============================================================== Follow-up 9f: I2's corpus windows are media-free
+import argparse  # noqa: E402
+import random  # noqa: E402
+
+N_Q = MS.pressure_tokens(1_000_000, 100) + MS.CHAT_STEP          # pressure/Q/t1's corpus window (the world's budget)
+FAKE_MEDIA = MS.media_token_ids(S.CAP_CFG)
+
+
+def first_offset(n_ids: int, tag: str, n: int) -> int:
+    """The chat's first seeded draw (the fix-8 offset, unchanged for a media-free window)."""
+    return random.Random(f"{MS.SEED_BASE}-{tag}-{n}").randint(0, n_ids - n - 1)
+
+
+def planted_corpus(monkeypatch, plant):
+    """`W.git_corpus` returning the world's corpus rewritten by `plant` (its sha / chars recomputed)."""
+    orig = MS.W.git_corpus
+
+    def fake(sources):
+        text, meta = orig(sources)
+        text = plant(text)
+        return text, dict(meta, chars=len(text), sha256=MS.sha256_bytes(text.encode("utf-8")))
+    monkeypatch.setattr(MS.W, "git_corpus", fake)
+
+
+def test_freeze_refuses_a_window_holding_a_media_id_and_takes_the_next_disjoint_one(world, tmp_path, monkeypatch):
+    """L45 / S40 class: a literal media placeholder in a corpus window reaches V as the media token; the worker serves
+    the request cold outside APC (no route line). The window is refused (recorded) and the chat's next disjoint draw
+    taken; every frozen request's ids are media-free."""
+    seen = {}
+
+    def plant(text):
+        off = first_offset(len(text), "Q", N_Q)          # FakeTok: one char = one token
+        at = off + N_Q // 2
+        seen.update(off=off)
+        return text[:at] + S.MEDIA_MARK + text[at + 1:]
+    planted_corpus(monkeypatch, plant)
+    out = tmp_path / "s.json"
+    assert MS.cmd_freeze(S.freeze_args(world, out), tokenizer=S.FakeTok()) == MS.EXIT_PASS
+    doc = json.loads(out.read_text())
+    q = [w for w in doc["refused_windows"] if w["chat"] == "Q" and w["tokens"] == N_Q]
+    assert q and q[0]["draw"] == 0 and q[0]["offset"] == seen["off"] and q[0]["media_tokens"] == {"image_token_id": 1}
+    w = doc["windows"][f"Q/{N_Q}"]
+    assert w["draw"] > 0 and (w["offset"] + N_Q <= seen["off"] or w["offset"] >= seen["off"] + N_Q)
+    ids = MS.load_ids(MS.ids_path(out))[0]
+    assert all(not MS.media_hits(v, FAKE_MEDIA) for v in ids.values())
+    assert all(S.MEDIA_MARK not in json.dumps(r["body"], ensure_ascii=False) for r in doc["requests"])
+    assert MS.load_schedule(out)[0]["media_check"]["media_free"] is True
+
+
+def test_a_media_free_window_keeps_its_fix8_offset(world):
+    """The first draw is the fix-8 offset: a media-free corpus freezes the windows it froze before."""
+    ws = world["schedule_doc"]["windows"]
+    assert ws and all(v["draw"] == 0 for v in ws.values()) and world["schedule_doc"]["refused_windows"] == []
+    n_ids = world["schedule_doc"]["corpus"]["chars"]
+    assert all(v["offset"] == first_offset(n_ids, v["chat"], v["tokens"]) for v in ws.values())
+
+
+def test_freeze_refuses_when_no_media_free_window_exists(world, tmp_path, monkeypatch):
+    planted_corpus(monkeypatch, lambda text: "".join(S.MEDIA_MARK if i % 4096 == 0 else c for i, c in enumerate(text)))
+    out = tmp_path / "s.json"
+    assert MS.cmd_freeze(S.freeze_args(world, out), tokenizer=S.FakeTok()) == MS.EXIT_REFUSED
+    assert not out.exists() and not MS.ids_path(out).exists()
+
+
+def test_freeze_refuses_when_vs_config_names_no_media_id(world, tmp_path, capsys):
+    out = tmp_path / "s.json"
+    assert MS.cmd_freeze(S.freeze_args(world, out, v_config={"model_type": "x"}), tokenizer=S.FakeTok()) == MS.EXIT_REFUSED
+    assert "media" in capsys.readouterr().err and not out.exists()
+
+
+def test_the_schedule_records_its_media_check(world):
+    doc = world["schedule_doc"]
+    mc = doc["media_check"]
+    assert mc["media_free"] is True and mc["config_keys"] == list(MS.MEDIA_CONFIG_KEYS)
+    assert mc["token_ids"] == FAKE_MEDIA and mc["config_sha256"] == MS.sha256_bytes(MS.canon(S.CAP_CFG))
+    assert mc["tokenizer"]["name"] == MS.W.TOKENIZER and isinstance(mc["rule"], str)
+    assert set(mc["requests"]) == {r["id"] for r in doc["requests"]}
+    for r in doc["requests"]:
+        assert mc["requests"][r["id"]] == {"tokens": r["prompt_tokens_frozen"], "ids_sha256": r["ids_sha256"],
+                                           "media_tokens": 0}
+
+
+def _drop(d):
+    d.pop("media_check")
+
+
+def _not_free(d):
+    d["media_check"]["media_free"] = False
+
+
+def _one_unchecked(d):
+    d["media_check"]["requests"].pop("pressure/Q/t1")
+
+
+def _wrong_ids(d):
+    d["media_check"]["requests"]["pressure/Q/t1"]["ids_sha256"] = "0" * 64
+
+
+def _no_token_ids(d):
+    d["media_check"]["token_ids"] = {}
+
+
+def _hit_counted(d):
+    d["media_check"]["requests"]["pressure/Q/t1"]["media_tokens"] = 1
+
+
+MEDIA_MUTATIONS = [_drop, _not_free, _one_unchecked, _wrong_ids, _no_token_ids, _hit_counted]
+
+
+@pytest.mark.parametrize("mutate", MEDIA_MUTATIONS, ids=lambda f: f.__name__)
+def test_schedule_problems_refuse_a_schedule_without_a_valid_media_check(world, mutate):
+    doc = json.loads(json.dumps(world["schedule_doc"]))
+    assert MS.schedule_problems(doc, world["ids"]) == []
+    mutate(doc)
+    assert any("media" in x for x in MS.schedule_problems(doc, world["ids"])), mutate.__name__
+
+
+def test_schedule_problems_check_the_frozen_ids_themselves(world):
+    """The guard checks the recorded ids, not the declaration: a media id in a request's frozen ids refuses even when
+    its check claims none."""
+    doc = json.loads(json.dumps(world["schedule_doc"]))
+    ids = json.loads(json.dumps(world["ids"]))
+    rid = "pressure/Q/t1"
+    ids[rid][5] = FAKE_MEDIA["image_token_id"]
+    for r in doc["requests"]:
+        if r["id"] == rid:
+            r["ids_sha256"] = MS.sha256_bytes(MS.canon(ids[rid]))
+    doc["media_check"]["requests"][rid]["ids_sha256"] = MS.sha256_bytes(MS.canon(ids[rid]))
+    assert any(rid in x and "media" in x for x in MS.schedule_problems(doc, ids))
+
+
+def _schedule_without_media_check(world, d: Path) -> Path:
+    doc = json.loads(json.dumps(world["schedule_doc"]))
+    doc.pop("media_check")
+    p = d / "schedule.json"
+    p.write_text(json.dumps(doc))
+    MS.ids_path(p).write_bytes(MS.ids_path(world["schedule"]).read_bytes())
+    return p
+
+
+def test_run_refuses_a_schedule_without_a_media_check(world, tmp_path):
+    p = _schedule_without_media_check(world, tmp_path)
+    called = []
+
+    def factory(*a, **k):
+        called.append(1)
+        raise AssertionError("no worker may launch")
+    out = tmp_path / "new1.json"
+    assert MS.cmd_run(S.run_args(world, "new1", out, schedule=str(p)), live_factory=factory) == MS.EXIT_REFUSED
+    assert not called
+
+
+def test_compare_refuses_a_schedule_without_a_media_check(world, records, tmp_path, capsys):
+    p = _schedule_without_media_check(world, tmp_path)
+    paths = {}
+    for arm in MS.ARMS:
+        paths[arm] = str(S.dump(tmp_path / f"{arm}.json", records[arm]))
+    a = argparse.Namespace(schedule=str(p), proof=str(world["proof"]), out=str(tmp_path / "v.json"),
+                           tokenizer_factory="bench.tests.m87_s1_impl_support:fake_tok", **paths)
+    assert MS.cmd_compare(a, source_reader=world["source_reader"]) == MS.EXIT_REFUSED
+    assert "media" in capsys.readouterr().err and not (tmp_path / "v.json").exists()
+
+
+# ---- V's real tokenizer and config (local HF cache; skipped, named, when absent)
+@pytest.fixture(scope="module")
+def real_tok():
+    try:
+        from transformers import AutoTokenizer
+    except ImportError as e:
+        pytest.skip(f"transformers unavailable: {e}")
+    try:
+        return AutoTokenizer.from_pretrained(MS.W.TOKENIZER, local_files_only=True)
+    except (OSError, ValueError) as e:
+        pytest.skip(f"V's tokenizer is not in the local HF cache: {type(e).__name__}: {e}")
+
+
+@pytest.fixture(scope="module")
+def real_cfg():
+    try:
+        from huggingface_hub import hf_hub_download
+        path = hf_hub_download(MS.W.TOKENIZER, "config.json", local_files_only=True)
+    except Exception as e:  # noqa: BLE001  absent from the local HF cache (or no hub client): skipped, named
+        pytest.skip(f"V's config.json is not in the local HF cache: {type(e).__name__}: {e}")
+    return json.loads(Path(path).read_text())
+
+
+def code_corpus(n_chars: int, seed: int = 7) -> str:
+    rng = random.Random(seed)
+    out, k, size = [], 0, 0
+    while size < n_chars:
+        k += 1
+        s = f"def fn_{k}(a, b):\n    # step {rng.randint(0, 10 ** 6)}\n    return a * {rng.randint(1, 99)} + b\n\n"
+        out.append(s)
+        size += len(s)
+    return "".join(out)[:n_chars]
+
+
+def plant_in_first_window(tok, base: str, tag: str, n: int, literal: str) -> tuple[str, list, int]:
+    """`literal` inserted mid-way into the chat's first seeded window of V's ids of `base`; (text, ids, first offset)."""
+    ids0 = MS.W.encode(tok, base)
+    off0 = first_offset(len(ids0), tag, n)
+    at = len(tok.decode(ids0[: off0 + n // 2]))
+    text = base[:at] + literal + base[at:]
+    ids = MS.W.encode(tok, text)
+    return text, ids, first_offset(len(ids), tag, n)
+
+
+def test_real_tokenizer_refuses_a_window_quoting_image_pad_but_not_placeholder(real_tok, real_cfg):
+    """V's tokenizer encodes `<|image_pad|>` as V's config `image_token_id` (a media id: refused); `<|placeholder|>` is
+    no added token of V (only the processor expands it) and holds no media id of V's config (kept)."""
+    media = MS.media_token_ids(real_cfg)
+    assert media.get("image_token_id") in real_tok.encode("<|image_pad|>", add_special_tokens=False)
+    assert not MS.media_hits(real_tok.encode("<|placeholder|>", add_special_tokens=False), media)
+    n, base = 2000, code_corpus(60_000)
+    text, ids, off = plant_in_first_window(real_tok, base, "Z", n, "<|image_pad|>")
+    assert media["image_token_id"] in ids[off: off + n], "setup: the planted literal is in the first window"
+    code, win, refused = MS.code_window(real_tok, ids, n, MS.SEED_BASE, "Z", media)
+    assert refused and refused[0]["draw"] == 0 and refused[0]["offset"] == off
+    assert refused[0]["media_tokens"].get("image_token_id", 0) >= 1
+    assert win["draw"] > 0 and (win["offset"] + n <= off or win["offset"] >= off + n)
+    assert "<|image_pad|>" not in code and not MS.media_hits(MS.W.encode(real_tok, code), media)
+    text, ids, off = plant_in_first_window(real_tok, base, "Z", n, "<|placeholder|>")
+    code, win, refused = MS.code_window(real_tok, ids, n, MS.SEED_BASE, "Z", media)
+    assert not refused and win["draw"] == 0 and win["offset"] == off and "<|placeholder|>" in code
+
+
+def test_real_tokenizer_freeze_bodies_carry_no_media_id(world, tmp_path, monkeypatch, real_tok, real_cfg):
+    """The whole I2 freeze with V's tokenizer and config on a corpus quoting `<|image_pad|>` inside pressure/Q/t1's first
+    window: that window is refused; no frozen body (nor its templated ids) carries a media id of V's config."""
+    media = MS.media_token_ids(real_cfg)
+    base = code_corpus(1_200_000)
+    text, ids, off = plant_in_first_window(real_tok, base, "Q", N_Q, "<|image_pad|>")
+    assert media["image_token_id"] in ids[off: off + N_Q], "setup: the planted literal is in Q's first window"
+    planted_corpus(monkeypatch, lambda _t: text)
+    out = tmp_path / "s.json"
+    assert MS.cmd_freeze(S.freeze_args(world, out, v_config=real_cfg), tokenizer=real_tok) == MS.EXIT_PASS
+    doc = json.loads(out.read_text())
+    assert any(w["chat"] == "Q" and w["offset"] == off and w["media_tokens"].get("image_token_id")
+               for w in doc["refused_windows"])
+    assert doc["media_check"]["token_ids"] == media
+    sids = MS.load_ids(MS.ids_path(out))[0]
+    for r in doc["requests"]:
+        assert not MS.media_hits(sids[r["id"]], media), r["id"]
+        for m in r["body"]["messages"]:
+            if isinstance(m.get("content"), str):
+                assert not MS.media_hits(MS.W.encode(real_tok, m["content"]), media), r["id"]

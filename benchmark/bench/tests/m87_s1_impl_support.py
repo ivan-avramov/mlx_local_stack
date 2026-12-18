@@ -145,7 +145,8 @@ def write_arm_python(wt: Path, arm: str, **over) -> Path:
 def freeze_args(world: dict, out: Path, **kw):
     import argparse
     d = dict(out=str(out), repo=str(world["repo"]), base="HEAD", vlm_sha=world["forks"]["mlx-vlm"][1],
-             warm_budget_bytes=1_000_000, warm_bytes_per_token=100, tokenizer_factory=None)
+             warm_budget_bytes=1_000_000, warm_bytes_per_token=100, tokenizer_factory=None,
+             v_config=CAP_CFG)                    # Follow-up 9f: V's config (media ids) for the fake tokenizer
     d.update(kw)
     return argparse.Namespace(**d)
 

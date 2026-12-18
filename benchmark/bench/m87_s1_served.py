@@ -88,6 +88,11 @@ holding it and the legacy `prefix_fingerprint` with different values refuses as 
 everything they reach inside mlx_vlm) and refuses (rc 2) when that source differs from the source at any judged arm's
 recorded mlx-vlm pin (`git show` from the submodule's object store, as I1's OLD-reference proof).
 
+I2's schedule (Follow-up 9f, L45): built media-free as I3's roster -- a corpus window whose V-tokenized ids hold a media
+placeholder token id of V's config (`MEDIA_CONFIG_KEYS`) is refused (`refused_windows`) and the chat's next seeded draw
+disjoint from its refused windows taken; every request's templated ids are checked and recorded under `media_check`;
+`run` / `compare` refuse a schedule without a valid one (`schedule_media_problems`).
+
 I3's roster (v0.2.4): S35-P2's committed bodies are not replayed (one holds literal media placeholders, served cold outside
 APC); every chat (A, B, C) is built with S35's builders and sizes from a fresh window of S35's corpus whose V-tokenized
 ids hold no media placeholder token id of V's config (`MEDIA_CONFIG_KEYS`); a window holding one is refused (recorded under
@@ -630,12 +635,36 @@ def lcp(a: list, b: list) -> int:
     return i
 
 
-def code_text(tok, ids_all: list, n: int, seed: int, tag: str) -> str:
-    """A seeded corpus slice of n tokens, decoded (W4's construction at a per-chat offset)."""
+# Follow-up 9f (L45, the S40 class): a corpus window quoting a media placeholder (`<|image_pad|>`) reaches V as the media
+# token and the worker serves the request cold outside APC (no route line). As `freeze-capacity`: a window whose V-tokenized
+# ids hold a media placeholder token id of V's config (`MEDIA_CONFIG_KEYS`) is refused (recorded) and the chat's next
+# seeded draw disjoint from its refused windows taken; the first draw is the fix-8 offset
+MEDIA_WINDOW_TRIES = 200
+
+
+def code_window(tok, ids_all: list, n: int, seed: int, tag: str, media: dict) -> tuple[str, dict, list]:
+    """(decoded text, chosen window, refused windows): a seeded media-free corpus slice of n tokens (W4's construction at
+    a per-chat offset). Keyed on V's config ids (`media`), never on spellings: a literal the tokenizer does not encode as
+    a media id (`<|placeholder|>`, expanded only by the processor) is plain text."""
+    if not media:
+        raise Refused("no media placeholder token id of V's config: the media-free window check cannot be made")
     if len(ids_all) < n + 2:
         raise Refused(f"corpus has {len(ids_all)} tokens, chat {tag} needs {n + 2}")
-    off = random.Random(f"{seed}-{tag}-{n}").randint(0, len(ids_all) - n - 1)
-    return tok.decode(ids_all[off: off + n])
+    key = f"{seed}-{tag}-{n}"
+    rng = random.Random(key)
+    refused = []
+    for draw in range(MEDIA_WINDOW_TRIES):
+        off = rng.randint(0, len(ids_all) - n - 1)
+        if not all(off + n <= w["offset"] or off >= w["offset"] + n for w in refused):
+            continue
+        window = ids_all[off: off + n]
+        hits = media_hits(window, media)
+        if hits:
+            refused.append({"chat": tag, "tokens": n, "seed": key, "draw": draw, "offset": off, "media_tokens": hits})
+            continue
+        return tok.decode(window), {"chat": tag, "tokens": n, "seed": key, "draw": draw, "offset": off}, refused
+    raise Refused(f"chat {tag}: no media-free {n}-token corpus window disjoint from its refused ones in "
+                  f"{MEDIA_WINDOW_TRIES} draws")
 
 
 def pressure_tokens(budget: int, per_token: int) -> int:
@@ -1064,19 +1093,30 @@ def request_body(messages: list, seed: int, sampling: dict) -> dict:
 
 
 def build_schedule(tok, text: str, sampling: dict, budget: int, per_token: int,
-                   template_kwargs: dict | None = None) -> tuple[list, dict, dict]:
+                   template_kwargs: dict | None = None, media: dict | None = None) -> tuple[list, dict, dict]:
     """(requests, ids by request id, facts). Every case of criterion 3 in send order; each request's per-arm expectations
     written from the arms' policies (the table, reviewed after freeze) and the templated prefixes. Multi-turn bodies carry
     placeholders for the served replies; the ids are the nominal ones (every carried reply empty), templated with the
-    worker's template kwargs (`served_template_kwargs`)."""
+    worker's template kwargs (`served_template_kwargs`). Follow-up 9f: every corpus window media-free (`code_window`,
+    keyed on `media`: V's config media token ids) and every request's templated ids checked media-free (facts
+    `windows` / `refused_windows` / `media_requests`)."""
+    if not media:
+        raise Refused(f"V's config names no media placeholder token id ({list(MEDIA_CONFIG_KEYS)}): the media-free "
+                      f"check cannot be made")
     ids_all = W.encode(tok, text)
     npress = pressure_tokens(budget, per_token)
     reqs, ids, problems, facts = [], {}, [], {"pressure_tokens": npress}
     fixed_of = {}
     tkw = template_kwargs
+    windows, refused, checked = {}, [], {}
 
     def code(chat, n):
-        return code_text(tok, ids_all, n, SEED_BASE, chat)
+        key = f"{chat}/{n}"
+        if key not in windows:
+            s, w, r = code_window(tok, ids_all, n, SEED_BASE, chat, media)
+            windows[key] = dict(w, text=s)
+            refused.extend(r)
+        return windows[key]["text"]
 
     def user(chat, n, suffix=Q_SUFFIX):
         return W.PREFIX + code(chat, n) + suffix
@@ -1093,6 +1133,10 @@ def build_schedule(tok, text: str, sampling: dict, budget: int, per_token: int,
         calls = {m["carry_call"] for m in messages if "carry_call" in m}
         nominal = {c: {"content": "", "tool_calls": [TOOL_CALL] if c in calls else []} for c in carried}
         tid = templated_ids(tok, fill_messages(messages, nominal), tools, tkw)
+        hits = media_hits(tid, media)
+        if hits:
+            raise Refused(f"{rid}: its V-tokenized ids hold media placeholder tokens {hits}")
+        checked[rid] = {"tokens": len(tid), "ids_sha256": sha256_bytes(canon(tid)), "media_tokens": 0}
         fixed = lcp(tid, templated_ids(tok, fill_messages(messages, {c: PROBE_REPLY for c in carried}), tools, tkw)) \
             if carried else len(tid)
         if len(tid) + len(carried) * REPLY_SPAN + MAX_TOKENS + LOOKAHEAD > KV_CAP:
@@ -1206,6 +1250,9 @@ def build_schedule(tok, text: str, sampling: dict, budget: int, per_token: int,
     problems += window_overlaps(retained_windows(reqs))
     if problems:
         raise Refused("; ".join(problems))
+    facts["windows"] = {k: {f: v for f, v in w.items() if f != "text"} for k, w in windows.items()}
+    facts["refused_windows"] = refused
+    facts["media_requests"] = checked
     return reqs, ids, facts
 
 
@@ -1359,7 +1406,7 @@ def schedule_problems(doc: dict, ids: dict | None = None) -> list:
         if nxt.get("case") != "cancel" or nxt.get("body", {}).get("messages") != reqs[i]["body"].get("messages"):
             p.append("the cancel is not followed by its retry (the same messages)")
     if p:
-        return p
+        return p + schedule_media_problems(doc, ids)
     dry = dry_route(reqs)
     if dry != doc.get("dry_route"):
         p.append("the recorded dry route model is not the table's")
@@ -1368,6 +1415,39 @@ def schedule_problems(doc: dict, ids: dict | None = None) -> list:
     if wins != doc.get("retained_windows"):
         p.append("the recorded retained-boundary windows are not the requests'")
     p += window_overlaps(wins)
+    return p + schedule_media_problems(doc, ids)       # Follow-up 9f: last, so it never masks another problem
+
+
+def schedule_media_problems(doc: dict, ids: dict | None = None) -> list:
+    """Follow-up 9f: the schedule's media-free proof (as the capacity roster's): V's config media token ids recorded
+    (`MEDIA_CONFIG_KEYS`, its config sha, the tokenizer), every request checked with no media token, its checked count /
+    ids digest = its frozen ones; with `ids`, the frozen ids themselves hold none of the recorded media ids."""
+    mc = doc.get("media_check")
+    if not isinstance(mc, dict):
+        return ["media-free proof missing (a schedule frozen before Follow-up 9f: refreeze)"]
+    p = []
+    tids = mc.get("token_ids")
+    if not (isinstance(tids, dict) and tids and all(isinstance(v, int) and not isinstance(v, bool) for v in tids.values())):
+        p.append(f"media check: V's media token ids {tids!r} not recorded")
+        tids = None
+    if mc.get("config_keys") != list(MEDIA_CONFIG_KEYS) or not isinstance(mc.get("config_sha256"), str) \
+            or not isinstance((mc.get("tokenizer") or {}).get("name"), str):
+        p.append("media check: its config keys / V's config sha / tokenizer are not recorded")
+    checked = mc.get("requests") if isinstance(mc.get("requests"), dict) else {}
+    reqs = doc.get("requests") or []
+    if mc.get("media_free") is not True or set(checked) != {r.get("id") for r in reqs}:
+        p.append("media-free proof not media_free or not covering every request")
+    for r in reqs:
+        rid = r.get("id")
+        c = checked.get(rid) or {}
+        if c.get("media_tokens") != 0 or c.get("tokens") != r.get("prompt_tokens_frozen") \
+                or c.get("ids_sha256") != r.get("ids_sha256"):
+            p.append(f"{rid}: its media-free check is not its frozen ids (count {c.get('tokens')!r} / media "
+                     f"{c.get('media_tokens')!r})")
+        if ids is not None and tids and isinstance(ids.get(rid), list):
+            hits = media_hits(ids[rid], tids)
+            if hits:
+                p.append(f"{rid}: its frozen ids hold media placeholder tokens {hits}")
     return p
 
 
@@ -1405,7 +1485,9 @@ def table_markdown(doc: dict) -> str:
     return "\n".join(lines)
 
 
-def cmd_freeze(a, tokenizer=None) -> int:
+def cmd_freeze(a, tokenizer=None, v_config=None) -> int:
+    """I2's schedule. Follow-up 9f: built media-free with V's config media token ids (`v_config`, else the namespace's
+    `v_config`, else V's committed config.json: `_v_config`), the check recorded under `media_check`."""
     out = Path(a.out)
     try:
         for p in (out, ids_path(out), out.with_name(out.name + ".table.md")):
@@ -1426,10 +1508,18 @@ def cmd_freeze(a, tokenizer=None) -> int:
         tkw = served_template_kwargs(entry)
         text, corpus = W.git_corpus([(repo.parent / "mlx-vlm", vlm, "mlx_vlm"), (repo, base, "benchmark")])
         tok = tokenizer if tokenizer is not None else s34.load_tokenizer(W.TOKENIZER, a.tokenizer_factory)
-        reqs, ids, facts = build_schedule(tok, text, sampling, a.warm_budget_bytes, a.warm_bytes_per_token, tkw)
+        cfg = v_config if v_config is not None else getattr(a, "v_config", None)
+        cfg, cfg_sha = (cfg, sha256_bytes(canon(cfg))) if cfg is not None else _v_config(a)
+        media = media_token_ids(cfg)
+        if not media:
+            raise Refused(f"V's config names no media placeholder token id ({list(MEDIA_CONFIG_KEYS)}): the media-free "
+                          f"check cannot be made")
+        reqs, ids, facts = build_schedule(tok, text, sampling, a.warm_budget_bytes, a.warm_bytes_per_token, tkw, media)
     except (Refused, OSError, ValueError, subprocess.SubprocessError, LookupError, ImportError) as e:
         print(f"REFUSED: {e}", file=sys.stderr)
         return EXIT_REFUSED
+    windows, refused, checked = facts.pop("windows"), facts.pop("refused_windows"), facts.pop("media_requests")
+    tok_rev = s34.snapshot_revision(tok)[0]
     blob = ids_blob(ids)
     doc = {"schema": SCHEMA_SCHEDULE, "model": MODEL, "created": s34.now(), "base": base, "gate_t": GATE_T,
            "pins": {"base": base, "src/mlx-vlm": vlm}, "instrument_defaults": instrument_defaults(),
@@ -1453,7 +1543,15 @@ def cmd_freeze(a, tokenizer=None) -> int:
                       "rule": "3 chats x N x warm bytes per token >= factor x warm budget"},
            "facts": facts, "sampling": {k: sampling.get(k) for k in W.SAMPLING_KEYS + ("enable_thinking",)},
            "sampling_source": f"params_for({MODEL!r}, profile='deployed') on {base[:12]}:{REGISTRY}",
-           "tokenizer": {"name": W.TOKENIZER, "revision": s34.snapshot_revision(tok)[0]}, "corpus": corpus,
+           "tokenizer": {"name": W.TOKENIZER, "revision": tok_rev}, "corpus": corpus,
+           "windows": windows, "refused_windows": refused,
+           "media_check": {"rule": "every corpus window's V-tokenized ids and every request's templated ids (the worker's "
+                                   "template kwargs, generation prompt, nominal carried replies) hold no media "
+                                   "placeholder token id of V's config; a window holding one is refused and the chat's "
+                                   "next seeded draw disjoint from its refused windows taken",
+                           "config_keys": list(MEDIA_CONFIG_KEYS), "token_ids": media, "config_sha256": cfg_sha,
+                           "tokenizer": {"name": W.TOKENIZER, "revision": tok_rev}, "requests": checked,
+                           "media_free": True},
            "ids_file": {"name": ids_path(out).name, "sha256": sha256_bytes(blob)}, "cases": list(CASES),
            "case_expect": case_expect(), "requests": reqs, "dry_route": dry_route(reqs),
            "retained_windows": retained_windows(reqs),
