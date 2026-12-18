@@ -5,7 +5,6 @@ Select local LLMs for 256K agentic coding on the M5 Max 64GB; prioritize quality
 ## Authority and required reading
 
 - This file overrides conflicting project docs. Date corrections when authorized.
-- On request for the roadmap, show the plan table from the handoff's plan map (kept current each session).
 - Before campaign work, read `docs/handoff.md`, then `docs/PLAN.md` (sole queue; no JSON mirror) and `docs/open-questions.md`. Rewrite the one handoff each session; add judgement calls immediately to open questions; retain closed items.
 - Before benchmarks/analysis, read `docs/metrics.md`, `docs/box-notes.md`, `benchmark/README.md`, and `docs/regrade-vs-rerun-guideline.md`. Regrade; rerun only what regrading cannot recover.
 - Before serving/configuration changes, read `docs/serving-path.md` and `docs/box-notes.md`. Current picks/evidence: `README.md`; deployed parameters: `main_models.yaml`. Never restore historical defaults. Index: `docs/README.md`; results: `docs/campaign-results.md`; history: `docs/lab-notebook.md`.
