@@ -1,6 +1,6 @@
 # R1 served identity: does the release change what each served model answers?
 
-Version 0.2 (2026-12-18, designer, session 42; v0.2: two full-length fixtures per model, the operator's question on the cap; four-eyes LIGHT — a benchmark instrument, off the served data path; its verdicts
+Version 0.3 (2026-12-18, designer, session 42; v0.3: verdicts judged per fixture, the tool-call digest, the task model's served path — checker delivery 1; v0.2: two full-length fixtures per model (C473); four-eyes LIGHT — a benchmark instrument, off the served data path; its verdicts
 decide which certifications carry over to the R1 bump). Authority: C468 (3), C469; template: `docs/specs/s37-m86-w4-served.md`
 (the M86 W4 served instrument, `benchmark/bench/m86_w4_served.py`); fixture policy after C77 / C84.
 
@@ -10,8 +10,8 @@ For every model the shipped registry serves, show through the stack as it ships 
 127.0.0.1:8000, APC off, as the daily driver serves today) whether release R1 changes its served responses on its certified
 prompt shapes. A model whose responses are identical carries its certifications over to the bump; a model with a difference
 gets targeted recertification of the affected axes (listed by the verdict) before the bump. **Level of the identity claim:
-served response identity** — sha256 of the raw reasoning and content fields, the completion and prompt token counts and the
-finish reason (the chat API returns no token ids). Identity under the stated `max_tokens` caps, plus two full-length generations
+served response identity** — sha256 of the raw reasoning, content and tool-call fields, the completion and prompt token counts
+and the finish reason (the chat API returns no token ids). Identity under the stated `max_tokens` caps, plus two full-length generations
 per model.
 
 ## Arms
@@ -29,12 +29,15 @@ verified before any request, stopped via the arm's `scripts/stack_stop.sh`, `:80
 ## Models and fixtures (frozen before any router, hashed)
 
 Every model of the registry (today six, the task model included), each exactly as shipped (predictor state, KV settings,
-`generation_defaults`). Per model:
+`generation_defaults`). The task model is served as `runserver.sh` serves it (its own server on :8092, launched from the arm
+worktree, ownership checked on that listener); its deployed `max_tokens` is 512, so its full-length fixtures run at 512
+(labelled) and its long fixture follows its 30K cap. Per model:
 
 - **Certified prompt shapes (C77's policy):** three seeded-random items from each of Math500, HumanEvalPlus, MBPPPlus and the
   prose corpus (12), request bodies built by the harness's own request builder for that bench, sampling
-  `params_for(model, profile="deployed")`, an explicit per-item seed (`rowschema.sample_seed`), thinking as deployed with the
-  budget the harness resolves for the cap; `max_tokens` 4096.
+  `params_for(model, profile="deployed")`, an explicit per-item seed (`rowschema.sample_seed`), thinking as deployed: the request carries the
+  deployed `thinking_budget` with the `max_tokens` override, as the harness sends it, and the server's resolved budget is
+  recorded per fixture (a change between arms is a difference); `max_tokens` 4096.
 - **Tool call:** one request with a tool schema whose deployed answer is a tool call (the C84 tool smoke's shape), `max_tokens`
   4096.
 - **Vision (vision models only):** one `visionqa_v1` item with its real image, `max_tokens` 4096.
@@ -54,12 +57,17 @@ long one repeated in a second, independent worker process of the same arm (unloa
 by the worker's `/health` and the router's worker status; a changed worker pid, a transport / HTTP error or a malformed response
 aborts the attempt without a verdict (nonzero; the arm's record goes to `<out>.aborted.json`).
 
-## Verdicts (`compare`, per model)
+## Verdicts (`compare`, per model, judged per fixture)
+
+A fixture is *stable* when its repeat (where it has one) matches in each arm; the model's determinism is shown when every
+repeated fixture is stable.
 
 - **IDENTICAL:** every fixture's digests and token counts equal across arms, every repeated fixture stable within each arm.
-- **DIFFERENT:** a fixture with stable repeats differs across arms (or any fixture's prompt tokens differ: an input change);
+- **DIFFERENT:** any stable repeated fixture differs across arms, or an unrepeated fixture differs while the model's
+  determinism is shown, or any fixture's prompt tokens differ (an input change) — whatever other fixtures show;
   the verdict lists the fixtures, their bench (the axis to recertify), and the first differing character offset of each field.
-- **INCONCLUSIVE:** a repeat is unstable, or a precondition fails (`cached_tokens > 0`, a missing field); never a pass.
+- **INCONCLUSIVE:** no DIFFERENT fixture, and a repeat is unstable or a precondition fails (`cached_tokens > 0`, a missing
+  field); never a pass. Every verdict lists the unstable and the differing fixtures.
 - The sensitivity fixture must differ (else the run is INVALID: the instrument cannot see a difference).
 
 ## Run discipline
