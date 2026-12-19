@@ -604,9 +604,16 @@ def literal_spellings(tok, processor=None) -> list:
 
 
 def default_processor(hf_path: str):
-    """v0.4.2 (Sol 9): the model snapshot's own processor (local files only, never a download)."""
-    from transformers import AutoProcessor  # lazy
-    return AutoProcessor.from_pretrained(hf_path, local_files_only=True)
+    """v0.4.2 (Sol 9): the model snapshot's own processor (local files only, never a download), loaded as the served
+    worker loads it (L57): the model class is resolved first (`mlx_vlm.utils.get_model_and_args`, which registers the
+    fork's processor classes), then `AutoProcessor` on the local snapshot."""
+    from huggingface_hub import snapshot_download  # lazy
+    from mlx_vlm.utils import get_model_and_args, load_config
+    from transformers import AutoProcessor
+
+    path = hf_path if Path(hf_path).is_dir() else snapshot_download(hf_path, local_files_only=True)
+    get_model_and_args(load_config(path))
+    return AutoProcessor.from_pretrained(path, local_files_only=True)
 
 
 def payload_strings(body) -> list:
@@ -1103,7 +1110,7 @@ def cmd_freeze(a, tokenizer_for=None, loader=None, recertify=None, processor_for
             else:
                 try:
                     proc = processor_for(s["hf_path"])
-                    procs[s["model"]] = {"loaded": True, "class": type(proc).__name__}
+                    procs[s["model"]] = {"loaded": True, "class": type(proc).__name__, "module": type(proc).__module__}
                 except Exception as e:  # noqa: BLE001 — any failure: a vision model refuses, a text model records it
                     if s["vision"]:
                         raise Refused(f"{s['model']}: the snapshot's processor did not load ({type(e).__name__}); a "
