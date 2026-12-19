@@ -127,9 +127,7 @@ def test_exact_findings_pass_from_arbitrarily_named_local_copy_with_current_rece
     {"remote": "other"},
     {"repo": "mlx-serve"},
     {"repo": "stack"},
-    {"ref": "refs/heads/topic"},
-    {"ref": "refs/tags/upstream"},
-])
+])  # C470: refs/heads/topic and refs/tags/* are in scope now (test_c470_fork_scan.py)
 def test_exception_scope_mismatch_preserves_every_original_finding(case, overrides):
     _receipt(case, repo=overrides.get("repo", "mlx-vlm"))
     assert _check(case, **overrides) == case["findings"]

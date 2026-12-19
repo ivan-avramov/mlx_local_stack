@@ -87,6 +87,12 @@ MLX_VLM_UPSTREAM_SCAN_EXCEPTIONS = {
     "e5fea63fe65a31d740fbf72911d468ce3ac9d832": "0236b05b4ae8d60963312ed619b229683adb8e240947020fad54e72a848dcdc8",
     "fb8a76b7e287d314bcf9621b2d0337c5ea7cb3b2": "9af84f3f1d1e275bb759169894a31aa3ba4723408698141bcf48fe6576ca5b9c",
 }
+# C470: approved scanner finding fingerprints for the fork's own commits (code false positives; records cite them, C420).
+MLX_VLM_FORK_SCAN_EXCEPTIONS = {
+    "274a5fe0c2944f1549af219836809e2eaeb8e627": "a5a398a3f4e923dae97a8e3c9d3f911fa35a20e23befdbfbaaf8c11b7c4f9170",
+    "f98644e5668d8721523d43b23a997117f2eed024": "800c8c91bf01b63d9626b62eab60a76c09684697add93741ae98ea1d4b699082",
+    "df2439f0bc85a304746d9cc0468272e358cfc307": "dd07ea7e0d93cc546f8040b9fbfb266911b1247d6658e3ad0f463bb48955ee4c",
+}
 AUDITS = ("check_upstream_parity.py", "check_upstream_symbols.py", "check_upstream_deletions.py", "check_fork_markers.py",
           "check_dead_helpers.py", "check_body_divergence.py", "check_upstream_registries.py", "check_call_arguments.py")
 GITLINKS = {"src/mlx-vlm": "mlx-vlm", "src/mlx-serve": "mlx-serve"}
@@ -1549,9 +1555,8 @@ def check_lines(repo, repo_dir, remote, lines, *, gate_dir, digest_for, forks=No
         ref_out, shown = [], None
         evidence = repo == "stack" and remote_ref == EVIDENCE_REF  # P447: data — PII only
         exceptions = None
-        if (repo == "mlx-vlm" and remote == "origin" and remote_url in MLX_VLM_ORIGIN_URLS
-                and remote_ref == "refs/heads/main"):
-            exceptions = MLX_VLM_UPSTREAM_SCAN_EXCEPTIONS
+        if repo == "mlx-vlm" and remote == "origin" and remote_url in MLX_VLM_ORIGIN_URLS:  # C470: every origin ref
+            exceptions = {**MLX_VLM_UPSTREAM_SCAN_EXCEPTIONS, **MLX_VLM_FORK_SCAN_EXCEPTIONS}
         ref_out += _scan(repo_dir, introduced(repo_dir, remote, sha, exclude_evidence=remote_ref != EVIDENCE_REF),
                          naming=not evidence, exceptions=exceptions)
         if repo == "stack" and remote_ref.startswith("refs/tags/"):
