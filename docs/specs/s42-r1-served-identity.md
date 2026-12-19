@@ -1,6 +1,6 @@
 # R1 served identity: does the release change what each served model answers?
 
-Version 0.3.1 (2026-12-18, designer, session 42; v0.3.1: a cache-hit fixture is never attributed (checker delivery 2); v0.3: verdicts judged per fixture, the tool-call digest, the task model's served path — checker delivery 1; v0.2: two full-length fixtures per model (C473); four-eyes LIGHT — a benchmark instrument, off the served data path; its verdicts
+Version 0.4 (2026-12-18, designer, session 42; v0.4: panel round 1 (`$STACK_WORKDIR/reviews/s42/r1id-change-r1/`) — served-code and configuration proof, a carry-over decision separate from the observed match; v0.3.1: a cache-hit fixture is never attributed (checker delivery 2); v0.3: verdicts judged per fixture, the tool-call digest, the task model's served path — checker delivery 1; v0.2: two full-length fixtures per model (C473); four-eyes LIGHT — a benchmark instrument, off the served data path; its verdicts
 decide which certifications carry over to the R1 bump). Authority: C468 (3), C469; template: `docs/specs/s37-m86-w4-served.md`
 (the M86 W4 served instrument, `benchmark/bench/m86_w4_served.py`); fixture policy after C77 / C84.
 
@@ -70,6 +70,34 @@ repeated fixture is stable.
   field); never a pass. Every verdict lists the unstable and the differing fixtures. A fixture that itself reports `cached_tokens > 0`
   is listed but never attributed (a cache hit explains its difference).
 - The sensitivity fixture must differ (else the run is INVALID: the instrument cannot see a difference).
+
+## Proof of what was served (v0.4)
+
+- **Served code = proven code:** before any request and again at exit, each arm's submodule checkouts equal the proof's
+  gitlinks; the arm environment's installed `mlx_vlm` / `mlx_serve` resolve under that arm worktree's `src/`; the router and
+  worker (and the task server) run the arm environment's interpreter; launch environments carry no uv project / environment,
+  `VIRTUAL_ENV` or `PYTHONPATH` override (cleared after `.env` is sourced). A mismatch refuses (before launch) or aborts.
+- **Served configuration equal across arms:** per model and process, the worker's argv and runtime report (model path,
+  predictor kind and model, KV settings) are recorded; a cross-arm difference (beyond the arm's own path prefix) makes that
+  model DIFFERENT with reason `configuration`. The task server's argv is the one `runserver.sh` defines at the base (a test
+  pins the equality).
+- **Bodies:** each row records the sha256 of the bytes actually sent; fixtures record any loader / tokenizer factory used,
+  and a run with one is non-certifying.
+- **Rows decide:** `compare` derives preconditions from each row's values (never a stored list); the sensitivity pair and the
+  repeats that show determinism must be clean rows; every matched observation (process 1 and 2) is compared across arms and
+  each difference names its process; digests preserve field presence and JSON value (absent ≠ null ≠ ""); a response with
+  no reasoning, no content and no tool call aborts; records made by different instrument versions are refused.
+- **Tool coverage:** when `today`'s tool fixture is not a call to the intended tool, that model's tool axis is listed as
+  uncovered (not a difference; the operator decides that axis).
+- **Thinking budget:** the server reports no resolved budget; the recorded value is the harness's resolution, and the
+  clamp code is checked in source between the two pins (unchanged for R1: ratio 0.8, same headroom cap — designer, S42).
+
+## Carry-over decision (v0.4)
+
+Per model, `carry_over` is true only when its verdict is IDENTICAL, every frozen fixture of the model was observed, the
+sensitivity fixture differs, the run is not a smoke and not non-certifying, and every model of the proven registry is in
+the records; it names the covered axes (an uncovered tool axis excluded). A smoke compare writes overall `SMOKE` with its own
+exit code and never a carry-over; an INVALID run carries nothing over.
 
 ## Run discipline
 
