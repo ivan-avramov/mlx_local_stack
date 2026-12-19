@@ -636,3 +636,15 @@ def test_the_s35_record_names_stay_checked_outside_their_directory_S35_P14(path)
     """S35-P14 (Sol P1 cold read): the exemption is the exact directory + file names, never the names anywhere."""
     diff = f"+++ b/{path}\n@@ -0,0 +1 @@\n+optiq regressed\n"  # allow-shorthand: the test names the banned form
     assert {v.path for v in MN.diff_violations(diff)} == {path}
+
+
+def test_the_r1_identity_s42_fixtures_are_DATA_not_prose_L59():
+    """L59: the certifying R1 identity run's frozen fixtures quote the certified corpora and mlx-vlm source verbatim (the
+    long fixture's code slice); exactly that file is data. The generated readout and the verdict beside it stay checked."""
+    d = "benchmark/results/r1/identity/s42"
+    diff = (f"+++ b/{d}/fixtures.json\n@@ -0,0 +1 @@\n+\"content\": \"the 6bit variant\"\n"
+            f"+++ b/{d}/README.md\n@@ -0,0 +1 @@\n+the 6bit variant\n"
+            f"+++ b/{d}/verdict.json\n@@ -0,0 +1 @@\n+\"the 6bit variant\"\n"
+            f"+++ b/{d}/full-r1-x.json\n@@ -0,0 +1 @@\n+\"the 6bit variant\"\n")
+    found = MN.diff_violations(diff)
+    assert sorted({v.path for v in found}) == [f"{d}/README.md", f"{d}/full-r1-x.json", f"{d}/verdict.json"]
