@@ -1,4 +1,25 @@
-"""R1 served identity instrument (spec `docs/specs/s42-r1-served-identity.md` v0.4.1; template `bench.m86_w4_served`).
+"""R1 served identity instrument (spec `docs/specs/s42-r1-served-identity.md` v0.4.2; template `bench.m86_w4_served`).
+
+v0.4.2 (Provenance of the instrument and its oracles):
+  instrument    freeze records the instrument checkout (`instrument`: commit, uncommitted changes under benchmark/
+                -- tracked or untracked) and the snapshot of INSTRUMENT_FILES (the measurement helpers, hashed when the
+                instrument loads); `run` refuses when those files changed since loading and aborts when they change before
+                exit; every record carries the snapshot (`instrument_sha256` = its combined hash).
+  certifying    derived by compare from the fixtures' recorded facts (`certification_problems`): no factory, a clean
+                committed instrument checkout and V's sensitivity control; another `--sensitivity-model` is diagnostic
+                only. Each problem is a carry-over reason; freeze records them as `non_certifying_reasons`.
+  reasoning     `reasoning` and `reasoning_content` are separate fields (presence and value), each with its digest.
+  tool axis     covered only when today's call is a `function` call to the frozen tool carrying every required
+                parameter of its schema (baseline only; r1 losing it stays a difference).
+  quoted        the probe reports its interpreter prefix and recertify_request's module file, which must lie in the arm's
+                `.venv` / `src/mlx-vlm` (else refusal); each count's `expected_source` names the arm, head and gitlinks
+                that computed it (checked against the proof); a quoted PASS needs clean rows (else UNCLEAN: no verdict
+                effect, no carry-over; a count mismatch stays DIFFERENT `quoted-encoding`).
+  literal-free  only the URL of an `image_url` / `video_url` part is exempt from the scan; media spellings also come from
+                the snapshot's own processor (AutoProcessor, local files; `--processor-factory` seam): a vision model
+                whose processor does not load refuses.
+  runtime       the workers' /health configuration (HEALTH_CONFIG_KEYS without HEALTH_VOLATILE_KEYS: predictor, KV /
+                attention mode, context, parser, batching, APC) is compared across arms like argv (`configuration`).
 
 v0.4.1 (Models and fixtures: Literal-free, Quoted):
   literal-free  every fixture but `quoted` holds no spelling of its model's added / special tokens or media tokens
@@ -202,9 +223,22 @@ EST_PREFILL_TPS, EST_DECODE_TPS, EST_FULL_TOKENS = 300.0, 20.0, 16384
 LOAD_TIMEOUT = 900.0
 WATCH_EVERY_S = 300
 VALID_FINISH = ("stop", "length", "tool_calls")
-IDENTITY_KEYS = ("completion_tokens", "content_sha256", "finish_reason", "prompt_tokens", "reasoning_sha256",
-                 "tool_calls_sha256")
-RAW_FIELDS = ("reasoning", "content", "tool_calls")
+IDENTITY_KEYS = ("completion_tokens", "content_sha256", "finish_reason", "prompt_tokens", "reasoning_content_sha256",
+                 "reasoning_sha256", "tool_calls_sha256")
+# v0.4.2 (Sol 5): every reasoning wire key is its own field (presence and value), never a first-non-null alias
+RAW_FIELDS = ("reasoning", "reasoning_content", "content", "tool_calls")
+TEXT_FIELDS = ("reasoning", "reasoning_content")
+# v0.4.2 (Sol 10): the files that define this instrument's measurement semantics, hashed when it loads (the snapshot every
+# record carries), again at run start and at exit
+INSTRUMENT_FILES = ("r1_identity.py", "m86_w4_served.py", "s34_carry_over.py", "generate.py", "benchmarks.py",
+                    "rowschema.py", "model_params.py", "convergence.py", "stack_smoke.py", "paths.py")
+# v0.4.2 (Sol 9): the only strings the literal-free scan exempts -- the URL of a typed media part
+MEDIA_PART_TYPES = ("image_url", "video_url")
+# v0.4.2 (Sol 2): the worker /health keys that describe its configuration (substring match on the key); the volatile
+# ones (status, readiness, preload / load progress, per-process counters) are never configuration
+HEALTH_CONFIG_KEYS = ("kv", "draft", "predictor", "mtp", "tq4", "attention", "context", "tool_parser", "batching", "apc",
+                      "adapter", "loaded_model", "quant", "prefill")
+HEALTH_VOLATILE_KEYS = ("count", "progress", "preload", "status", "ready", "distributed", "uptime", "requests")
 TOOL_USER = "What's the weather in Paris right now? Use the tool."        # bench.stack_smoke.case_tool_continuation turn 1
 EXIT_OK, EXIT_ABORT, EXIT_REFUSED, EXIT_DIFFERENT, EXIT_INCONCLUSIVE, EXIT_INVALID, EXIT_INCOMPLETE = 0, 1, 2, 3, 4, 5, 6
 EXIT_SMOKE = 7                                 # v0.4 (Sol 4 / GLM 4): a smoke compare, never a certification verdict
@@ -225,6 +259,65 @@ def load_json_sha(path) -> tuple[dict, str]:
 
 def write_new(path: Path, doc) -> None:
     W.write_new(path, doc)
+
+
+def instrument_hashes() -> dict:
+    """v0.4.2 (Sol 10): {file name: sha256} of the instrument files (beside this module) as they are on disk now."""
+    here = Path(__file__).resolve().parent
+    return {f: (sha256_file(here / f) if (here / f).exists() else None) for f in INSTRUMENT_FILES}
+
+
+def instrument_snapshot(files: dict) -> dict:
+    return {"files": dict(files), "sha256": sha256_bytes(canon(files))}
+
+
+INSTRUMENT = instrument_snapshot(instrument_hashes())      # taken once, when the instrument loads
+
+
+def instrument_drift() -> list:
+    """The instrument files whose on-disk hash is no longer the loaded snapshot's."""
+    now = instrument_hashes()
+    return sorted(f for f in set(now) | set(INSTRUMENT["files"]) if now.get(f) != INSTRUMENT["files"].get(f))
+
+
+def instrument_provenance(root) -> dict:
+    """v0.4.2 (Sol 3): the instrument checkout -- its commit and whether anything under benchmark/ is uncommitted
+    (tracked changes or untracked files: a local wrapper is a change)."""
+    root = Path(root)
+
+    def git(*args):
+        r = subprocess.run(["git", *args], cwd=str(root), capture_output=True, text=True, timeout=120)
+        if r.returncode != 0:
+            raise Refused(f"instrument checkout {portable(root)}: git {args[0]} failed (rc {r.returncode})")
+        return r.stdout
+    try:
+        commit = git("rev-parse", "HEAD").strip()
+        dirty = [ln for ln in git("status", "--porcelain", "--untracked-files=all", "--", "benchmark/").splitlines()
+                 if ln.strip()]
+    except (OSError, subprocess.SubprocessError) as e:
+        raise Refused(f"instrument checkout {portable(root)}: {type(e).__name__}") from e
+    return {"commit": commit, "dirty": bool(dirty), "dirty_files": len(dirty), "root": portable(root)}
+
+
+def certification_problems(fdoc: dict) -> list:
+    """v0.4.2 (Sol 3, Sol 4): why frozen fixtures cannot certify, from their recorded facts -- a test factory, an instrument
+    checkout with uncommitted changes under benchmark/ or no recorded commit, a sensitivity control other than V's."""
+    p = []
+    fac = fdoc.get("factories") or {}
+    if fdoc.get("non_certifying") or any(v is not None for v in fac.values()):
+        p.append(f"non-certifying fixtures (factories {fac})")
+    inst = fdoc.get("instrument")
+    if not isinstance(inst, dict):
+        p.append("the fixtures record no instrument checkout")
+    else:
+        if inst.get("dirty") is not False:
+            p.append(f"frozen from an instrument checkout with uncommitted changes under benchmark/ "
+                     f"({inst.get('dirty_files')} files)")
+        if not inst.get("commit"):
+            p.append("the fixtures record no instrument commit")
+    if fdoc.get("sensitivity_model") != V_MODEL:
+        p.append(f"sensitivity control {fdoc.get('sensitivity_model')!r} is not {V_MODEL}'s (diagnostic only)")
+    return p
 
 
 def instrument_defaults() -> dict:
@@ -484,19 +577,25 @@ def sorted_ids(items: list, bench: str) -> list:
     return sorted(ids)
 
 
-def literal_spellings(tok) -> list:
+def literal_spellings(tok, processor=None) -> list:
     """v0.4.1 (Literal-free): every spelling of the model's added / special tokens and its processor's media tokens, read
     from the model's own tokenizer (added vocab, `added_tokens_decoder`, `all_special_tokens`) and the media attributes of
-    the tokenizer and of its `processor` / `image_processor` where present. Sorted; empty spellings dropped."""
+    the tokenizer, of its `processor` / `image_processor` where present and (v0.4.2, Sol 9) of the processor loaded from
+    the model snapshot itself (`processor`, and its own tokenizer). Sorted; empty spellings dropped."""
     s: set = set()
-    try:
-        s |= {k for k in (tok.get_added_vocab() or {})}
-    except (AttributeError, TypeError, ValueError):
-        pass
-    for v in (getattr(tok, "added_tokens_decoder", None) or {}).values():
-        s.add(v if isinstance(v, str) else getattr(v, "content", None))
-    s |= set(getattr(tok, "all_special_tokens", None) or [])
-    for holder in (tok, getattr(tok, "processor", None), getattr(tok, "image_processor", None)):
+    holders = [tok, getattr(tok, "processor", None), getattr(tok, "image_processor", None), processor,
+               getattr(processor, "image_processor", None), getattr(processor, "tokenizer", None)]
+    for t in (tok, getattr(processor, "tokenizer", None)):
+        if t is None:
+            continue
+        try:
+            s |= {k for k in (t.get_added_vocab() or {})}
+        except (AttributeError, TypeError, ValueError):
+            pass
+        for v in (getattr(t, "added_tokens_decoder", None) or {}).values():
+            s.add(v if isinstance(v, str) else getattr(v, "content", None))
+        s |= set(getattr(t, "all_special_tokens", None) or [])
+    for holder in holders:
         for a in MEDIA_ATTRS:
             v = getattr(holder, a, None) if holder is not None else None
             if isinstance(v, str):
@@ -504,17 +603,30 @@ def literal_spellings(tok) -> list:
     return sorted(x for x in s if isinstance(x, str) and x)
 
 
+def default_processor(hf_path: str):
+    """v0.4.2 (Sol 9): the model snapshot's own processor (local files only, never a download)."""
+    from transformers import AutoProcessor  # lazy
+    return AutoProcessor.from_pretrained(hf_path, local_files_only=True)
+
+
 def payload_strings(body) -> list:
-    """Every client string of a body: message contents (text parts) and tool schemas; image data URLs excluded."""
+    """Every client string of a body: message contents (text parts) and tool schemas. v0.4.2 (Sol 9): only the `url` of a
+    typed media part (`{"type": "image_url" | "video_url", <type>: {"url": ...}}`) is exempt; any other string, a text
+    beginning with `data:` included, is scanned."""
     out: list = []
 
     def walk(x):
         if isinstance(x, str):
-            if not x.startswith("data:"):
-                out.append(x)
+            out.append(x)
         elif isinstance(x, dict):
-            for v in x.values():
-                walk(v)
+            t = x.get("type")
+            for k, v in x.items():
+                if t in MEDIA_PART_TYPES and k == t and isinstance(v, dict):
+                    walk({kk: vv for kk, vv in v.items() if kk != "url"})
+                elif t in MEDIA_PART_TYPES and k == t and isinstance(v, str):
+                    continue                    # the part's URL given as a bare string
+                else:
+                    walk(v)
         elif isinstance(x, (list, tuple)):
             for v in x:
                 walk(v)
@@ -676,10 +788,14 @@ def fixtures_problems(doc: dict) -> list:
     if not models:
         return ["no models"]
     fac = doc.get("factories")
-    if not (isinstance(fac, dict) and sorted(fac) == ["loader", "recertify", "tokenizer"]):
-        p.append(f"factories {fac!r} (need the tokenizer / loader / recertify factory record)")
-    elif doc.get("non_certifying") is not any(v is not None for v in fac.values()):
+    if not (isinstance(fac, dict) and {"loader", "recertify", "tokenizer"} <= set(fac)
+            and set(fac) <= {"loader", "recertify", "tokenizer", "processor"}):
+        p.append(f"factories {fac!r} (need the tokenizer / loader / recertify [/ processor] factory record)")
+    elif any(v is not None for v in fac.values()) and doc.get("non_certifying") is not True:
+        # v0.4.2: a factory implies non-certifying; non-certifying may have further recorded reasons (Sol 3, Sol 4)
         p.append(f"non_certifying {doc.get('non_certifying')!r} does not follow the factories {fac}")
+    elif not isinstance(doc.get("non_certifying"), bool):
+        p.append(f"non_certifying {doc.get('non_certifying')!r}")
     ra = doc.get("recertify_arms")
     if not (isinstance(ra, dict) and TODAY in ra and len(ra) >= 2 and all(isinstance(v, dict) and v.get("head")
                                                                        for v in ra.values())):
@@ -761,7 +877,8 @@ if len(mods) != 1:
     print(json.dumps({"available": True, "error": "recertify_request defined in %s" % mods}))
     sys.exit(0)
 inp = json.loads(sys.stdin.read())
-fn = importlib.import_module(mods[0]).recertify_request
+mod = importlib.import_module(mods[0])
+fn = mod.recertify_request
 md = inp["model"]
 if not pathlib.Path(md).exists():
     try:  # the registry's repo id -> its local snapshot (never a download)
@@ -772,8 +889,27 @@ if not pathlib.Path(md).exists():
 r = fn(inp["body"], md)
 get = (lambda k: r[k]) if isinstance(r, dict) else (lambda k: getattr(r, k))
 print(json.dumps({"available": True, "module": mods[0], "signature": str(inspect.signature(fn)),
+                  "module_file": getattr(mod, "__file__", None), "fn_file": inspect.getsourcefile(fn),
+                  "executable": sys.executable, "prefix": sys.prefix,
                   "today_ids": len(list(get("today_ids"))), "new_ids": len(list(get("new_ids")))}))
 """
+
+
+def recertify_provenance_problems(arm: str, out: dict, wt: Path) -> list:
+    """v0.4.2 (Sol 7): the probe ran the arm's own interpreter (sys.prefix = `<arm>/.venv`) and recertify_request came
+    from the arm's own mlx-vlm checkout (`<arm>/src/mlx-vlm`)."""
+    p = []
+    if os.path.realpath(str(out.get("prefix") or "")) != os.path.realpath(wt / ".venv"):
+        p.append(f"{arm}: the recertify probe ran the interpreter of {portable(out.get('prefix'))}, not the arm's .venv")
+    src = os.path.realpath(wt / "src" / "mlx-vlm")
+    for k in ("module_file", "fn_file"):
+        f = out.get(k)
+        if k == "fn_file" and f is None:
+            continue
+        rf = os.path.realpath(str(f or ""))
+        if not f or not (rf == src or rf.startswith(src + os.sep)):
+            p.append(f"{arm}: recertify_request's {k} {portable(f)} lies outside the arm's src/mlx-vlm")
+    return p
 
 
 def recertify_probe(arm: str, wt, hf_path: str, body: dict):
@@ -801,7 +937,12 @@ def recertify_probe(arm: str, wt, hf_path: str, body: dict):
         return None
     if out.get("error"):
         raise Refused(f"{arm}: {out['error']}")
-    return {k: out[k] for k in ("today_ids", "new_ids", "module", "signature")}
+    bad = recertify_provenance_problems(arm, out, wt)
+    if bad:
+        raise Refused("; ".join(bad))
+    return {"today_ids": out["today_ids"], "new_ids": out["new_ids"], "module": out["module"],
+            "signature": out["signature"], "module_file": portable(out["module_file"]),
+            "executable": portable(out.get("executable")), "prefix": portable(out.get("prefix"))}
 
 
 def freeze_arms(arms_dir: Path, base: str, label: str) -> dict:
@@ -829,16 +970,22 @@ def quoted_expectations(arms: dict, label: str, recertify, hf_path: str, body: d
     if not primary:
         raise Refused(f"the {label} arm's mlx_vlm has no recertify_request (the quoted fixture's counts come from it)")
     exp, src = {}, {}
+
+    def source(frm: str, field: str, note: str) -> dict:
+        # v0.4.2 (Sol 7): each count is bound to the arm that computed it -- its head, gitlinks and the probe's code
+        r = res[frm]
+        return {"arm": frm, "field": field, "head": arms[frm]["head"], "gitlinks": dict(arms[frm]["gitlinks"]),
+                **{k: r.get(k) for k in ("module", "signature", "module_file", "prefix") if k in r}, "note": note}
     for a, r in res.items():
         if a == TODAY:
             if r:
-                exp[a], src[a] = r["today_ids"], "today arm environment: recertify_request today_ids"
+                exp[a], src[a] = r["today_ids"], source(TODAY, "today_ids", "today arm environment")
             else:
                 exp[a] = primary["today_ids"]
-                src[a] = (f"{label} arm environment: recertify_request today_ids (the today arm's mlx_vlm has no "
-                          "recertify_request)")
+                src[a] = source(label, "today_ids", f"{label} arm environment (the today arm's mlx_vlm has no "
+                                "recertify_request)")
         elif r:
-            exp[a], src[a] = r["new_ids"], f"{a} arm environment: recertify_request new_ids"
+            exp[a], src[a] = r["new_ids"], source(a, "new_ids", f"{a} arm environment")
         else:
             raise Refused(f"the {a} arm's mlx_vlm has no recertify_request")
     return exp, src, res
@@ -859,6 +1006,19 @@ def quoted_expectation_problems(fdoc: dict, proof: dict, labels: list) -> list:
             q = next((f for f in m.get("fixtures") or [] if f.get("id") == "quoted"), {})
             if lbl not in (q.get("expected_prompt_tokens") or {}):
                 p.append(f"{m.get('model')}: no expected quoted count for {lbl}")
+                break
+            # v0.4.2 (Sol 7): the count's source arm (today's may come from the r1 arm) is a proven arm, at its head
+            # (an arm outside this proof -- today's count from the freeze's --r1-label arm when another r1-type arm is
+            # compared -- is held to the frozen recertify_arms record)
+            s = (q.get("expected_source") or {}).get(lbl)
+            frm = s.get("arm") if isinstance(s, dict) else None
+            parm = ((proof.get("arms") or {}).get(frm) if frm in labels else ra.get(frm)) or {}
+            if not isinstance(s, dict) or not (frm == lbl or (lbl == TODAY and frm in ra)):
+                p.append(f"{m.get('model')}: the quoted count for {lbl} names no valid source arm ({s!r:.80})")
+                break
+            if s.get("head") != parm.get("head") or s.get("gitlinks") != parm.get("gitlinks"):
+                p.append(f"{m.get('model')}: the quoted count for {lbl} was computed on {frm} "
+                         f"{str(s.get('head'))[:12]}, not its proven head / gitlinks")
                 break
     return p
 
@@ -881,7 +1041,7 @@ def _factory(spec: str | None):
     return getattr(importlib.import_module(mod), attr)
 
 
-def cmd_freeze(a, tokenizer_for=None, loader=None, recertify=None) -> int:
+def cmd_freeze(a, tokenizer_for=None, loader=None, recertify=None, processor_for=None) -> int:
     out = Path(a.out)
     try:
         if out.exists():
@@ -908,6 +1068,14 @@ def cmd_freeze(a, tokenizer_for=None, loader=None, recertify=None) -> int:
         factories = {"tokenizer": "in-process" if tokenizer_for is not None else getattr(a, "tokenizer_factory", None) or None,
                      "loader": "in-process" if loader is not None else getattr(a, "loader_factory", None) or None,
                      "recertify": "in-process" if recertify is not None else getattr(a, "recertify_factory", None) or None}
+        # v0.4.2 (Sol 9): the media spellings come from the snapshot's own processor. A processor seam is a factory; with
+        # a tokenizer seam and no processor seam no separate processor is loaded (recorded per model)
+        tok_seam = factories["tokenizer"] is not None
+        pfac = getattr(a, "processor_factory", None) or None
+        factories["processor"] = "in-process" if processor_for is not None else pfac
+        processor_for = processor_for or _factory(pfac) or (None if tok_seam else default_processor)
+        # v0.4.2 (Sol 3): the instrument checkout this freeze runs from (clean + committed to certify)
+        instrument = dict(instrument_provenance(paths.repo_root()), files=INSTRUMENT["files"], sha256=INSTRUMENT["sha256"])
         recertify = recertify or _factory(getattr(a, "recertify_factory", None)) or recertify_probe
         if not getattr(a, "arms_dir", None):
             raise Refused("--arms-dir is required (the quoted fixture's counts come from the arm environments)")
@@ -926,10 +1094,22 @@ def cmd_freeze(a, tokenizer_for=None, loader=None, recertify=None) -> int:
         finally:
             reg_tmp.unlink(missing_ok=True)
         # v0.4.1 (Literal-free): each model's own token spellings; the selection avoids the union of them
-        toks, spell = {}, {}
+        toks, spell, procs = {}, {}, {}
         for s in specs:
             toks[s["model"]] = tokenizer_for(s["hf_path"])
-            spell[s["model"]] = literal_spellings(toks[s["model"]])
+            proc = None
+            if processor_for is None:
+                procs[s["model"]] = {"loaded": False, "why": "tokenizer from a seam; no separate processor"}
+            else:
+                try:
+                    proc = processor_for(s["hf_path"])
+                    procs[s["model"]] = {"loaded": True, "class": type(proc).__name__}
+                except Exception as e:  # noqa: BLE001 — any failure: a vision model refuses, a text model records it
+                    if s["vision"]:
+                        raise Refused(f"{s['model']}: the snapshot's processor did not load ({type(e).__name__}); a "
+                                      "vision model's media spellings come from it") from e
+                    procs[s["model"]] = {"loaded": False, "why": f"{type(e).__name__} (text model: no media tokens)"}
+            spell[s["model"]] = literal_spellings(toks[s["model"]], proc)
             if not spell[s["model"]]:
                 raise Refused(f"{s['model']}: its tokenizer lists no added / special token (the literal-free check needs them)")
         union = sorted({x for v in spell.values() for x in v})
@@ -947,7 +1127,9 @@ def cmd_freeze(a, tokenizer_for=None, loader=None, recertify=None) -> int:
             models.append({**s, "sampling": deployed[s["model"]], "tokenizer": {"name": s["hf_path"], "revision": rev[0],
                            "revision_source": rev[1]},
                            "literals": {"spellings": spell[s["model"]], "source": "the model's own tokenizer: added vocab, "
-                                        "added_tokens_decoder, all_special_tokens and media-token attributes"},
+                                        "added_tokens_decoder, all_special_tokens and media-token attributes; the "
+                                        "snapshot's own processor's media-token attributes",
+                                        "processor": procs[s["model"]]},
                            "fixtures": fx})
             say(f"froze {s['model']}: {len(fx)} fixtures, long {fx[[f['id'] for f in fx].index('long')]['prompt_tokens_frozen']} "
                 "prompt tokens")
@@ -956,8 +1138,8 @@ def cmd_freeze(a, tokenizer_for=None, loader=None, recertify=None) -> int:
         return EXIT_REFUSED
     fdoc = {"schema": SCHEMA_FIXTURES, "created": s34.now(), "base": base, "pins": {"base": base, **links},
             "registry": {"path": REGISTRY, "sha256": sha256_bytes(reg_bytes)}, "sensitivity_model": sens,
-            "instrument_defaults": instrument_defaults(), "factories": factories,
-            "non_certifying": any(v is not None for v in factories.values()),
+            "instrument_defaults": instrument_defaults(), "factories": factories, "instrument": instrument,
+            "non_certifying": False,
             "recertify_arms": {k: {"worktree": portable(v["wt"]), "head": v["head"], "gitlinks": v["gitlinks"]}
                                for k, v in arms.items()},
             "params": {"cap_max_tokens": CAP_MAX_TOKENS, "long_target": LONG_TARGET, "long_margin": LONG_MARGIN,
@@ -970,6 +1152,9 @@ def cmd_freeze(a, tokenizer_for=None, loader=None, recertify=None) -> int:
             "sampling_source": f"params_for(model, profile='deployed') on {base[:12]}:{REGISTRY}; task model: "
                                "task_model.generation_defaults",
             "selection": sel, "corpus": corpus, "models": models}
+    # v0.4.2 (Sol 3, Sol 4): a factory, a modified / uncommitted instrument or a control other than V's: diagnostic only
+    fdoc["non_certifying_reasons"] = certification_problems(fdoc)
+    fdoc["non_certifying"] = bool(fdoc["non_certifying_reasons"])
     bad = fixtures_problems(fdoc)
     if bad:
         print(f"REFUSED: built fixtures invalid: {bad[:5]}", file=sys.stderr)
@@ -983,13 +1168,15 @@ def cmd_freeze(a, tokenizer_for=None, loader=None, recertify=None) -> int:
 def identity(res: dict) -> dict:
     """The served-response identity: raw reasoning / content / tool-call digests, completion + prompt tokens, finish."""
     rs = res.get("raw_sha256") or {}
-    return {"reasoning_sha256": rs.get("reasoning"), "content_sha256": rs.get("content"),
+    return {"reasoning_sha256": rs.get("reasoning"), "reasoning_content_sha256": rs.get("reasoning_content"),
+            "content_sha256": rs.get("content"),
             "tool_calls_sha256": rs.get("tool_calls"), "completion_tokens": res.get("completion_tokens"),
             "prompt_tokens": res.get("prompt_tokens"), "finish_reason": res.get("finish_reason")}
 
 
 def raw_fields(res: dict) -> dict:
-    """The three raw field representations (v0.4, Sol 7): `{"present": True, "key": k, "value": v}` or `{"present": False}`."""
+    """The raw field representations (v0.4, Sol 7; v0.4.2 Sol 5: four, `reasoning_content` its own):
+    `{"present": True, "key": k, "value": v}` or `{"present": False}`."""
     return dict(res["fields"])
 
 
@@ -1036,9 +1223,13 @@ def parse_completion(r: dict, rid: str, wall: float) -> dict:
     if not isinstance(ch, dict) or not isinstance(ch.get("message"), dict):
         raise Transport(f"{rid}: response without choices[0].message")
     msg = ch["message"]
-    fields = {"reasoning": field_rep(msg, ("reasoning", "reasoning_content")), "content": field_rep(msg, ("content",)),
-              "tool_calls": calls_rep(msg)}
-    reasoning, content = _s(fields["reasoning"]), _s(fields["content"])
+    # v0.4.2 (Sol 5): each reasoning wire key is its own field -- presence and value -- never a first-non-null alias
+    fields = {"reasoning": field_rep(msg, ("reasoning",)), "reasoning_content": field_rep(msg, ("reasoning_content",)),
+              "content": field_rep(msg, ("content",)), "tool_calls": calls_rep(msg)}
+    reasoning = _s(fields["reasoning"]) or _s(fields["reasoning_content"])     # the readable text (watch, emptiness)
+    if _s(fields["reasoning"]) and _s(fields["reasoning_content"]) and _s(fields["reasoning"]) != _s(fields["reasoning_content"]):
+        reasoning = _s(fields["reasoning"]) + s34.SEP + _s(fields["reasoning_content"])
+    content = _s(fields["content"])
     calls = fields["tool_calls"].get("value") if isinstance(fields["tool_calls"].get("value"), list) else []
     usage, timings = r.get("usage") or {}, r.get("timings") or {}
     sep = s34.SEP
@@ -1631,7 +1822,9 @@ def execute(pre: dict, live, timeout_override, ready_timeout: float, estimate_s=
            "registry_sha256": sha256_file(pre["registry"]), "pins": pre["pins"], "base": pre["proof"].get("base"),
            "gitlinks": (pre["proof"].get("gitlinks") or {}).get(arm), "instrument_defaults": instrument_defaults(),
            "fixtures_sha256": pre["fixtures_sha256"], "proof_sha256": pre["proof_sha256"],
-           "instrument_sha256": sha256_file(__file__), "smoke": pre["limit"] is not None, "limit": pre["limit"],
+           # v0.4.2 (Sol 10): the snapshot of every instrument file taken when the instrument loaded
+           "instrument_sha256": INSTRUMENT["sha256"], "instrument": instrument_snapshot(INSTRUMENT["files"]),
+           "smoke": pre["limit"] is not None, "limit": pre["limit"],
            "started": s34.now(), "power_start": power_record(live), "estimate_s": round(est, 1), "total_requests": total,
            "models": [], "status": "running"}
     watch = watch or Watch(total, est, f"r1id/{arm}")
@@ -1715,8 +1908,10 @@ def execute(pre: dict, live, timeout_override, ready_timeout: float, estimate_s=
             pins_after = s34.arm_pins(wt)
         except Refused as e:
             pins_after = {"error": str(e)}
+        drift = instrument_drift()           # v0.4.2 (Sol 10): the instrument files at exit are the loaded snapshot
         moved = (["arm worktree changed during the run"] if pins_after != pre["pins"] else []) + (
-            proof_pin_problems(pins_after, pre["proof"]["arms"][arm], arm) if "error" not in pins_after else [])
+            proof_pin_problems(pins_after, pre["proof"]["arms"][arm], arm) if "error" not in pins_after else []) + (
+            [f"instrument files changed during the run: {drift}"] if drift else [])
         if moved:
             rec["status"], rec["abort"] = "aborted", f"{'; '.join(moved)}: {str(pins_after)[:200]}"
             rc = EXIT_ABORT
@@ -1726,6 +1921,9 @@ def execute(pre: dict, live, timeout_override, ready_timeout: float, estimate_s=
 
 def cmd_run(a, live_factory=None) -> int:
     try:
+        drift = instrument_drift()           # v0.4.2 (Sol 10): the files on disk are the instrument that loaded
+        if drift:
+            raise Refused(f"instrument files changed since the instrument loaded: {drift} (restart the run)")
         pre = preflight(a)
         if live_factory is not None:
             live = live_factory(pre)
@@ -1883,7 +2081,44 @@ def configuration(proc: dict, worktree) -> dict:
         return t.replace(wt, "<ARM>") if wt and isinstance(t, str) else t
     argv = [norm(t) for t in (proc.get("worker") or {}).get("argv") or []]
     rr = proc.get("runtime_report") or {}
-    return {"argv": argv, "draft_kind": rr.get("draft_kind"), "kv": rr.get("kv")}
+    # v0.4.2 (Sol 2): the worker's own runtime report (/health: predictor, KV / attention mode, context, parsers)
+    def deep_norm(x):
+        if isinstance(x, dict):
+            return {k: deep_norm(v) for k, v in x.items()}
+        if isinstance(x, list):
+            return [deep_norm(v) for v in x]
+        return norm(x)
+    health = deep_norm(health_configuration(rr.get("health")))
+    return {"argv": argv, "draft_kind": rr.get("draft_kind"), "kv": rr.get("kv"), "health": health}
+
+
+def health_configuration(health) -> dict:
+    """v0.4.2 (Sol 2): the configuration part of a worker's /health -- keys naming KV / attention / predictor / context /
+    parser / batching / APC / adapter / the loaded model (HEALTH_CONFIG_KEYS), recursively without the volatile ones
+    (HEALTH_VOLATILE_KEYS: status, readiness, preload / load progress, per-process route counts)."""
+    def volatile(k):
+        return any(v in str(k).lower() for v in HEALTH_VOLATILE_KEYS)
+
+    def strip(x):
+        if isinstance(x, dict):
+            return {k: strip(v) for k, v in sorted(x.items()) if not volatile(k)}
+        if isinstance(x, list):
+            return [strip(v) for v in x]
+        return x
+    if not isinstance(health, dict):
+        return {}
+    return {k: strip(v) for k, v in sorted(health.items())
+            if not volatile(k) and any(c in str(k).lower() for c in HEALTH_CONFIG_KEYS)}
+
+
+def _flat(d, prefix=""):
+    out = {}
+    for k, v in (d or {}).items():
+        if isinstance(v, dict) and v:
+            out.update(_flat(v, f"{prefix}{k}."))
+        else:
+            out[f"{prefix}{k}"] = v
+    return out
 
 
 def configuration_differences(a: dict, b: dict, la: str, lb: str) -> list:
@@ -1899,26 +2134,44 @@ def configuration_differences(a: dict, b: dict, la: str, lb: str) -> list:
                 out.append(f"p{k} {f}: {la} {kva.get(f)!r} vs {lb} {kvb.get(f)!r}")
         if ca["argv"] != cb["argv"]:
             out.append(f"p{k} worker argv: {la} {ca['argv']} vs {lb} {cb['argv']}")
+        ha, hb = _flat(ca["health"]), _flat(cb["health"])
+        for f in sorted(set(ha) | set(hb)):
+            if ha.get(f) != hb.get(f):
+                out.append(f"p{k} health {f}: {la} {ha.get(f)!r} vs {lb} {hb.get(f)!r}")
     return out
 
 
 def tool_axis(fx: dict, rows_today: dict) -> dict:
-    """v0.4 (Sol 8): covered when today's process-1 tool reply is a call to the intended tool with JSON arguments."""
+    """v0.4 (Sol 8); v0.4.2 (Sol 6): covered when today's process-1 tool reply is a `function` call to the frozen tool whose
+    JSON-object arguments carry every required parameter of the frozen schema (baseline only: r1 losing it is a
+    difference, judged by identity)."""
     f = fx.get("tool")
-    intended = (((f or {}).get("body", {}).get("tools") or [{}])[0].get("function") or {}).get("name") if f else None
+    tfn = ((((f or {}).get("body") or {}).get("tools") or [{}])[0].get("function") or {}) if f else {}
+    intended = tfn.get("name")
+    required = list((tfn.get("parameters") or {}).get("required") or [])
     r = rows_today.get(1, {}).get("tool")
     if r is None:
-        return {"status": "not_run", "intended": intended, "observed": None}
+        return {"status": "not_run", "intended": intended, "required": required, "observed": None}
     rep = r.get("tool_calls") or {}
     calls = rep.get("value") if rep.get("present") and isinstance(rep.get("value"), list) else []
-    fn = (calls[0].get("function") or {}) if calls and isinstance(calls[0], dict) else {}
+    call = calls[0] if calls and isinstance(calls[0], dict) else {}
+    fn = call.get("function") if isinstance(call.get("function"), dict) else {}
     observed = fn.get("name") if calls else None
     try:
-        args_ok = isinstance(json.loads(fn.get("arguments")), dict) if isinstance(fn.get("arguments"), str) else False
+        args = json.loads(fn.get("arguments")) if isinstance(fn.get("arguments"), str) else fn.get("arguments")
     except ValueError:
-        args_ok = False
-    covered = bool(intended) and observed == intended and args_ok
-    return {"status": "covered" if covered else "uncovered", "intended": intended, "observed": observed}
+        args = None
+    why = ([] if calls else ["no tool call"]) + ([f"type {call.get('type')!r}"] if calls and call.get("type") != "function"
+                                                else [])
+    if calls and observed != intended:
+        why.append(f"called {observed!r}, not {intended!r}")
+    if calls and not isinstance(args, dict):
+        why.append("arguments are not a JSON object")
+    elif calls:
+        why += [f"required parameter {k!r} missing" for k in required if k not in args]
+    covered = bool(intended) and not why
+    return {"status": "covered" if covered else "uncovered", "intended": intended, "required": required,
+            "observed": observed, "why": why}
 
 
 def quoted_check(f, rows: dict, la: str, lb: str) -> dict:
@@ -1935,9 +2188,13 @@ def quoted_check(f, rows: dict, la: str, lb: str) -> dict:
         arms[lbl] = {"prompt_tokens": pt, "expected": exp.get(lbl), "match": pt == exp.get(lbl)}
     ia, ib = rows[la]["identity"], rows[lb]["identity"]
     digest_keys = [k for k in IDENTITY_KEYS if k != "prompt_tokens"]
-    return {"status": "PASS" if all(v["match"] for v in arms.values()) else "MISMATCH", "arms": arms,
+    pre = [f"{lbl}: {w}" for lbl in (la, lb) for w in row_preconditions(rows[lbl])]
+    # v0.4.2 (Sol 8): a count mismatch is DIFFERENT whatever the cache shows (prompt tokens precede the cache veto); a
+    # PASS needs clean rows (cached_tokens == 0), else UNCLEAN -- no verdict effect, no carry-over
+    status = "MISMATCH" if not all(v["match"] for v in arms.values()) else "UNCLEAN" if pre else "PASS"
+    return {"status": status, "arms": arms,
             "expected_source": f.get("expected_source"),
-            "preconditions": [f"{lbl}: {w}" for lbl in (la, lb) for w in row_preconditions(rows[lbl])],
+            "preconditions": pre,
             "diagnostic": {"digests_equal": all(ia[k] == ib[k] for k in digest_keys),
                            "fields_differing": [k for k in digest_keys if ia[k] != ib[k]],
                            "identity": {la: ia, lb: ib},
@@ -2045,7 +2302,7 @@ def sensitivity_check(name: str, arms: dict) -> dict:
             per[lbl] = "UNCLEAN"
             continue
         s, b = rows["sensitivity"]["identity"], rows["math500-1"]["identity"]
-        differs = s["reasoning_sha256"] != b["reasoning_sha256"] or s["content_sha256"] != b["content_sha256"]
+        differs = any(s[k] != b[k] for k in ("reasoning_sha256", "reasoning_content_sha256", "content_sha256"))
         per[lbl] = "DIFFERS" if differs else "EQUAL"
     vals = per.values()
     status = ("INVALID" if "EQUAL" in vals else "UNCLEAN" if "UNCLEAN" in vals else "NOT_RUN" if "NOT_RUN" in vals
@@ -2053,8 +2310,9 @@ def sensitivity_check(name: str, arms: dict) -> dict:
     return {"model": name, "status": status, "arms": per}
 
 
-def carry_over(v: dict, *, smoke: bool, non_certifying: bool, sens: dict, missing: list, invalid: bool) -> dict:
-    """v0.4 (Sol 4): the carry-over decision, separate from the verdict; names the covered axes."""
+def carry_over(v: dict, *, smoke: bool, non_certifying, sens: dict, missing: list, invalid: bool) -> dict:
+    """v0.4 (Sol 4): the carry-over decision, separate from the verdict; names the covered axes. v0.4.2:
+    `non_certifying` is the list of certification problems derived from the fixtures' recorded facts."""
     reasons = []
     if v["verdict"] != "IDENTICAL":
         reasons.append(f"verdict {v['verdict']}")
@@ -2065,7 +2323,8 @@ def carry_over(v: dict, *, smoke: bool, non_certifying: bool, sens: dict, missin
     if smoke:
         reasons.append("a smoke compare")
     if non_certifying:
-        reasons.append("non-certifying fixtures (a loader / tokenizer factory)")
+        reasons += (list(non_certifying) if isinstance(non_certifying, (list, tuple))
+                    else ["non-certifying fixtures (a loader / tokenizer factory)"])
     if invalid:
         reasons.append("the run is INVALID (the sensitivity fixture equals math500-1)")
     elif sens["status"] != "PASS":
@@ -2113,9 +2372,12 @@ def compare(fdoc, fsha, proof, psha, today: list, r1: list, smoke: bool) -> dict
         overall = "INCOMPLETE"
     else:
         overall = "IDENTICAL"
-    non_cert = bool(fdoc.get("non_certifying"))
+    # v0.4.2 (Sol 3, Sol 4): certification is derived from the fixtures' recorded facts (factories, instrument checkout,
+    # sensitivity control), never from the stored flag alone
+    cert_problems = certification_problems(fdoc)
+    non_cert = bool(cert_problems)
     for v in models.values():
-        v["carry_over"] = carry_over(v, smoke=smoke, non_certifying=non_cert, sens=sens, missing=missing,
+        v["carry_over"] = carry_over(v, smoke=smoke, non_certifying=cert_problems, sens=sens, missing=missing,
                                      invalid=overall == "INVALID")
     return {"schema": SCHEMA_VERDICT, "at": s34.now(), "smoke": smoke,
             "level": "served response identity (sha256 of the raw reasoning, content and tool-call fields with their "
@@ -2124,6 +2386,7 @@ def compare(fdoc, fsha, proof, psha, today: list, r1: list, smoke: bool) -> dict
             "arms": [TODAY, label], "base": proof.get("base"), "gitlinks": proof.get("gitlinks"),
             "fixtures_sha256": fsha, "proof_sha256": psha, "instrument_defaults": instrument_defaults(),
             "instrument_sha256": versions[0] if versions else None, "non_certifying": non_cert,
+            "non_certifying_reasons": cert_problems, "instrument": fdoc.get("instrument"),
             "factories": fdoc.get("factories"), "registry_models": registry,
             "models": models, "missing_models": missing, "only_in": {TODAY: sorted(set(A) - set(B)), label: sorted(set(B) - set(A))},
             "sensitivity": sens,
@@ -2194,6 +2457,8 @@ def main(argv=None) -> int:
     p.add_argument("--sensitivity-model", default=V_MODEL)
     p.add_argument("--tokenizer-factory", default=None, help="module:callable(name) -> tokenizer (test seam)")
     p.add_argument("--loader-factory", default=None, help="module:callable(what) -> items (test seam)")
+    p.add_argument("--processor-factory", default=None,
+                   help="module:callable(name) -> processor (test seam; default: the snapshot's AutoProcessor)")
     p.add_argument("--arms-dir", required=True,
                    help="the made arms (today, r1, any further r1-type arm): the quoted fixture's counts are computed in "
                         "each arm's own environment")

@@ -254,6 +254,10 @@ def certifying(fx: Path) -> None:
     doc = json.loads(fx.read_text())
     doc["factories"] = {"tokenizer": None, "loader": None, "recertify": None}
     doc["non_certifying"] = False
+    doc["non_certifying_reasons"] = []
+    # v0.4.2 (Sol 3): the test copy's instrument is uncommitted; a production freeze runs from a clean, committed one
+    doc["instrument"] = dict(doc.get("instrument") or {}, dirty=False, dirty_files=0,
+                             commit=(doc.get("instrument") or {}).get("commit") or "0" * 40)
     fx.write_text(json.dumps(doc))
 
 
@@ -285,6 +289,8 @@ class _Answers:
         self.null_content: set = set()    # {(model, fixture)} answered with content null (same text otherwise)
         self.p2_prompt_shift: dict = {}   # {(model, fixture): +n prompt tokens in process 2 only}
         self.quoted_extra = QUOTED_EXTRA  # the quoted fixture's extra prompt tokens on an r1-type arm (new encoding)
+        self.reasoning_content: dict = {} # {(model, fixture): value} also sent as `reasoning_content` (v0.4.2)
+        self.tool_call: dict | None = None  # replaces the tool fixture's call (v0.4.2)
 
     def answer(self, model: str, fid: str, body: dict) -> dict:
         i = self.requests
@@ -316,8 +322,13 @@ class _Answers:
                  "prompt_tokens_details": {"cached_tokens": 64 if self.cached_at == i else 0}}
         if self.no_cached_at == i:
             usage.pop("prompt_tokens_details")
-        doc = {"choices": [{"message": {"role": "assistant", "reasoning": reasoning, "content": content, "tool_calls": calls},
-                            "finish_reason": finish}], "usage": usage, "timings": {"draft_kind": "mtp"}}
+        if fid == "tool" and calls and self.tool_call is not None:
+            calls = [dict(self.tool_call, id=f"srv-{i}")]
+        message = {"role": "assistant", "reasoning": reasoning, "content": content, "tool_calls": calls}
+        if (model, fid) in self.reasoning_content:
+            message["reasoning_content"] = self.reasoning_content[(model, fid)]
+        doc = {"choices": [{"message": message, "finish_reason": finish}], "usage": usage,
+               "timings": {"draft_kind": "mtp"}}
         return R.parse_completion(doc, fid, 1.0)
 
 
@@ -352,6 +363,7 @@ class FakeLive(_CodeFake):
     def __init__(self, arm: str, fixtures: dict, wt: Path):
         self.arm, self.wt = arm, wt
         self.worker_extra_argv: list = []
+        self.health_extra: dict = {}      # merged into the worker's /health (v0.4.2, Sol 2 runtime report)
         self.models = {m["model"]: m for m in fixtures["models"]}
         self.ans = _Answers(arm)
         self.order: list = []
@@ -436,7 +448,8 @@ class FakeLive(_CodeFake):
 
     def worker_health(self):
         self.order.append("http:worker/health")
-        return {"status": "healthy"}
+        return {"status": "healthy", "loaded_model": self.models[self.model]["hf_path"] if self.model else None,
+                "tq4_attention": {"mode": "m72_v1", "route_counts": {"mma": self.ans.requests}}, **self.health_extra}
 
     def router_status(self):
         self.order.append("http:/v1/status")

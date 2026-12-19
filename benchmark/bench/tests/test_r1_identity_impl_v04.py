@@ -247,7 +247,8 @@ def test_sol5_a_freeze_with_a_factory_is_non_certifying_and_carries_nothing_over
     keeps its verdicts but carries nothing over."""
     doc = world["fixtures_noncert"]
     assert doc["non_certifying"] is True and doc["factories"] == {"tokenizer": "in-process", "loader": "in-process",
-                                                                  "recertify": T.RECERTIFY_FACTORY}     # v0.4.1: + recertify
+                                                                  "recertify": T.RECERTIFY_FACTORY,     # v0.4.1: + recertify
+                                                                  "processor": None}                    # v0.4.2: + processor
     fx = tmp_path / "fx.json"
     fx.write_text(json.dumps(doc))
     w = dict(world, fixtures=fx)
@@ -274,7 +275,7 @@ def test_sol5_cli_factories_are_recorded(world, tmp_path, monkeypatch):
                                       tokenizer_factory="r1id_fake_factories:tok")) == R.EXIT_OK
     doc = json.loads(out.read_text())
     assert doc["factories"] == {"tokenizer": "r1id_fake_factories:tok", "loader": "r1id_fake_factories:loader",
-                                "recertify": T.RECERTIFY_FACTORY}                   # v0.4.1: + recertify
+                                "recertify": T.RECERTIFY_FACTORY, "processor": None}   # v0.4.1: + recertify; v0.4.2: + processor
     assert doc["non_certifying"] is True
 
 
@@ -393,7 +394,8 @@ def test_sol8_a_prose_answer_on_today_leaves_the_tool_axis_uncovered(world, base
                 tmp_path / "v.json")
     m = v["models"][T.TEXT]
     assert m["verdict"] == "IDENTICAL" and m["tool_axis"] == {"status": "uncovered", "intended": "get_weather",
-                                                              "observed": None}
+                                                              "observed": None, "required": ["city"],   # v0.4.2 (Sol 6)
+                                                              "why": ["no tool call"]}
     assert m["carry_over"]["decision"] is False or "tool" not in m["carry_over"]["axes"]
     assert v["models"][T.TASK]["tool_axis"]["status"] == "covered"
 

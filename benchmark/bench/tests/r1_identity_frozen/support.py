@@ -29,7 +29,7 @@ KINDS_PLAIN = ("math500", "humanevalplus", "mbppplus", "cjudge")
 ARMS = ("today", "r1")
 SUBMODULES = (("src/mlx-vlm", "mlx-vlm"), ("src/mlx-serve", "mlx-serve"))
 
-TEXT_A, VISION_B, SMALL_C = "Model-Alpha-Text-8B-4bit", "Model-Beta-Vision-9B-4bit", "Model-Gamma-Small-2B-4bit"
+TEXT_A, VISION_B, SMALL_C = "Model-Alpha-Text-8B-4bit", R.V_MODEL, "Model-Gamma-Small-2B-4bit"   # V = the control
 TASK = "mlx-community/Task-Model-Delta-1.5B-4bit"
 EMBED = "sentence-transformers/all-MiniLM-L6-v2"
 CAPS = {TEXT_A: 262144, VISION_B: 262144, SMALL_C: 32768}
@@ -214,6 +214,9 @@ def freeze(world, out: Path, *extra, relabel=False) -> int:
         d = json.loads(Path(out).read_text())
         d["factories"] = {"tokenizer": None, "loader": None, "recertify": None}
         d["non_certifying"] = False
+        d["non_certifying_reasons"] = []
+        d["instrument"] = dict(d.get("instrument") or {}, dirty=False, dirty_files=0,
+                               commit=(d.get("instrument") or {}).get("commit") or "0" * 40)   # the copy is uncommitted
         Path(out).write_text(json.dumps(d))
     return rc
 
@@ -249,6 +252,8 @@ class Knobs:
         self.code_outside: set = set()    # {"arm", "process"}: served-code evidence resolves outside the arm worktree
         self.sent_mismatch = False
         self.extra_argv: list = []        # extra worker argv on this arm
+        self.tool_args = '{"city": "Paris"}'
+        self.health_mode = "m72_v1"      # the worker /health tq4_attention.mode
         self.quoted_delta = 0             # quoted prompt tokens off the recertify expectation
         self.__dict__.update(kw)
 
@@ -271,7 +276,7 @@ class Answers:
             content += " drift"
         calls, finish = [], "length"
         if fid == "tool":
-            calls = [{"id": f"srv-{i}", "type": "function", "function": {"name": "get_weather", "arguments": "{\"city\": \"Paris\"}"}}]
+            calls = [{"id": f"srv-{i}", "type": "function", "function": {"name": "get_weather", "arguments": k.tool_args}}]
             content, finish = "", "tool_calls"
             if k.tool_prose:
                 calls, content, finish = [], "It is sunny in Paris.", "stop"
@@ -354,7 +359,9 @@ class FakeLive:
                 "env": {"MLX_VLM_CACHE_SESSION_MAX": "1"}}
 
     def worker_health(self):
-        return {"status": "healthy"}
+        # route_counts differ between the arms by construction: volatile, never configuration
+        return {"status": "healthy", "loaded_model": self.model, "tq4_attention": {
+            "mode": self.k.health_mode, "route_counts": {"mma": self.ans.requests + (7 if self.arm != "today" else 0)}}}
 
     def router_status(self):
         return {"subprocess": {"pid": self.pid + 1000 if self._shift else self.pid, "state": "ready"}}

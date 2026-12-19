@@ -6,7 +6,7 @@ equal `recertify_request`'s count for the arm; its reply is a diagnostic. No mod
 from __future__ import annotations
 
 import json
-import os
+import subprocess
 import sys
 
 import pytest
@@ -148,7 +148,9 @@ def test_rule2_every_model_has_a_quoted_fixture_with_the_expected_counts(world):
         assert msg["role"] == "user" and all(s in msg["content"] for s in T.ADDED)
         base = len(json.dumps(f["body"]["messages"])) // 4 + 1
         assert f["expected_prompt_tokens"] == {"today": base, "r1": base + T.QUOTED_EXTRA}
-        assert "r1" in f["expected_source"]["today"] and "recertify_request" in f["expected_source"]["today"]
+        # v0.4.2 (Sol 7): each source is a record bound to the arm that computed the count
+        assert (f["expected_source"]["today"]["arm"], f["expected_source"]["today"]["field"]) == ("r1", "today_ids")
+        assert (f["expected_source"]["r1"]["arm"], f["expected_source"]["r1"]["field"]) == ("r1", "new_ids")
     assert set(doc["recertify_arms"]) == {"today", "r1"}
 
 
@@ -162,19 +164,23 @@ def test_rule2_freeze_refuses_when_the_r1_arm_has_no_recertify_request(world, tm
 def test_rule2_the_probe_runs_recertify_request_in_the_arm_environment(tmp_path):
     """v0.4.1 rule 2: the real seam runs the arm worktree's own interpreter, finds `recertify_request` in its mlx_vlm and
     reports the two id counts; an mlx_vlm without one (the base's fork) gives None."""
+    # v0.4.2 (Sol 7): a real `<arm>/.venv` whose mlx_vlm lies in `<arm>/src/mlx-vlm` (a symlinked foreign interpreter
+    # and a package outside src/ now refuse)
     wt = tmp_path / "arm"
-    (wt / ".venv" / "bin").mkdir(parents=True)
-    os.symlink(sys.executable, wt / ".venv" / "bin" / "python")
-    (wt / "mlx_vlm").mkdir()
-    (wt / "mlx_vlm" / "__init__.py").write_text("")
-    (wt / "mlx_vlm" / "recert.py").write_text(
+    subprocess.run([sys.executable, "-m", "venv", "--without-pip", str(wt / ".venv")], check=True, capture_output=True)
+    pkg = wt / "src" / "mlx-vlm"
+    (pkg / "mlx_vlm").mkdir(parents=True)
+    (pkg / "mlx_vlm" / "__init__.py").write_text("")
+    (site,) = (wt / ".venv" / "lib").glob("python*/site-packages")
+    (site / "r1id_test.pth").write_text(str(pkg) + "\n")
+    (pkg / "mlx_vlm" / "recert.py").write_text(
         "def recertify_request(body, model_dir, *, prefix_policy=False):\n"
         "    assert model_dir == 'org/Example-Test-Model' and body['messages']\n"
         "    return {'today_ids': [1, 2, 3], 'new_ids': [1, 2, 3, 4, 5]}\n")
     body = {"messages": [{"role": "user", "content": "x"}]}
     r = R.recertify_probe("r1", wt, "org/Example-Test-Model", body)
     assert (r["today_ids"], r["new_ids"], r["module"]) == (3, 5, "mlx_vlm.recert")
-    (wt / "mlx_vlm" / "recert.py").unlink()
+    (pkg / "mlx_vlm" / "recert.py").unlink()
     assert R.recertify_probe("today", wt, "org/Example-Test-Model", body) is None
 
 

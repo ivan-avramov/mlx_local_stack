@@ -151,18 +151,21 @@ def test_quoted_reply_difference_is_a_diagnostic_never_a_difference(world, tmp_p
 
 
 def test_probe_matches_recertify_requests_real_signature(tmp_path):
-    """v0.4.1 brief: `recertify_request(body: dict, model_dir, *, prefix_policy: bool = False) -> dict` (keys today_ids,
-    new_ids, identical, affected, normalisation_differs, thinking_literal, rejected, profile, model)."""
+    """v0.4.1 brief: `recertify_request(body: dict, model_dir, *, prefix_policy: bool = False) -> dict`. v0.4.2 (Sol 7): the
+    arm is a real venv whose mlx_vlm lies under `<arm>/src/mlx-vlm` (a foreign interpreter / module is refused)."""
+    import subprocess
     wt = tmp_path / "arm"
-    (wt / ".venv" / "bin").mkdir(parents=True)
-    os.symlink(sys.executable, wt / ".venv" / "bin" / "python")
-    (wt / "mlx_vlm").mkdir()
-    (wt / "mlx_vlm" / "__init__.py").write_text("")
-    (wt / "mlx_vlm" / "recert.py").write_text(
+    subprocess.run([sys.executable, "-m", "venv", "--without-pip", str(wt / ".venv")], check=True, capture_output=True)
+    root = wt / "src" / "mlx-vlm"
+    (root / "mlx_vlm").mkdir(parents=True)
+    (root / "mlx_vlm" / "__init__.py").write_text("")
+    (root / "mlx_vlm" / "recert.py").write_text(
         "def recertify_request(body: dict, model_dir, *, prefix_policy: bool = False) -> dict:\n"
         "    assert isinstance(body, dict) and body['messages'], 'first argument must be the request body'\n"
         "    return {'today_ids': [1, 2, 3], 'new_ids': [1, 2, 3, 4, 5], 'identical': False, 'affected': [], 'rejected': [],\n"
         "            'normalisation_differs': False, 'thinking_literal': False, 'profile': 'p', 'model': str(model_dir)}\n")
+    (site,) = (wt / ".venv" / "lib").glob("python*/site-packages")
+    (site / "r1id_checker.pth").write_text(str(root) + "\n")
     r = R.recertify_probe("r1", wt, "org/Example-Test-Model", {"messages": [{"role": "user", "content": "x"}]})
     assert (r["today_ids"], r["new_ids"]) == (3, 5)
 
