@@ -1,6 +1,6 @@
 # R1 served identity: does the release change what each served model answers?
 
-Version 0.4 (2026-12-18, designer, session 42; v0.4: panel round 1 (`$STACK_WORKDIR/reviews/s42/r1id-change-r1/`) — served-code and configuration proof, a carry-over decision separate from the observed match; v0.3.1: a cache-hit fixture is never attributed (checker delivery 2); v0.3: verdicts judged per fixture, the tool-call digest, the task model's served path — checker delivery 1; v0.2: two full-length fixtures per model (C473); four-eyes LIGHT — a benchmark instrument, off the served data path; its verdicts
+Version 0.4.1 (2026-12-18, designer, session 42; v0.4.1: the long fixture literal-free and a `quoted` fixture — the V smoke's long prompt quoted 66 special-token spellings, L55; v0.4: panel round 1 (`$STACK_WORKDIR/reviews/s42/r1id-change-r1/`) — served-code and configuration proof, a carry-over decision separate from the observed match; v0.3.1: a cache-hit fixture is never attributed (checker delivery 2); v0.3: verdicts judged per fixture, the tool-call digest, the task model's served path — checker delivery 1; v0.2: two full-length fixtures per model (C473); four-eyes LIGHT — a benchmark instrument, off the served data path; its verdicts
 decide which certifications carry over to the R1 bump). Authority: C468 (3), C469; template: `docs/specs/s37-m86-w4-served.md`
 (the M86 W4 served instrument, `benchmark/bench/m86_w4_served.py`); fixture policy after C77 / C84.
 
@@ -45,6 +45,13 @@ worktree, ownership checked on that listener); its deployed `max_tokens` is 512,
   (no cap): the natural-stop path, decode positions past 4K and the answer field, which the capped fixtures rarely reach.
 - **Long context:** one prompt of ≈ 72K tokens (the W2 / W4 spikes' code-slice construction; `min(72K, cap − 8K)` for a model
   whose cap is smaller), `max_tokens` 512.
+- **Literal-free:** no payload of the fixtures above contains a spelling of the model's added / special tokens or its
+  processor's media spellings (checked at freeze with the model's own tokenizer; the long fixture's source slices are
+  chosen or filtered to satisfy it), so they test numerics, not the quoted-token encoding.
+- **Quoted (expected difference):** one short user message quoting every added-token spelling of the model, `max_tokens`
+  512. Its prompt tokens must equal `recertify_request`'s today-id count in `today` and its new-id count in `r1` (the
+  special-token spec's criterion 3, served); a mismatch is DIFFERENT (`quoted-encoding`). Its response digests are a
+  diagnostic, never an axis to recertify and never part of IDENTICAL.
 - **Sensitivity (known positive, one model):** V's first Math500 item with seed + 1 — its digests must differ from the seed's.
 
 Selection is outcome-independent (`Random` with a recorded seed over sorted unique ids) and recorded with every body's sha256.
