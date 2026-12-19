@@ -40,7 +40,8 @@ def test_unrepeated_difference_is_not_different_while_a_repeat_is_unstable(world
     k = S.Knobs(flip={(S.TEXT_A, "mbppplus-2")}, unstable={(S.TEXT_A, "math500-3")})
     rc, v = _cmp(world, tmp_path, k_r1=k)
     assert rc == 4 and vd(v, S.TEXT_A) == "INCONCLUSIVE"
-    assert [d["fixture"] for d in v["models"][S.TEXT_A]["differing"]] == ["mbppplus-2"]       # listed, not attributed
+    dd = v["models"][S.TEXT_A]["differing"]               # v0.4 (Sol 9): the process-2 drift is listed too (unattributed)
+    assert "mbppplus-2" in [d["fixture"] for d in dd] and not any(d["attributed"] for d in dd)
     assert v["models"][S.TEXT_A]["unstable"] and v["models"][S.TEXT_A]["recertify_axes"] == []
 
 
@@ -68,7 +69,7 @@ def test_inconclusive_lists_unstable_and_differing_fixtures(world, tmp_path):
     rc, v = _cmp(world, tmp_path, k_r1=k)
     m = v["models"][S.TEXT_A]
     assert m["verdict"] == "INCONCLUSIVE" and any("math500-1" in u for u in m["unstable"])
-    assert [d["fixture"] for d in m["differing"]] == ["cjudge-1"]
+    assert "cjudge-1" in [d["fixture"] for d in m["differing"]]       # (v0.4 Sol 9: plus the process-2 drift, unattributed)
 
 
 def test_difference_on_an_unrepeated_full_length_fixture_is_different(world, tmp_path):

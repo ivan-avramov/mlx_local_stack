@@ -40,6 +40,37 @@ SAMPLING = ("      temperature: 0.5\n      top_p: 0.95\n      top_k: 20\n      m
             "      presence_penalty: 0.0\n      max_tokens: 102400\n      thinking_budget: 81920\n      enable_thinking: true\n")
 
 
+RUNSERVER = f"""#!/bin/bash
+set -euo pipefail
+TASK_MODEL_HOST="127.0.0.1"
+export TASK_MODEL_PORT="8092"
+export EMBEDDING_MODEL="{EMBED}"
+export TASK_MODEL_LOG_FILE="logs/task_model.log"
+export TASK_MODEL_LOG_FILE0="logs/task_model_0.log"
+export TASK_MODEL_LOG_LEVEL="INFO"
+uv run python -u -m mlx_vlm.server \\
+  --model $TASK_MODEL \\
+  --embedding-model $EMBEDDING_MODEL \\
+  --host $TASK_MODEL_HOST \\
+  --port $TASK_MODEL_PORT \\
+  --log-level $TASK_MODEL_LOG_LEVEL \\
+  --log-file $TASK_MODEL_LOG_FILE \\
+  --quantized-kv-start 0 &>$TASK_MODEL_LOG_FILE0 &
+"""
+TASK_ARGV = ["python", "-u", "-m", "mlx_vlm.server", "--model", TASK, "--embedding-model", EMBED, "--host", "127.0.0.1",
+             "--port", "8092", "--log-level", "INFO", "--log-file", "logs/task_model.log", "--quantized-kv-start", "0"]
+ADDED = ("<think>", "</think>", "<tool_call>", "</tool_call>", "<|im_start|>", "<|im_end|>", "<|image_pad|>")
+QUOTED_EXTRA = 49
+
+
+def fake_recertify(arm, wt, hf_path, body):
+    """The recertify seam (candidate's call shape: arm, worktree, hf_path, body -> counts or None)."""
+    if arm == "today":
+        return None
+    base = len(json.dumps(body["messages"])) // 4 + 1
+    return {"today_ids": base, "new_ids": base + QUOTED_EXTRA, "module": "mlx_vlm.fake", "signature": "(fake)"}
+
+
 def registry_yaml() -> str:
     out = (f"mlx_port: 8091\nmanager_port: 8000\ntask_model:\n  name: {TASK}\n  hf_path: {TASK}\n  generation_defaults:\n"
            f"    max_tokens: 512\n  presentation:\n    role: task\n    context: 30000\nmodels:\n")
@@ -77,7 +108,7 @@ def commit_all(path: Path, msg: str) -> str:
     return sh(["git", "rev-parse", "HEAD"], path)
 
 
-def build_world(root: Path) -> dict:
+def build_world(root: Path, literal_source: bool = False) -> dict:
     forks = {}
     for name, pkg in (("mlx-vlm", "mlx_vlm"), ("mlx-serve", "mlx_serve")):
         f = root / name
@@ -85,14 +116,18 @@ def build_world(root: Path) -> dict:
         (f / pkg).mkdir()
         (f / pkg / "__init__.py").write_text(f"# {name} old\n")
         (f / pkg / "big.py").write_text("".join(f"def fn_{i}(x):\n    return x * {i} + {i % 7}\n\n" for i in range(9000)))
+        if literal_source and name == "mlx-vlm":      # a source file quoting the special tokens (the contact smoke's case)
+            (f / pkg / "quote.py").write_text("".join(f"# splits on {ADDED[0]} ... {ADDED[1]} and {ADDED[2]} (case {i})\n"
+                                                      for i in range(200)))
         old = commit_all(f, "old")
         (f / pkg / "__init__.py").write_text(f"# {name} candidate\n")
         forks[name] = (old, commit_all(f, "new"))
     repo = root / "stack"
     init_repo(repo)
     (repo / "main_models.yaml").write_text(registry_yaml())
-    (repo / "runserver.sh").write_text(f'#!/bin/bash\nexport EMBEDDING_MODEL="{EMBED}"\nuv run python -u -m mlx_vlm.server \\\n'
-                                       "  --model $TASK_MODEL \\\n  --quantized-kv-start 0 &>/dev/null &\n")
+    (repo / "runserver.sh").write_text(RUNSERVER)
+    (repo / "openwebui-init").mkdir()
+    (repo / "openwebui-init" / "model_settings.json").write_text(json.dumps({"task_model_id": TASK}))
     (repo / "scripts").mkdir()
     for s in ("clean_agent_env.sh", "stack_stop.sh"):
         (repo / "scripts" / s).write_text("#!/bin/sh\nexit 0\n")
@@ -126,6 +161,9 @@ class FakeTokenizer:
 
     def decode(self, ids):
         return "".join(chr(i) for i in ids)
+
+    def get_added_vocab(self):
+        return {s: 100000 + i for i, s in enumerate(ADDED)}
 
     def apply_chat_template(self, messages, tokenize=True, add_generation_prompt=True, enable_thinking=False, tools=None):
         n = sum(len(m["content"]) if isinstance(m.get("content"), str) else 0 for m in messages) + 10 * len(messages) + 3
@@ -166,8 +204,18 @@ def prove_arms(world, arms_dir, out) -> int:
     return R.main(["prove-arms", *arm_flags(world), "--arms-dir", str(arms_dir), "--out", str(out)])
 
 
-def freeze(world, out: Path, *extra) -> int:
-    return R.main(["freeze", "--repo", str(world["repo"]), "--base", "HEAD", "--out", str(out), *SEAMS, *extra])
+def freeze(world, out: Path, *extra, relabel=False) -> int:
+    """v0.4.1: freeze needs the arms (the quoted counts); test factories make the file non-certifying, `relabel=True`
+    relabels it as a production freeze would (as the candidate's own tests do) so carry-over can be exercised on fakes."""
+    arms = world.get("arms_dir") or (world["root"] / "workdir" / "arms")
+    rc = R.main(["freeze", "--repo", str(world["repo"]), "--base", "HEAD", "--out", str(out), "--arms-dir", str(arms),
+                 "--recertify-factory", "bench.tests.r1_identity_frozen.support:fake_recertify", *SEAMS, *extra])
+    if rc == 0 and relabel:
+        d = json.loads(Path(out).read_text())
+        d["factories"] = {"tokenizer": None, "loader": None, "recertify": None}
+        d["non_certifying"] = False
+        Path(out).write_text(json.dumps(d))
+    return rc
 
 
 def load(p):
@@ -197,6 +245,11 @@ class Knobs:
         self.transport_at = None
         self.pid_change_at = None
         self.busy: list = []
+        self.tool_prose = False           # the tool fixture answers in prose (no tool call)
+        self.code_outside: set = set()    # {"arm", "process"}: served-code evidence resolves outside the arm worktree
+        self.sent_mismatch = False
+        self.extra_argv: list = []        # extra worker argv on this arm
+        self.quoted_delta = 0             # quoted prompt tokens off the recertify expectation
         self.__dict__.update(kw)
 
 
@@ -220,12 +273,23 @@ class Answers:
         if fid == "tool":
             calls = [{"id": f"srv-{i}", "type": "function", "function": {"name": "get_weather", "arguments": "{\"city\": \"Paris\"}"}}]
             content, finish = "", "tool_calls"
-        P = len(json.dumps(body["messages"])) // 4 + 1 + k.prompt_shift.get((model, fid), 0)
+            if k.tool_prose:
+                calls, content, finish = [], "It is sunny in Paris.", "stop"
+        P = (len(json.dumps(body["messages"])) // 4 + 1 + k.prompt_shift.get((model, fid), 0)
+             + ((QUOTED_EXTRA if self.arm != "today" else 0) + k.quoted_delta if fid == "quoted" else 0))
         usage = {"prompt_tokens": P, "completion_tokens": 0 if k.malformed_at == i else 300,
                  "prompt_tokens_details": {"cached_tokens": 64 if k.cached_at == i else 0}}
         doc = {"choices": [{"message": {"role": "assistant", "reasoning": reasoning, "content": content, "tool_calls": calls},
                             "finish_reason": finish}], "usage": usage, "timings": {"draft_kind": "none"}}
         return R.parse_completion(doc, fid, 1.0)
+
+
+class CodeFake:
+    @staticmethod
+    def code(wt):
+        return {"prefix": str(Path(wt) / ".venv"),
+                "origins": {"mlx_vlm": str(Path(wt) / "src" / "mlx-vlm" / "mlx_vlm" / "__init__.py"),
+                            "mlx_serve": str(Path(wt) / "src" / "mlx-serve" / "src" / "mlx_serve" / "__init__.py")}}
 
 
 class FakeLive:
@@ -286,7 +350,7 @@ class FakeLive:
 
     def worker_facts(self):
         m = self.models[self.model]
-        return {"pid": self.pid, "argv": ["python", "-m", "mlx_vlm.server", "--model", m["hf_path"]], "cwd": str(self.wt),
+        return {"pid": self.pid, "argv": ["python", "-m", "mlx_vlm.server", "--model", m["hf_path"], *self.k.extra_argv], "cwd": str(self.wt),
                 "env": {"MLX_VLM_CACHE_SESSION_MAX": "1"}}
 
     def worker_health(self):
@@ -298,10 +362,20 @@ class FakeLive:
     def worker_port_free(self, timeout):
         return True
 
+    def arm_code(self):
+        return CodeFake.code(self.wt if "arm" not in self.k.code_outside else self.wt.parent / "elsewhere")
+
+    def process_code(self, who, facts):
+        return CodeFake.code(self.wt if "process" not in self.k.code_outside else self.wt.parent / "elsewhere")
+
+    last_sent_sha256 = None
+
     def chat(self, rid, headers, body, timeout):
         fid = rid[len(self.model) + 1:].rsplit("/p", 1)[0]
         frozen = {f["id"]: f for f in self.models[self.model]["fixtures"]}[fid]
         assert body == frozen["body"] and headers.get(R.SESSION_HEADER)
+        self.last_sent_sha256 = "0" * 64 if self.k.sent_mismatch else hashlib.sha256(json.dumps(body).encode()).hexdigest()
+        self.ans.arm_name = self.arm
         self.sent.append((self.model, fid, self.ans.process))
         if self.k.pid_change_at == self.ans.requests:
             self._shift = True
@@ -331,9 +405,15 @@ class FakeTaskLive:
         return True
 
     def owner(self):
-        return {"pid": self.pid, "argv": ["python", "-u", "-m", "mlx_vlm.server", "--model", TASK, "--embedding-model", EMBED,
-                                          "--host", "127.0.0.1", "--port", "8092", "--quantized-kv-start", "0"],
-                "cwd": str(self.wt), "env": {"HOME": "/nonexistent"}}
+        return {"pid": self.pid, "argv": list(TASK_ARGV), "cwd": str(self.wt), "env": {"HOME": "/nonexistent"}}
+
+    def arm_code(self):
+        return CodeFake.code(self.wt if "arm" not in self.k.code_outside else self.wt.parent / "elsewhere")
+
+    def process_code(self, who, facts):
+        return CodeFake.code(self.wt if "process" not in self.k.code_outside else self.wt.parent / "elsewhere")
+
+    last_sent_sha256 = None
 
     def descends(self, pid):
         return True
@@ -351,6 +431,8 @@ class FakeTaskLive:
 
     def chat(self, rid, headers, body, timeout):
         fid = rid[len(TASK) + 1:].rsplit("/p", 1)[0]
+        self.last_sent_sha256 = "0" * 64 if self.k.sent_mismatch else hashlib.sha256(json.dumps(body).encode()).hexdigest()
+        self.ans.arm_name = self.arm
         if self.k.pid_change_at == self.ans.requests:
             self._shift = True
         assert body == {f["id"]: f for f in self.spec["fixtures"]}[fid]["body"]
@@ -380,15 +462,15 @@ def run_arm(world, arm, out, knobs=None, models=None, limit=None, task=False, ar
     return rc, holder.get("fake")
 
 
-def full_world(root: Path) -> dict:
+def full_world(root: Path, literal_source: bool = False, extra_freeze=()) -> dict:
     """build_world + make-arms + prove-arms + freeze, all through the subcommands."""
-    w = build_world(root)
+    w = build_world(root, literal_source)
     w["arms_dir"] = root / "workdir" / "arms"
     assert make_arms(w, w["arms_dir"]) == 0
     w["proof"] = root / "proof.json"
     assert prove_arms(w, w["arms_dir"], w["proof"]) == 0
     w["fixtures"] = root / "fixtures.json"
-    assert freeze(w, w["fixtures"]) == 0
+    assert freeze(w, w["fixtures"], *extra_freeze, relabel=True) == 0
     w["doc"] = load(w["fixtures"])
     return w
 
@@ -414,3 +496,18 @@ def compare(world, recs, out, *extra):
 
 def model_verdicts(doc) -> dict:
     return {m: v["verdict"] for m, v in doc["models"].items()}
+
+
+def literal_loader_factory(what):
+    """Like loader_factory, but math500 items 0..8 quote an added-token spelling."""
+    items = loader_factory(what)
+    if what == "math500":
+        for it in items:
+            if int(it["id"].split("/")[1]) < 9:
+                it["prompt"] += f" Mind the {ADDED[5]} marker."
+    return items
+
+
+def spellings_in(obj) -> list:
+    text = json.dumps(obj)
+    return [a for a in ADDED if a in text]

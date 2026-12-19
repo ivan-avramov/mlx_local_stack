@@ -10,10 +10,8 @@ from bench import r1_identity as R
 @pytest.fixture(scope="module")
 def frozen(tmp_path_factory):
     root = tmp_path_factory.mktemp("freeze")
-    w = S.build_world(root)
-    out = root / "f.json"
-    assert S.freeze(w, out) == 0
-    return {"world": w, "doc": S.load(out), "out": out}
+    w = S.full_world(root)          # v0.4.1: freeze needs the arms (quoted counts)
+    return {"world": w, "doc": S.load(w["fixtures"]), "out": w["fixtures"]}
 
 
 def kinds(doc, m):

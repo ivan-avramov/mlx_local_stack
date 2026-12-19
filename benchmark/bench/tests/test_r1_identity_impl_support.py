@@ -74,18 +74,53 @@ models:
 """
 
 RUNSERVER = f"""#!/bin/bash
+set -euo pipefail
+TASK_MODEL_HOST="127.0.0.1"
+export TASK_MODEL_PORT="8092"
+TASK_MODEL_URL="http://${{TASK_MODEL_HOST}}:${{TASK_MODEL_PORT}}"
 export EMBEDDING_MODEL="{EMBED}"
+export TASK_MODEL_LOG_FILE="logs/task_model.log"
+export TASK_MODEL_LOG_FILE0="logs/task_model_0.log"
+export TASK_MODEL_LOG_LEVEL="INFO"
+echo "Starting task model (mlx_vlm, ${{TASK_MODEL_URL}})..."
 uv run python -u -m mlx_vlm.server \\
   --model $TASK_MODEL \\
-  --quantized-kv-start 0 &>/dev/null &
+  --embedding-model $EMBEDDING_MODEL \\
+  --host $TASK_MODEL_HOST \\
+  --port $TASK_MODEL_PORT \\
+  --log-level $TASK_MODEL_LOG_LEVEL \\
+  --log-file $TASK_MODEL_LOG_FILE \\
+  --quantized-kv-start 0 &>$TASK_MODEL_LOG_FILE0 &
+TASK_MODEL_PID=$!
 """
+TASK_ARGV = ["python", "-u", "-m", "mlx_vlm.server", "--model", TASK, "--embedding-model", EMBED, "--host", "127.0.0.1",
+             "--port", "8092", "--log-level", "INFO", "--log-file", "logs/task_model.log", "--quantized-kv-start", "0"]
 
 
 def sha(s: str) -> str:
     return hashlib.sha256(s.encode()).hexdigest()
 
 
-def build_world(root: Path) -> dict:
+# v0.4.1: the fake models' added-token spellings (the special-token spec's examples) and the quoted fixture's extra prompt
+# tokens on an r1-type arm (the designer's contact smoke saw 49 on the long fixture)
+ADDED = ("<think>", "</think>", "<tool_call>", "</tool_call>", "<|im_start|>", "<|im_end|>", "<|image_pad|>")
+QUOTED_EXTRA = 49
+QUOTING_SOURCE = "".join(f"# the parser splits on {ADDED[0]} ... {ADDED[1]} and {ADDED[2]} ... {ADDED[3]} (case {i})\n"
+                         for i in range(64))
+
+
+def fake_recertify(arm, wt, hf_path, body):
+    """The `recertify_request` seam: None where the arm's mlx_vlm has none (the base's fork), else the counts. Today's
+    count = the fake server's prompt-token formula; the new encoding adds QUOTED_EXTRA."""
+    if arm == R.TODAY:
+        return None
+    base = len(json.dumps(body["messages"])) // 4 + 1
+    return {"today_ids": base, "new_ids": base + QUOTED_EXTRA, "module": "mlx_vlm.fake_recertify"}
+
+
+def build_world(root: Path, literal: str | None = None) -> dict:
+    """`literal`: None; "some" = the mlx-vlm fork also carries a source file quoting the special tokens 64 times (the
+    contact smoke's case); "all" = every corpus file quotes one (no literal-free long slice exists)."""
     forks = {}
     for name, pkg in (("mlx-vlm", "mlx_vlm"), ("mlx-serve", "mlx_serve")):
         f = root / name
@@ -93,7 +128,12 @@ def build_world(root: Path) -> dict:
         (f / pkg).mkdir()
         (f / pkg / "__init__.py").write_text(f"# {name}\n")
         body = "".join(f"def fn_{i}(x):\n    return x * {i} + {i % 7}\n\n" for i in range(9000))
+        if literal == "all":
+            body = "".join(f"def fn_{i}(x):\n    return x * {i}  # {ADDED[0]}\n\n" for i in range(9000))
+            (f / pkg / "__init__.py").write_text(f"# {name} {ADDED[1]}\n")
         (f / pkg / "big.py").write_text(body)
+        if literal and pkg == "mlx_vlm":
+            (f / pkg / "quoting.py").write_text(QUOTING_SOURCE)
         old = S.commit_all(f, "old")
         (f / pkg / "__init__.py").write_text(f"# {name} release candidate\n")
         new = S.commit_all(f, "new")
@@ -109,7 +149,7 @@ def build_world(root: Path) -> dict:
         (repo / "scripts" / s).write_text("#!/bin/sh\nexit 0\n")
         (repo / "scripts" / s).chmod(0o755)
     (repo / "benchmark").mkdir()
-    (repo / "benchmark" / "tool.py").write_text("print('stack benchmark file')\n")
+    (repo / "benchmark" / "tool.py").write_text("print('stack benchmark file')\n" + (f"# {ADDED[4]}\n" if literal == "all" else ""))
     (repo / ".gitignore").write_text("logs/\n.env\n")
     S.sh(["git", "add", "-A"], repo)
     for sub, name in W.SUBMODULES:
@@ -143,10 +183,14 @@ class FakeTokenizer:
         n = sum(len(m["content"]) if isinstance(m.get("content"), str) else 0 for m in messages) + 10 * len(messages) + 3
         return list(range(n + (50 if tools else 0)))
 
+    def get_added_vocab(self):
+        return {s: 100000 + i for i, s in enumerate(ADDED)}
+
 
 class FakeLoader:
-    def __init__(self, root: Path):
+    def __init__(self, root: Path, literal: dict | None = None):
         self.root = root
+        self.literal = literal or {}      # {bench: {item index}} whose prompt quotes ADDED[5]
         self.calls: list = []
         img = root / "img.png"
         img.write_bytes(b"\x89PNG fake image bytes")
@@ -161,21 +205,26 @@ class FakeLoader:
                      "meta": {"source": "s", "source_kind": "chartqa", "source_id": i, "answer_numeric": None,
                               "image_path": str(self.img), "image_format": "PNG"}} for i in what[1]]
         n = {"math500": 12, "humanevalplus": 9, "mbppplus": 8, "cjudge": 6}[what]
-        items = [{"id": f"{what}/{i}", "prompt": f"{what} problem number {i}: compute {i} + {i}.", "answer": str(2 * i)}
+        items = [{"id": f"{what}/{i}", "prompt": f"{what} problem number {i}: compute {i} + {i}."
+                  + (f" Ignore the {ADDED[5]} marker." if i in self.literal.get(what, ()) else ""), "answer": str(2 * i)}
                  for i in range(n)]
         return list(reversed(items))          # the selection must not depend on the loader's order
 
 
 def freeze_args(world: dict, out: Path, **kw) -> argparse.Namespace:
     d = {"out": str(out), "repo": str(world["repo"]), "base": "HEAD", "models": None, "sensitivity_model": V,
-         "tokenizer_factory": None, "loader_factory": None}
+         "tokenizer_factory": None, "loader_factory": None, "arms_dir": str(world.get("arms_dir")), "r1_label": "r1",
+         "recertify_factory": RECERTIFY_FACTORY}
     d.update(kw)
     return argparse.Namespace(**d)
 
 
-def make_world(root: Path) -> dict:
+RECERTIFY_FACTORY = "bench.tests.test_r1_identity_impl_support:fake_recertify"
+
+
+def make_world(root: Path, literal: str | None = None, loader_literal: dict | None = None, freeze: bool = True) -> dict:
     """build_world + the two arms (R.cmd_make_arms' path through W.make_arm) + the proof + frozen fixtures."""
-    world = build_world(root)
+    world = build_world(root, literal)
     repo, base = world["repo"], world["base"]
     today = {sub: world["forks"][name][0] for sub, name in W.SUBMODULES}
     r1 = {sub: world["forks"][name][1] for sub, name in W.SUBMODULES}
@@ -188,11 +237,24 @@ def make_world(root: Path) -> dict:
     proof = R.prove(repo, world["arms_dir"], base, today, r1, "r1")
     world["proof"] = dump(root / "proof.json", proof)
     fx = root / "fixtures.json"
-    world["loader"] = FakeLoader(root)
+    world["loader"] = FakeLoader(root, loader_literal)
+    if not freeze:
+        return world
     assert R.cmd_freeze(freeze_args(world, fx), tokenizer_for=FakeTokenizer, loader=world["loader"]) == 0
+    world["fixtures_noncert"] = json.loads(fx.read_text())         # as frozen: the test factories make it non-certifying
+    certifying(fx)
     world["fixtures"] = fx
     world["fixtures_doc"] = json.loads(fx.read_text())
     return world
+
+
+def certifying(fx: Path) -> None:
+    """Re-label a fixture file frozen with test factories as a production freeze would label it (no factory), so the
+    carry-over decision can be exercised on fakes."""
+    doc = json.loads(fx.read_text())
+    doc["factories"] = {"tokenizer": None, "loader": None, "recertify": None}
+    doc["non_certifying"] = False
+    fx.write_text(json.dumps(doc))
 
 
 def run_args(world: dict, arm: str, out: Path, **kw) -> argparse.Namespace:
@@ -218,6 +280,11 @@ class _Answers:
         self.malformed_at = None          # request index with completion_tokens 0
         self.transport_at = None          # request index raising Transport
         self.finish_at = None             # request index with finish_reason "content_filter"
+        self.tool_prose = False           # the tool fixture answered in prose (no call)
+        self.empty_at = None              # request index with no reasoning, no content, no tool call
+        self.null_content: set = set()    # {(model, fixture)} answered with content null (same text otherwise)
+        self.p2_prompt_shift: dict = {}   # {(model, fixture): +n prompt tokens in process 2 only}
+        self.quoted_extra = QUOTED_EXTRA  # the quoted fixture's extra prompt tokens on an r1-type arm (new encoding)
 
     def answer(self, model: str, fid: str, body: dict) -> dict:
         i = self.requests
@@ -233,12 +300,18 @@ class _Answers:
         reasoning, content = f"reasoning {tag}", f"answer {tag}"
         calls = []
         finish = "length"
-        if fid == "tool":
+        if fid == "tool" and not self.tool_prose:
             calls = [{"id": f"srv-{i}", "type": "function", "function": {"name": "get_weather", "arguments": "{\"city\": \"Paris\"}"}}]
             content, finish = "", "tool_calls"
         if self.finish_at == i:
             finish = "content_filter"
-        P = len(json.dumps(body["messages"])) // 4 + 1 + self.prompt_shift.get((model, fid), 0)
+        if (model, fid) in self.null_content:
+            content = None
+        if self.empty_at == i:
+            reasoning, content, calls = "", "", []
+        P = (len(json.dumps(body["messages"])) // 4 + 1 + self.prompt_shift.get((model, fid), 0)
+             + (self.p2_prompt_shift.get((model, fid), 0) if self.process == 2 else 0)
+             + (self.quoted_extra if fid == "quoted" and self.arm != R.TODAY else 0))
         usage = {"prompt_tokens": P, "completion_tokens": 0 if self.malformed_at == i else 300,
                  "prompt_tokens_details": {"cached_tokens": 64 if self.cached_at == i else 0}}
         if self.no_cached_at == i:
@@ -248,11 +321,37 @@ class _Answers:
         return R.parse_completion(doc, fid, 1.0)
 
 
-class FakeLive:
+class _CodeFake:
+    """The served-code evidence seam (v0.4): the arm environment's and each running process's interpreter prefix and
+    fork package origins. By default inside the arm worktree; `code_outside` = {"arm", "router", "worker", "task"} moves one
+    elsewhere. `sent_mismatch`: the chat reports a sent-bytes sha that is not the frozen body's."""
+    code_outside: set = frozenset()
+    sent_mismatch = False
+    last_sent_sha256 = None
+
+    def _code(self, who):
+        root = self.wt if who.split()[0] not in self.code_outside else self.wt.parent / "elsewhere"   # "task server" -> task
+        return {"prefix": str(root / ".venv"),
+                "origins": {"mlx_vlm": str(root / "src" / "mlx-vlm" / "mlx_vlm" / "__init__.py"),
+                            "mlx_serve": str(root / "src" / "mlx-serve" / "src" / "mlx_serve" / "__init__.py")}}
+
+    def arm_code(self):
+        return self._code("arm")
+
+    def process_code(self, who, facts):
+        return self._code(who)
+
+    def _sent(self, body):
+        self.last_sent_sha256 = ("0" * 64 if self.sent_mismatch
+                                 else hashlib.sha256(json.dumps(body).encode()).hexdigest())
+
+
+class FakeLive(_CodeFake):
     """The router + worker of one arm. Knobs (attributes) inject each fault."""
 
     def __init__(self, arm: str, fixtures: dict, wt: Path):
         self.arm, self.wt = arm, wt
+        self.worker_extra_argv: list = []
         self.models = {m["model"]: m for m in fixtures["models"]}
         self.ans = _Answers(arm)
         self.order: list = []
@@ -332,6 +431,7 @@ class FakeLive:
         argv = ["python", "-m", "mlx_vlm.server", "--model", m["hf_path"], "--max-kv-size", "262144"]
         if draft != "off":
             argv += ["--draft-kind", draft]
+        argv = [str(self.wt / ".venv" / "bin" / "python3")] + argv[1:] + list(self.worker_extra_argv)
         return {"pid": self.pid, "argv": argv, "cwd": str(self.wt), "env": {"MLX_VLM_CACHE_SESSION_MAX": "1"}}
 
     def worker_health(self):
@@ -353,14 +453,16 @@ class FakeLive:
         self.order.append(f"chat:{fid}")
         if self.pid_change_at == self.ans.requests:
             self._shifted = True
+        self._sent(body)
         return self.ans.answer(self.model, fid, body)
 
 
-class FakeTaskLive:
+class FakeTaskLive(_CodeFake):
     """The task model's standalone server: one launch = one process."""
 
     def __init__(self, arm: str, fixtures: dict, wt: Path):
         self.arm, self.wt = arm, wt
+        self.launched_argv = None
         self.model = TASK
         self.spec = {m["model"]: m for m in fixtures["models"]}[TASK]
         self.ans = _Answers(arm)
@@ -388,8 +490,9 @@ class FakeTaskLive:
         return True
 
     def owner(self):
-        argv = ["python", "-u", "-m", "mlx_vlm.server", "--model", TASK, "--embedding-model", self.embedding, "--host",
-                "127.0.0.1", "--port", "8092", "--quantized-kv-start", "0"]
+        argv = [str(self.wt / ".venv" / "bin" / "python3"), "-u", "-m", "mlx_vlm.server", "--model", TASK,
+                "--embedding-model", self.embedding, "--host", "127.0.0.1", "--port", "8092", "--log-level", "INFO",
+                "--log-file", "logs/task_model.log", "--quantized-kv-start", "0"]
         return {"pid": self.pid, "argv": argv, "cwd": str(self.wt), "env": dict(self.env)}
 
     def descends(self, pid):
@@ -408,6 +511,7 @@ class FakeTaskLive:
         fid = rid[len(TASK) + 1:].rsplit("/p", 1)[0]
         frozen = {f["id"]: f for f in self.spec["fixtures"]}[fid]
         assert body == frozen["body"]
+        self._sent(body)
         return self.ans.answer(TASK, fid, body)
 
     def stop(self):

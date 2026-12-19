@@ -118,9 +118,10 @@ def test_every_registry_model_frozen_with_its_layout(world):
     ids = {m["model"]: [f["id"] for f in m["fixtures"]] for m in doc["models"]}
     capped = [f"{b}-{i}" for b in R.CAPPED_BENCHES for i in (1, 2, 3)]
     tail = ["full-math500", "full-humanevalplus", "long"]
-    assert ids[T.V] == capped + ["tool", "visionqa"] + tail + ["sensitivity"]
-    assert ids[T.TEXT] == capped + ["tool"] + tail                     # text-only: no vision fixture
-    assert ids[T.TASK] == capped + ["tool"] + tail
+    # v0.4.1: every model ends with its `quoted` fixture
+    assert ids[T.V] == capped + ["tool", "visionqa"] + tail + ["sensitivity", "quoted"]
+    assert ids[T.TEXT] == capped + ["tool"] + tail + ["quoted"]        # text-only: no vision fixture
+    assert ids[T.TASK] == capped + ["tool"] + tail + ["quoted"]
     assert models_of(world)[T.TASK]["kind"] == "task" and models_of(world)[T.V]["kind"] == "router"
     assert doc["sensitivity_model"] == T.V and doc["registry"]["sha256"] == sha256_bytes(T.REGISTRY_YAML.encode())
     assert R.fixtures_problems(doc) == []
@@ -264,7 +265,7 @@ def test_freeze_subset_of_models(world, tmp_path):
 def test_select_limit_takes_one_fixture_of_every_kind(world):
     sel = R.select(models_of(world)[T.V]["fixtures"], 1)
     assert [f["id"] for f in sel] == ["math500-1", "humanevalplus-1", "mbppplus-1", "cjudge-1", "tool", "visionqa",
-                                      "full-math500", "long", "sensitivity"]
+                                      "full-math500", "long", "sensitivity", "quoted"]      # v0.4.1: + quoted
     assert [f["id"] for f in R.repeats(sel)] == ["math500-1", "humanevalplus-1", "long"]
     assert R.select(models_of(world)[T.V]["fixtures"], None) == models_of(world)[T.V]["fixtures"]
 

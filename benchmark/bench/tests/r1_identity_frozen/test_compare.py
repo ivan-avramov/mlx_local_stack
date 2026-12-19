@@ -129,5 +129,6 @@ def test_defect_a_stable_difference_is_not_masked_by_another_fixtures_unstable_r
     k = S.Knobs(flip={(S.TEXT_A, "math500-1")}, unstable={(S.TEXT_A, "math500-2")})
     rc, v, _ = _cmp(world, tmp_path, k_r1=k)
     assert S.model_verdicts(v)[S.TEXT_A] == "DIFFERENT"
-    assert [d["fixture"] for d in v["models"][S.TEXT_A]["differing"]] == ["math500-1"]
+    # v0.4 (Sol 9): the process-2 drift of math500-2 is also listed (unattributed); the attributed set is unchanged
+    assert [d["fixture"] for d in v["models"][S.TEXT_A]["differing"] if d["attributed"]] == ["math500-1"]
     assert v["models"][S.TEXT_A]["recertify_axes"] == ["math500"]

@@ -94,9 +94,9 @@ def test_progress_lines_for_a_watcher(world, tmp_path, capsys):
     rc, _ = T.run_arm(world, "today", tmp_path / "a.json", models=T.TEXT)
     assert rc == R.EXIT_OK
     lines = [ln for ln in capsys.readouterr().out.splitlines() if " R1ID PROGRESS " in ln]
-    assert len(lines) == 16 + 6                       # 12 capped + tool + 2 full + long; 5 + long repeated
+    assert len(lines) == 17 + 6               # 12 capped + tool + 2 full + long + quoted (v0.4.1); 5 + long repeated
     last = json.loads(lines[-1].split(" R1ID PROGRESS ", 1)[1])
-    assert last["done"] == last["total"] == 22 and last["model"] == T.TEXT and last["fixture"] == "long"
+    assert last["done"] == last["total"] == 23 and last["model"] == T.TEXT and last["fixture"] == "long"
 
 
 def test_watch_tick_records_eta_estimate_power_and_suites():
@@ -186,7 +186,8 @@ def test_a_flipped_fixture_is_different_with_its_bench_and_offset(world, base_ru
     assert d["fixture"] == "mbppplus-2" and d["bench"] == "mbppplus"
     assert set(d["fields"]) == {"reasoning_sha256", "content_sha256"}
     raw = json.loads((base_runs["today"]["rec"].parent / "today.json.raw.json").read_text())["rows"][f"{T.TEXT}|1|mbppplus-2"]
-    assert d["first_differing_offset"]["reasoning"] == len(raw["reasoning"])          # r1 appends a tag
+    # v0.4 (Sol 7): the sidecar keeps each field's representation; the offset is taken over the string value
+    assert d["first_differing_offset"]["reasoning"] == len(raw["reasoning"]["value"])   # r1 appends a tag
     assert d["first_differing_offset"]["tool_calls"] is None
     assert v["models"][T.V]["verdict"] == "IDENTICAL"
     assert v["missing_models"] == [T.TASK] and v["sensitivity"]["status"] == "PASS"
@@ -210,7 +211,9 @@ def test_an_unstable_repeat_is_inconclusive(world, base_runs, tmp_path):
     assert compare(world, [base_runs["today"]["rec"]], [tmp_path / "r1.json"], out) == R.EXIT_INCONCLUSIVE
     m = verdict(out)["models"][T.V]
     assert m["verdict"] == "INCONCLUSIVE" and m["stable"]["r1"]["long"] is False
-    assert [d["fixture"] for d in m["differing"]] == ["cjudge-1"]       # listed, never attributed
+    # listed, never attributed; v0.4 (Sol 9): r1's drifting process-2 `long` differs from today's process 2 and is listed
+    assert [(d["fixture"], d["attributed"]) for d in m["differing"]] == [("cjudge-1", False), ("long", False)]
+    assert m["differing"][1]["processes"] == [2]
     assert m["recertify_axes"] == []
 
 
@@ -224,7 +227,9 @@ def test_a_stable_difference_is_different_whatever_another_fixtures_repeat_shows
     assert compare(world, [base_runs["today"]["rec"]], [tmp_path / "r1.json"], out) == R.EXIT_DIFFERENT
     m = verdict(out)["models"][T.TEXT]
     assert m["verdict"] == "DIFFERENT" and m["recertify_axes"] == ["math500"]
-    assert [(d["fixture"], d["attributed"]) for d in m["differing"]] == [("math500-1", True), ("cjudge-2", False)]
+    # v0.4 (Sol 9): math500-2's drifting process 2 on r1 is a listed, unattributed cross-arm difference
+    assert [(d["fixture"], d["attributed"]) for d in m["differing"]] == [("math500-1", True), ("math500-2", False),
+                                                                          ("cjudge-2", False)]
     assert m["unstable"] == ["r1 math500-2"]
 
 
@@ -297,18 +302,23 @@ def test_smoke_takes_one_fixture_of_every_kind_and_compares_only_as_smoke(world,
     assert rec["smoke"] is True and rec["limit"] == 1
     p1, p2 = rec["models"][0]["processes"]
     assert [r["fixture"] for r in p1["rows"]] == ["math500-1", "humanevalplus-1", "mbppplus-1", "cjudge-1", "tool",
-                                                  "visionqa", "full-math500", "long", "sensitivity"]
+                                                  "visionqa", "full-math500", "long", "sensitivity", "quoted"]
     assert [r["fixture"] for r in p2["rows"]] == ["math500-1", "humanevalplus-1", "long"]
     assert compare(world, [tmp_path / "today.json"], [tmp_path / "r1.json"], tmp_path / "v.json") == R.EXIT_REFUSED
     rc = compare(world, [tmp_path / "today.json"], [tmp_path / "r1.json"], tmp_path / "v.json", smoke=True)
     v = verdict(tmp_path / "v.json")
-    assert rc == R.EXIT_INCOMPLETE and v["smoke"] is True and v["models"][T.V]["verdict"] == "IDENTICAL"
+    # v0.4 (Sol 4 / GLM 4): a smoke compare is overall SMOKE, exit 7 (was INCOMPLETE, exit 6, in v0.3)
+    assert rc == R.EXIT_SMOKE and v["smoke"] is True and v["models"][T.V]["verdict"] == "IDENTICAL"
+    assert v["overall"] == "SMOKE" and v["overall_if_certifying"] == "INCOMPLETE"
     assert v["sensitivity"]["status"] == "PASS"
     assert compare(world, [base_runs["today"]["rec"]], [tmp_path / "r1.json"], tmp_path / "w.json") == R.EXIT_REFUSED
 
 
 # ------------------------------------------------------------------------------------------------------------ helpers
-def test_parse_completion_digests_match_s34_send(monkeypatch):
+def test_parse_completion_keeps_the_fields_s34_send_reads(monkeypatch):
+    """v0.4 (Sol 7) replaces the v0.3 equivalence with `s34.send` (which collapses null / absent to ""): the shared parser
+    reads the same fields, token counts and finish reason; its digests cover each field's presence and value, the
+    tool-call ids excluded."""
     doc = {"choices": [{"message": {"role": "assistant", "reasoning": "think ✓", "content": "ans",
                                     "tool_calls": [{"id": "c", "function": {"name": "f", "arguments": "{}"}}]},
                         "finish_reason": "tool_calls"}],
@@ -325,7 +335,11 @@ def test_parse_completion_digests_match_s34_send(monkeypatch):
     monkeypatch.setattr(s34, "post_raw", lambda path, b, headers, timeout: Resp())
     a = s34.send({"id": "x", "headers": {}, "stream": False}, {}, 5, capture_ids=True)
     b = R.parse_completion(doc, "x", 0.1)
-    assert R.identity(a) == R.identity(b) and R.raw_fields(a) == R.raw_fields(b)
+    for k in ("reasoning", "content", "text", "finish_reason", "completion_tokens", "prompt_tokens"):
+        assert a[k] == b[k]
+    assert R.raw_fields(b)["tool_calls"] == {"present": True, "key": "tool_calls",
+                                             "value": [{"function": {"name": "f", "arguments": "{}"}}]}
+    assert R.identity(b)["content_sha256"] == R.rep_sha({"present": True, "key": "content", "value": "ans"})
     assert b["cached_tokens"] == 0 and R.bracket_problems(b, [1, 1], 1) == []
 
 
