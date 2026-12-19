@@ -1,6 +1,6 @@
 # R1 served identity: does the release change what each served model answers?
 
-Version 0.1 (2026-12-18, designer, session 42; four-eyes LIGHT — a benchmark instrument, off the served data path; its verdicts
+Version 0.2 (2026-12-18, designer, session 42; v0.2: two full-length fixtures per model, the operator's question on the cap; four-eyes LIGHT — a benchmark instrument, off the served data path; its verdicts
 decide which certifications carry over to the R1 bump). Authority: C468 (3), C469; template: `docs/specs/s37-m86-w4-served.md`
 (the M86 W4 served instrument, `benchmark/bench/m86_w4_served.py`); fixture policy after C77 / C84.
 
@@ -11,7 +11,8 @@ For every model the shipped registry serves, show through the stack as it ships 
 prompt shapes. A model whose responses are identical carries its certifications over to the bump; a model with a difference
 gets targeted recertification of the affected axes (listed by the verdict) before the bump. **Level of the identity claim:
 served response identity** — sha256 of the raw reasoning and content fields, the completion and prompt token counts and the
-finish reason (the chat API returns no token ids). Identity under a stated `max_tokens` cap, not over full-length generations.
+finish reason (the chat API returns no token ids). Identity under the stated `max_tokens` caps, plus two full-length generations
+per model.
 
 ## Arms
 
@@ -37,6 +38,8 @@ Every model of the registry (today six, the task model included), each exactly a
 - **Tool call:** one request with a tool schema whose deployed answer is a tool call (the C84 tool smoke's shape), `max_tokens`
   4096.
 - **Vision (vision models only):** one `visionqa_v1` item with its real image, `max_tokens` 4096.
+- **Full length:** the first Math500 and the first HumanEvalPlus item again at the deployed `max_tokens` and thinking budget
+  (no cap): the natural-stop path, decode positions past 4K and the answer field, which the capped fixtures rarely reach.
 - **Long context:** one prompt of ≈ 72K tokens (the W2 / W4 spikes' code-slice construction; `min(72K, cap − 8K)` for a model
   whose cap is smaller), `max_tokens` 512.
 - **Sensitivity (known positive, one model):** V's first Math500 item with seed + 1 — its digests must differ from the seed's.
@@ -69,8 +72,8 @@ not a refusal mid-run), a `--limit` smoke that takes one fixture of every kind f
 ## Cost
 
 Build ≈ ½ day CPU (implementer + test-writer, mocked HTTP for the unit tests; reuse `m86_w4_served`'s arm, router and M50
-machinery rather than copy it). Runs ≈ 6–8 GPU hours (6 models × 2 arms × ≈ 15 fixtures + 6 repeats; dominated by the 4096-token
-reasoning generations and the long prefills).
+machinery rather than copy it). Runs ≈ 9–11 GPU hours (6 models × 2 arms × ≈ 17 fixtures + 6 repeats; dominated by the 4096-token
+reasoning generations, the two full-length ones and the long prefills).
 
 ## Non-goals
 
