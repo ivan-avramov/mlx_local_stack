@@ -1,6 +1,6 @@
 # R1 served identity: does the release change what each served model answers?
 
-Version 0.4.1 (2026-12-18, designer, session 42; v0.4.1: the long fixture literal-free and a `quoted` fixture — the V smoke's long prompt quoted 66 special-token spellings, L55; v0.4: panel round 1 (`$STACK_WORKDIR/reviews/s42/r1id-change-r1/`) — served-code and configuration proof, a carry-over decision separate from the observed match; v0.3.1: a cache-hit fixture is never attributed (checker delivery 2); v0.3: verdicts judged per fixture, the tool-call digest, the task model's served path — checker delivery 1; v0.2: two full-length fixtures per model (C473); four-eyes LIGHT — a benchmark instrument, off the served data path; its verdicts
+Version 0.4.2 (2026-12-18, designer, session 42; v0.4.2: panel round 2 (`reviews/s42/r1id-change-r2/`) — provenance of the instrument and its oracles; v0.4.1: the long fixture literal-free and a `quoted` fixture — the V smoke's long prompt quoted 66 special-token spellings, L55; v0.4: panel round 1 (`$STACK_WORKDIR/reviews/s42/r1id-change-r1/`) — served-code and configuration proof, a carry-over decision separate from the observed match; v0.3.1: a cache-hit fixture is never attributed (checker delivery 2); v0.3: verdicts judged per fixture, the tool-call digest, the task model's served path — checker delivery 1; v0.2: two full-length fixtures per model (C473); four-eyes LIGHT — a benchmark instrument, off the served data path; its verdicts
 decide which certifications carry over to the R1 bump). Authority: C468 (3), C469; template: `docs/specs/s37-m86-w4-served.md`
 (the M86 W4 served instrument, `benchmark/bench/m86_w4_served.py`); fixture policy after C77 / C84.
 
@@ -98,6 +98,21 @@ repeated fixture is stable.
   uncovered (not a difference; the operator decides that axis).
 - **Thinking budget:** the server reports no resolved budget; the recorded value is the harness's resolution, and the
   clamp code is checked in source between the two pins (unchanged for R1: ratio 0.8, same headroom cap — designer, S42).
+
+## Provenance of the instrument and its oracles (v0.4.2)
+
+- A certifying freeze needs a clean instrument checkout (no uncommitted change under `benchmark/`) and records its commit;
+  each run checks the instrument files' hash at start and at exit (a change aborts).
+- Certification requires V's sensitivity control; another `--sensitivity-model` is diagnostic only (non-certifying).
+- Digests carry the presence and value of every reasoning wire key (`reasoning`, `reasoning_content`), not a first-non-null
+  alias.
+- The tool axis is covered only when `today`'s call is a `function` call to the frozen tool with every required parameter of
+  its schema (baseline only; losing it in `r1` stays a difference).
+- The quoted oracle: the probe records its interpreter and the imported module's file, which must lie in the arm's `.venv` /
+  `src/`; a quoted PASS needs clean rows (`cached_tokens == 0`).
+- The literal-free scan exempts only typed media URL fields (`image_url` / `video_url` parts), and reads media spellings from
+  the model snapshot's own processor.
+- The workers' runtime reports (`/health`: predictor, KV mode) are compared across arms like argv (`configuration`).
 
 ## Carry-over decision (v0.4)
 
