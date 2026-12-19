@@ -1,6 +1,6 @@
 # R1 served identity: does the release change what each served model answers?
 
-Version 0.3 (2026-12-18, designer, session 42; v0.3: verdicts judged per fixture, the tool-call digest, the task model's served path — checker delivery 1; v0.2: two full-length fixtures per model (C473); four-eyes LIGHT — a benchmark instrument, off the served data path; its verdicts
+Version 0.3.1 (2026-12-18, designer, session 42; v0.3.1: a cache-hit fixture is never attributed (checker delivery 2); v0.3: verdicts judged per fixture, the tool-call digest, the task model's served path — checker delivery 1; v0.2: two full-length fixtures per model (C473); four-eyes LIGHT — a benchmark instrument, off the served data path; its verdicts
 decide which certifications carry over to the R1 bump). Authority: C468 (3), C469; template: `docs/specs/s37-m86-w4-served.md`
 (the M86 W4 served instrument, `benchmark/bench/m86_w4_served.py`); fixture policy after C77 / C84.
 
@@ -67,7 +67,8 @@ repeated fixture is stable.
   determinism is shown, or any fixture's prompt tokens differ (an input change) — whatever other fixtures show;
   the verdict lists the fixtures, their bench (the axis to recertify), and the first differing character offset of each field.
 - **INCONCLUSIVE:** no DIFFERENT fixture, and a repeat is unstable or a precondition fails (`cached_tokens > 0`, a missing
-  field); never a pass. Every verdict lists the unstable and the differing fixtures.
+  field); never a pass. Every verdict lists the unstable and the differing fixtures. A fixture that itself reports `cached_tokens > 0`
+  is listed but never attributed (a cache hit explains its difference).
 - The sensitivity fixture must differ (else the run is INVALID: the instrument cannot see a difference).
 
 ## Run discipline

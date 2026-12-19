@@ -237,9 +237,12 @@ def fork_shas(repo: Path, vlm: str, serve: str) -> dict:
     return out
 
 
-def make_arm(repo: Path, base: str, wt: Path, arm: str, shas: dict, *, sync: bool) -> str:
+def make_arm(repo: Path, base: str, wt: Path, arm: str, shas: dict, *, sync: bool, message: str | None = None,
+             allow_empty: bool = False) -> str:
     """One arm worktree: `git worktree add --detach` at the base, each fork cloned from its sibling and checked out at the
-    W4 sha, the gitlinks and the arm registry committed as ONE commit. Returns the arm head."""
+    W4 sha, the gitlinks and the arm registry committed as ONE commit. Returns the arm head.
+    Additive (R1 served identity, `bench.r1_identity`): `message` replaces the commit message and `allow_empty` lets the
+    one arm commit change nothing (an arm that keeps the base's gitlinks and registry); the defaults are the W4 arms'."""
     git(["worktree", "add", "--detach", str(wt), base], repo)
     for sub, sibling in SUBMODULES:
         dst = wt / sub
@@ -258,7 +261,7 @@ def make_arm(repo: Path, base: str, wt: Path, arm: str, shas: dict, *, sync: boo
     msg = (f"chore(stack): M86 W4 served arm {ARM_LABEL[arm]} for {MODEL} (local arm commit, never main): gitlinks -> "
            f"mlx-vlm {shas['src/mlx-vlm'][:8]} / mlx-serve {shas['src/mlx-serve'][:8]}"
            + {"x": "; V tq4_attention m72_exact", "v": "", "vt": f"; V {GATE_KEY} {GATE_T}"}[arm])
-    git(["commit", "--quiet", "-m", msg], wt)
+    git(["commit", "--quiet", *(["--allow-empty"] if allow_empty else []), "-m", message if message is not None else msg], wt)
     dotenv = repo / ".env"
     if dotenv.exists() and not (wt / ".env").exists():
         (wt / ".env").symlink_to(dotenv)
