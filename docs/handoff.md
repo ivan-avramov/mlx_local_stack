@@ -48,16 +48,19 @@ first item after R1; upstream was 123 commits past 0.8.4 on 2026-12-18), a snaps
 
 ## State (end of session 42)
 
-- Stack local `main` = this handoff's commit; origin `main` = `5a000ff53` (unchanged; C472 deferred the stack gate to 1.5). The
-  local commits (C470/C477 gate, the identity instrument, records, docs) go out with the bump's stack push.
+- Stack local `main` = this handoff's commit, 42 commits ahead of origin `main` `5a000ff53` (unchanged; C472 deferred the stack gate
+  to 1.5). The local commits (C470/C477 gate, the identity instrument, records, docs) go out with the bump's stack push.
 - **Running:** `$STACK_WORKDIR/r1id/chain-cert2.sh` (L62) — fresh arms `r1id/arms3` (`today` vs `r1` = `8432dd56` / `1b1c4fe`),
-  V smoke, then the full six-model run (≈ 3.5 h). Status `r1id/chain.status` (lines after "CERT2 start"); records `r1id/cert2/`.
+  V smoke, then the full six-model run (≈ 3.5 h; started 2026-12-20 06:30Z, expected done ≈ 10:30Z). Status `r1id/chain.status`
+  (lines after "relaunched (prove with the release shas)"); records `r1id/cert2/`. Do not start GPU work or a gate beside it;
+  CPU-only work (criterion 2's build) may run beside it (C469).
 - The stack submodules still pin `4cd6fd40` / `19159d1` (the daily driver is unchanged).
 
 ## NEXT (in order — session 43)
 
 1. Read `r1id/cert2/verdict.json` (L62). Expect the `91c32f4b` picture: five IDENTICAL, the vision axis of `Ornith-1.0-35B-mlx-uniform-4bit` DIFFERENT (C476 covers it);
-   every model's quoted fixture must PASS against the new profiles. Commit the records + generated readout beside s42.
+   every model's quoted fixture must PASS against the new profiles. Commit the records + generated readout beside s42 and
+   update the README evidence rows of every served model (carry-over / recertified, C434's per-scenario draft).
 2. **Criterion 2** of `docs/specs/s40-special-token-literals.md`: a small corpus driver running `recertify_request`
    (`mlx_vlm.prompt_provenance`, in the `r1` arm env) over every prompt of the certified corpora (M76 stage 4 items, A5 / C89
    sets, the tg1 / tg2 recorded request shapes where reconstructible) for each served model: identical ids for every prompt
@@ -66,7 +69,8 @@ first item after R1; upstream was 123 commits past 0.8.4 on 2026-12-18), a snaps
    operator approves (it changes the daily driver); the stack gate (full, ≈ 2 h, quiet box); the operator's push.
 4. Housekeeping: harvest raw logs of `m87s1*/`, `r1id/` to `evidence` (scrubbed); remove the 12 M87 arm worktrees,
    `wt-mlx-vlm-pristine`, `r1id/arms` / `arms2` after harvest; resolve the local fork branches `s37/main-merge-unload-fix`,
-   `fix/unload-clears-session-caches`, `r1/main-merge` (merged), `stl/v`.
+   `fix/unload-clears-session-caches`, `r1/main-merge` (merged), `stl/v`; fast-forward the parent checkouts to the pushed mains
+   (`../mlx-vlm` is on `fix/unload-clears-session-caches`, `../mlx-serve` `main` is 8 behind `origin/main`).
 5. Review the C469 trial with the operator (notes below) if not done at session 42's end.
 
 ## C469 trial notes (for the operator's review)
@@ -90,6 +94,7 @@ first item after R1; upstream was 123 commits past 0.8.4 on 2026-12-18), a snaps
   script is not checked (declined, unsupported).
 - `Ornith-1.0-35B-mlx-uniform-4bit` vision: loss not ruled out above 32 pp; one runaway self-grading turn (C476).
 - Gate: the fork skip baseline is one list for all `mlx-vlm` lineages (a pre-M87 branch cannot pass it; C475).
+- L53: why delivery 1's acceptance `dev/ci.py` passed the fork-marker audit that the gate failed on `stl/v` is not established.
 - Stage 2 entry list (PLAN M87) as before plus L52 (3)/(4).
 
 ## Worktrees and scratch (each: resolution)
