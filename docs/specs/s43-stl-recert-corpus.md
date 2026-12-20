@@ -1,6 +1,7 @@
 # Special-token criterion 2: recertify the certified corpora on CPU
 
-Version 0.2 (2026-12-20, designer, session 43; four-eyes LIGHT — an instrument, off the served data path; v0.2: the
+Version 0.3.1 (2026-12-20, designer, session 43; v0.3.1: fix round 2 and the designer's own findings from the real smoke
+— see the end of "Change review dispositions"; four-eyes LIGHT — an instrument, off the served data path; v0.2: the
 step-back research (GPT-6.2 Sol High, `$STACK_WORKDIR/reviews/s43/recert-research/`) — see "Step-back"; v0.3: the
 checker's delivery 1 and the change review round 1 of 3 (GPT-6.2 Sol High, GLM 5.2 High,
 `$STACK_WORKDIR/reviews/s43/recert-change-r1/`) — see "Change review dispositions"). Authority: C461 /
@@ -33,7 +34,8 @@ collision-free (registry names may contain `/`).
 ### Corpora (each body rebuilt by the harness's own builder; `exact` / `approximate` recorded per corpus)
 
 1. **Text benches, every item:** every bench of `benchmarks.SPECS` except `visionqa` whose items load offline from the local
-   caches (Math500, AIME, HumanEval+, MBPP+, LiveCodeBench `release_v5`, IFEval, cjudge; GPQA if its gated cache is present),
+   caches (Math500, AIME, HumanEval+, MBPP+, IFEval, cjudge; GPQA if its gated cache is present; LiveCodeBench `release_v5`
+   is listed as not covered while its prompt corpus is not on this box — an operator call),
    all items, each body as `generate.item_request` / `client.probe` build it for that model with `params_for(model,
    profile="deployed")` and the seed `rowschema.sample_seed` gives it. A bench that does not load is listed with the reason,
    never silently dropped. Superset of every certified subset (the M76 `ids.json` Math500 / cjudge items, the funnel's
@@ -54,7 +56,11 @@ collision-free (registry names may contain `/`).
    branch's scrubbed copies for the rest, read with `git show`, never a checkout) — every user text, reasoning text, tool
    input and tool result string — with the literal scan of the model that ran the session: "observed transcript literals" per
    export, or "none observed in the export". Both sources are required on a full run; an unavailable or unreadable source
-   is ERROR, never a note. (b) **Shapes, a seeded-random sample (`approximate`, diagnostic):** 60 exports
+   is ERROR, never a note. A file or blob that cannot be read is a scan error (ERROR); one whose bytes read but whose
+   recorded content is empty, not valid JSON or not an opencode v2 export is a recorded-broken export — listed and counted,
+   never ERROR (a recorded fact the instrument cannot change). The 60 sampled exports are drawn only from exports whose
+   first assistant turn calls a tool (all three slots exist; a byte-identical slot is `same_as`, counted, reusing the
+   comparison); a smoke scans every export it samples. (b) **Shapes, a seeded-random sample (`approximate`, diagnostic):** 60 exports
    (stratified by tg1 / tg2), three bodies each — the first request, the continuation after the first tool results, the final
    request — with call / result links and order kept, assistant `reasoning_content` and structured `tool_calls`, thinking as
    the run's config sent it; system prompt and tools omitted. Recorded residual: the installed opencode 2.5.1 binary
@@ -203,3 +209,11 @@ anchor pinned to the stated forks, sha overrides diagnostic (S major); snapshots
 recomputes counts and states the claim only for PASS models (S minor); the prefix-mode real test on
 `Qwen3.6-27B-Opus-Distill-OptiQ-4bit` (S minor). Declined: the refusal of a model whose two add-special-tokens rules differ
 (checker 8) — safe, none served (residual).
+
+Fix round 2 (panel round 2: Sol's partial items 1, 4, 12, 14 and the `report` order major; GLM nothing of substance):
+adopted, item 1 adapted (sample only tool-calling exports rather than counting a missing continuation as an error). The
+designer's own, from the real smoke (P9): four historical exports are recorded broken (two empty and one cut at 64 KiB in
+the workdir, one empty `evidence` blob) — listed, never ERROR; a smoke's tg scan now covers its sample. Checker delivery 3
+finding 1: a parseable non-v2 file named like an export is listed with the broken exports. LiveCodeBench is listed as not
+covered (its `lcb_runner` dependency is unlocked and its dataset ≈ 10 GB; one shortlist model's historical rows), pending
+the operator.
