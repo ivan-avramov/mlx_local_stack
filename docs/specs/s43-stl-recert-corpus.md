@@ -1,7 +1,9 @@
 # Special-token criterion 2: recertify the certified corpora on CPU
 
 Version 0.2 (2026-12-20, designer, session 43; four-eyes LIGHT — an instrument, off the served data path; v0.2: the
-step-back research (GPT-6.2 Sol High, `$STACK_WORKDIR/reviews/s43/recert-research/`) — see "Step-back"). Authority: C461 /
+step-back research (GPT-6.2 Sol High, `$STACK_WORKDIR/reviews/s43/recert-research/`) — see "Step-back"; v0.3: the
+checker's delivery 1 and the change review round 1 of 3 (GPT-6.2 Sol High, GLM 5.2 High,
+`$STACK_WORKDIR/reviews/s43/recert-change-r1/`) — see "Change review dispositions"). Authority: C461 /
 C463 (spec `docs/specs/s40-special-token-literals.md` v0.3.2, acceptance criterion 2), C468 (3), L62. Template: the
 recertify probe of `benchmark/bench/r1_identity.py` (`recertify_probe`, `recertify_provenance_problems`).
 
@@ -23,8 +25,10 @@ modules it reuses only, their behaviour and tests unchanged. CPU only: no router
 ### Models
 
 Every model the shipped registry serves (`main_models.yaml` `models` plus `task_model`; today six). Each model's directory is
-its local Hugging Face snapshot as the served worker resolves it (never a download); a missing or incomplete snapshot (no
-`config.json`, tokenizer or template file) refuses that model (L56).
+its local Hugging Face snapshot as the served worker resolves it — offline, under the served launcher's cache settings
+(`HF_HOME` as the arm's launch sets it), never the driver's own — and never a download; a missing or incomplete snapshot (no
+`config.json`, tokenizer or template file) refuses that model (L56). Model names map to record file names one-to-one and
+collision-free (registry names may contain `/`).
 
 ### Corpora (each body rebuilt by the harness's own builder; `exact` / `approximate` recorded per corpus)
 
@@ -40,7 +44,8 @@ its local Hugging Face snapshot as the served worker resolves it (never a downlo
    recorded calibration (`budget_inputs`); `exact`.
 4. **C89 depth:** the 25 retrieval + 39 reasoning requests and the calibration request of
    `benchmark/results/m43_c89_depth_20260914.json`, with its recorded params; a body is `exact` only when it reproduces the
-   row's recorded sha256 of the sent request bytes; unresolved mismatches are `approximate` and counted.
+   row's recorded sha256 of the sent request bytes, for the model that sent it; the same messages run on the other models as
+   `approximate` (substituted); unresolved mismatches are `approximate` and counted.
 5. **Served identity fixtures:** every text fixture body of `$STACK_WORKDIR/r1id/cert2/fixtures.json` (`exact`: the bodies as
    sent).
 6. **tg1 / tg2 agentic sessions.** The request bodies were never captured (the exports are processed transcripts: no
@@ -48,7 +53,8 @@ its local Hugging Face snapshot as the served worker resolves it (never a downlo
    every unique opencode v2 export (the unscrubbed `$STACK_WORKDIR/opencode_transcripts/` copies first, the `evidence`
    branch's scrubbed copies for the rest, read with `git show`, never a checkout) — every user text, reasoning text, tool
    input and tool result string — with the literal scan of the model that ran the session: "observed transcript literals" per
-   export, or "none observed in the export". (b) **Shapes, a seeded-random sample (`approximate`, diagnostic):** 60 exports
+   export, or "none observed in the export". Both sources are required on a full run; an unavailable or unreadable source
+   is ERROR, never a note. (b) **Shapes, a seeded-random sample (`approximate`, diagnostic):** 60 exports
    (stratified by tg1 / tg2), three bodies each — the first request, the continuation after the first tool results, the final
    request — with call / result links and order kept, assistant `reasoning_content` and structured `tool_calls`, thinking as
    the run's config sent it; system prompt and tools omitted. Recorded residual: the installed opencode 2.5.1 binary
@@ -104,7 +110,11 @@ index of the first differing id and the nearest literal offset, `identical`, `em
   errored; every expected body of the manifest ran (counts per corpus against the corpus's stated size).
 - **FAIL** — a literal-free body whose sequences differ, or that only one side rejects, or that is `affected` (the two literal
   tests disagree): listed first, in any corpus (`approximate` ones included — a clean-prompt change is a change).
-- **ERROR** — the model refused (snapshot, provenance, validation), a body raised, or bodies are missing; never a pass.
+- **ERROR** — the model refused (snapshot, provenance, validation), a body raised (any exception in building, scanning or
+  running a body becomes that body's error record), or bodies are missing against each corpus's stated size (text benches:
+  the loaded item counts, a required bench that does not load is missing; A4 7; A5 122; C89 65; identity: the fixture file's
+  text fixtures; tg: 60 sampled exports × 3, and both export sources); never a pass. A literal-free body whose `affected` is
+  not exactly `false` is not a pass.
 
 Listed per model, never counted as passes: bodies with a literal (corpus, item, spellings, changed or not, first difference vs
 literal offset — a difference before the first literal is flagged for the designer), bodies both sides reject, media bodies,
@@ -116,7 +126,8 @@ identity `quoted` fixture; transcript literals in a few agentic sessions (model-
 
 - Known negative: a short clean text body → identical, not affected, literal-free.
 - Known positive: a user message quoting the model's own chat-turn opener and closer → literal found, affected, not identical.
-- Served anchor (a length bridge only — the chat API returns no ids): for every text fixture of the identity run, the
+- Served anchor (a length bridge only — the chat API returns no ids): the served records must name the same fork pins as
+  the two sides (`today` `4cd6fd40` / `19159d1`, `r1` `8432dd56` / `1b1c4fe`); for every text fixture of the identity run, the
   prefix-mode id counts of the `today` / `r1` sides equal the served `prompt_tokens` of arm `today` / `r1` in the L62 records
   (`r1id/cert2/full-*-<model>.json`; the served runs used the session cache, APC off). Missing records refuse (`run
   --no-served-anchor` exists only for the smoke, labelled). The bridge from these CPU sides to the served ids is unverified
@@ -135,7 +146,11 @@ corpora regenerate; tg bodies carry paths): digests only. No absolute home paths
 ## CLI and exit codes
 
 `run` builds and runs; `--models`, `--corpora`, `--limit N` (a seeded-random N per corpus: the smoke, labelled, never a
-verdict), `--jobs`. Exit 0 all PASS; 3 a FAIL; 2 a refusal or ERROR; 7 a smoke. Progress lines a watcher reads (model,
+verdict), `--jobs`. A run over a subset of models or corpora is PARTIAL (labelled, never the certifying verdict). Sha
+overrides are diagnostic only (labelled, never certifying). `report` recomputes every count, listing and verdict from the
+records; the readout states the identity claim only for models with a certifying PASS. Exit 0 all PASS; 3 a FAIL; 2 a
+refusal or ERROR; 7 a smoke or PARTIAL. No worker's argv carries a `chain_ops.BUSY` string (the stack's stop sweep and busy
+censuses match them), and workers never write into the arm worktrees (no bytecode). Progress lines a watcher reads (model,
 corpus, done / total, rate) and a watch line every five minutes (AGENTS: progress, ETA vs estimate, errors).
 
 ## Acceptance criteria
@@ -149,7 +164,9 @@ corpus, done / total, rate) and a watch line every five minutes (AGENTS: progres
 2. Real-tokenizer tests that load only a tokenizer and template from the local snapshot (skipped with a reason when absent):
    the hand-labelled literal fixtures per served model; the `today` extractor on 4cd6fd40 and `recertify_request` on
    `8432dd56` give equal ids for a clean text, tool-call and multi-turn reasoning body in both prefix modes, and different
-   ids for a quoting body (run by the designer in the arm environments; the implementer's copy may not have them).
+   ids for a quoting body, plus a multi-turn reasoning history on a model whose template renders the two prefix modes
+   differently (`Qwen3.6-27B-Opus-Distill-OptiQ-4bit`): each mode's render is the expected one and ids are equal across
+   releases within each mode (run by the designer in the arm environments; the implementer's copy may not have them).
 3. The driver's smoke on this box (designer): `--limit 3` over every corpus for V and the task model; `emulation_agrees` on
    every smoke body.
 4. The full run: every served model, every corpus.
@@ -173,3 +190,16 @@ fixtures, not historical; vision excluded from the CPU claim; agentic sessions s
 as diagnostics, capture at ingress for the future. Adapted: the model matrix — the full cross-product runs (cheap on CPU), and
 each cell records `historical` from the committed rows instead of running only historical cells. Found from Sol's prefix
 question: the served session-cache path renders with the cache-alignment kwargs, so both prefix modes run.
+
+## Change review dispositions (checker delivery 1; panel round 1 of 3: S = Sol, G = GLM)
+
+Adopted (one fix round): missing bodies against stated sizes (checker 1); `affected` not exactly false is not a pass
+(checker 2); `emulation_agrees` false never counted (checker 3); every exception on a body path an ERROR record — manifest,
+run, tg scan (checker 4, G1, G2); a partial run PARTIAL (checker 5); the sides' reported thinking markers merged into the scan
+(checker 6); no bytecode in the arms (checker 7); no BUSY string in a worker's argv (designer: a worker passed its source via
+`-c` and the identity chain's stop sweep killed it); collision-free record names for `/` model ids (S blocker); the served
+anchor pinned to the stated forks, sha overrides diagnostic (S major); snapshots resolved under the served cache settings
+(S major); both tg export sources required (S major); C89 `exact` only for the model that sent it (S minor); `report`
+recomputes counts and states the claim only for PASS models (S minor); the prefix-mode real test on
+`Qwen3.6-27B-Opus-Distill-OptiQ-4bit` (S minor). Declined: the refusal of a model whose two add-special-tokens rules differ
+(checker 8) — safe, none served (residual).
