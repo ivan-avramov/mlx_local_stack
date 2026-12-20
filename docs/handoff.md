@@ -1,110 +1,103 @@
-# Handoff — 2026-12-18 (session 41 → 42: M87 stage 1 MEASURED — every criterion PASSES on `2d30bb42`; quoted special tokens delivery 1 accepted onto `stl/v`)
+# Handoff — 2026-12-20 (session 42 → 43: R1 fork mains PUSHED; release-head identity run in progress; criterion 2 + the bump next)
 
 THE one handoff. Read this, then `docs/PLAN.md` row **M87**, then `docs/open-questions.md` top entries (newest first, down to
-L16). Model names: FULL registry names. Review rounds: 3 per artifact, then the open findings go to the operator AS A TABLE
+L50). Model names: FULL registry names. Review rounds: 3 per artifact, then the open findings go to the operator AS A TABLE
 (one row per finding, rec + counterpoint). A finding that relaxes a requirement goes to the operator, never inside a lead call.
-In-session ids never enter records (C445); designer lead calls use `L<n>`. Decisions: next **C471**; lead calls next **L51**.
+In-session ids never enter records (C445); designer lead calls use `L<n>`. Decisions: next **C478**; lead calls next **L63**.
 Standing authority C394 / C398 / C400 / C401 / C403: practical quality, decide within authority as recorded lead calls, every
-push needs its own word.
+push needs its own word (asked in that turn).
 
-Reply format: the global `~/.config/AGENTS.md`. Four-eyes cast on this box: implementer Claude Opus 5.5 (fresh `claude -p` per
-round), checker Claude Sonnet 5.5 (resumable: fork checker session `f1bbad02-feb5-40e5-a094-3bef428e941c` in
-`$STACK_WORKDIR/fe-m87s1/checker`, instrument checker `b059295f-8778-4597-a25e-405e6523ccc7` in `$STACK_WORKDIR/fe-m87s1m/checker/stack`),
-panel GPT-6.2 Sol High + GLM 5.2 High (cursor-agent read-only). Helpers rename themselves `claude` in `ps`: find them by PID /
-etime. The naming hook reads commit messages and added lines per line: keep each full model name on one line; the words
-"static" / "low" trip it too (rename, or mark the line `allow-shorthand`). No test suites beside a GPU leg. <!-- allow-shorthand: names the hook trigger words -->
+Reply format: the global `~/.config/AGENTS.md` (status block as three separate paragraphs). Four-eyes cast on this box:
+implementer Claude Opus 5.5 (fresh `claude -p` per round), checker Claude Sonnet 5.5, panel GPT-6.2 Sol High + GLM 5.2 High
+(cursor-agent read-only; the brief is argv — scan it against `chain_ops.BUSY` first). Helper allow-lists: add
+`Bash(mlx-vlm/.venv/bin/python:*)` and `--add-dir $HOME/.cache/huggingface/hub`; apply a candidate for a checker yourself
+(`git -C mlx-vlm apply` is not allow-listed). A resumed session must run from the cwd it was created in. Pushes: source the
+machine config first (the pre-push hook needs `STACK_WORKDIR`); the auto-mode classifier may ask for a repeat.
 
 ## Plan map (rewrite each session; shown on request for the roadmap)
 
 | # | Phase / step | |
 |---|---|---|
 | **1** | **Release R1 — upstream 0.8.4 + M87 stage 1 + quoted special tokens (C468)** | **◀ current** |
-| | **1.1 Fork branch pushes (C467): `mlx-serve` `m87/s1` `85ca4d9` PUSHED; `mlx-vlm` `m87/s1` `77160f22` gate PASS but the push is BLOCKED by naming findings (see below); `stl/v` `c1c46a87` not yet gated** | **◀ now** |
-| | 1.2 Merge the certified lineage into each fork's `main` (with 0.8.4); fork CI + fork gate | |
-| | 1.3 The five remaining special-token profiles (C463; parallel tracks, C469) | |
-| | 1.4 Served identity check of every served model (today vs bumped, APC off) + special-token recertification and smoke | |
-| | 1.5 Stack gate, the bump, the operator's push | |
-| 2 | M87 stage 2 — legacy parity, C460 lazy interiors, L45 parked-entry priority, R1–R7, chat-id hints | |
-| 3 | M87 stage 3 — certify V on APC: real sessions, capacity, latency (R6), the L18 MTP trace | |
-| 4 | M87 stage 4 — switch the daily driver, bench routers, harness to APC | |
-| 5 | M87 stage 5 — multi-user: tenant from the OWUI user, isolation tests | |
-| 6 | M87 stage 6 — retire the legacy session cache | |
+| | 1.1 C470 exceptions, fork re-gates, fork branch pushes | done (L51; `m87/s1` pushed; `stl/v` via `main`, C475) |
+| | 1.2 Merge the certified lineage into each fork's `main` (with 0.8.4) | done — PUSHED: `mlx-vlm` `main` `8432dd56`, `mlx-serve` `main` `1b1c4fe` (L52, C477) |
+| | 1.3 The five remaining special-token profiles (C469 parallel tracks) | done (L61; in `8432dd56`) |
+| | **1.4 Served identity + special-token recertification + served smoke** | **◀ now** — identity on `91c32f4b` done (L58, C476); release-head run `cert2` running (L62); criterion 2 owed |
+| | 1.5 Stack bump to the fork mains, stack gate, the operator's push | after 1.4 |
+| 2 | M87 stage 2 — legacy parity, C460 lazy interiors, L45 parked-entry priority, R1–R7, chat-id hints, L52 (3)/(4) | |
+| 3–6 | M87 stages 3–6 (certify V on APC; switch; multi-user; retire legacy) | |
 
-Side queue: C458 test timers (shortens every gate), the L40 naming-parser hardening, instrument hardening (L47 / L49).
+Side queue: C458 test timers, the L40 naming-parser hardening, instrument hardening (L47 / L49), the next upstream sync (C471:
+first item after R1; upstream was 123 commits past 0.8.4 on 2026-12-18), a snapshot-completeness guard (L56).
 
-**Blocker for 1.1 — RULED C470 (approved; session 42 builds it first):** a fork code push blocks on naming findings in its introduced commits; the gate accepts only sha-bound, operator-approved fingerprints (`local_gate.MLX_VLM_UPSTREAM_SCAN_EXCEPTIONS`, today only upstream-sync commits to fork `main`). Ours are code false positives — `m87/s1`: `274a5fe0` ×5 (bisection `low` / `high`, `Qwen3.8-27B` in a comment), `f98644e5` ×2 ("The tiny hybrid model", `low`); `stl/v`: `df2439f0` ×23 (`Gemma` in tests that quote other families' markers, `low` as a `reasoning_effort` value). History cannot be rewritten (records cite `274a5fe0` / `2d30bb42`, C420). Designer's rec: approve sha-bound fingerprints for exactly these three commits, applied to every `origin` push of the fork (branches and `main`, which C468's merge will need too); editing `local_gate.py` rolls the gate policy digest, so the stack and both fork branches re-gate after it (≈ 2 h + 2 × 30 min). The full finding lists: run `bench.local_gate check` with the push line (see `$STACK_WORKDIR/gate-s41/fork-gates.sh`). <!-- allow-shorthand: quotes the flagged words -->
+## Session 42 result
 
-Session 42 trial (C469, provisional — review with the operator at its end): CPU-only suites beside identity / capacity GPU legs only, never beside perf legs, recorded per leg; the special-token profiles as 2–3 parallel four-eyes tracks; C458's timers to shorten gates; a one-request-per-case smoke before any certified chain.
+- **Fork mains PUSHED (operator's word each):** `mlx-vlm` `m87/s1` `77160f22`; `mlx-serve` `main` `523ddb3..1b1c4fe`; `mlx-vlm`
+  `main` `b2b4a97e..8432dd56` (0.8.4 + M87 stage 1 + the special-token fix for all six served models; every record-cited fork
+  commit reachable). C475: no `stl/v` branch push (archive refs are stack-only; `main` carries it).
+- **C470 built** (L51) and extended by C477 (merge `24bf78bd`). Gate skip baseline + 18 torch-reference tests (`81dbc9829`).
+- **Identity instrument** `bench.r1_identity` (spec `docs/specs/s42-r1-served-identity.md` v0.4.2; four-eyes light, 4 fix rounds,
+  panel rounds 1–2; L54, L57). **Certifying run on `91c32f4b`** (records `benchmark/results/r1/identity/s42/`): five models
+  IDENTICAL with carry-over; `Ornith-1.0-35B-mlx-uniform-4bit` DIFFERENT on vision only — upstream's matmul patch embed, kept for
+  `qwen3_5_moe` by the fork (L58); paired vision gate 20/20 → 18/20, accepted as its recertification (C474, C476; README note).
+- **Special-token profiles** (L61): three parallel tracks → one commit; panel rounds 1–3 (round 3 nothing of substance); two fix
+  rounds; residuals below.
+- Found and fixed: a partial HF-cache drafter snapshot that blocked `Qwen3.6-27B-Opus-Distill-OptiQ-4bit` with its predictor on
+  this box (L56); `stl/v`'s missing fork marker (L53).
+- Rulings C471–C477; lead calls L51–L62.
 
-## Session 41 result (supersedes the NEXT items it names)
+## State (end of session 42)
 
-- **M87 stage 1 MEASURED — every criterion PASSES** on `mlx-vlm` `m87/s1` `2d30bb42` / `mlx-serve` `f1e0dfc` with the v0.2.7
-  instruments: I1, I3 `new2` / `new1`, I2 four arms + `compare` (L45, L46, L48; the I2 contact corrections checker-verified,
-  L49). Records + generated readout `benchmark/results/m87/s1/s41/S41.md` (`make_readout.py`), S40 records
-  `…/s40/`, preview `…/preview-s41/`. README evidence row + C434 per-scenario draft; PLAN M87 updated.
-- **Stage 1 close-out:** stack gate PASS and push done (C467); fork pushes per "State" and NEXT 1 (C470).
-- Rulings this session: C464–C470. Lead calls L25–L50. Stage 2 entry list (PLAN M87): legacy parity, C460 lazy interiors
-  (removes L45's three-long-chat thrash), L45's parked-entry priority, R1–R7, chat-id hints, the media-id hardening (L49).
-  Next instrument round: `run --limit` samples one request per case (L47).
-- **Quoted special tokens (NEXT 5):** delivery 1 (encoder, integration points, V's profile) ACCEPTED onto fork branch
-  `mlx-vlm` `stl/v` off `4cd6fd40` (worktree `$STACK_WORKDIR/wt-mlx-vlm-stl`; spec v0.3.2 + C466; panel budget spent, L37 /
-  L42; checker "merge" delivery 5) — see L50. Next: later deliveries add `Qwen3.8-27B-mlx-uniform-4bit`,
-  `Qwen3.6-27B-Opus-Distill-OptiQ-4bit`, `Qwen2.5-1.5B-Instruct-4bit`, `Ornith-1.0-35B-mlx-uniform-4bit`,
-  `NVIDIA-Nemotron-3.5-Lightning-30B-A3B-4bit` profiles (four-eyes strict, `fe-stl/` sessions resumable); then recertification
-  (criterion 2, `recertify_request` over the certified corpora) and the served smoke (criterion 3); release only with every
-  profile; merged into fork `main` with `m87/s1` and 0.8.4 (C468) before the profiles are built.
+- Stack local `main` = this handoff's commit; origin `main` = `5a000ff53` (unchanged; C472 deferred the stack gate to 1.5). The
+  local commits (C470/C477 gate, the identity instrument, records, docs) go out with the bump's stack push.
+- **Running:** `$STACK_WORKDIR/r1id/chain-cert2.sh` (L62) — fresh arms `r1id/arms3` (`today` vs `r1` = `8432dd56` / `1b1c4fe`),
+  V smoke, then the full six-model run (≈ 3.5 h). Status `r1id/chain.status` (lines after "CERT2 start"); records `r1id/cert2/`.
+- The stack submodules still pin `4cd6fd40` / `19159d1` (the daily driver is unchanged).
 
-## State (end of session 41)
+## NEXT (in order — session 43)
 
-- origin `main` = `5a000ff53` (gate PASS, full level). Local `main` = this handoff's commit, 11 commits ahead (docs, C467–C470,
-  the `mlx-vlm` gate skip baseline `fc118feb3`) — they go out with session 42's first stack push (re-gate first: C470 edits
-  `local_gate.py`, which rolls the gate policy digest).
-- Pushed archive refs (C420): `refs/archive/s40/m87s1-*`, `s41/m87s1b-*`, `s41/m87s1c-*` (the 12 arm heads the M87 records cite).
-- Forks: `mlx-serve` `m87/s1` = `85ca4d9` PUSHED (ruff-format commit on `f1e0dfc`). `mlx-vlm` `m87/s1` = `77160f22` (pre-commit
-  formatting commit on `2d30bb42`), gate PASS, push blocked → C470; `mlx-vlm` `stl/v` = `c1c46a87` (formatting commit on
-  `df2439f0`), not gated yet. Every commit a record cites stays reachable as a parent.
-- Fork `main` lines: `mlx-vlm` `origin/main` `b2b4a97e` carries upstream 0.8.4 ("for evaluation", 2026-12-07); the stack pins
-  `4cd6fd40` (on `w4/gated-verify`); `mlx-serve` `origin/main` `1c3a69f5`, the stack pins `19159d1`. **The parent `../mlx-vlm`
-  checkout is on branch `fix/unload-clears-session-caches` (`3b604471`), not `main`** — check it (and the local branch
-  `s37/main-merge-unload-fix`) before C468's merge: either part of 0.8.4's adoption or its own item.
-- M87 stage 1: every measured criterion PASS on `2d30bb42` (L45, L46, L48, L49); records `benchmark/results/m87/s1/s41/`.
-  Quoted special tokens: delivery 1 accepted on `stl/v` (L50); not released.
+1. Read `r1id/cert2/verdict.json` (L62). Expect the `91c32f4b` picture: five IDENTICAL, the vision axis of `Ornith-1.0-35B-mlx-uniform-4bit` DIFFERENT (C476 covers it);
+   every model's quoted fixture must PASS against the new profiles. Commit the records + generated readout beside s42.
+2. **Criterion 2** of `docs/specs/s40-special-token-literals.md`: a small corpus driver running `recertify_request`
+   (`mlx_vlm.prompt_provenance`, in the `r1` arm env) over every prompt of the certified corpora (M76 stage 4 items, A5 / C89
+   sets, the tg1 / tg2 recorded request shapes where reconstructible) for each served model: identical ids for every prompt
+   without literals; list the affected prompts. Four-eyes light (an instrument).
+3. **Step 1.5:** the stack commit bumping both submodules to the pushed fork mains — prepared off local `main` until the
+   operator approves (it changes the daily driver); the stack gate (full, ≈ 2 h, quiet box); the operator's push.
+4. Housekeeping: harvest raw logs of `m87s1*/`, `r1id/` to `evidence` (scrubbed); remove the 12 M87 arm worktrees,
+   `wt-mlx-vlm-pristine`, `r1id/arms` / `arms2` after harvest; resolve the local fork branches `s37/main-merge-unload-fix`,
+   `fix/unload-clears-session-caches`, `r1/main-merge` (merged), `stl/v`.
+5. Review the C469 trial with the operator (notes below) if not done at session 42's end.
 
-## NEXT (in order — session 42)
+## C469 trial notes (for the operator's review)
 
-1. **C470** (first): the sha-bound naming exceptions for `274a5fe0`, `f98644e5`, `df2439f0` — test-first, one cold read; widen
-   the exception scope to every `origin` ref of `mlx-vlm`; re-gate stack `main`, `mlx-vlm` `m87/s1` (`77160f22`, paired with
-   `mlx-serve` `85ca4d9`) and `stl/v` (`c1c46a87`, paired with `19159d1`); push them (C467's approval covers these pushes;
-   the stack push needs the operator's word again). Pattern: `$STACK_WORKDIR/gate-s41/fork-gates.sh`; gate launches source the
-   machine config; zsh: brace `${sha}:refs/...` (`:r` is a modifier); run the forks' own `pre-commit run --all-files` before
-   any fork commit, never hand-formatted black.
-2. **Plan step 1.2 (C468):** merge the certified lineage into each fork's `main` (with 0.8.4), conflicts by behaviour review
-   (the fork's merge rules, `../mlx-vlm/AGENTS.md`), fork CI + gate. Large design task — do it in a clear context.
-3. **Plan step 1.3:** the five special-token profiles as 2–3 parallel four-eyes tracks (C469 trial) on the merged `main`.
-4. **Plan step 1.4:** served identity check of every served model (today vs bumped, APC off); special-token recertification
-   (`recertify_request` over the certified corpora) and the served smoke. A one-request-per-case smoke before any chain (L47).
-5. **Plan step 1.5:** the stack gate, the bump, the operator's push.
-6. Housekeeping (any CPU window): harvest the raw logs of `m87s1/`, `m87s1b/`, `m87s1c/` (driver logs, watchers, the certified
-   chain's worker log excerpts) to the `evidence` branch, scrubbed (AGENTS); then remove the 12 arm worktrees (heads archived)
-   and `wt-mlx-vlm-pristine`. C458's timers (shortens every gate). Review the C469 trial with the operator at session end.
+- Worked: three profile tracks + the identity-instrument track in parallel; identity GPU legs beside CPU suites (recorded per
+  tick, no interference seen: identical repeats throughout).
+- Did not fit: a gate needs the box alone (its busy census and no suites beside it), so gates serialise against everything;
+  a review brief on argv with a BUSY string refused three gates (memory updated); the vision gate (a quality leg) was kept off
+  suites as the provisional rule's gap (identity / capacity only) — keep that line.
+- Costs: helper permission stops (allow-lists fixed), one 6.5 h idle checker window from a waiter that printed only the last
+  status line (memory added), and integration of parallel tracks onto one file needed its own implementer round.
+- Proposal: keep (1) and (2); add "quality legs: no suites beside" explicitly; parallel tracks should own separate modules
+  where possible.
 
 ## Open residuals worth knowing
 
-- Stage 2 entry list (PLAN M87): legacy parity; C460 lazy interiors (removes L45's three-long-chat thrash); L45 parked-entry
-  priority; R1–R7 (R6 the allocator-cache limit during serial requests — speed, stage 3; R7 lineage by routing); chat-id hints.
-- Instruments: media ids trusted from the schedule (L49); `run --limit` should sample one request per case (L47).
-- Guards: the naming parser's three pre-existing weaknesses (L40).
-- Special tokens: Sol 4's two reuse-only retention cases; an assistant-only foreign-family thinking block answered 400 (as the
-  base); L38's pre-existing legacy anchor defect.
-- Fork tests are order-dependent across files in arbitrary one-process orders (L20); run regression groups A / B / C.
+- Special tokens: Sol round 2's sentinel collision through a tool description (adversarial); two direct-render shapes the chat
+  endpoint flattens; a quoted `<tool_response>` steering a template's last-query scan (template control flow); L38; Sol 4 of
+  delivery 1.
+- Identity instrument: the `/health` key filter is by name (widen after seeing real `/health`); a stale package beside a console
+  script is not checked (declined, unsupported).
+- `Ornith-1.0-35B-mlx-uniform-4bit` vision: loss not ruled out above 32 pp; one runaway self-grading turn (C476).
+- Gate: the fork skip baseline is one list for all `mlx-vlm` lineages (a pre-M87 branch cannot pass it; C475).
+- Stage 2 entry list (PLAN M87) as before plus L52 (3)/(4).
 
 ## Worktrees and scratch (each: resolution)
 
-- Stack arms `$STACK_WORKDIR/m87s1/arms/*`, `m87s1b/arms/*`, `m87s1c/arms/*`: heads archived on the remote; remove after the
-  logs are harvested (NEXT 6). The directories hold the raw logs / watchers — keep until harvested.
-- `../mlx-vlm` worktrees: `wt-mlx-vlm-m87s1` (`m87/s1`; keep), `wt-mlx-vlm-stl` (`stl/v`; keep), `wt-mlx-vlm-pristine` (remove).
-  `../mlx-serve` worktree `wt-mlx-serve-m87s1` (`m87/s1`; keep).
-- Four-eyes dirs: `fe-m87s1/` (fork; checker session `f1bbad02-…`), `fe-m87s1m/` (instruments; implementer `b0865941-…`, checker
-  `b059295f-…`), `fe-stl/` (special tokens; implementer `c615c1da-…`, checker `b550ef06-…`): keep — resumable for stage 2 /
-  the profiles. Reviews `$STACK_WORKDIR/reviews/s40/`, `s41/`: keep. Gate scratch `gate-s41/`: keep until the pushes are done.
-- Fork local branches `s37/main-merge-unload-fix`, `fix/unload-clears-session-caches` (the parent checkout's): resolve in step 1.2.
+- `$STACK_WORKDIR/r1id/arms`, `arms2` (records cite them as worktree paths only): remove after harvest; `arms3`: running.
+- `../mlx-vlm` worktrees: `wt-mlx-vlm-r1` (`r1/main-merge` = pushed `main`; remove), `wt-mlx-vlm-m87s1`, `wt-mlx-vlm-stl`
+  (both merged into `main`; remove), `wt-mlx-vlm-pristine` (remove). `../mlx-serve` `wt-mlx-serve-r1`, `wt-mlx-serve-m87s1`
+  (merged; remove).
+- Four-eyes dirs `fe-stl2/` (tracks A–C, INT), `fe-r1id/`, plus the older `fe-m87s1*`, `fe-stl`: keep until stage 2 starts.
+  Reviews `reviews/s42/`: keep. Gate scratch `gate-s41/`, `gate-s42/`: remove after the bump.
+- Stack arms of M87 stage 1 (`m87s1*/arms/*`): heads archived; remove after the logs are harvested.
