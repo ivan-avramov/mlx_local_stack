@@ -1057,6 +1057,75 @@ def tg_eligible_counts(exports: list) -> dict:
     return out
 
 
+def event_stream_strings(text: str) -> dict:
+    """C480: {strings: [(field, string)], unparsed: n} of an opencode `events.jsonl` (its `run --format json` stream):
+    visible text, every tool name / input key and value / output string. Reasoning is not recorded in the stream."""
+    out, bad = [], 0
+
+    def walk(x, path):
+        if isinstance(x, str):
+            out.append((path, x))
+        elif isinstance(x, dict):
+            for k, v in x.items():
+                out.append((f"{path}.<key>", str(k)))
+                walk(v, f"{path}.{k}")
+        elif isinstance(x, list):
+            for v in x:
+                walk(v, path)
+    for line in text.splitlines():
+        if not line.strip():
+            continue
+        try:
+            e = json.loads(line)
+        except ValueError:
+            bad += 1
+            continue
+        if isinstance(e, dict) and e.get("type") == "error":   # checker delivery 6: the session's own error text
+            walk(e.get("error"), "session.error")
+            continue
+        part = e.get("part") if isinstance(e, dict) else None
+        if not isinstance(part, dict):
+            continue
+        if e.get("type") == "text" and isinstance(part.get("text"), str):
+            out.append(("assistant", part["text"]))
+        elif e.get("type") == "tool_use":
+            if isinstance(part.get("tool"), str):
+                out.append(("tool.name", part["tool"]))
+            st = part.get("state") if isinstance(part.get("state"), dict) else {}
+            walk(st.get("input"), "tool.input")
+            if isinstance(st.get("output"), str):
+                out.append(("tool.result", st["output"]))
+            walk(st.get("error"), "tool.error")   # checker delivery 6: a failed tool call's error text
+    return {"strings": out, "unparsed": bad}
+
+
+def read_git_blob(repo, spec):
+    """The bytes of `ref:path` in `repo`, or None when it does not exist (C480)."""
+    r = _git(repo, "cat-file", "blob", spec, timeout=120)
+    return r.stdout if r.returncode == 0 else None
+
+
+def recover_events(source, real, repo=None) -> dict:
+    """C480: the sibling event stream of a recorded-broken export -- {strings, unparsed} or {error}."""
+    try:
+        if source == "workdir":
+            ev = Path(str(real)[:-len(".json")] + ".events.jsonl")
+            if not ev.exists():
+                return {"error": "no event stream beside the export"}
+            text = ev.read_bytes().decode("utf-8", "replace")
+        else:
+            blob = read_git_blob(repo, str(real)[:-len(".json")] + ".events.jsonl")
+            if blob is None:
+                return {"error": "no event stream beside the export"}
+            text = blob.decode("utf-8", "replace")
+        got = event_stream_strings(text)
+        if not got["strings"]:   # checker delivery 6: nothing recovered is never a clean recovery
+            return {"error": f"the event stream yielded no recoverable string ({got['unparsed']} unparsed line(s))"}
+        return got
+    except Exception as e:  # noqa: BLE001 -- the export stays listed broken, with the reason
+        return {"error": f"the event stream could not be read ({type(e).__name__}: {scrub(str(e))[:160]})"}
+
+
 def tg_sample(exports: list) -> list:
     """TG_SAMPLE exports, stratified tg1 / tg2 (half each; all of a stratum when it is smaller), drawn only from the
     eligible exports (`export_eligible`)."""
@@ -2002,8 +2071,12 @@ def discover_tg(workdir, repo) -> dict:
         good = []
         for p, doc in found:
             if isinstance(doc, ExportReadError):
-                (broken_exports if doc.broken else read_errors).append(
-                    {"source": source, "path": label(p), "error": doc.error})
+                rec = {"source": source, "path": label(p), "error": doc.error}
+                if doc.broken:   # C480: recover the transcript strings from the session's own event stream
+                    rec["events"] = recover_events(source, p, repo)
+                    broken_exports.append(rec)
+                else:
+                    read_errors.append(rec)
             else:
                 good.append((p, doc))
         return good
@@ -2064,6 +2137,7 @@ def discover_tg(workdir, repo) -> dict:
 
 
 TG_SCAN_ERROR = "error: the export could not be scanned"
+TG_SCAN_RECOVERED_FREE = "none observed in the recovered event stream (reasoning not recorded there)"
 TG_SCAN_BROKEN = "recorded export broken (empty, not valid JSON, or not an opencode v2 export): nothing to scan"
 
 
@@ -2124,9 +2198,30 @@ def tg_scan(ctx: dict, resolver=None, markers=None) -> list:
                     "error": f"unreadable at discovery: {x.get('error')}"})
     for x in ctx["tg"].get("broken_exports") or []:  # L65: a recorded fact, listed and counted, never ERROR
         stratum, lang = stratum_of(str(x.get("path")).rsplit(":", 1)[-1])
-        out.append({"schema": SCHEMA_TG_SCAN, "session": None, "source": x.get("source"), "path": x.get("path"),
-                    "stratum": stratum, "lang": lang, "model": None, "scan_basis": None, "readout": TG_SCAN_BROKEN,
-                    "spellings": {}, "fields": {}, "broken": x.get("error")})
+        row = {"schema": SCHEMA_TG_SCAN, "session": None, "source": x.get("source"), "path": x.get("path"),
+               "stratum": stratum, "lang": lang, "model": None, "scan_basis": None, "readout": TG_SCAN_BROKEN,
+               "spellings": {}, "fields": {}, "broken": x.get("error")}
+        ev = x.get("events") or {"error": "not attempted"}
+        if "strings" in ev:   # C480: recovered from the session's own event stream (reasoning not recorded there)
+            m = export_model({"info": {}}, str(x.get("path")).split(":", 1)[-1])
+            try:
+                if m not in scans:
+                    scans[m] = scan_for(m)
+                scan, basis = scans[m]
+                res = scan.scan_strings(ev["strings"])
+                fields: dict = {}
+                for path, sps in res["fields"].items():
+                    f = path.split(".", 1)[0]
+                    fields[f] = sorted(set(fields.get(f, [])) | set(sps))
+                row.update(model=m, scan_basis=basis, readout=TG_SCAN_RECOVERED_FREE if res["free"] else
+                           "observed transcript literals", spellings=res["spellings"], fields=fields,
+                           recovered_from="events.jsonl", reasoning_recorded=False,
+                           events_unparsed_lines=ev.get("unparsed", 0))
+            except Exception as e2:  # noqa: BLE001 -- the export stays listed broken, with the reason
+                row["recovery"] = f"the event stream could not be scanned ({type(e2).__name__})"
+        else:
+            row["recovery"] = ev.get("error")
+        out.append(row)
     return out
 
 
@@ -2198,7 +2293,11 @@ def manifest_of(ctx: dict) -> dict:
                    "read": ctx["tg"].get("read"), "problems": ctx["tg"].get("problems") or [],
                    "notes": ctx["tg"].get("notes"), "evidence_ref": ctx["tg"].get("evidence_ref"),
                    "read_errors": ctx["tg"].get("read_errors") or [],
-                   "broken_exports": ctx["tg"].get("broken_exports") or [],
+                   # C480: never the recovered strings (raw transcript text); only whether a stream was recovered
+                   "broken_exports": [{**{k: v for k, v in x.items() if k != "events"},
+                                       "events": {"recovered": "strings" in (x.get("events") or {}),
+                                                  "error": (x.get("events") or {}).get("error")}}
+                                      for x in ctx["tg"].get("broken_exports") or []],
                    "eligible": ctx["tg"].get("eligible"),
                    "eligibility_errors": ctx["tg"].get("eligibility_errors") or [],
                    "stated_slots": TG_SAMPLE * TG_SLOTS,
@@ -2497,15 +2596,20 @@ def tg_summary(scan_rows: list) -> dict:
     obs = [r for r in scan_rows if r["readout"] == "observed transcript literals"]
     err = [r for r in scan_rows if r["readout"] == TG_SCAN_ERROR]
     brk = [r for r in scan_rows if r["readout"] == TG_SCAN_BROKEN]
+    rec = [r for r in scan_rows if r.get("recovered_from")]
     by = {}
     for r in scan_rows:
         by.setdefault(r["stratum"], {"exports": 0, "observed": 0, "error": 0})
         by[r["stratum"]]["exports"] += 1
         by[r["stratum"]]["observed"] += int(r in obs)
         by[r["stratum"]]["error"] += int(r in err)
-    return {"exports": len(scan_rows), "observed": len(obs), "errors": len(err), "broken": len(brk), "by_stratum": by,
-            "broken_sessions": [{"path": r.get("path"), "source": r.get("source"), "broken": r.get("broken")}
-                                for r in brk],
+    return {"exports": len(scan_rows), "observed": len(obs), "errors": len(err), "broken": len(brk),
+            "recovered": len(rec), "by_stratum": by,
+            "broken_sessions": [{"path": r.get("path"), "source": r.get("source"), "broken": r.get("broken"),
+                                 "recovery": r.get("recovery")} for r in brk],
+            "recovered_sessions": [{"path": r.get("path"), "source": r.get("source"), "broken": r.get("broken"),
+                                    "readout": r.get("readout"), "spellings": r.get("spellings"),
+                                    "events_unparsed_lines": r.get("events_unparsed_lines")} for r in rec],
             "error_sessions": [{"session": r["session"], "path": r.get("path"), "source": r.get("source"),
                                 "error": r.get("error")} for r in err],
             "observed_sessions": [{"session": r["session"], "model": r["model"], "spellings": r["spellings"],
@@ -2632,12 +2736,15 @@ def readout(doc: dict) -> str:
     sc = tg.get("scan") or {}
     L += ["", "## Agentic sessions (tg1 / tg2)", "",
           f"- exports scanned: {sc.get('exports')} ({tg.get('sources')}); observed transcript literals in "
-          f"{sc.get('observed')}; scan errors {sc.get('errors')}; recorded-broken exports (empty / not valid JSON, listed, "
+          f"{sc.get('observed')}; scan errors {sc.get('errors')}; recorded-broken exports recovered from their event "
+          f"stream (C480; reasoning not recorded there) {sc.get('recovered')}; recorded-broken and not recoverable (listed, "
           f"never ERROR) {sc.get('broken')}; by stratum {sc.get('by_stratum')}",
           f"- shape slots of the sampled exports (body / same_as / absent / error): "
           f"{tg_slot_counts(tg.get('sample'))}",
           f"- source problems: {tg.get('problems') or 'none'}",
           f"- notes: {tg.get('notes')}", f"- residual: {tg.get('residual')}"]
+    for r in (sc.get("recovered_sessions") or [])[:40]:
+        L.append("- recovered (C480): " + json.dumps(r, ensure_ascii=False, sort_keys=True)[:300])
     for r in (sc.get("broken_sessions") or [])[:40]:
         L.append("- broken: " + json.dumps(r, ensure_ascii=False, sort_keys=True)[:300])
     for r in (sc.get("observed_sessions") or [])[:40]:
