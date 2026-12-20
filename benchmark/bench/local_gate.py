@@ -87,11 +87,13 @@ MLX_VLM_UPSTREAM_SCAN_EXCEPTIONS = {
     "e5fea63fe65a31d740fbf72911d468ce3ac9d832": "0236b05b4ae8d60963312ed619b229683adb8e240947020fad54e72a848dcdc8",
     "fb8a76b7e287d314bcf9621b2d0337c5ea7cb3b2": "9af84f3f1d1e275bb759169894a31aa3ba4723408698141bcf48fe6576ca5b9c",
 }
-# C470: approved scanner finding fingerprints for the fork's own commits (code false positives; records cite them, C420).
+# C470 / C477: approved scanner finding fingerprints for the fork's own commits (code false positives; records cite them, C420).
 MLX_VLM_FORK_SCAN_EXCEPTIONS = {
     "274a5fe0c2944f1549af219836809e2eaeb8e627": "a5a398a3f4e923dae97a8e3c9d3f911fa35a20e23befdbfbaaf8c11b7c4f9170",
     "f98644e5668d8721523d43b23a997117f2eed024": "800c8c91bf01b63d9626b62eab60a76c09684697add93741ae98ea1d4b699082",
     "df2439f0bc85a304746d9cc0468272e358cfc307": "dd07ea7e0d93cc546f8040b9fbfb266911b1247d6658e3ad0f463bb48955ee4c",
+    # C477: the R1 merge of m87/s1 onto 0.8.4 (its re-pinned allowlist line quotes upstream's sync annotation).
+    "24bf78bd32bea5cf6897a38c7a7973e2427c3104": "0d1d70334bab70b425c8a8784a2abb1ee6fbf72e2b8c424ffd585e5683eee6ee",
 }
 AUDITS = ("check_upstream_parity.py", "check_upstream_symbols.py", "check_upstream_deletions.py", "check_fork_markers.py",
           "check_dead_helpers.py", "check_body_divergence.py", "check_upstream_registries.py", "check_call_arguments.py")

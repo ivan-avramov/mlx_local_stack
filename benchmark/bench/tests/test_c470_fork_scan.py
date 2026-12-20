@@ -17,10 +17,11 @@ from bench import modelnames, piicheck
 
 CURRENT_POLICY = "d" * 64
 SSH_ORIGIN = "git@github.com:ivan-avramov/mlx-vlm"
-APPROVED_FORK_COMMITS = {  # C470: exactly these three, nothing else
+APPROVED_FORK_COMMITS = {  # C470 + C477: exactly these four, nothing else
     "274a5fe0c2944f1549af219836809e2eaeb8e627",
     "f98644e5668d8721523d43b23a997117f2eed024",
     "df2439f0bc85a304746d9cc0468272e358cfc307",
+    "24bf78bd32bea5cf6897a38c7a7973e2427c3104",  # C477: the R1 merge of m87/s1 (one finding)
 }
 
 
@@ -82,7 +83,7 @@ def case(tmp_path, monkeypatch):
     return dict(work=work, base=base, ours=ours, findings=findings, gate=tmp_path / "gate")
 
 
-def test_shipped_fork_table_is_exactly_the_three_approved_commits():
+def test_shipped_fork_table_is_exactly_the_approved_commits():
     table = getattr(G, "MLX_VLM_FORK_SCAN_EXCEPTIONS")
     assert set(table) == APPROVED_FORK_COMMITS
     assert all(re.fullmatch(r"[0-9a-f]{64}", v) for v in table.values())
