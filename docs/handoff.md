@@ -3,7 +3,7 @@
 THE one handoff. Read this, then `docs/PLAN.md` row **M87**, then `docs/open-questions.md` top entries (newest first, down to
 L50). Model names: FULL registry names. Review rounds: 3 per artifact, then the open findings go to the operator AS A TABLE
 (one row per finding, rec + counterpoint). A finding that relaxes a requirement goes to the operator, never inside a lead call.
-In-session ids never enter records (C445); designer lead calls use `L<n>`. Decisions: next **C478**; lead calls next **L63**.
+In-session ids never enter records (C445); designer lead calls use `L<n>`. Decisions: next **C479**; lead calls next **L63**.
 Standing authority C394 / C398 / C400 / C401 / C403: practical quality, decide within authority as recorded lead calls, every
 push needs its own word (asked in that turn).
 
@@ -71,9 +71,8 @@ first item after R1; upstream was 123 commits past 0.8.4 on 2026-12-18), a snaps
    `wt-mlx-vlm-pristine`, `r1id/arms` / `arms2` after harvest; resolve the local fork branches `s37/main-merge-unload-fix`,
    `fix/unload-clears-session-caches`, `r1/main-merge` (merged), `stl/v`; fast-forward the parent checkouts to the pushed mains
    (`../mlx-vlm` is on `fix/unload-clears-session-caches`, `../mlx-serve` `main` is 8 behind `origin/main`).
-5. Review the C469 trial with the operator (notes below) if not done at session 42's end.
 
-## C469 trial notes (for the operator's review)
+## C469 trial — RULED C478 (kept; quality legs also keep suites off; tracks own separate modules)
 
 - Worked: three profile tracks + the identity-instrument track in parallel; identity GPU legs beside CPU suites (recorded per
   tick, no interference seen: identical repeats throughout).
