@@ -648,3 +648,17 @@ def test_the_r1_identity_s42_fixtures_are_DATA_not_prose_L59():
             f"+++ b/{d}/full-r1-x.json\n@@ -0,0 +1 @@\n+\"the 6bit variant\"\n")
     found = MN.diff_violations(diff)
     assert sorted({v.path for v in found}) == [f"{d}/README.md", f"{d}/full-r1-x.json", f"{d}/verdict.json"]
+
+
+def test_the_r1_identity_s43_fixtures_are_DATA_not_prose_L66():
+    """L66 (as L59 for s42): the release-head identity run's frozen fixtures (the same corpus + source slice) are data;
+    exactly that file -- the readout, verdict and arm records beside it stay checked, and no other run directory."""
+    d = "benchmark/results/r1/identity/s43"
+    diff = (f"+++ b/{d}/fixtures.json\n@@ -0,0 +1 @@\n+\"content\": \"the 6bit variant\"\n"
+            f"+++ b/{d}/README.md\n@@ -0,0 +1 @@\n+the 6bit variant\n"
+            f"+++ b/{d}/verdict.json\n@@ -0,0 +1 @@\n+\"the 6bit variant\"\n"
+            f"+++ b/{d}/full-r1-x.json\n@@ -0,0 +1 @@\n+\"the 6bit variant\"\n"
+            f"+++ b/benchmark/results/r1/identity/s44/fixtures.json\n@@ -0,0 +1 @@\n+\"the 6bit variant\"\n")
+    found = MN.diff_violations(diff)
+    assert sorted({v.path for v in found}) == [f"{d}/README.md", f"{d}/full-r1-x.json", f"{d}/verdict.json",
+                                                "benchmark/results/r1/identity/s44/fixtures.json"]
