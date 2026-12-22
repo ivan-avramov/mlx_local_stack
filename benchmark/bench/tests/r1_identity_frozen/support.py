@@ -23,6 +23,8 @@ import random
 import subprocess
 from pathlib import Path
 
+import pytest
+
 from bench import r1_identity as R
 
 KINDS_PLAIN = ("math500", "humanevalplus", "mbppplus", "cjudge")
@@ -196,8 +198,10 @@ SEAMS = ["--tokenizer-factory", "bench.tests.r1_identity_frozen.support:tokenize
 
 
 def make_arms(world, out_dir: Path) -> int:
-    os.environ["STACK_WORKDIR"] = str(world["root"] / "workdir")
-    return R.main(["make-arms", *arm_flags(world), "--out-dir", str(out_dir), "--no-sync"])
+    # C481: restored on exit -- left set, it pointed every later module of the process at this fake world
+    with pytest.MonkeyPatch.context() as mp:
+        mp.setenv("STACK_WORKDIR", str(world["root"] / "workdir"))
+        return R.main(["make-arms", *arm_flags(world), "--out-dir", str(out_dir), "--no-sync"])
 
 
 def prove_arms(world, arms_dir, out) -> int:

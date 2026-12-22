@@ -924,17 +924,15 @@ def test_source_identity_follows_a_constant_imported_from_another_module_and_an_
             del sys.modules[k]
 
 
-def test_the_real_clone_reference_against_the_submodule_object_store():
-    """`_clone_prompt_cache_for_apc` as loaded (this copy's src/mlx-vlm) against `git show <OLD pin>` from the submodule's
-    object store (read-only). The bench venv's mlx_vlm here IS the OLD pin, so the proof must hold."""
-    try:
-        from mlx_vlm import apc as A
-    except Exception as e:  # noqa: BLE001
-        pytest.skip(f"mlx_vlm.apc not importable here: {type(e).__name__}: {e}")
+def test_the_real_clone_reference_against_the_submodule_object_store(tmp_path):
+    """`_clone_prompt_cache_for_apc` as stage 1's new arms loaded it against `git show <OLD pin>` from the submodule's
+    object store (read-only): the proof I1 rests on (C481: on stage 1's code, not the stack's pin)."""
     proof = json.loads((I1_DIR / "proof.json").read_text()) if (I1_DIR / "proof.json").is_file() else None
     pin = I1.proof_old_pin(proof or {}) or "4cd6fd40dc154103c837381f478a19bb10d7d4a3"
-    read = I1.git_show_reader(I1.OLD_REPO, pin)      # fix 8b: an absent pin object raises (named), never skips
-    r =I1.source_identity(A._clone_prompt_cache_for_apc, read, old_pin=pin)
+    I1.git_show_reader(I1.OLD_REPO, pin)      # fix 8b: an absent pin object raises (named), never skips
+    r = S.run_on_stage1(tmp_path, "from mlx_vlm import apc as A\n"
+                        f"r = I1.source_identity(A._clone_prompt_cache_for_apc, I1.git_show_reader(I1.OLD_REPO, {pin!r}), "
+                        f"old_pin={pin!r})\nout = {{k: r[k] for k in ('compared', 'identical', 'differ')}}")
     assert "mlx_vlm.apc:_clone_prompt_cache_for_apc" in r["compared"] and len(r["compared"]) > 10
     assert r["identical"] is True, r["differ"][:5]
 
@@ -1039,11 +1037,11 @@ def pin_recs(pins: dict) -> dict:
 REAL_ARM_PINS = {"old": S.REAL_VLM_OLD, "new1": S.REAL_VLM_NEW, "new2": S.REAL_VLM_NEW, "new4": S.REAL_VLM_NEW}
 
 
-def test_the_retention_rendering_is_source_identical_at_the_real_arm_pins():
-    """The designer-checked fact: the rendering functions are source-identical between 4cd6fd40 and b46be0cd, so records
-    of the real arms pass (read with `git show` from the submodule's object store)."""
+def test_the_retention_rendering_is_source_identical_at_the_real_arm_pins(tmp_path):
+    """The designer-checked fact: the rendering functions are source-identical between stage 1's OLD and NEW pins, so
+    records of the real arms pass where the arms' own code is imported (C481: on stage 1's code, not the stack's pin)."""
     # fix 8b: no skip on an absent pin object -- its problem names the pin, the store and the fetch
-    r = MS.retention_render_identity(pin_recs(REAL_ARM_PINS))
+    r = S.run_on_stage1(tmp_path, f"out = MS.retention_render_identity({pin_recs(REAL_ARM_PINS)!r})")
     assert r["problems"] == [] and r["identical"] is True, r["problems"]
     assert set(r["per_pin"]) == {S.REAL_VLM_OLD, S.REAL_VLM_NEW}
     assert r["per_pin"][S.REAL_VLM_NEW]["arms"] == ["new1", "new2", "new4"]
@@ -1051,6 +1049,19 @@ def test_the_retention_rendering_is_source_identical_at_the_real_arm_pins():
         assert s in r["compared"], s
     assert len(r["compared"]) > len(MS.RENDER_STARTS)                 # what they reach inside mlx_vlm is compared too
     assert r["digest"] and "revision" in r["mlx_vlm"] and r["mlx_vlm"]["path"]
+
+
+def test_a_release_with_another_rendering_refuses_the_stage_1_arms():
+    """C481: the gate's finding as a rule -- release R1 encodes prompts by provenance (`mlx_vlm.prompt_provenance`), so
+    stage 1's records cannot be judged by importing it; the refusal names both real pins."""
+    import importlib.util
+    if importlib.util.find_spec("mlx_vlm.prompt_provenance") is None:      # found, not imported: a broken import still fails
+        pytest.skip("the installed mlx-vlm predates release R1")
+    r = MS.retention_render_identity(pin_recs(REAL_ARM_PINS))
+    assert r["identical"] is False
+    for pin in (S.REAL_VLM_OLD, S.REAL_VLM_NEW):                           # a source difference, never a missing pin object
+        p = r["per_pin"][pin]
+        assert "missing_object" not in p and "mlx_vlm.prompt_utils:apply_chat_template" in p["differ"], p
 
 
 def test_compare_records_the_rendering_revision_and_source_digest(world, records):

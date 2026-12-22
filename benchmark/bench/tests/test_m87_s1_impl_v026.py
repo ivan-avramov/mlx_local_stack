@@ -712,9 +712,9 @@ def test_i1_run_refuses_a_missing_old_pin_object_naming_it(tmp_path, monkeypatch
 
 
 def test_the_fake_world_reader_fails_loudly_when_a_real_pin_is_absent(monkeypatch):
-    """The fake world reads the real pins: a store without one is a setup error raised at world build, never a skip and
-    never an obscure REFUSED in every compare."""
-    monkeypatch.setattr(S, "REAL_VLM_NEW", ABSENT)
+    """The fake world reads the installed mlx-vlm's pin (C481): a store without it is a setup error raised at world build,
+    never a skip and never an obscure REFUSED in every compare."""
+    monkeypatch.setattr(S, "installed_vlm_pin", lambda: ABSENT)
     with pytest.raises(I1.PinObjectMissing) as e:
         S.world_source_reader(("a" * 40, "b" * 40))
     assert_names_pin_store_and_fetch(str(e.value))

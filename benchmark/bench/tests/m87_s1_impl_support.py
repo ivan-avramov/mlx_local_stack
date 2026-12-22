@@ -13,6 +13,9 @@ from __future__ import annotations
 import copy
 import hashlib
 import json
+import os
+import subprocess
+import sys
 from pathlib import Path
 
 from bench import m87_s1_served as MS
@@ -96,18 +99,55 @@ REAL_VLM_OLD = "4cd6fd40dc154103c837381f478a19bb10d7d4a3"
 REAL_VLM_NEW = "2d30bb42ced276dd2162ca0ee7b643e205aada68"
 
 
+def installed_vlm_pin() -> str:
+    """The commit of the mlx_vlm these tests import (the stack's submodule checkout)."""
+    import mlx_vlm
+    root = Path(mlx_vlm.__file__).resolve().parents[1]
+    return subprocess.run(["git", "-C", str(root), "rev-parse", "HEAD"], capture_output=True, text=True,
+                          check=True).stdout.strip()
+
+
 def world_source_reader(fake_vlm_pins) -> object:
-    """`source_reader` for `compare` in the fake world: the fake mlx-vlm fork holds no mlx_vlm source, so its old / new pin
-    stands for the real OLD / NEW pin, read with `git show` from the stack's submodule object store (the real check runs)."""
-    alias = {fake_vlm_pins[0]: REAL_VLM_OLD, fake_vlm_pins[1]: REAL_VLM_NEW}
-    # fix 8b: both real pins must be in the store -- a missing object is a setup error raised here, at world build
+    """`source_reader` for `compare` in the fake world: the fake mlx-vlm fork holds no mlx_vlm source, so both its pins
+    stand for the INSTALLED mlx-vlm's commit, read with `git show` from the submodule's object store (the real check
+    runs). C481: the verdict rules are tested on whatever fork the stack pins; the facts about stage 1's own pins are
+    tested on stage 1's own code (`run_on_stage1`)."""
+    installed = installed_vlm_pin()
+    # fix 8b: the pin must be in the store -- a missing object is a setup error raised here, at world build
     # (`PinObjectMissing` names the pin, the store and the fetch), never a skip and never an obscure REFUSED
-    for pin in (REAL_VLM_OLD, REAL_VLM_NEW):
-        MS.default_source_reader(pin)
+    MS.default_source_reader(installed)
+    alias = dict.fromkeys(fake_vlm_pins, installed)
 
     def reader(pin):
         return MS.default_source_reader(alias.get(pin, pin))
     return reader
+
+
+def run_on_stage1(tmp_path: Path, body: str) -> dict:
+    """C481: `body` (assigns `out`) in a child process that imports mlx_vlm as M87 stage 1's new arms ran it
+    (`REAL_VLM_NEW`, extracted from the submodule's object store), whatever fork the stack pins. A missing pin raises."""
+    MS.default_source_reader(REAL_VLM_NEW)
+    src = tmp_path / "stage1-mlx-vlm"
+    src.mkdir()
+    tar = subprocess.run(["git", "-C", str(MS.VLM_REPO), "archive", REAL_VLM_NEW, "mlx_vlm"], capture_output=True, check=True)
+    subprocess.run(["tar", "-x", "-C", str(src)], input=tar.stdout, check=True)
+    bench, result = Path(__file__).resolve().parents[2], tmp_path / "stage1-result.json"
+    want = str(src.resolve() / "mlx_vlm" / "__init__.py")
+    code = (f"import json, os, sys\nsys.path[:0] = [{str(src.resolve())!r}, {str(bench)!r}]\n"
+            # the venv's editable-install finder would serve a module stage 1 lacks from the installed fork
+            "sys.meta_path[:] = [f for f in sys.meta_path if not getattr(f, '__module__', '').startswith('__editable___mlx_vlm')]\n"
+            "import mlx_vlm\n"
+            f"if os.path.realpath(mlx_vlm.__file__) != {want!r}:\n"
+            "    raise SystemExit('not the stage 1 code: ' + mlx_vlm.__file__)\n"
+            "from bench import m87_s1_served as MS\nfrom bench.tests import m87_s1_impl_support as S\nI1 = MS._i1()\n"
+            f"{body}\n"
+            f"stray = [n for n, m in sys.modules.items() if n.split('.')[0] == 'mlx_vlm' and getattr(m, '__file__', None)\n"
+            f"         and not os.path.realpath(m.__file__).startswith({str(src.resolve()) + os.sep!r})]\n"
+            "if stray:\n    raise SystemExit(f'modules outside the stage 1 code: {stray}')\n"
+            f"open({str(result)!r}, 'w').write(json.dumps(out))\n")
+    r = subprocess.run([sys.executable, "-B", "-c", code], cwd=str(bench), capture_output=True, text=True, timeout=300)
+    assert r.returncode == 0, r.stderr[-2000:]
+    return json.loads(result.read_text())
 
 
 FAKE_MLX = "0.32.4"

@@ -19,6 +19,9 @@ OUTPUT_VALUE_FLAGS = (
     "--mtp-verify-scan", "--attention-policy", "--tq4-attention", "--max-kv-size", "--kv-prealloc-tokens", "--kv-bits",
     "--kv-quant-scheme", "--quantized-kv-start", "--prefill-step-size", "--generation-defaults", "--moe-expand",
     "--cache-session-retain-prompt-end", "--tq4-exact-verify-below",   # C453: M86 W4's threshold (V vs V_T)
+    # C481 (M87 stage 1, mlx-serve 1b1c4fe): the serial APC policy decides which cached state a request restores or loses,
+    # so an arm with a policy is not the arm without it. Emitted only when the registry sets them (no shipped entry does).
+    "--apc-max-hot", "--apc-memory-limit-gb",
     # every other flag mlx-serve's `_build_command` can emit (review L1)
     "--max-tokens", "--max-kv-cache-size", "--kv-quant-mode", "--reasoning-parser", "--tool-call-parser",
 )

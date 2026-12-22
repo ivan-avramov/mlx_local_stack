@@ -1042,6 +1042,7 @@ def p426_world(tmp_path, monkeypatch, *, arm="off", universe=None, out_name=None
     """A hermetic positive `--p426` leg (§16.4): FakeOps with the §16.2 / §16.4 seams, the item-barrier fake probe writing
     the worker log and metrics, records written with the §16.1 recipe, and an injected campaign helper."""
     on = arm == "on"
+    monkeypatch.setenv("HF_TOKEN", FAKE_SECRET_40)      # C481: hermetic, never the launching shell's (or its absence)
     env = chain_env(tmp_path, monkeypatch, registry=registry_text((MODEL,), on=(MODEL,) if on else ()), universe=universe)
     ops, wd = env["ops"], Path(tmp_path)
     wt = Path(ops.overlay).parent

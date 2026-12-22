@@ -337,11 +337,11 @@ def test_a_re_export_bound_otherwise_at_the_old_pin_is_not_identical(fakepkg, st
     assert r["identical"] is False and any("helper" in x for i in r["items"] for x in i.get("binding_differs") or []), r
 
 
-def test_the_real_old_reference_still_proves_identical_at_both_pins():
+def test_the_real_old_reference_still_proves_identical_at_both_pins(tmp_path):
     """The designer's check (ledger): the module-level assignments and imports of the reached modules are identical at
-    4cd6fd40 and the loaded code -- the value-aware bindings keep the real proof identical."""
-    pytest.importorskip("mlx_vlm.apc")
-    r = I1.old_reference_proof(S.REAL_VLM_OLD, I1.OLD_REPO)
+    4cd6fd40 and stage 1's code -- the value-aware bindings keep the real proof identical (C481: run on that code)."""
+    r = S.run_on_stage1(tmp_path, "r = I1.old_reference_proof(S.REAL_VLM_OLD, I1.OLD_REPO)\n"
+                        "out = {k: r[k] for k in ('identical', 'differ', 'unresolved')}")
     assert r["identical"] is True, (r["differ"][:5], r["unresolved"][:5])
 
 
