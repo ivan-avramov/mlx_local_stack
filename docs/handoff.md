@@ -3,7 +3,7 @@
 THE one handoff. Read this, then `docs/PLAN.md` row **M87**, then `docs/open-questions.md` top entries (newest first, down to
 L62). Model names: FULL registry names. Review rounds: 3 per artifact, then the open findings go to the operator AS A TABLE
 (one row per finding, rec + counterpoint). A finding that relaxes a requirement goes to the operator, never inside a lead call.
-In-session ids never enter records (C445); designer lead calls use `L<n>`. Decisions: next **C483**; lead calls next **L68**.
+In-session ids never enter records (C445); designer lead calls use `L<n>`. Decisions: next **C483**; lead calls next **L69**.
 Standing authority C394 / C398 / C400 / C401 / C403: practical quality, decide within authority as recorded lead calls, every
 push needs its own word (asked in that turn).
 
@@ -53,30 +53,25 @@ first item after R1), a snapshot-completeness guard (L56), capture every agentic
 - Origin and local `main` = `b5c7375de` (release R1; gate PASS) + this docs-only commit. Submodules and `.venv` are on
   mlx-vlm `8432dd56` / mlx-serve `1b1c4fe`; the daily driver was started once on them, verified and stopped.
 - Archive refs of the identity arms pushed: `refs/archive/s42/r1id-{today,r1}`, `refs/archive/s43/r1id-{today,r1}`.
-- The serial reference of `b5c7375de` may be running (≈ 4.5 h, the box alone; `gate-s43/status`).
+- Nothing running. The serial reference of `b5c7375de` found a rare `runserver.sh` stop hang (L68); R1 itself is clean.
 
 ## NEXT (in order — session 44)
 
-1. Read the serial reference of `b5c7375de` (`bench.local_gate reference`, `gate-s43/status`): a mismatch is the C439 route.
-2. Nothing else runs beside it; the daily driver may start after it.
-3. Housekeeping: harvest raw logs of `m87s1*/`, `r1id/` (incl. `cert2/` logs and raw sidecars), `recert-s43/` to `evidence`
-   (scrubbed); remove the 12 M87 arm worktrees, `r1id/arms` (uncited), then `arms2` / `arms3` (archived), `wt-mlx-vlm-pristine`,
-   `wt-r1-bump` (landed); resolve the fork branches (`s37/main-merge-unload-fix` is uncited and superseded — delete;
-   `fix/unload-clears-session-caches`, `r1/main-merge`, `stl/v`, `m87/s1` are in `origin/main`); fast-forward the parent
-   checkouts (`../mlx-vlm` on `fix/unload-clears-session-caches`, `../mlx-serve` `main` 8 behind).
-4. Then phase 2: the next upstream sync (C471) and M87 stage 2's spec.
+1. The `runserver.sh` stop fix (L68), if the operator approves: failing test first; it ships with the next gated push.
+2. Housekeeping: harvest raw logs of `m87s1*/`, `r1id/` (incl. `cert2/` logs and raw sidecars), `recert-s43/` to `evidence`
+   (scrubbed; its push needs the operator's word); then remove the 12 M87 arm worktrees, `r1id/arms` (uncited) and `arms2`
+   (archived; keep `arms3`); delete the fork branch `s37/main-merge-unload-fix` (uncited, superseded, not in `origin/main`).
+   Done in session 43: the merged fork worktrees and branches, `r1/bump`; both parent checkouts are on the pushed `main`.
+3. Then phase 2: the next upstream sync (C471) and M87 stage 2's spec.
 
 ## Open for the operator
 
-None.
+- The `runserver.sh` stop fix (L68): rec approve.
 
 ## Worktrees and scratch (each: resolution)
 
-- `$STACK_WORKDIR/wt-r1-bump` (`r1/bump`): landed; remove.
 - `$STACK_WORKDIR/r1id/arms` (uncited): remove after harvest; `arms2`, `arms3` (archived): remove after harvest
   (archive refs pushed). `bench.stl_recert` reads `arms3` by default: keep it until the next release.
-- `../mlx-vlm` worktrees `wt-mlx-vlm-r1`, `wt-mlx-vlm-m87s1`, `wt-mlx-vlm-stl`, `wt-mlx-vlm-pristine` and `../mlx-serve`
-  `wt-mlx-serve-r1`, `wt-mlx-serve-m87s1`: merged / pushed; remove.
 - Four-eyes dirs `fe-recert/`, `fe-bump/` (this session), `fe-stl2/`, `fe-r1id/` and older: keep until stage 2 starts. Reviews
   `reviews/s43/`: keep. Gate scratch `gate-s41/`, `gate-s42/`, `gate-s43/`: remove after the push.
 - Stack arms of M87 stage 1 (`m87s1*/arms/*`): heads archived; remove after the logs are harvested.
