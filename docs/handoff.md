@@ -1,9 +1,9 @@
-# Handoff — 2026-12-21 (session 43 → 44: release R1 SHIPPED and pushed; next the serial reference, housekeeping, the upstream sync)
+# Handoff — 2026-12-22 (session 43 → 44: release R1 SHIPPED and pushed, cleaned up after; next the upstream sync)
 
 THE one handoff. Read this, then `docs/PLAN.md` row **M87**, then `docs/open-questions.md` top entries (newest first, down to
 L62). Model names: FULL registry names. Review rounds: 3 per artifact, then the open findings go to the operator AS A TABLE
 (one row per finding, rec + counterpoint). A finding that relaxes a requirement goes to the operator, never inside a lead call.
-In-session ids never enter records (C445); designer lead calls use `L<n>`. Decisions: next **C483**; lead calls next **L69**.
+In-session ids never enter records (C445); designer lead calls use `L<n>`. Decisions: next **C484**; lead calls next **L70**.
 Standing authority C394 / C398 / C400 / C401 / C403: practical quality, decide within authority as recorded lead calls, every
 push needs its own word (asked in that turn).
 
@@ -20,7 +20,8 @@ it was created in. Pushes: source the machine config first (the pre-push hook ne
 | # | Phase / step | |
 |---|---|---|
 | 1 | Release R1 — upstream 0.8.4 + M87 stage 1 + quoted special tokens (C468) | DONE — landed and pushed (C482) |
-| **1b** | **After the release: the serial reference, housekeeping, the next upstream sync (C471)** | **◀ now** |
+| 1b | After the release: the serial reference (L68), housekeeping (L69) | DONE |
+| **1c** | **The next upstream sync (C471)** | **◀ next** |
 | 2 | M87 stage 2 — legacy parity, C460 lazy interiors, L45 parked-entry priority, R1–R7, chat-id hints, L52 (3)/(4) | |
 | 3–6 | M87 stages 3–6 (certify V on APC; switch; multi-user; retire legacy) | |
 
@@ -42,6 +43,7 @@ first item after R1), a snapshot-completeness guard (L56), capture every agentic
   model; AIME, Math500, HumanEval+, MBPP+, IFEval, cjudge, A5, the identity fixtures; A4 / C89-substituted / 180 tg shapes
   identical too); affected only the `quoted` fixture and 6 of 4 326 agentic exports (replayed `<tool_call>` text, C461 scope 1).
 - **L66** naming exemption for the s43 fixtures; README evidence rows of every served model; AIME cached offline.
+- **C483:** the `runserver.sh` stop fix built (`4ccaf7b96`); **L69:** raw logs archived, 16 arm worktrees removed.
 - Ruled: C479 (LiveCodeBench stays not covered; the C110 watch continues), C480 (recover the four broken exports from their event streams). Lead calls L63–L66.
 - **C480:** the four recorded-broken exports recovered from their event streams; criterion 2 rerun PASS for every model
   (`benchmark/results/r1/recert/s43-c480/`).
@@ -50,28 +52,28 @@ first item after R1), a snapshot-completeness guard (L56), capture every agentic
 
 ## State (end of session 43)
 
-- Origin and local `main` = `b5c7375de` (release R1; gate PASS) + this docs-only commit. Submodules and `.venv` are on
-  mlx-vlm `8432dd56` / mlx-serve `1b1c4fe`; the daily driver was started once on them, verified and stopped.
+- `origin/main` = `352e7114a` (release R1 `b5c7375de`, gate PASS, + docs). Local `main` is ahead: docs, and the `runserver.sh`
+  stop fix (C483) — a code change, so the next push of `main` needs a full gate receipt on its tip (≈ 2 h 15 min; not run).
+- Submodules and `.venv` are on mlx-vlm `8432dd56` / mlx-serve `1b1c4fe`; both parent checkouts are on the pushed `main`.
 - Archive refs of the identity arms pushed: `refs/archive/s42/r1id-{today,r1}`, `refs/archive/s43/r1id-{today,r1}`.
-- Nothing running. The serial reference of `b5c7375de` found a rare `runserver.sh` stop hang (L68); R1 itself is clean.
+- Local only until the operator says push: `evidence` `fa3979bf9` (L69) and `refs/archive/s42/r1id-smoke-{today,r1}`.
+- Nothing running. The serial reference of `b5c7375de`: R1 itself is clean (L68).
 
 ## NEXT (in order — session 44)
 
-1. The `runserver.sh` stop fix (L68), if the operator approves: failing test first; it ships with the next gated push.
-2. Housekeeping: harvest raw logs of `m87s1*/`, `r1id/` (incl. `cert2/` logs and raw sidecars), `recert-s43/` to `evidence`
-   (scrubbed; its push needs the operator's word); then remove the 12 M87 arm worktrees, `r1id/arms` (uncited) and `arms2`
-   (archived; keep `arms3`); delete the fork branch `s37/main-merge-unload-fix` (uncited, superseded, not in `origin/main`).
-   Done in session 43: the merged fork worktrees and branches, `r1/bump`; both parent checkouts are on the pushed `main`.
-3. Then phase 2: the next upstream sync (C471) and M87 stage 2's spec.
+1. The next upstream sync (C471), in a fresh session (C483). Its gated push carries the `runserver.sh` fix.
+2. M87 stage 2's spec (its arms on R1, C481).
 
 ## Open for the operator
 
-- The `runserver.sh` stop fix (L68): rec approve.
+- Push `evidence` and the two `r1id-smoke` archive refs (L69): rec push — until then the archived logs exist on this box only.
 
 ## Worktrees and scratch (each: resolution)
 
-- `$STACK_WORKDIR/r1id/arms` (uncited): remove after harvest; `arms2`, `arms3` (archived): remove after harvest
-  (archive refs pushed). `bench.stl_recert` reads `arms3` by default: keep it until the next release.
-- Four-eyes dirs `fe-recert/`, `fe-bump/` (this session), `fe-stl2/`, `fe-r1id/` and older: keep until stage 2 starts. Reviews
-  `reviews/s43/`: keep. Gate scratch `gate-s41/`, `gate-s42/`, `gate-s43/`: remove after the push.
-- Stack arms of M87 stage 1 (`m87s1*/arms/*`): heads archived; remove after the logs are harvested.
+- `$STACK_WORKDIR/r1id/arms3/{today,r1}` (archived): the only arm worktrees left; `bench.stl_recert` reads them by default. Keep
+  until the next release.
+- `m87s1*/`, `r1id/`, `recert-s43/` (logs only now, harvested, L69): remove once `evidence` is pushed; the five uncited drafts
+  and the CA bundle L69 names go with them.
+- Four-eyes dirs `fe-recert/`, `fe-bump/` (session 43), `fe-stl2/`, `fe-r1id/` and older: keep until stage 2 starts. Reviews
+  `reviews/s43/`: keep. `gate-s43/`: the gate and reference launch scripts; keep as templates.
+- `mlx-vlm` branch `s37/main-merge-unload-fix`: keep (S37-P20 cites `0cce75c2`; a fork has no pushable archive refs).
