@@ -1,4 +1,6 @@
-"""R1 served identity instrument (spec `docs/specs/s42-r1-served-identity.md` v0.4.2; template `bench.m86_w4_served`).
+"""R1 served identity instrument (spec `docs/specs/s42-r1-served-identity.md` v0.4.3; template `bench.m86_w4_served`).
+
+v0.4.3: the base of a later release (R1 and after) has recertify_request and serves its new ids; its quoted count is that.
 
 v0.4.2 (Provenance of the instrument and its oracles):
   instrument    freeze records the instrument checkout (`instrument`: commit, uncommitted changes under benchmark/
@@ -30,8 +32,8 @@ v0.4.1 (Models and fixtures: Literal-free, Quoted):
                 freeze refuses when a fixture cannot be made literal-free.
   quoted        last fixture of every model: one user message quoting every spelling, max_tokens 512. freeze (`--arms-dir`)
                 records `expected_prompt_tokens` per arm from `recertify_request` run by each arm worktree's own
-                `.venv/bin/python` (`recertify_probe`): an r1-type arm -> its new ids; today -> its own today ids where its
-                mlx_vlm has recertify_request, else -- the base's fork has none -- the `--r1-label` arm's today ids
+                `.venv/bin/python` (`recertify_probe`): an r1-type arm -> its new ids; today -> its own new ids where its
+                mlx_vlm has recertify_request (v0.4.3: it serves them), else -- the base's fork has none -- the `--r1-label` arm's today ids
                 (`expected_source` says which). compare: each arm's served prompt tokens must equal its expected count,
                 else DIFFERENT `quoted-encoding`; the reply digests are a diagnostic (`quoted.diagnostic`), never an axis,
                 never part of IDENTICAL, never counted for preconditions or determinism.
@@ -970,8 +972,8 @@ def freeze_arms(arms_dir: Path, base: str, label: str) -> dict:
 
 
 def quoted_expectations(arms: dict, label: str, recertify, hf_path: str, body: dict) -> tuple[dict, dict, dict]:
-    """(expected prompt tokens per arm, their source per arm, the raw probe results). Today: its own environment's today
-    ids where it has recertify_request, else (the base's fork has none) the `label` arm's today ids."""
+    """(expected prompt tokens per arm, their source per arm, the raw probe results). Today: its own environment's new
+    ids where it has recertify_request (v0.4.3: such a release serves them), else (the base's fork has none) the `label` arm's today ids."""
     res = {a: recertify(a, v["wt"], hf_path, body) for a, v in arms.items()}
     primary = res.get(label)
     if not primary:
@@ -986,7 +988,7 @@ def quoted_expectations(arms: dict, label: str, recertify, hf_path: str, body: d
     for a, r in res.items():
         if a == TODAY:
             if r:
-                exp[a], src[a] = r["today_ids"], source(TODAY, "today_ids", "today arm environment")
+                exp[a], src[a] = r["new_ids"], source(TODAY, "new_ids", "today arm environment")
             else:
                 exp[a] = primary["today_ids"]
                 src[a] = source(label, "today_ids", f"{label} arm environment (the today arm's mlx_vlm has no "

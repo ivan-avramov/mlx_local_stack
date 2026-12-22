@@ -211,6 +211,15 @@ def test_sol7_each_count_is_bound_to_its_source_arm_and_gitlinks(world):
     assert any("today" in p and "proven" in p for p in R.quoted_expectation_problems(doc, proof, ["today", "r1"]))
 
 
+def test_a_today_arm_with_recertify_request_serves_its_own_new_ids():
+    """v0.4.3: a base that has recertify_request (every release since R1) serves the new encoding, so its expected count
+    is its own `new_ids`; `today_ids` emulates the release before R1, which that arm does not serve."""
+    arms = {a: {"wt": a, "head": h * 40, "gitlinks": {}} for a, h in (("today", "a"), ("r2", "b"))}
+    exp, src, _ = R.quoted_expectations(arms, "r2", lambda *_: {"today_ids": 10, "new_ids": 14}, "org/m", {})
+    assert exp == {"today": 14, "r2": 14}
+    assert (src["today"]["arm"], src["today"]["field"], src["today"]["head"]) == ("today", "new_ids", "a" * 40)
+
+
 # ================================================================================== Sol 8: clean quoted rows
 def test_sol8_a_quoted_pass_needs_clean_rows(world, base, tmp_path):
     """Sol 8: the quoted count matches but the quoted row reports a cache hit -> not a PASS (UNCLEAN), carry nothing
