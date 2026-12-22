@@ -70,6 +70,9 @@ first item after R1), a snapshot-completeness guard (L56), capture every agentic
 
 ## Worktrees and scratch (each: resolution)
 
+- **Session 44 (C484):** `$STACK_WORKDIR/sync-s44/{mlx-vlm,mlx-serve}` on branch `sync/s44-upstream` in each fork (resolution: merge into the
+  fork `main` at the approved push, then remove); `sync-s44/up085` (clean upstream, comparison only: remove); `r1id/arms4/{today,r1}` and
+  `r1id/cert3` (the sync's identity arms and records: archive the arm heads, commit the records).
 - `$STACK_WORKDIR/r1id/arms3/{today,r1}` (archived): the only arm worktrees left; `bench.stl_recert` reads them by default. Keep
   until the next release.
 - `m87s1*/`, `r1id/`, `recert-s43/` (logs only now, harvested, L69): `evidence` is pushed, so remove (keep `r1id/arms3`); the five uncited drafts
