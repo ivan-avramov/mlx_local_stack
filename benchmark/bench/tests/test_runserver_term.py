@@ -204,3 +204,22 @@ def test_an_invalid_port_wait_refuses_before_any_server_launches(fake_stack, val
     assert proc.returncode == 1, out.read_text()[-1500:]
     assert "RUNSERVER_PORT_WAIT_S" in out.read_text(), out.read_text()[-1500:]
     assert _pid(state, "router") is None and _pid(state, "task") is None
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="bash + signals")
+@pytest.mark.parametrize("pid_var, started", [("TASK_MODEL_PID", "task"), ("MAIN_MODEL_PID", "worker"), ("LOGS_PID", "logs")])
+def test_term_between_a_launch_and_its_recorded_pid_still_tears_down(fake_stack, pid_var, started):
+    """L68 (2026-12-22): a TERM after `cmd &` but before `X_PID=$!` ran the teardown with an empty X_PID, so the child
+    was never killed and the teardown's bare `wait` waited for it forever. The copy signals itself at exactly that point,
+    once the fake child is up (its pid file), so the window is hit every time."""
+    repo, state, launch = fake_stack
+    script = repo / "runserver.sh"
+    line, text = f"\n{pid_var}=$!\n", script.read_text()
+    assert text.count(line) == 1
+    script.write_text(text.replace(
+        line, f'\nuntil [ -s "$FAKE_STATE/{started}.pid" ]; do sleep 0.05; done; kill -TERM $${line}'))
+    proc, out = launch()
+    _wait_for(lambda: _pid(state, started) is not None, 60, f"the fake {started} to start")
+    pids = _assert_torn_down(proc, state, out, f"before {pid_var} is recorded")
+    assert pids[started] and proc.returncode == 143, out.read_text()[-1500:]
+    assert (state / "compose_down").exists(), out.read_text()[-1500:]

@@ -157,6 +157,8 @@ cleanup() {
   { [ -n "$LOGS_PID" ] && kill "$LOGS_PID" && wait "$LOGS_PID"; } 2>/dev/null || true
   kill_tree "$MAIN_MODEL_PID"
   kill_tree "$TASK_MODEL_PID"
+  # A signal between `cmd &` and `X_PID=$!` leaves X_PID empty: stop every job still running, or the `wait` hangs (L68).
+  for p in $(jobs -p); do kill_tree "$p"; done
   wait 2>/dev/null || true
   docker compose down || true
   for _ in $(seq 1 "$RUNSERVER_PORT_WAIT_S"); do
