@@ -56,7 +56,7 @@ first item after R1), a snapshot-completeness guard (L56), capture every agentic
   stop fix (C483) — a code change, so the next push of `main` needs a full gate receipt on its tip (≈ 2 h 15 min; not run).
 - Submodules and `.venv` are on mlx-vlm `8432dd56` / mlx-serve `1b1c4fe`; both parent checkouts are on the pushed `main`.
 - Archive refs of the identity arms pushed: `refs/archive/s42/r1id-{today,r1}`, `refs/archive/s43/r1id-{today,r1}`.
-- Local only until the operator says push: `evidence` `fa3979bf9` (L69) and `refs/archive/s42/r1id-smoke-{today,r1}`.
+- Pushed 2026-12-22 (operator): `evidence` `fa3979bf9` (L69) and `refs/archive/s42/r1id-smoke-{today,r1}`.
 - Nothing running. The serial reference of `b5c7375de`: R1 itself is clean (L68).
 
 ## NEXT (in order — session 44)
@@ -66,13 +66,13 @@ first item after R1), a snapshot-completeness guard (L56), capture every agentic
 
 ## Open for the operator
 
-- Push `evidence` and the two `r1id-smoke` archive refs (L69): rec push — until then the archived logs exist on this box only.
+- Nothing.
 
 ## Worktrees and scratch (each: resolution)
 
 - `$STACK_WORKDIR/r1id/arms3/{today,r1}` (archived): the only arm worktrees left; `bench.stl_recert` reads them by default. Keep
   until the next release.
-- `m87s1*/`, `r1id/`, `recert-s43/` (logs only now, harvested, L69): remove once `evidence` is pushed; the five uncited drafts
+- `m87s1*/`, `r1id/`, `recert-s43/` (logs only now, harvested, L69): `evidence` is pushed, so remove (keep `r1id/arms3`); the five uncited drafts
   and the CA bundle L69 names go with them.
 - Four-eyes dirs `fe-recert/`, `fe-bump/` (session 43), `fe-stl2/`, `fe-r1id/` and older: keep until stage 2 starts. Reviews
   `reviews/s43/`: keep. `gate-s43/`: the gate and reference launch scripts; keep as templates.
