@@ -17,11 +17,15 @@ from bench import modelnames, piicheck
 
 CURRENT_POLICY = "d" * 64
 SSH_ORIGIN = "git@github.com:ivan-avramov/mlx-vlm"
-APPROVED_FORK_COMMITS = {  # C470 + C477: exactly these four, nothing else
+APPROVED_FORK_COMMITS = {  # C470 + C477 + the C484 sync: exactly these eight, nothing else
     "274a5fe0c2944f1549af219836809e2eaeb8e627",
     "f98644e5668d8721523d43b23a997117f2eed024",
     "df2439f0bc85a304746d9cc0468272e358cfc307",
     "24bf78bd32bea5cf6897a38c7a7973e2427c3104",  # C477: the R1 merge of m87/s1 (one finding)
+    "7aae7987bfb3549d89d95a2bfeae8a1325c4c0f4",  # C484 sync: the v0.8.5 merge (seven findings)
+    "3f57bddf35941c19143fb7599690535cd1888858",  # C484 sync: the v0.8.6 merge (five)
+    "ac0df5cf8c7862c6c5b74d5456d99309467f5580",  # C484 sync: review fixes (four)
+    "b96f5430fc84e7b47a8d87dc5cfabe403383f9d3",  # C484 sync: review fixes (two)
 }
 
 
