@@ -1,6 +1,6 @@
 # Overlapping requests with mixed sampling settings (C485), session 44
 
-`Qwen3.8-27B-mlx-uniform-4bit`, the stack as it ships, 2026-12-23. Old: `mlx-vlm` `b96f5430`. New: the fix, commit `66a86c48`
+`Qwen3.8-27B-mlx-uniform-4bit`, the stack as it ships, 2026-12-23. Old: `mlx-vlm` `b96f5430`. New: the fix, commit `66a86c48` (shipped as `145533e7`, the same code plus one comment and two audit entries)
 (`session-cache-on.txt` used `ab17b204`, the same change before review round 2). One run per arm: the timings are descriptive, not a comparison
 with an interval.
 
