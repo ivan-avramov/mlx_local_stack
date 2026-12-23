@@ -1,9 +1,9 @@
-# Handoff — 2026-12-23 (session 44: the upstream sync SHIPPED and pushed; next the idle-watcher pin, C485, stage 2)
+# Handoff — 2026-12-23 (session 44: the upstream sync SHIPPED and pushed; the idle-watcher fix shipped; next C485, stage 2)
 
 THE one handoff. Read this, then `docs/PLAN.md` row **M87**, then `docs/open-questions.md` top entries (newest first, down to
 L62). Model names: FULL registry names. Review rounds: 3 per artifact, then the open findings go to the operator AS A TABLE
 (one row per finding, rec + counterpoint). A finding that relaxes a requirement goes to the operator, never inside a lead call.
-In-session ids never enter records (C445); designer lead calls use `L<n>`. Decisions: next **C490**; lead calls next **L74**.
+In-session ids never enter records (C445); designer lead calls use `L<n>`. Decisions: next **C491**; lead calls next **L74**.
 Standing authority C394 / C398 / C400 / C401 / C403: practical quality, decide within authority as recorded lead calls, every
 push needs its own word (asked in that turn).
 
@@ -22,8 +22,8 @@ it was created in. Pushes: source the machine config first (the pre-push hook ne
 | 1 | Release R1 — upstream 0.8.4 + M87 stage 1 + quoted special tokens (C468) | DONE — landed and pushed (C482) |
 | 1b | After the release: the serial reference (L68), housekeeping (L69) | DONE |
 | 1c | The upstream sync (C484): mlx-vlm 0.8.6, mlx-serve 0.3.1 | DONE — landed and pushed (C489) |
-| **1d** | **The idle-watcher fix (C486): fork pushed; the stack pin and its gate** | **◀ next** |
-| 1e | Batches keyed by sampling settings (C485; not urgent) | |
+| 1d | The idle-watcher fix (C486) | DONE — landed and pushed |
+| **1e** | **Batches keyed by sampling settings (C485; plan C490, not urgent)** | **◀ next** |
 | 2 | M87 stage 2 — legacy parity, C460 lazy interiors, L45 parked-entry priority, R1–R7, chat-id hints, L52 (3)/(4) | |
 | 3–6 | M87 stages 3–6 (certify V on APC; switch; multi-user; retire legacy) | |
 
@@ -39,25 +39,24 @@ Side queue: C458 test timers, the L40 naming-parser hardening, instrument harden
 - **C488:** exact scan exceptions for our four sync commits. Owed: full model names in three `mlx-vlm` prose lines
   (`docs/upstream-bugs.md`, `mlx_vlm/tests/conftest.py`) with the next `mlx-vlm` change.
 - **L73 — before a stack gate:** `python -m bench.stack_lanes status` ends `stale=0 shared=current`; the gate runs FROM a checkout holding that
-  commit; Docker is up. Two full runs were lost to this. `sync-s44/stackgate4.sh` starts and stops OrbStack.
+  commit; Docker is up. Two full runs were lost to this. `sync-s44/stackgate4.sh` starts and stops OrbStack. A bump of
+  `mlx-serve` alone also needs an `mlx-vlm` receipt paired with the new pin (`--mlx-serve-sha`), else the push hook refuses.
 
 ## State
 
-- `origin/main` = `9928bd3b3` (gate PASS). Fork mains: `mlx-vlm` `b96f5430`, `mlx-serve` `370edb4`. The stack still pins `mlx-serve` `3fb53230`.
+- `origin/main` = `f405ac7b5` (gate PASS), pinning the fork mains `mlx-vlm` `b96f5430` and `mlx-serve` `370edb4`.
 - Archive refs `refs/archive/s44/{r1id-today,r1id-r1,fork-scan}`: local, not pushed.
 
 ## NEXT (in order)
 
-1. The C486 pin (branch `chore/s44-c486-bump`): gate, then the operator's word to land and push.
-2. C485, tests first. 3. M87 stage 2's spec (its arms on the shipped release, C481).
+1. C485 on the operator's word (C490), tests first. 2. M87 stage 2's spec (its arms on the shipped release, C481).
 
 ## Open for the operator
 
-- Landing and pushing the C486 pin; pushing the three `refs/archive/s44/` refs and the raw identity logs.
+- C490 (the C485 plan); pushing the three `refs/archive/s44/` refs and, once scrubbed, the raw identity logs.
 
 ## Worktrees and scratch (each: resolution)
 
-- `$STACK_WORKDIR/c486/bump` on stack branch `chore/s44-c486-bump` (resolution: onto `main` with the operator's word, then remove).
 - `$STACK_WORKDIR/r1id/arms4/{today,r1}` (archived locally) and `r1id/cert3` (raw identity logs): push the refs and archive the logs on
   `evidence`, then remove. `sync-s44/` holds only launch scripts and logs.
 - `$STACK_WORKDIR/r1id/arms3/{today,r1}` (archived): the only arm worktrees left; `bench.stl_recert` reads them by default. Keep
