@@ -116,6 +116,11 @@ MLX_VLM_FORK_SCAN_EXCEPTIONS = {
     "df2439f0bc85a304746d9cc0468272e358cfc307": "dd07ea7e0d93cc546f8040b9fbfb266911b1247d6658e3ad0f463bb48955ee4c",
     # C477: the R1 merge of m87/s1 onto 0.8.4 (its re-pinned allowlist line quotes upstream's sync annotation).
     "24bf78bd32bea5cf6897a38c7a7973e2427c3104": "0d1d70334bab70b425c8a8784a2abb1ee6fbf72e2b8c424ffd585e5683eee6ee",
+    # C484: our own commits of the upstream sync through v0.8.6 (naming only, no PII).
+    "7aae7987bfb3549d89d95a2bfeae8a1325c4c0f4": "f56778c177651540042034825570ea18d98e6a3676c32778cc33fd40201b24ee",
+    "3f57bddf35941c19143fb7599690535cd1888858": "fa1906a18351d65c7e039ff9dac6ec81a1d969875e36a61a0ed2742a293640f2",
+    "ac0df5cf8c7862c6c5b74d5456d99309467f5580": "dc103f970f1ae1493538a5ddaa951bcb2ca3d6bca6813738d5d68b11eec1b7a3",
+    "b96f5430fc84e7b47a8d87dc5cfabe403383f9d3": "666b14b7d27fda7c2fe797fe040beb66b485c261b6af37f703b533e463df3cb9",
 }
 AUDITS = ("check_upstream_parity.py", "check_upstream_symbols.py", "check_upstream_deletions.py", "check_fork_markers.py",
           "check_dead_helpers.py", "check_body_divergence.py", "check_upstream_registries.py", "check_call_arguments.py")
