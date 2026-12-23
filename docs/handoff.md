@@ -35,7 +35,7 @@ Side queue: C458 test timers, the L40 naming-parser hardening, instrument harden
 - **C484 — the upstream sync:** merged in two steps, merge review closed after 3 rounds; served identity
   (`benchmark/results/r1/identity/s44/`): all six models IDENTICAL; token ids (`benchmark/results/r1/recert/s44/`): 24,890 bodies, 0
   different; memory and speed (`benchmark/results/r1/capacity/s44/`): no shown difference, two loads per arm leave a few percent open.
-- **C486 — idle watcher:** fixed on the fork, live-checked. **C485** built (`145533e7`, C491), three review rounds, live-checked; gate running. **C487** authorized this session's fork pushes only.
+- **C486 — idle watcher:** fixed on the fork, live-checked. **C485** built (`3a32a0bc`, C491), three review rounds, live-checked; gate running. **C487** authorized this session's fork pushes only.
 - **C488:** exact scan exceptions for our four sync commits. The three `mlx-vlm` prose lines it owed are in the C485
   commit.
 - **L73 — before a stack gate:** `python -m bench.stack_lanes status` ends `stale=0 shared=current`; the gate runs FROM a checkout holding that
@@ -49,7 +49,7 @@ Side queue: C458 test timers, the L40 naming-parser hardening, instrument harden
 
 ## NEXT (in order)
 
-1. C485: gate receipt for `145533e7` with `mlx-serve` `370edb48` (`$STACK_WORKDIR/c485/gate.status`), the fork push and the stack bump, each on the
+1. C485: gate receipt for `3a32a0bc` with `mlx-serve` `370edb48` (`$STACK_WORKDIR/c485/gate.status`), the fork push and the stack bump, each on the
 operator's word; C491 lists the open findings. 2. M87 stage 2's spec (its arms on the shipped release, C481).
 
 ## Open for the operator
