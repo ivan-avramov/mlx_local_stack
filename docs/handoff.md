@@ -45,19 +45,20 @@ Side queue: C458 test timers, the L40 naming-parser hardening, instrument harden
 ## State
 
 - `origin/main` = `f405ac7b5` (gate PASS), pinning the fork mains `mlx-vlm` `b96f5430` and `mlx-serve` `370edb4`.
-- Archive refs `refs/archive/s44/{r1id-today,r1id-r1,fork-scan}`: local, not pushed.
+- Archive refs `refs/archive/s44/{r1id-today,r1id-r1,fork-scan}`: pushed 2026-12-23.
 
 ## NEXT (in order)
 
-1. C485 on the operator's word (C490), tests first. 2. M87 stage 2's spec (its arms on the shipped release, C481).
+1. C485 (plan approved, C490), on `mlx-vlm` branch `fix/c485-batch-settings` in `$STACK_WORKDIR/c485/mlx-vlm`, tests first. 2. M87 stage 2's spec (its arms on the shipped release, C481).
 
 ## Open for the operator
 
-- C490 (the C485 plan); pushing the three `refs/archive/s44/` refs and, once scrubbed, the raw identity logs.
+- Pushing the raw identity logs to `evidence`, once scrubbed.
 
 ## Worktrees and scratch (each: resolution)
 
-- `$STACK_WORKDIR/r1id/arms4/{today,r1}` (archived locally) and `r1id/cert3` (raw identity logs): push the refs and archive the logs on
+- `$STACK_WORKDIR/c485/mlx-vlm` on `mlx-vlm` branch `fix/c485-batch-settings` (resolution: gate, push to the fork `main` with the operator's word, then remove).
+- `$STACK_WORKDIR/r1id/arms4/{today,r1}` (archived, pushed) and `r1id/cert3` (raw identity logs): push the refs and archive the logs on
   `evidence`, then remove. `sync-s44/` holds only launch scripts and logs.
 - `$STACK_WORKDIR/r1id/arms3/{today,r1}` (archived): the only arm worktrees left; `bench.stl_recert` reads them by default. Keep
   until the next release.
