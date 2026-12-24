@@ -3,7 +3,7 @@
 Version 0.4 (2026-12-24, designer, session 44, after panel round 3, the last; four-eyes STRICT: a cache-memory data path). The operator approved the plan
 (C494). Umbrella `docs/specs/m87-apc-retire-legacy.md`; stage 1 `docs/specs/s40-m87-s1-lazy-compaction.md` (v0.3.7), whose
 vocabulary, configuration, windows, reason codes and conversion bounds hold unless a line here changes them.
-Base: fork `mlx-vlm` `24232dcb` plus the C493 fix (and C495's, if ruled), `mlx-serve` `370edb4`.
+Base: fork `mlx-vlm` `24232dcb` plus the C493 and C495 fixes, `mlx-serve` `370edb4`.
 
 ## Goal
 
@@ -56,8 +56,8 @@ a chat holds its KV once; images are reused by content; and the limit covers eve
 3. **Roots survive their owner.** When the last record that holds a materialised root is dropped or cut below it, the root stays behind as a
    compact record, if it fits without dropping another chat. From then on it is ranked like a chat (scope 4). There is no promise for a
    prefix at which no state was captured.
-4. **Drop order.** This replaces stage 1's classes (C464) and L45's parked-entry priority. C464 was an operator ruling: the operator
-   decides this change with the reviewed spec. When a slot is needed (`apc_max_hot`), the least recently used idle hot chat is compacted; room for
+4. **Drop order.** This replaces stage 1's classes (C464) and L45's parked-entry priority. C464 was an operator ruling; the
+   operator approved this change on 2026-12-24 (C496). When a slot is needed (`apc_max_hot`), the least recently used idle hot chat is compacted; room for
    that is made as below, and if it would cost a more recently used record, that chat is dropped itself. When memory is needed, in turn: (a) release the allocator cache; (b) drop superseded records; (c) compact idle hot chats, least recently used first,
    where that saves memory; (d) drop whole records, chats and roots alike, least recently used first, hot or parked. A root is used when a request starts
    from it. The requesting chat's restore source and the running request are never dropped, and its own old

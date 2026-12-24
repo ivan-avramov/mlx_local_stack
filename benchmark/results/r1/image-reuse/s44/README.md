@@ -14,7 +14,7 @@ new last question.
 Cause: `PromptCacheState.find_prefix_length` compares token ids and the video timing only. An image is a run of equal
 placeholder ids, so two images of one size have the same ids. Upstream `main` has the same code.
 
-Fixed in `mlx-vlm` `63000eb4` (C493): the same requests answer "Blue" on both models (`short_chat_fixed.txt`), and a turn with the same
+Fixed in `mlx-vlm` `63000eb4` (C493; checked again on `c522fa28`): the same requests answer "Blue" on both models (`short_chat_fixed.txt`), and a turn with the same
 picture still reuses its history (221 of 247 tokens).
 
 Second finding (`long_chat.txt`, thinking on, the deployed default): a chat that holds an image reuses 0 tokens on every
@@ -34,5 +34,17 @@ Cause: `_process_cached_request` in `mlx_vlm/server/generation.py` receives the 
 an anonymous session, so every chat takes this route. The token count is right because it is taken before that. Audio
 takes the same path; that was read in the code, not run (no served model takes audio).
 
-`short_chat.py`, `long_chat.py`, `video_chat.py` and `video_direct.py` are the requests; the `.txt` files are their outputs. Not covered:
+Fixed in `mlx-vlm` `c522fa28` (C495). `video_chat_turns.txt`, thinking off, both models, same answers:
+
+| request | answer | reused tokens |
+|---|---|---|
+| red clip, with or without a chat id | Red | 0 of 145 |
+| the same chat, a second question | Red | 145 of 185 |
+| another chat, its red clip replaced by a blue one of the same size | Blue | 0 of 187 |
+| a chat with a blue clip, a red one added, asked about the new one | Red | 0 of 324 |
+
+On the first version of the fix the second question failed with an error 500: every message got the placeholders of every
+clip. Upstream has the same code. Clips and sounds now stay on their turn, as images do. Audio is covered by tests with tiny models only.
+
+`short_chat.py`, `long_chat.py`, `video_chat.py`, `video_chat_turns.py` and `video_direct.py` are the requests; the `.txt` files are their outputs. Not covered:
 two images swapped in a chat matched without a chat id.
