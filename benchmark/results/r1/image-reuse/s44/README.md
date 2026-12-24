@@ -18,5 +18,18 @@ Second finding (`long_chat.txt`, thinking on, the deployed default): a chat that
 turn; the same chat without the image reuses nearly all of its history. So the wrong answer cannot occur there, and each turn of an image
 chat reads its whole history again.
 
-`short_chat.py` / `long_chat.py` are the requests; the `.txt` files are their outputs. Not covered: audio, video, a chat
-matched without a chat id.
+Third finding (`video_chat.txt`): a video in a chat never reaches the model. A two-second all-red clip, "what single colour
+fills this video?", `Ornith-1.0-35B-mlx-uniform-4bit`, thinking off:
+
+| route | answer | prompt tokens |
+|---|---|---|
+| shipped server, `/v1/chat/completions`, with or without a chat id | **BLACK (wrong)** | 145 |
+| direct generation, video passed (known positive) | RED | 145 |
+| direct generation, video left out | BLACK | 34 |
+
+Cause: `_process_cached_request` in `mlx_vlm/server/generation.py` receives the request's images only. A chat without an id gets
+an anonymous session, so every chat takes this route. The token count is right because it is taken before that. Audio
+takes the same path; that was read in the code, not run (no served model takes audio).
+
+`short_chat.py`, `long_chat.py`, `video_chat.py` and `video_direct.py` are the requests; the `.txt` files are their outputs. Not covered:
+two images swapped in a chat matched without a chat id.
