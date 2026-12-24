@@ -63,9 +63,10 @@ Side queue: C458 test timers, the L40 naming-parser hardening, instrument harden
 
 - `$STACK_WORKDIR/c485/`: `panel*`, `fu*`, `live*` are reviews and live logs, keep until stage 2 starts; `gates3.sh` and `stackgate3.sh` run
   both gates in turn, keep as templates.
-- `$STACK_WORKDIR/r1id/arms4/{today,r1}` (archived, pushed) and `r1id/cert3` (raw identity logs): on local `evidence` `2578ed073`; remove
-  once that is pushed, with `evidence-stage/s44/`. `sync-s44/` holds only launch scripts and logs.
-- `$STACK_WORKDIR/r1id/arms3/{today,r1}` (archived): the only arm worktrees left; `bench.stl_recert` reads them by default. Keep
+- `$STACK_WORKDIR/c493/`: `mlx-vlm` is the worktree of `fix/c493-media-identity`, remove once shipped; `r1`, `r2`, `check-*` are reviews and test logs,
+  keep until then. `s44-image-reuse/`: harvested, remove after C493's live check.
+- `sync-s44/`: launch scripts and logs, on `evidence` `2578ed073`; keep the scripts as templates.
+- `$STACK_WORKDIR/r1id/arms3/{today,r1}` (archived): the only release-arm worktrees; `bench.stl_recert` reads them by default. Keep
   until the next release.
 - `m87s1*/`, `r1id/`, `recert-s43/` (logs only now, harvested, L69): `evidence` is pushed, so remove (keep `r1id/arms3`); the five uncited drafts
   and the CA bundle L69 names go with them.
