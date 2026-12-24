@@ -1,9 +1,9 @@
-# Handoff — 2026-12-23 (session 44: the upstream sync SHIPPED and pushed; the idle-watcher fix shipped; next C485, stage 2)
+# Handoff — 2026-12-23 (session 44: the upstream sync, the idle-watcher fix and C485 SHIPPED and pushed; next the C485 follow-up (C492), then stage 2)
 
 THE one handoff. Read this, then `docs/PLAN.md` row **M87**, then `docs/open-questions.md` top entries (newest first, down to
 L62). Model names: FULL registry names. Review rounds: 3 per artifact, then the open findings go to the operator AS A TABLE
 (one row per finding, rec + counterpoint). A finding that relaxes a requirement goes to the operator, never inside a lead call.
-In-session ids never enter records (C445); designer lead calls use `L<n>`. Decisions: next **C492**; lead calls next **L74**.
+In-session ids never enter records (C445); designer lead calls use `L<n>`. Decisions: next **C493**; lead calls next **L74**.
 Standing authority C394 / C398 / C400 / C401 / C403: practical quality, decide within authority as recorded lead calls, every
 push needs its own word (asked in that turn).
 
@@ -23,7 +23,8 @@ it was created in. Pushes: source the machine config first (the pre-push hook ne
 | 1b | After the release: the serial reference (L68), housekeeping (L69) | DONE |
 | 1c | The upstream sync (C484): mlx-vlm 0.8.6, mlx-serve 0.3.1 | DONE — landed and pushed (C489) |
 | 1d | The idle-watcher fix (C486) | DONE — landed and pushed |
-| **1e** | **Batches keyed by sampling settings (C485; plan C490, not urgent)** | **◀ next** |
+| 1e | Batches keyed by sampling settings (C485) | DONE — landed and pushed |
+| **1f** | **The C485 follow-up (C492): a request's error ends that request only; seeds with every filter; prompt order** | **◀ in review** |
 | 2 | M87 stage 2 — legacy parity, C460 lazy interiors, L45 parked-entry priority, R1–R7, chat-id hints, L52 (3)/(4) | |
 | 3–6 | M87 stages 3–6 (certify V on APC; switch; multi-user; retire legacy) | |
 
@@ -35,7 +36,7 @@ Side queue: C458 test timers, the L40 naming-parser hardening, instrument harden
 - **C484 — the upstream sync:** merged in two steps, merge review closed after 3 rounds; served identity
   (`benchmark/results/r1/identity/s44/`): all six models IDENTICAL; token ids (`benchmark/results/r1/recert/s44/`): 24,890 bodies, 0
   different; memory and speed (`benchmark/results/r1/capacity/s44/`): no shown difference, two loads per arm leave a few percent open.
-- **C486 — idle watcher:** fixed on the fork, live-checked. **C485** built (`3a32a0bc`, C491), three review rounds, live-checked; gate running. **C487** authorized this session's fork pushes only.
+- **C486 — idle watcher:** fixed on the fork, live-checked. **C485** shipped (`3a32a0bc`, C491), three review rounds, live-checked, both gates PASS. **C487** authorized this session's fork pushes only.
 - **C488:** exact scan exceptions for our four sync commits. The three `mlx-vlm` prose lines it owed are in the C485
   commit.
 - **L73 — before a stack gate:** `python -m bench.stack_lanes status` ends `stale=0 shared=current`; the gate runs FROM a checkout holding that
@@ -44,13 +45,13 @@ Side queue: C458 test timers, the L40 naming-parser hardening, instrument harden
 
 ## State
 
-- `origin/main` = `f405ac7b5` (gate PASS), pinning the fork mains `mlx-vlm` `b96f5430` and `mlx-serve` `370edb4`.
+- `origin/main` holds `8873bf10c` (gate PASS), pinning the fork mains `mlx-vlm` `3a32a0bc` and `mlx-serve` `370edb4`.
 - Archive refs `refs/archive/s44/{r1id-today,r1id-r1,fork-scan}`: pushed 2026-12-23.
 
 ## NEXT (in order)
 
-1. C485: gate receipt for `3a32a0bc` with `mlx-serve` `370edb48` (`$STACK_WORKDIR/c485/gate.status`), the fork push and the stack bump, each on the
-operator's word; C491 lists the open findings. 2. M87 stage 2's spec (its arms on the shipped release, C481).
+1. C492 on `fix/c485-followup`: close the review (3 rounds at most), fork gate, then the fork push and the stack bump, each on the
+operator's word. 2. M87 stage 2's spec (its arms on the shipped release, C481).
 
 ## Open for the operator
 
@@ -58,8 +59,8 @@ operator's word; C491 lists the open findings. 2. M87 stage 2's spec (its arms o
 
 ## Worktrees and scratch (each: resolution)
 
-- `$STACK_WORKDIR/c485/mlx-vlm` on `mlx-vlm` branch `fix/c485-batch-settings` (resolution: gate, push to the fork `main` with the operator's word, then remove).
-- `$STACK_WORKDIR/c485/bump` on stack branch `chore/c485-bump`, no commit yet (resolution: the bump commit and its gate, then merge or remove).
+- `$STACK_WORKDIR/c485/mlx-vlm` on `mlx-vlm` branch `fix/c485-followup` (resolution: gate, push to the fork `main` with the operator's word,
+  then remove). `c485/{panel*,fu1,live}`: reviews and live logs; keep until stage 2 starts.
 - `$STACK_WORKDIR/r1id/arms4/{today,r1}` (archived, pushed) and `r1id/cert3` (raw identity logs): push the refs and archive the logs on
   `evidence`, then remove. `sync-s44/` holds only launch scripts and logs.
 - `$STACK_WORKDIR/r1id/arms3/{today,r1}` (archived): the only arm worktrees left; `bench.stl_recert` reads them by default. Keep
