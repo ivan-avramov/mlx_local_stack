@@ -3,7 +3,7 @@
 THE one handoff. Read this, then `docs/PLAN.md` row **M87**, then `docs/open-questions.md` top entries (newest first, down to
 L62). Model names: FULL registry names. Review rounds: 3 per artifact, then the open findings go to the operator AS A TABLE
 (one row per finding, rec + counterpoint). A finding that relaxes a requirement goes to the operator, never inside a lead call.
-Before ANY gate, scan the commit: `git push --dry-run origin <sha>:refs/heads/main` must refuse only for the missing receipt (S44 lost both gates to one word). A stack gate must not cross local midnight: `test_p364_datefreeze` then skips itself and the gate FAILS on its skip list (S44, L68); it takes 2 h 20 min. In-session ids never enter records (C445); designer lead calls use `L<n>`. Decisions: next **C493**; lead calls next **L74**.
+Before ANY gate, scan the commit: `git push --dry-run origin <sha>:refs/heads/main` must refuse only for the missing receipt (S44 lost both gates to one word). A stack gate must not cross local midnight: `test_p364_datefreeze` then skips itself and the gate FAILS on its skip list (S44, L68); it takes 2 h 20 min. In-session ids never enter records (C445); designer lead calls use `L<n>`. Decisions: next **C494**; lead calls next **L74**.
 Standing authority C394 / C398 / C400 / C401 / C403: practical quality, decide within authority as recorded lead calls, every
 push needs its own word (asked in that turn).
 
@@ -25,7 +25,7 @@ it was created in. Pushes: source the machine config first (the pre-push hook ne
 | 1d | The idle-watcher fix (C486) | DONE — landed and pushed |
 | 1e | Batches keyed by sampling settings (C485) | DONE — landed and pushed |
 | 1f | The C485 follow-up (C492): a request's error ends that request only; seeds with every filter; prompt order | DONE — landed and pushed |
-| **2** | **M87 stage 2 — legacy parity, C460 lazy interiors, L45 parked-entry priority, a fair prompt order under memory pressure (C492 (i)), R1–R7, chat-id hints, L52 (3)/(4)** | **◀ spec next** |
+| **2** | **M87 stage 2 — legacy parity, C460 lazy interiors, L45 parked-entry priority, chat images (C493), R7 (chat-id hints; R1–R5 were fixed in stage 1, C459; R6 is measured in stage 3), L52 (3)/(4)** | **◀ spec next** |
 | 3–6 | M87 stages 3–6 (certify V on APC; switch; multi-user; retire legacy) | |
 
 Side queue: C458 test timers, the L40 naming-parser hardening, instrument hardening (L47 / L49), a snapshot-completeness guard (L56), capture every agentic request body at server ingress in future runs
@@ -54,14 +54,16 @@ Side queue: C458 test timers, the L40 naming-parser hardening, instrument harden
 
 ## Open for the operator
 
-- Pushing the raw identity logs to `evidence`, once scrubbed.
+- Pushing local `evidence` `2578ed073` (the raw logs of the upstream sync, scrubbed, dry run clean).
+- C493: the session cache mixes up two images of the same size (thinking off); a fix is proposed.
+- M87 stage 2's plan, then its spec. C492 (i), the prompt order, cannot occur on the serial APC path (its batch route has no prefix cache): proposed to leave stage 2.
 
 ## Worktrees and scratch (each: resolution)
 
 - `$STACK_WORKDIR/c485/`: `panel*`, `fu*`, `live*` are reviews and live logs, keep until stage 2 starts; `gates3.sh` and `stackgate3.sh` run
   both gates in turn, keep as templates.
-- `$STACK_WORKDIR/r1id/arms4/{today,r1}` (archived, pushed) and `r1id/cert3` (raw identity logs): push the refs and archive the logs on
-  `evidence`, then remove. `sync-s44/` holds only launch scripts and logs.
+- `$STACK_WORKDIR/r1id/arms4/{today,r1}` (archived, pushed) and `r1id/cert3` (raw identity logs): on local `evidence` `2578ed073`; remove
+  once that is pushed, with `evidence-stage/s44/`. `sync-s44/` holds only launch scripts and logs.
 - `$STACK_WORKDIR/r1id/arms3/{today,r1}` (archived): the only arm worktrees left; `bench.stl_recert` reads them by default. Keep
   until the next release.
 - `m87s1*/`, `r1id/`, `recert-s43/` (logs only now, harvested, L69): `evidence` is pushed, so remove (keep `r1id/arms3`); the five uncited drafts
