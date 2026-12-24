@@ -1,9 +1,9 @@
 # M87 stage 2 — one copy per chat, images, chat-id hints: APC at least as good as the legacy cache
 
-Version 0.1 (2026-12-24, designer, session 44; four-eyes STRICT: a cache-memory data path). The operator approved the plan
+Version 0.2 (2026-12-24, designer, session 44, after panel round 1; four-eyes STRICT: a cache-memory data path). The operator approved the plan
 (C494). Umbrella `docs/specs/m87-apc-retire-legacy.md`; stage 1 `docs/specs/s40-m87-s1-lazy-compaction.md` (v0.3.7), whose
 vocabulary, configuration, windows, reason codes and conversion bounds hold unless a line here changes them.
-Base: fork `mlx-vlm` `24232dcb` plus the C493 fix, `mlx-serve` `370edb4`.
+Base: fork `mlx-vlm` `24232dcb` plus the C493 fix (and C495's, if ruled), `mlx-serve` `370edb4`.
 
 ## Goal
 
@@ -21,40 +21,68 @@ a chat holds its KV once; images are reused by content; and the limit covers eve
 ## Vocabulary (changes to stage 1)
 
 - **Chat record**: one chat's token ids, one KV backing (a hot floor or a compact copy) and its rewind points.
-- **Rewind point**: a boundary at or below the record's retained boundary, plus the recurrent state at that boundary (about
-  0.15 GB on V, independent of length). It holds no KV. On a model without recurrent layers it needs no state.
-- **Root**: a prefix that two or more chats share.
+- **Rewind point**: a boundary at or below the record's retained boundary, plus everything a layer cannot get back by cutting its KV:
+  the recurrent state with its metadata, in nested caches too (about 0.15 GB on V, independent of length). It holds no KV. On a model
+  without recurrent layers it needs no state.
+- **Root**: a prefix that two or more chats share, kept as a record of its own.
+- **Position**: a token's place after the processor and the model have expanded media: the coordinates of the forward pass. Every boundary,
+  plan and limit check below is in positions.
 
 ## Scope
 
-1. **One KV copy per chat.** The capture policy keeps its boundaries (guarded prompt end, observed divergence, interval,
-   before-user anchor) and stores a rewind point at each. Compacting a slot keeps its rewind points; expanding a record
-   restores them. A chat has at most four; the latest prompt end and a root in use are dropped last.
+1. **One KV copy per chat.** Every capture becomes a rewind point on the chat's record, instead of a checkpoint with its own KV.
+   - Kept always: the latest prompt end, the latest before-user anchor, the latest divergence, and the newest others up to the legacy ring's
+     size. Points at one boundary are one point. Interval points go first when there are too many.
+   - Compacting a slot keeps its points; expanding a record restores them; a cut drops the points above it.
+   - Whatever ends a turn (retained as planned, retained earlier because the history echo diverges, a replay refused for its length, a cancel
+     after the first write) leaves the record at the highest boundary whose state is proven, with the points at or below it. Only when there
+     is none is the record dropped, with a reason.
 2. **Routing.** A request may start from a record's retained boundary or from any of its rewind points; the longest usable one
    wins, with stage 1's ties. What happens to the source:
-   - the request continues that chat: the record moves to the request and is cut at the boundary;
-   - another chat, or unknown: the prefix is copied and the source stays as it was;
-   - the same chat, but below its latest prompt end (an edit, a regenerate): moved and cut. The old branch is kept as a copy
-     only when that drops no other chat; otherwise its loss is recorded (`rewound`), as on the legacy cache.
-3. **Roots survive their owner.** Dropping the last record that holds a root leaves the root behind as its own compact entry, if it
-   fits without dropping another chat's record. A new chat with a known system prompt must not start cold because an old chat
-   was dropped.
-4. **Drop order.** The chat is the unit: roots unused for longest, then other chats by least-recent use, the requesting chat never.
-   Rewind points of a chat go before the chat. This replaces stage 1's classes (C464) and L45's parked-entry priority, which
-   ranked duplicates that no longer exist. C464 was an operator ruling: the operator decides this change with the reviewed spec.
+   - the request continues that chat (scope 6): the record moves to the request and is cut at the boundary. Below its latest prompt end
+     (an edit, a regenerate) the whole old record is first kept as a compact copy, a chat of its own in scope 4's order, if that drops
+     no other chat; otherwise its loss is recorded (`rewound`), as in stage 1;
+   - another chat, or unknown: a new record is made from the prefix; the source stays as it was, also when making it fails.
+   A chat has one current record: when its request starts from somewhere else, its old record counts as superseded once the request has stored
+   its own.
+   Making a floor or a compact record from the first part of a compact or hot one is a conversion like stage 1's: layer by
+   layer, charged before it starts, fenced, never reachable half done, and never by way of a full-length floor.
+3. **Roots survive their owner.** When the last record that holds a materialised root is dropped or cut below it, the root stays behind as a
+   compact record, if it fits without dropping another chat. From then on it is ranked like a chat (scope 4). There is no promise for a
+   prefix at which no state was captured.
+4. **Drop order.** This replaces stage 1's classes (C464) and L45's parked-entry priority. C464 was an operator ruling: the operator
+   decides this change with the reviewed spec. When room is needed, in turn:
+   (a) release the allocator cache; (b) drop superseded records; (c) compact idle hot chats, least recently used first, where that
+   saves memory; (d) drop whole records, chats and roots alike, least recently used first, hot or parked. A root is used when a request starts
+   from it. The requesting chat's restore source and the running request are never dropped. Rewind points are not dropped to make room: without the
+   record's KV they are worth nothing, and with it they cost little.
+   Nothing C464 protected is lost: it kept a chat's latest prompt end after dropping its parked tail, because each held its own
+   KV. Now both are one record.
 5. **Images, audio, video.** The serial route accepts media in the request.
-   - Identity is the content (as C493), covering everything inside the reused prefix. A prefix before the first media
-     item matches whatever media follows. Every payload the processor returns counts, under any argument name; the APC key of today
-     misses some (Inkling's `audio_input_ids`).
-   - The part that is read must hold no media, as today; a turn that adds an image is read from the start.
-   - Chats with media get a retention plan as text chats do, so that they are reused with thinking on. The plan must count
-     expanded placeholder tokens.
-6. **Chat-id hints.** The id resolved today (header, body, metadata) decides whether a request continues a chat (scope 2) and
-   which chat is used last (scope 4). It never selects or excludes a cache: a wrong, reused or missing id changes only what is
-   dropped or copied, never the output. Without an id, stage 1's lineage rule holds.
-7. **The limit covers every request.** Before a request on the batch route allocates, the pool makes room for it (hot chats are
-   compacted, then dropped, in scope 4's order). A request that fits only alone waits until the running ones end; it is not refused.
-8. **Order of checks.** A canonical replay checks its write limit before it makes room, so an over-long replay drops no chat (L52 (3)).
+   - Identity is the content, per boundary: a record matches at a boundary only if the media wholly before it are equal, in order, with their
+     sizes and masks. Media after the boundary do not count, so a text chat can start from a root that an image chat left.
+   - What identifies media is what the model's forward pass reads for them (Inkling's `audio_input_ids` included, which today's APC
+     key misses). An array the processor returns that is neither known media nor known structure (ids, masks, positions) makes the
+     request uncached, with a reason; it is never ignored.
+   - The part that is read must hold no media placeholder of any kind, audio included; a turn that adds media is read from the start.
+     Media already in the reused prefix are not handed to the model again.
+   - Positions after a restore, and in the canonical replay, equal those of a cold run of the same request (grids and video timing
+     included). Where the code cannot establish them, the request is served cold and nothing is stored.
+   - Chats with media get a retention plan. Today only chats without media get one, because the plan renders and encodes text only;
+     that is why such a chat reuses nothing with thinking on.
+6. **Chat-id hints.** The id resolved today (header, body, metadata) reaches the pool. A request continues a chat when a record of the
+   same id matches it by content; without an id, stage 1's lineage rule holds. The id also decides whose recency is renewed. It never
+   makes a record match and never rules one out, so a wrong, reused or missing id never changes the output. One id used for two chats
+   can cut the other chat's record: the legacy cache does the same; the loss is recorded (`rewound`).
+7. **The limit covers every request.** A request on the batch route is charged, before it is started, for the most it can hold until it ends
+   (the engine's KV floor per row, prompt and answer, its prefill workspace); the pool makes room for it in scope 4's order. Block-pool
+   entries do not exist here: with the serial policy on, the batch engine gets no APC manager.
+   - It waits when running requests hold the room; it is refused, with stage 1's capacity error, when it cannot fit after everything
+     idle is dropped, a paused continuation included (that is held state, not a running request).
+   - Processor output made before the queue is resident memory like any other: counted when the charge is taken.
+   - The allocator-cache allowance in force during such a request is part of the charge.
+8. **Order of checks.** A canonical replay checks its write limit before it makes room, so an over-long replay drops no chat (L52 (3));
+   what remains of the turn follows scope 1.
 9. **Dead code.** The TQ4-gate disk namespace goes (L52 (4)).
 
 ## Constraints
@@ -63,14 +91,18 @@ a chat holds its KV once; images are reused by content; and the limit covers eve
   `apc_memory_limit_gb` (C434); prefix reuse shared across users, with an empty tenant-salt slot (C435); APC stays off in the shipped
   configuration until stage 4.
 - Designer: serial processing stays, one request at a time on the GPU. Conversions stay layer by layer, with stage 1's bounds.
-- The four-point cap is an internal constant, not a setting.
+- The number of rewind points is an internal constant, not a setting.
 
 ## Assumptions (to be shown by the build before anything rests on them)
 
-- A1. A TQ4 cache of n tokens, cut to b < n, is byte-equal in its used part to one stored at b: later tokens do not change
-  earlier packed rows. The legacy rewind already relies on it. If it fails for a layout, that layout keeps stage 1's interior copy.
-- A2. The recurrent state at a boundary depends only on the tokens before it and on the prefill partition (stage 1 A3).
-- A3. For the served models, a prompt's image part expands to the same number of tokens on every turn.
+- A1. Cutting a record to b < n gives, tensor for tensor, the checkpoint the **same run** would have stored at b: later tokens do not
+  change earlier packed rows, padding and metadata included. The legacy rewind already relies on it. It is shown per layout, for rows
+  written by prefill, by decoding and by MTP verification. A layout that fails keeps full interior copies, and the build reports it before
+  going on: criterion 3 then cannot hold for that layout.
+- A2. The recurrent state at a boundary depends on the tokens before it and on the prefill partition (stage 1 A3). So equality is claimed
+  within one run only; against another partition outputs are listed, not compared (C457).
+- A3. For both models of criterion 2, a prompt's media part expands to the same positions on every turn. Measured, not relied on: if it does
+  not hold, the boundary does not match and the turn is read again.
 
 ## Supported conditions and threat model
 
@@ -81,22 +113,35 @@ without a reason; (T4) the limit crossed; (T5) reuse worse than legacy.
 
 ## Acceptance
 
-1. **Hermetic, no weights.** Each scope item, success and failure. In particular: A1 for fp16 and TQ4 layouts; restoring
-   at every kind of rewind point equals a store made at that boundary, tensor for tensor; injected failures at each layer of a move and
-   of a copy; the same chat id sent by two different chats gives the same outputs as two ids; a swapped image of equal size;
-   a root still served after its owner was dropped; a batch request arriving with a full pool.
+1. **Hermetic, no weights.** Each scope item, success and failure. In particular:
+   - A1 for fp16, TQ4, recurrent and nested layouts, with a negative control that keeps a later recurrent state;
+   - injected failures at each layer of a move, a copy and a prefix conversion: source intact, or dropped with a reason;
+   - what each way of ending a turn leaves, by the reuse of the **next** request, not by a log line;
+   - an edit two user turns back, after enough turns to fill the points, hot and parked: reuse ≥ the legacy cache's on the same script;
+   - media: append, replace by equal size, reorder and remove, for image, video and audio; a text chat started from an image chat's root;
+     positions after a restore and in a replay equal a cold run's;
+   - one id for two chats: outputs as with two ids, and both chats' next turns;
+   - a root still served after its owner was dropped; a hot chat dropped directly when compaction saves nothing;
+   - a batch request with a full pool: it fits, waits, or is refused, with paused state as the only holder among the cases.
 2. **Parity, served, on V and `Ornith-1.0-35B-mlx-uniform-4bit`** (every served chat model has recurrent layers; a model without
    them is covered by criterion 1 only). One frozen schedule on the shipped legacy stack and on APC, deployed sampling, fixed seeds:
    two chats alternating; tool-call turns; an edited message; a regenerate; a branch and a return to the old branch; two chats with one
    system prompt; a missing id; one id for two chats; an image chat, thinking on and off; an image swapped for one of equal size; a
    cancel mid-stream; a turn after a model swap.
    - Reuse: APC's `cached_tokens` ≥ legacy's on every request. One lower value is a FAIL.
-   - Output: token ids identical wherever both start at the same boundary with the same prefill partition; other
-     requests are listed, not compared (C457).
+     The schedule fits both arms' memory without a drop, so that no reuse is lost to pressure; pressure is criterion 3's.
+   - Expected boundary per request, written down before the run; a request that starts elsewhere is a FAIL.
+   - Output, between arms: token ids identical wherever both start at the same boundary with the same prefill partition; other
+     requests are listed, not compared (C457). At least one compared request per case kind above, else the run is void.
+   - Output, within APC (stage 1's strict arm): each hot, parked, copied, rewound and image restore against an uncompacted continuation of
+     the same run from the same boundary: token ids identical.
    - Known positive: the unfixed legacy commit `24232dcb` answers with the old image; both arms here must not.
    - Image chats with thinking on: APC reuses all but the last turn's new tokens from turn 2 on (legacy: 0).
 3. **Capacity, 45 GB limit.** Three 255K chats, two turns each, `apc_max_hot` 2 and 1: every second turn restores ≥ 99 % of its
-   history (stage 1: 0 of 3). No window above the limit; no transport error. A batch request beside a full pool stays within it too.
+   history (stage 1: 0 of 3). No window above the limit; no transport error. A batch request beside a full pool stays within it too, from its charge to its end.
+   After each retire the pool's owned backing is one KV per chat: owned bytes ≤ the sum over records of one copy at their length (or one
+   floor) plus their points, + 64 MiB.
+   Under pressure (a fourth chat): the dropped record is the one scope 4 names, and tool-call turns of the chats that stay lose no reuse.
 4. **Stage 1's transient bounds** (its criterion 2) hold again on the changed conversions, with its known positive.
 5. **Unchanged:** with APC off, the shipped legacy route gives the same outputs as the base commit (served identity instrument).
 
@@ -111,5 +156,28 @@ prefix cache beside the serial pool, so no prompt waits there).
 - **Q1. Rewind points, or stage 1's interiors made lazily (C460's first direction)?** Rewind points: compaction would otherwise create
   the duplicate again for every parked chat. Counterpoint: a branch from a parked chat must copy a prefix out of a compact cache, a conversion stage 1
   does not have.
-- **Q2. Keep the old branch on an edit?** Only when no other chat is dropped for it. Counterpoint: a user who returns to an old branch pays a full read.
+- **Q2. Keep the old branch on an edit?** Yes, when no other chat is dropped for it (stage 1's behaviour). Counterpoint: a copy of up to 5 GB that is often never used; it is then the least recently used chat and goes first.
 - **Q3. May a hint cause an in-place cut?** Yes; it is what avoids a 5 GB copy at every tool call. A wrong hint costs that chat's reuse, not correctness.
+
+## Panel ledger
+
+Round 1 (GPT-6.2 Sol High, 10 findings; GLM 5.2 High, 11 and 3 scope requests; raw in `$STACK_WORKDIR/m87s2/spec-r1/`):
+
+| finding | disposition |
+|---|---|
+| the charge of a batch request starts late and ends early; paused state (S1) | adopted: scope 7 charges the request's most, before its start; refusal only when it cannot fit |
+| a token count is no media retention plan: positions (S2) | adopted: "Position", scope 5 |
+| identity and the text-only rule are different checks; audio placeholders; arrays under any name (S3, G F2, G F3, SR1, SR2) | adopted: identity per boundary, unknown arrays make a request uncached |
+| scope 5 contradicts itself on media in the suffix (G F1) | adapted: identity ignores later media, the read part holds none; both now said apart |
+| nested recurrent layers, metadata, equality only within one run (S4, G F5) | adopted: "Rewind point", A1, A2 |
+| what each way of ending a turn leaves (S5) | adopted: scope 1 |
+| ownership, superseded records, a failed copy (S6) | adopted: scopes 2 and 6. One id for two chats may still cut a record: legacy does the same |
+| four points can lose a legacy hit (S7, G F8, SR3) | adopted: the legacy ring's points plus the prompt end, anchor and divergence, per record |
+| an explicit order of victims, hot records too (S8) | adopted: scope 4, one least-recently-used order |
+| the root promise cannot be kept (S9, G F6) | adopted: only materialised roots; ranked by use, not first |
+| criteria that pass a wrong build (S10) | adopted: criteria 1–3 |
+| a prefix of a parked record is a new conversion (G F4) | adopted: scope 2 |
+| the batch route's block pool (G F7) | declined: it does not exist with the serial policy on (`_new_batch` passes no manager); said in scope 7 |
+| what "the old branch" copies (G F9) | adopted: the whole record. Cutting the condition: declined, stage 1 has it |
+| a wrong id cuts another chat (G F10) | adopted: scope 6 |
+| why legacy reuses nothing for images with thinking (G F11) | adopted: scope 5 names the cause |

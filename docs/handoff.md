@@ -26,7 +26,7 @@ it was created in. Pushes: source the machine config first (the pre-push hook ne
 | 1e | Batches keyed by sampling settings (C485) | DONE — landed and pushed |
 | 1f | The C485 follow-up (C492): a request's error ends that request only; seeds with every filter; prompt order | DONE — landed and pushed |
 | 1g | C493: a cached chat tells two images of one size apart; C495 (video and audio in chats) proposed | in review, then gates |
-| **2** | **M87 stage 2 — legacy parity, C460 lazy interiors, L45 parked-entry priority, chat images (C493), R7 (chat-id hints; R1–R5 were fixed in stage 1, C459; R6 is measured in stage 3), L52 (3)/(4)** | **◀ spec v0.1 in review** |
+| **2** | **M87 stage 2 — legacy parity, C460 lazy interiors, L45 parked-entry priority, chat images (C493), R7 (chat-id hints; R1–R5 were fixed in stage 1, C459; R6 is measured in stage 3), L52 (3)/(4)** | **◀ spec v0.2 in review** |
 | 3–6 | M87 stages 3–6 (certify V on APC; switch; multi-user; retire legacy) | |
 
 Side queue: C458 test timers, the L40 naming-parser hardening, instrument hardening (L47 / L49), a snapshot-completeness guard (L56), capture every agentic request body at server ingress in future runs
@@ -51,8 +51,8 @@ Side queue: C458 test timers, the L40 naming-parser hardening, instrument harden
 
 ## NEXT (in order)
 
-1. C493's fix (`$STACK_WORKDIR/c493/mlx-vlm`, branch `fix/c493-media-identity`): review round 2, fork gate, stack bump and gate, then ask for the push.
-2. M87 stage 2's spec (`docs/specs/s44-m87-s2-parity.md` v0.1, C494): panel review before any code.
+1. C493's fix (`$STACK_WORKDIR/c493/mlx-vlm`, branch `fix/c493-media-identity`): review round 3, fork gate, stack bump and gate, then ask for the push.
+2. M87 stage 2's spec (`docs/specs/s44-m87-s2-parity.md` v0.2, C494; reviews in `$STACK_WORKDIR/m87s2/`): round 2 of 3, before any code.
 
 ## Open for the operator
 
