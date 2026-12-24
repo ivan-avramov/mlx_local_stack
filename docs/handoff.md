@@ -3,7 +3,7 @@
 THE one handoff. Read this, then `docs/PLAN.md` row **M87**, then `docs/open-questions.md` top entries (newest first, down to
 L62). Model names: FULL registry names. Review rounds: 3 per artifact, then the open findings go to the operator AS A TABLE
 (one row per finding, rec + counterpoint). A finding that relaxes a requirement goes to the operator, never inside a lead call.
-In-session ids never enter records (C445); designer lead calls use `L<n>`. Decisions: next **C493**; lead calls next **L74**.
+Before ANY gate, scan the commit: `git push --dry-run origin <sha>:refs/heads/main` must refuse only for the missing receipt (S44 lost both gates to one word). In-session ids never enter records (C445); designer lead calls use `L<n>`. Decisions: next **C493**; lead calls next **L74**.
 Standing authority C394 / C398 / C400 / C401 / C403: practical quality, decide within authority as recorded lead calls, every
 push needs its own word (asked in that turn).
 
@@ -50,7 +50,7 @@ Side queue: C458 test timers, the L40 naming-parser hardening, instrument harden
 
 ## NEXT (in order)
 
-1. C492 (`mlx-vlm` `3fd3d5dd`, fork gate PASS, live-checked): the stack bump's gate (`$STACK_WORKDIR/c485/stackgate2.status`), then the fork push and the
+1. C492 (`mlx-vlm` `24232dcb`, live-checked as `3fd3d5dd`): the fork gate and the stack bump's gate (`$STACK_WORKDIR/c485/gates3.status`), then the fork push and the
 stack landing, each on the operator's word. 2. M87 stage 2's spec (its arms on the shipped release, C481).
 
 ## Open for the operator
