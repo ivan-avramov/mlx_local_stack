@@ -14,6 +14,9 @@ new last question.
 Cause: `PromptCacheState.find_prefix_length` compares token ids and the video timing only. An image is a run of equal
 placeholder ids, so two images of one size have the same ids. Upstream `main` has the same code.
 
+Fixed in `mlx-vlm` `63000eb4` (C493): the same requests answer "Blue" on both models (`short_chat_fixed.txt`), and a turn with the same
+picture still reuses its history (221 of 247 tokens).
+
 Second finding (`long_chat.txt`, thinking on, the deployed default): a chat that holds an image reuses 0 tokens on every
 turn; the same chat without the image reuses nearly all of its history. So the wrong answer cannot occur there, and each turn of an image
 chat reads its whole history again.
