@@ -25,8 +25,8 @@ it was created in. Pushes: source the machine config first (the pre-push hook ne
 | 1d | The idle-watcher fix (C486) | DONE — landed and pushed |
 | 1e | Batches keyed by sampling settings (C485) | DONE — landed and pushed |
 | 1f | The C485 follow-up (C492): a request's error ends that request only; seeds with every filter; prompt order | DONE — landed and pushed |
-| 1g | C493: a cached chat tells two images of one size apart; C495 (video and audio in chats) proposed | in review, then gates |
-| **2** | **M87 stage 2 — legacy parity, C460 lazy interiors, L45 parked-entry priority, chat images (C493), R7 (chat-id hints; R1–R5 were fixed in stage 1, C459; R6 is measured in stage 3), L52 (3)/(4)** | **◀ spec v0.2 in review** |
+| 1g | C493: a cached chat tells two images of one size apart; C495 (video and audio in chats) proposed | built (`63000eb4`), gates running on bump `d6e45e151` |
+| **2** | **M87 stage 2 — legacy parity, C460 lazy interiors, L45 parked-entry priority, chat images (C493), R7 (chat-id hints; R1–R5 were fixed in stage 1, C459; R6 is measured in stage 3), L52 (3)/(4)** | **◀ spec v0.3 in review** |
 | 3–6 | M87 stages 3–6 (certify V on APC; switch; multi-user; retire legacy) | |
 
 Side queue: C458 test timers, the L40 naming-parser hardening, instrument hardening (L47 / L49), a snapshot-completeness guard (L56), capture every agentic request body at server ingress in future runs
@@ -51,8 +51,9 @@ Side queue: C458 test timers, the L40 naming-parser hardening, instrument harden
 
 ## NEXT (in order)
 
-1. C493's fix (`$STACK_WORKDIR/c493/mlx-vlm`, branch `fix/c493-media-identity`): review round 3, fork gate, stack bump and gate, then ask for the push.
-2. M87 stage 2's spec (`docs/specs/s44-m87-s2-parity.md` v0.2, C494; reviews in `$STACK_WORKDIR/m87s2/`): round 2 of 3, before any code.
+1. C493's fix: `mlx-vlm` `63000eb4`, stack bump `d6e45e151` on `chore/c493-bump`; `c493/gates.sh` runs both gates (`gates.status`). Then ask for: the
+   fork push, landing the bump on `main`, the stack push. Records after the bump are on the same branch, so that `main` can fast-forward.
+2. M87 stage 2's spec (`docs/specs/s44-m87-s2-parity.md` v0.3, C494; reviews in `$STACK_WORKDIR/m87s2/`): round 3 of 3, before any code.
 
 ## Open for the operator
 
@@ -63,7 +64,7 @@ Side queue: C458 test timers, the L40 naming-parser hardening, instrument harden
 
 - `$STACK_WORKDIR/c485/`: `panel*`, `fu*`, `live*` are reviews and live logs, keep until stage 2 starts; `gates3.sh` and `stackgate3.sh` run
   both gates in turn, keep as templates.
-- `$STACK_WORKDIR/c493/`: `mlx-vlm` is the worktree of `fix/c493-media-identity`, remove once shipped; `r1`, `r2`, `check-*` are reviews and test logs,
+- `$STACK_WORKDIR/c493/`: `mlx-vlm` is the worktree of `fix/c493-media-identity`, `bump` of `chore/c493-bump`, remove both once shipped; `r1`–`r3`, `check-*`, `live` are reviews and logs,
   keep until then. `s44-image-reuse/`: harvested, remove after C493's live check.
 - `sync-s44/`: launch scripts and logs, on `evidence` `2578ed073`; keep the scripts as templates.
 - `$STACK_WORKDIR/r1id/arms3/{today,r1}` (archived): the only release-arm worktrees; `bench.stl_recert` reads them by default. Keep
