@@ -25,7 +25,7 @@ it was created in. Pushes: source the machine config first (the pre-push hook ne
 | 1d | The idle-watcher fix (C486) | DONE — landed and pushed |
 | 1e | Batches keyed by sampling settings (C485) | DONE — landed and pushed |
 | **1f** | **The C485 follow-up (C492): a request's error ends that request only; seeds with every filter; prompt order** | **◀ in review** |
-| 2 | M87 stage 2 — legacy parity, C460 lazy interiors, L45 parked-entry priority, R1–R7, chat-id hints, L52 (3)/(4) | |
+| 2 | M87 stage 2 — legacy parity, C460 lazy interiors, L45 parked-entry priority, a fair prompt order under memory pressure (C492 (i)), R1–R7, chat-id hints, L52 (3)/(4) | |
 | 3–6 | M87 stages 3–6 (certify V on APC; switch; multi-user; retire legacy) | |
 
 Side queue: C458 test timers, the L40 naming-parser hardening, instrument hardening (L47 / L49), a snapshot-completeness guard (L56), capture every agentic request body at server ingress in future runs
