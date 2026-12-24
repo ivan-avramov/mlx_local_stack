@@ -24,7 +24,7 @@ it was created in. Pushes: source the machine config first (the pre-push hook ne
 | 1c | The upstream sync (C484): mlx-vlm 0.8.6, mlx-serve 0.3.1 | DONE — landed and pushed (C489) |
 | 1d | The idle-watcher fix (C486) | DONE — landed and pushed |
 | 1e | Batches keyed by sampling settings (C485) | DONE — landed and pushed |
-| **1f** | **The C485 follow-up (C492): a request's error ends that request only; seeds with every filter; prompt order** | **◀ in review** |
+| **1f** | **The C485 follow-up (C492): a request's error ends that request only; seeds with every filter; prompt order** | **◀ stack gate** |
 | 2 | M87 stage 2 — legacy parity, C460 lazy interiors, L45 parked-entry priority, a fair prompt order under memory pressure (C492 (i)), R1–R7, chat-id hints, L52 (3)/(4) | |
 | 3–6 | M87 stages 3–6 (certify V on APC; switch; multi-user; retire legacy) | |
 
@@ -50,8 +50,8 @@ Side queue: C458 test timers, the L40 naming-parser hardening, instrument harden
 
 ## NEXT (in order)
 
-1. C492 on `fix/c485-followup`: close the review (3 rounds at most), fork gate, then the fork push and the stack bump, each on the
-operator's word. 2. M87 stage 2's spec (its arms on the shipped release, C481).
+1. C492 (`mlx-vlm` `3fd3d5dd`, fork gate PASS, live-checked): the stack bump's gate (`$STACK_WORKDIR/c485/stackgate2.status`), then the fork push and the
+stack landing, each on the operator's word. 2. M87 stage 2's spec (its arms on the shipped release, C481).
 
 ## Open for the operator
 
@@ -61,6 +61,7 @@ operator's word. 2. M87 stage 2's spec (its arms on the shipped release, C481).
 
 - `$STACK_WORKDIR/c485/mlx-vlm` on `mlx-vlm` branch `fix/c485-followup` (resolution: gate, push to the fork `main` with the operator's word,
   then remove). `c485/{panel*,fu1,live}`: reviews and live logs; keep until stage 2 starts.
+- `$STACK_WORKDIR/c485/bump` on stack branch `chore/c492-bump` (resolution: gate, land with the operator's word, then remove).
 - `$STACK_WORKDIR/r1id/arms4/{today,r1}` (archived, pushed) and `r1id/cert3` (raw identity logs): push the refs and archive the logs on
   `evidence`, then remove. `sync-s44/` holds only launch scripts and logs.
 - `$STACK_WORKDIR/r1id/arms3/{today,r1}` (archived): the only arm worktrees left; `bench.stl_recert` reads them by default. Keep
