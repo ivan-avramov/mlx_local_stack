@@ -1,9 +1,9 @@
-# Handoff — 2026-12-23 (session 44: the upstream sync, the idle-watcher fix and C485 SHIPPED and pushed; next the C485 follow-up (C492), then stage 2)
+# Handoff — 2026-12-24 (session 44: the upstream sync, the idle-watcher fix, C485 and its follow-up C492 SHIPPED and pushed; next M87 stage 2)
 
 THE one handoff. Read this, then `docs/PLAN.md` row **M87**, then `docs/open-questions.md` top entries (newest first, down to
 L62). Model names: FULL registry names. Review rounds: 3 per artifact, then the open findings go to the operator AS A TABLE
 (one row per finding, rec + counterpoint). A finding that relaxes a requirement goes to the operator, never inside a lead call.
-Before ANY gate, scan the commit: `git push --dry-run origin <sha>:refs/heads/main` must refuse only for the missing receipt (S44 lost both gates to one word). In-session ids never enter records (C445); designer lead calls use `L<n>`. Decisions: next **C493**; lead calls next **L74**.
+Before ANY gate, scan the commit: `git push --dry-run origin <sha>:refs/heads/main` must refuse only for the missing receipt (S44 lost both gates to one word). A stack gate must not cross local midnight: `test_p364_datefreeze` then skips itself and the gate FAILS on its skip list (S44, L68); it takes 2 h 20 min. In-session ids never enter records (C445); designer lead calls use `L<n>`. Decisions: next **C493**; lead calls next **L74**.
 Standing authority C394 / C398 / C400 / C401 / C403: practical quality, decide within authority as recorded lead calls, every
 push needs its own word (asked in that turn).
 
@@ -24,8 +24,8 @@ it was created in. Pushes: source the machine config first (the pre-push hook ne
 | 1c | The upstream sync (C484): mlx-vlm 0.8.6, mlx-serve 0.3.1 | DONE — landed and pushed (C489) |
 | 1d | The idle-watcher fix (C486) | DONE — landed and pushed |
 | 1e | Batches keyed by sampling settings (C485) | DONE — landed and pushed |
-| **1f** | **The C485 follow-up (C492): a request's error ends that request only; seeds with every filter; prompt order** | **◀ stack gate** |
-| 2 | M87 stage 2 — legacy parity, C460 lazy interiors, L45 parked-entry priority, a fair prompt order under memory pressure (C492 (i)), R1–R7, chat-id hints, L52 (3)/(4) | |
+| 1f | The C485 follow-up (C492): a request's error ends that request only; seeds with every filter; prompt order | DONE — landed and pushed |
+| **2** | **M87 stage 2 — legacy parity, C460 lazy interiors, L45 parked-entry priority, a fair prompt order under memory pressure (C492 (i)), R1–R7, chat-id hints, L52 (3)/(4)** | **◀ spec next** |
 | 3–6 | M87 stages 3–6 (certify V on APC; switch; multi-user; retire legacy) | |
 
 Side queue: C458 test timers, the L40 naming-parser hardening, instrument hardening (L47 / L49), a snapshot-completeness guard (L56), capture every agentic request body at server ingress in future runs
@@ -36,7 +36,7 @@ Side queue: C458 test timers, the L40 naming-parser hardening, instrument harden
 - **C484 — the upstream sync:** merged in two steps, merge review closed after 3 rounds; served identity
   (`benchmark/results/r1/identity/s44/`): all six models IDENTICAL; token ids (`benchmark/results/r1/recert/s44/`): 24,890 bodies, 0
   different; memory and speed (`benchmark/results/r1/capacity/s44/`): no shown difference, two loads per arm leave a few percent open.
-- **C486 — idle watcher:** fixed on the fork, live-checked. **C485** shipped (`3a32a0bc`, C491), three review rounds, live-checked, both gates PASS. **C487** authorized this session's fork pushes only.
+- **C486 — idle watcher:** fixed on the fork, live-checked. **C485** shipped (`3a32a0bc`, C491), three review rounds, live-checked, both gates PASS. **C492** shipped (`24232dcb`), three review rounds, live-checked (`benchmark/results/r1/batch-row-errors/s44/`), both gates PASS. **C487** authorized this session's fork pushes only.
 - **C488:** exact scan exceptions for our four sync commits. The three `mlx-vlm` prose lines it owed are in the C485
   commit.
 - **L73 — before a stack gate:** `python -m bench.stack_lanes status` ends `stale=0 shared=current`; the gate runs FROM a checkout holding that
@@ -45,13 +45,12 @@ Side queue: C458 test timers, the L40 naming-parser hardening, instrument harden
 
 ## State
 
-- `origin/main` holds `8873bf10c` (gate PASS), pinning the fork mains `mlx-vlm` `3a32a0bc` and `mlx-serve` `370edb4`.
+- `origin/main` holds `0a9ef1757` (gate PASS), pinning the fork mains `mlx-vlm` `24232dcb` and `mlx-serve` `370edb4`.
 - Archive refs `refs/archive/s44/{r1id-today,r1id-r1,fork-scan}`: pushed 2026-12-23.
 
 ## NEXT (in order)
 
-1. C492 (`mlx-vlm` `24232dcb`, live-checked as `3fd3d5dd`): the fork gate and the stack bump's gate (`$STACK_WORKDIR/c485/gates3.status`), then the fork push and the
-stack landing, each on the operator's word. 2. M87 stage 2's spec (its arms on the shipped release, C481).
+1. M87 stage 2's spec (its arms on the shipped release, C481).
 
 ## Open for the operator
 
@@ -59,9 +58,8 @@ stack landing, each on the operator's word. 2. M87 stage 2's spec (its arms on t
 
 ## Worktrees and scratch (each: resolution)
 
-- `$STACK_WORKDIR/c485/mlx-vlm` on `mlx-vlm` branch `fix/c485-followup` (resolution: gate, push to the fork `main` with the operator's word,
-  then remove). `c485/{panel*,fu1,live}`: reviews and live logs; keep until stage 2 starts.
-- `$STACK_WORKDIR/c485/bump` on stack branch `chore/c492-bump` (resolution: gate, land with the operator's word, then remove).
+- `$STACK_WORKDIR/c485/`: `panel*`, `fu*`, `live*` are reviews and live logs, keep until stage 2 starts; `gates3.sh` and `stackgate3.sh` run
+  both gates in turn, keep as templates.
 - `$STACK_WORKDIR/r1id/arms4/{today,r1}` (archived, pushed) and `r1id/cert3` (raw identity logs): push the refs and archive the logs on
   `evidence`, then remove. `sync-s44/` holds only launch scripts and logs.
 - `$STACK_WORKDIR/r1id/arms3/{today,r1}` (archived): the only arm worktrees left; `bench.stl_recert` reads them by default. Keep
