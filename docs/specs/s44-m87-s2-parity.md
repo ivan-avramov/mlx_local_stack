@@ -1,6 +1,6 @@
 # M87 stage 2 — one copy per chat, images, chat-id hints: APC at least as good as the legacy cache
 
-Version 0.3 (2026-12-24, designer, session 44, after panel round 2; four-eyes STRICT: a cache-memory data path). The operator approved the plan
+Version 0.4 (2026-12-24, designer, session 44, after panel round 3, the last; four-eyes STRICT: a cache-memory data path). The operator approved the plan
 (C494). Umbrella `docs/specs/m87-apc-retire-legacy.md`; stage 1 `docs/specs/s40-m87-s1-lazy-compaction.md` (v0.3.7), whose
 vocabulary, configuration, windows, reason codes and conversion bounds hold unless a line here changes them.
 Base: fork `mlx-vlm` `24232dcb` plus the C493 fix (and C495's, if ruled), `mlx-serve` `370edb4`.
@@ -49,17 +49,19 @@ a chat holds its KV once; images are reused by content; and the limit covers eve
    - it is any other record: a new record is made from the prefix. The source stays as it was, also when making the new one fails, and its
      recency is renewed.
    A chat has one current record. When its request was served from another record or cold, its old one is superseded at the moment the new
-   one is stored, not before: a request that fails leaves the old record in place.
+   one is stored, not before: a request that fails leaves the old record in place. A superseded record stays usable, with its points, until room is
+   needed.
    Making a floor or a compact record from the first part of a compact or hot one is a conversion like stage 1's: layer by
    layer, charged before it starts, fenced, never reachable half done, and never by way of a full-length floor.
 3. **Roots survive their owner.** When the last record that holds a materialised root is dropped or cut below it, the root stays behind as a
    compact record, if it fits without dropping another chat. From then on it is ranked like a chat (scope 4). There is no promise for a
    prefix at which no state was captured.
 4. **Drop order.** This replaces stage 1's classes (C464) and L45's parked-entry priority. C464 was an operator ruling: the operator
-   decides this change with the reviewed spec. When a slot is needed (`apc_max_hot`), the least recently used idle hot chat is compacted. When memory
-   is needed, in turn: (a) release the allocator cache; (b) drop superseded records; (c) compact idle hot chats, least recently used first,
+   decides this change with the reviewed spec. When a slot is needed (`apc_max_hot`), the least recently used idle hot chat is compacted; room for
+   that is made as below, and if it would cost a more recently used record, that chat is dropped itself. When memory is needed, in turn: (a) release the allocator cache; (b) drop superseded records; (c) compact idle hot chats, least recently used first,
    where that saves memory; (d) drop whole records, chats and roots alike, least recently used first, hot or parked. A root is used when a request starts
-   from it. The requesting chat's restore source and the running request are never dropped. Rewind points are not dropped to make room: without the
+   from it. The requesting chat's restore source and the running request are never dropped, and its own old
+   record only when nothing else is left (recorded). Rewind points are not dropped to make room: without the
    record's KV they are worth nothing, and with it they cost little.
    A compaction that finds no room drops its own chat only if (d) names it. Compaction and leaving a root behind do not renew recency.
    What this gives up against C464: a chat is kept whole or not at all, where C464 could drop the long parked copy and keep the shorter
@@ -85,13 +87,15 @@ a chat holds its KV once; images are reused by content; and the limit covers eve
 7. **The limit covers every request.** Work outside the pool (the batch route, a chat request the pool cannot take) is admitted on the GPU
    thread before its first model work: it is charged the most it can add until it ends (KV as the engine allocates it, prefill workspace, the
    same allocator-cache allowance as a serial request), and room is made in scope 4's order.
+   Encoding the pictures of a request the pool serves is charged in the same way, before it starts.
    - While running batch rows hold the room it waits, and they go on: waiting never blocks the thread that would free the memory.
    - When it cannot fit although everything idle was dropped, it is refused with stage 1's capacity error. A paused continuation is held
      state with its own budget: it counts as resident, the pool never drops it, and resuming it is admitted like new work.
    - Processor output of queued requests (decoded pictures, some MB each) is resident when a charge is taken. It is not charged ahead; criterion 3
      measures it.
    - Block-pool entries do not exist here: with the serial policy on, the batch engine gets no APC manager.
-8. **Order of checks.** A canonical replay checks its write limit before it makes room, so an over-long replay drops no chat (L52 (3));
+8. **Order of checks.** A canonical replay checks its write limit before it makes room, so an over-long replay drops no chat (L52 (3)); where
+   the limit cannot be determined (a nested layout), there is no replay;
    what remains of the turn follows scope 1.
 9. **Dead code.** The TQ4-gate disk namespace goes (L52 (4)).
 
@@ -144,7 +148,8 @@ without a reason; (T4) the limit crossed; (T5) reuse worse than legacy.
    - Reuse: APC's `cached_tokens` ≥ legacy's on every request. One lower value is a FAIL.
      The schedule fits both arms' memory without a drop, so that no reuse is lost to pressure; pressure is criterion 3's.
    - Expected boundary per request, written down before the run; a request that starts elsewhere is a FAIL.
-   - Output, between arms: token ids identical wherever both start at the same boundary with the same prefill partition; other
+   - Output, between arms: token ids identical wherever both start at the same boundary and the whole history was written with the same prefill
+     partition (A2), which the runner derives from the recorded routes of the earlier turns; other
      requests are listed, not compared (C457). At least one compared request per case kind above, else the run is void.
    - Output, within APC (stage 1's strict arm): each hot, parked, copied, rewound and image restore, replay included, against a control that
      never went through the changed code: state captured at the same boundary in the same run, continued with the same partition. Token ids
@@ -214,3 +219,14 @@ Round 2 (same panel; raw in `$STACK_WORKDIR/m87s2/spec-r2/`; a first dispatch ha
 | paused continuations: drop order and budget (G F1) | adapted: they keep their budget, count as resident, are never dropped |
 | the cap follows a setting (G F2) | adopted: legacy's default size, a constant |
 | the engine's floor per row; the allocator allowance (G F3, G F4) | adopted: "as the engine allocates it", the serial request's allowance |
+
+Round 3 (last; raw in `$STACK_WORKDIR/m87s2/spec-r3/`). GLM: nothing of substance. Sol: 6.
+
+| finding | disposition |
+|---|---|
+| preprocessing allocates before the charge; so does encoding pictures (S1) | encoding: adopted, scope 7. Processor output of queued requests: declined, measured in criterion 3 (some MB each) |
+| a failed copy can have dropped the chat's own record (S2) | adopted: scope 4, last of all and recorded |
+| a longer foreign match loses the chat's older points (S3) | adopted: a superseded record stays usable until room is needed (scope 2) |
+| an echo that diverges between points; an unknown replay limit (S4) | the first is scope 1's rule (the longest prefix that has state); the second adopted, scope 8 |
+| slots and memory both short: which goes first (S5) | adopted: scope 4 |
+| equal offsets do not mean equal write history (S6) | adopted: criterion 2 |

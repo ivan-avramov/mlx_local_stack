@@ -3,7 +3,7 @@
 THE one handoff. Read this, then `docs/PLAN.md` row **M87**, then `docs/open-questions.md` top entries (newest first, down to
 L62). Model names: FULL registry names. Review rounds: 3 per artifact, then the open findings go to the operator AS A TABLE
 (one row per finding, rec + counterpoint). A finding that relaxes a requirement goes to the operator, never inside a lead call.
-Before ANY gate, scan the commit: `git push --dry-run origin <sha>:refs/heads/main` must refuse only for the missing receipt (S44 lost both gates to one word). A stack gate must not cross local midnight: `test_p364_datefreeze` then skips itself and the gate FAILS on its skip list (S44, L68); it takes 2 h 20 min. In-session ids never enter records (C445); designer lead calls use `L<n>`. Decisions: next **C496**; lead calls next **L74**.
+Before ANY gate, scan the commit: `git push --dry-run origin <sha>:refs/heads/main` must refuse only for the missing receipt (S44 lost both gates to one word). A stack gate must not cross local midnight: `test_p364_datefreeze` then skips itself and the gate FAILS on its skip list (S44, L68); it takes 2 h 20 min. In-session ids never enter records (C445); designer lead calls use `L<n>`. Decisions: next **C497**; lead calls next **L74**.
 Standing authority C394 / C398 / C400 / C401 / C403: practical quality, decide within authority as recorded lead calls, every
 push needs its own word (asked in that turn).
 
@@ -26,7 +26,7 @@ it was created in. Pushes: source the machine config first (the pre-push hook ne
 | 1e | Batches keyed by sampling settings (C485) | DONE — landed and pushed |
 | 1f | The C485 follow-up (C492): a request's error ends that request only; seeds with every filter; prompt order | DONE — landed and pushed |
 | 1g | C493: a cached chat tells two images of one size apart; C495 (video and audio in chats) proposed | built (`63000eb4`), gates running on bump `d6e45e151` |
-| **2** | **M87 stage 2 — legacy parity, C460 lazy interiors, L45 parked-entry priority, chat images (C493), R7 (chat-id hints; R1–R5 were fixed in stage 1, C459; R6 is measured in stage 3), L52 (3)/(4)** | **◀ spec v0.3 in review** |
+| **2** | **M87 stage 2 — legacy parity, C460 lazy interiors, L45 parked-entry priority, chat images (C493), R7 (chat-id hints; R1–R5 were fixed in stage 1, C459; R6 is measured in stage 3), L52 (3)/(4)** | **◀ spec v0.4 reviewed, waits for the C464 ruling** |
 | 3–6 | M87 stages 3–6 (certify V on APC; switch; multi-user; retire legacy) | |
 
 Side queue: C458 test timers, the L40 naming-parser hardening, instrument hardening (L47 / L49), a snapshot-completeness guard (L56), capture every agentic request body at server ingress in future runs
@@ -53,12 +53,13 @@ Side queue: C458 test timers, the L40 naming-parser hardening, instrument harden
 
 1. C493's fix: `mlx-vlm` `63000eb4`, stack bump `d6e45e151` on `chore/c493-bump`; `c493/gates.sh` runs both gates (`gates.status`). Then ask for: the
    fork push, landing the bump on `main`, the stack push. Records after the bump are on the same branch, so that `main` can fast-forward.
-2. M87 stage 2's spec (`docs/specs/s44-m87-s2-parity.md` v0.3, C494; reviews in `$STACK_WORKDIR/m87s2/`): round 3 of 3, before any code.
+2. M87 stage 2's spec (`docs/specs/s44-m87-s2-parity.md` v0.4, C494; three review rounds done, raw in `$STACK_WORKDIR/m87s2/`): after C496, build it
+   (four-eyes strict). A review's brief is argv: scan it against `chain_ops.BUSY` before dispatch beside a gate (it cost one fork gate run today).
 
 ## Open for the operator
 
 - C495: a video (and audio) in a chat never reaches the model; a fix in C493's landing is proposed.
-- With the reviewed stage 2 spec: its drop order replaces C464's classes.
+- C496: stage 2's drop order replaces C464's classes.
 
 ## Worktrees and scratch (each: resolution)
 
