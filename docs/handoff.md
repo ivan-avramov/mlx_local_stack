@@ -1,4 +1,4 @@
-# Handoff — 2026-12-24 (session 44: the upstream sync, the idle-watcher fix, C485 and its follow-up C492 SHIPPED and pushed; next M87 stage 2)
+# Handoff — 2026-12-24 (session 44: the upstream sync, the idle-watcher fix, C485, its follow-up C492, and images, video and audio in chats (C493, C495) SHIPPED and pushed; next M87 stage 2)
 
 THE one handoff. Read this, then `docs/PLAN.md` row **M87**, then `docs/open-questions.md` top entries (newest first, down to
 L62). Model names: FULL registry names. Review rounds: 3 per artifact, then the open findings go to the operator AS A TABLE
@@ -25,7 +25,7 @@ it was created in. Pushes: source the machine config first (the pre-push hook ne
 | 1d | The idle-watcher fix (C486) | DONE — landed and pushed |
 | 1e | Batches keyed by sampling settings (C485) | DONE — landed and pushed |
 | 1f | The C485 follow-up (C492): a request's error ends that request only; seeds with every filter; prompt order | DONE — landed and pushed |
-| 1g | C493: a cached chat tells two images of one size apart; C495: video and audio in chats | built (`c522fa28`), gates running on the bump at the head of `chore/c493-bump` |
+| 1g | C493: a cached chat tells two images of one size apart; C495: video and audio in chats | DONE — landed and pushed |
 | **2** | **M87 stage 2 — legacy parity, C460 lazy interiors, L45 parked-entry priority, chat images (C493), R7 (chat-id hints; R1–R5 were fixed in stage 1, C459; R6 is measured in stage 3), L52 (3)/(4)** | **◀ spec v0.4 reviewed and ruled (C496); build next; includes C497** |
 | 3–6 | M87 stages 3–6 (certify V on APC; switch; multi-user; retire legacy) | |
 
@@ -46,26 +46,24 @@ Side queue: C458 test timers, the L40 naming-parser hardening, instrument harden
 
 ## State
 
-- `origin/main` holds `0a9ef1757` (gate PASS), pinning the fork mains `mlx-vlm` `24232dcb` and `mlx-serve` `370edb4`.
+- `origin/main` holds `c4d1f8505` (gate PASS) plus records, pinning the fork mains `mlx-vlm` `c522fa28` and `mlx-serve` `370edb4`.
 - Archive refs `refs/archive/s44/{r1id-today,r1id-r1,fork-scan}`: pushed 2026-12-23.
 
 ## NEXT (in order)
 
-1. C493 and C495: `mlx-vlm` `c522fa28`, stack bump on `chore/c493-bump`; `c493/gates.sh` runs both gates (`gates.status`). Then ask for: the
-   fork push, landing the bump on `main`, the stack push. Records after the bump are on the same branch, so that `main` can fast-forward.
-2. M87 stage 2's spec (`docs/specs/s44-m87-s2-parity.md` v0.4, C494; three review rounds done, raw in `$STACK_WORKDIR/m87s2/`): build it (C496 ruled; C497, the penalties after a cache hit, joins it)
+1. M87 stage 2's spec (`docs/specs/s44-m87-s2-parity.md` v0.4, C494; three review rounds done, raw in `$STACK_WORKDIR/m87s2/`): build it (C496 ruled; C497, the penalties after a cache hit, joins it)
    (four-eyes strict). A review's brief is argv: scan it against `chain_ops.BUSY` before dispatch beside a gate (it cost one fork gate run today).
 
 ## Open for the operator
 
-- Nothing but the pushes and the landing of item 1. C498 (a compiled slice in `mistral_large4`) is ruled: it goes into the next `mlx-vlm` change.
+- Nothing. C498 (a compiled slice in `mistral_large4`) is ruled: it goes into the next `mlx-vlm` change, which is stage 2.
 
 ## Worktrees and scratch (each: resolution)
 
 - `$STACK_WORKDIR/c485/`: `panel*`, `fu*`, `live*` are reviews and live logs, keep until stage 2 starts; `gates3.sh` and `stackgate3.sh` run
   both gates in turn, keep as templates.
-- `$STACK_WORKDIR/c493/`: `mlx-vlm` is the worktree of `fix/c493-media-identity`, `bump` of `chore/c493-bump`, remove both once shipped; `r1`–`r3`, `check-*`, `live` are reviews and logs,
-  keep until then. `s44-image-reuse/`: harvested, remove after C493's live check.
+- `$STACK_WORKDIR/c493/`: `mlx-vlm` is now the worktree of `m87/stage2` (at `c522fa28`, with a working `.venv`), remove it when stage 2 ships; `gates.sh` and
+  `stackgate.sh` run both gates in turn, keep as templates; `r1`–`r3` and `m1`–`m3` are the reviews of C493 and C495, `check-*` and `live` are logs: remove when stage 2 ships.
 - `sync-s44/`: launch scripts and logs, on `evidence` `2578ed073`; keep the scripts as templates.
 - `$STACK_WORKDIR/r1id/arms3/{today,r1}` (archived): the only release-arm worktrees; `bench.stl_recert` reads them by default. Keep
   until the next release.
