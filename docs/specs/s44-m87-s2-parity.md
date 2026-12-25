@@ -1,6 +1,6 @@
 # M87 stage 2 — one copy per chat, images, chat-id hints: APC at least as good as the legacy cache
 
-Version 0.6 (2026-12-24, designer, session 45: Go given, C500; scopes 5 and 10 leave the legacy route alone. v0.5, session 44: v0.4 closed after panel round 3, the last; v0.5 adds only what the operator ruled since: scope 4 approved (C496), penalties (scope 10, C497), media read once (scope 5, C495), and video in the parity schedule; not reviewed again; four-eyes STRICT: a cache-memory data path). The operator approved the plan
+Version 0.7 (2026-12-25, designer, session 45, after slice A's first served trial, L75: the anchor on every turn, captures add no prefill cut, optional points cost no record, the pool's report, records with an id. v0.6: Go given, C500; scopes 5 and 10 leave the legacy route alone. v0.5, session 44: v0.4 closed after panel round 3, the last; v0.5 adds only what the operator ruled since: scope 4 approved (C496), penalties (scope 10, C497), media read once (scope 5, C495), and video in the parity schedule; not reviewed again; four-eyes STRICT: a cache-memory data path). The operator approved the plan
 (C494). Umbrella `docs/specs/m87-apc-retire-legacy.md`; stage 1 `docs/specs/s40-m87-s1-lazy-compaction.md` (v0.3.7), whose
 vocabulary, configuration, windows, reason codes and conversion bounds hold unless a line here changes them.
 Base: fork `mlx-vlm` `24232dcb` plus the C493 and C495 fixes, `mlx-serve` `370edb4`.
@@ -34,6 +34,10 @@ a chat holds its KV once; images are reused by content; and the limit covers eve
    - A record always keeps: every boundary the legacy cache would keep for this chat at its default size (its last three
      retained states, the latest before-user anchor, the latest prompt end), then the latest divergence. Interval points fill what is left of a
      fixed total, the newest first. Points at one boundary are one point.
+   - The before-user anchor and the prompt end are captured on every turn of every chat, whatever other switches say. Interval and divergence points are optional: one that would cost a
+     record is skipped.
+   - A capture adds no cut to the prefill. The anchor and the prompt end are where the legacy route cuts too; an optional point is taken where the prefill
+     stops anyway, at or before the place it was wanted. So a request computes the same as on the legacy route when both start at one boundary, and criterion 2 can compare it strictly.
    - Compacting a slot keeps its points; expanding a record restores them; a cut drops the points above it; a record made from another's
      prefix takes the points at or below the cut with it.
    - Layouts without recurrent state can be cut at any boundary, not only at points, as the legacy cache does.
@@ -41,6 +45,8 @@ a chat holds its KV once; images are reused by content; and the limit covers eve
      normal turn the planned boundary, or the point where the canonical echo really diverges if that is earlier; after a replay refused for its
      length, the best point below it; after a cancel or an error past the first write, the latest prompt end, never a part of the unfinished
      answer. Only when no such state exists is the record dropped, with a reason.
+   - **Report.** The memory line of a request and `/metrics` name what the pool holds after it: `records`, a list of `{chat_id, kind, tokens}` with kind `chat` (a chat's current record), `branch` (an old
+     branch or a superseded record) or `root`; `kv_backings`; and each loss carries the `chat_id` of the record it is about.
 2. **Routing.** A request may start from a record's retained boundary or from any of its rewind points; the longest usable one
    wins, with stage 1's ties. What happens to the source:
    - it is the chat's own record (scope 6): it moves to the request and is cut at the boundary. Below its latest prompt end
@@ -83,7 +89,7 @@ a chat holds its KV once; images are reused by content; and the limit covers eve
      that is why such a chat reuses nothing with thinking on.
 6. **Chat-id hints.** The id resolved today (header, body, metadata) reaches the pool. The longest match by content is chosen first, over all
    records, whatever their ids. The id then says whether the chosen record is the chat's own: it is when it was stored under the same id, or,
-   for a request without an id, when stage 1's lineage rule says so. So a longer match in another chat's record is copied, never cut. The id
+   for a request without an id, when it was stored without one and stage 1's lineage rule says so (a record with an id is continued in place only under that id). So a longer match in another chat's record is copied, never cut. The id
    never makes a record match and never rules one out: a wrong, reused or missing id never leads to state of other tokens or other
    media. One id used for two chats can cut the other chat's record: the legacy cache does the same; the loss is recorded (`rewound`).
 7. **The limit covers every request.** Work outside the pool (the batch route, a chat request the pool cannot take) is admitted on the GPU
