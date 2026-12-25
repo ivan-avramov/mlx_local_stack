@@ -217,6 +217,8 @@ def factory(w: World):
         def chat_cancel(self, rid, hdr, body, after, timeout):
             assert body["stream"] is True
             w.calls.append((rid, hdr, body))
+            if w.arm in M.APC_ARMS:              # the worker logs its route before the stream is cut
+                w.log += f"SABLE_APC request=c-{rid} route=cold restored_tokens=0\n"
             return {"chunks_received": after, "closed_at_cut": True, "ended": "cut", "response_id": "c-" + rid}
 
         def chat(self, rid, headers, body, timeout):

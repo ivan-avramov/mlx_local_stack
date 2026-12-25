@@ -9,15 +9,19 @@ record helpers unchanged.
   run             --arm legacy|apc|apc-cold|old --arm-worktree <dir> --model <name> --schedule <s> --out <arm.json>
                   [--vlm-pin P] [--serve-pin P] [--session-max N] [--apc-max-hot N] [--apc-memory-limit-gb G]
                   [--swap-model <name>] [--cases a,b,c] [--timeout S] [--ready-timeout S] [--worker-log P]
+                  [--witness] (arm apc only: Part S, the witness `m87_s2_witness.py` loaded into the worker)
                   (no resume: an aborted arm is run again from the start; `--cases` records a smoke, never graded)
   compare         --schedule <s> --legacy <f> --apc <f> [--apc-cold <f>] [--old <f>] --out <verdict.json>
+                  (refuses a witnessed record)
+  witness-verdict --schedule <s> --witnessed <f> [--witnessed <f>] --apc <f> [--apc <f>] --out <verdict.json>
+                  Part S: every witnessed record against the unwitnessed apc record of the same build and settings
   freeze-capacity --s1-capacity <stage 1 capacity roster> --out <capacity.json> [--repo <stack>] [--tokenizer-factory m:c]
                   [--extra-record <kind:chat_id>]...
   capacity        --arm-worktree <dir> --capacity <c> --vlm-pin P --serve-pin P --apc-max-hot 2|1
                   [--apc-memory-limit-gb 45] --out <cap.json> [--timeout S] [--ready-timeout S] [--worker-log P]
 
 Exit codes. freeze / freeze-capacity: 0 written, 2 refused. run: 0 recorded; 2 refused before launch; 1 aborted after
-launch (transport, ownership, a changed worker): <out>.aborted.json, never graded. compare / capacity: 0 PASS, 3 FAIL,
+launch (transport, ownership, a changed worker): <out>.aborted.json, never graded. compare / witness-verdict / capacity: 0 PASS, 3 FAIL,
 4 VOID, 2 refused (records inconsistent); capacity: 1 aborted on an ownership fault, 3 on a transport error (a check).
 """
 from __future__ import annotations
@@ -74,6 +78,13 @@ REQUEST_TIMEOUT_S = S1.REQUEST_TIMEOUT_S
 REUSE_MIN = s34.REUSE_MIN_FRAC
 LIMIT_GB = 45
 SEP = s34.SEP
+# Part S: the witness and the one directory `run --witness` adds to the worker's PYTHONPATH (it holds nothing else)
+WITNESS_FILE = Path(__file__).resolve().parent / "m87_s2_witness.py"
+WITNESS_HOOK = Path(__file__).resolve().parent / "m87s2_witness_hook"
+WITNESS_RE = re.compile(r"SABLE_M87S2_WITNESS (\{.*\})\s*$")
+WITNESS_WAYS = ("live", "live_cut", "apc", "copy", "after_replay", "after_cancel", "after_medium")
+WITNESS_POSITIVES = ("later_recurrent", "kv_row", "metadata")
+SCHEMA_WITNESS_VERDICT = "m87-s2-witness-verdict/1"
 lcp, say = S1.lcp, s34.say
 fault = functools.partial(S1.InstrumentFault, "observation")     # a harness fault: reruns the case, never the leg
 
@@ -712,8 +723,17 @@ def cached_of(usage: dict):
 
 def arm_env(arm: str, a) -> dict:
     if arm in APC_ARMS:
-        return dict(APC_ENV)
+        return {**APC_ENV, **({"PYTHONPATH": str(WITNESS_HOOK)} if getattr(a, "witness", False) else {})}
     return {"MLX_VLM_CACHE_SESSION_MAX": str(a.session_max)}
+
+
+def witness_facts() -> dict:
+    """The witness as this run loads it; the hook directory must hold the hook alone (PYTHONPATH shadows nothing)."""
+    extra = sorted(p.name for p in WITNESS_HOOK.iterdir() if p.name not in ("sitecustomize.py", "__pycache__"))
+    if extra:
+        raise Refused(f"{portable(WITNESS_HOOK)} holds more than the hook: {extra}")
+    return {"hook": portable(WITNESS_HOOK), "hook_sha256": sha256_file(WITNESS_HOOK / "sitecustomize.py"),
+            "module": portable(WITNESS_FILE), "module_sha256": sha256_file(WITNESS_FILE)}
 
 
 def env_problems(who: str, env: dict, arm: str, a) -> list:
@@ -727,7 +747,10 @@ def env_problems(who: str, env: dict, arm: str, a) -> list:
     got_apc = {k: env.get(k) for k in s34.apc_vars(env)}
     if got_apc != want_apc:
         p.append(f"{who} APC variables {sorted(got_apc)} != {sorted(want_apc)} (arm {arm})")
-    if "PYTHONPATH" in env:
+    if getattr(a, "witness", False):          # Part S: exactly the hook directory, nothing else
+        if os.path.realpath(env.get("PYTHONPATH") or "/nonexistent") != os.path.realpath(WITNESS_HOOK):
+            p.append(f"{who} PYTHONPATH is not exactly the witness hook directory (--witness)")
+    elif "PYTHONPATH" in env:
         p.append(f"{who} environment carries PYTHONPATH")
     if any(k.startswith(("CLAUDE", "ANTHROPIC_")) for k in env):
         p.append(f"{who} environment carries agent-session variables (not launched through clean_agent_env.sh)")
@@ -796,6 +819,8 @@ def preflight(a, *, capacity: bool = False) -> dict:
             setattr(a, f"{k}_pin", v)
     if arm in APC_ARMS and (a.apc_max_hot is None or a.apc_memory_limit_gb is None):
         raise Refused("an APC arm needs --apc-max-hot and --apc-memory-limit-gb (recorded, checked against the worker)")
+    if getattr(a, "witness", False) and (capacity or arm != "apc"):
+        raise Refused("--witness is Part S: arm apc of `run` only")
     out = Path(a.out)
     for p in (out, aborted_path(out)):
         if p.exists():
@@ -819,7 +844,9 @@ def arm_args(arm: str, a) -> dict:
     return {"arm": arm, "vlm_pin": a.vlm_pin, "serve_pin": a.serve_pin,
             "session_max": None if arm in APC_ARMS else a.session_max,
             "apc_max_hot": a.apc_max_hot if arm in APC_ARMS else None,
-            "apc_memory_limit_gb": a.apc_memory_limit_gb if arm in APC_ARMS else None, "apc_env": arm_env(arm, a)}
+            "apc_memory_limit_gb": a.apc_memory_limit_gb if arm in APC_ARMS else None,
+            "apc_env": {k: v for k, v in arm_env(arm, a).items() if k != "PYTHONPATH"},
+            "witness": bool(getattr(a, "witness", False))}
 
 
 def own(pre: dict, live, rec: dict, a, ready_timeout: float) -> dict:
@@ -909,8 +936,29 @@ def log_text(live, wlog: Path, off0, rid: str, wait_route: bool) -> str:
         live.sleep(0.5)
 
 
-def serve(live, req: dict, body: dict, mdir: Path, timeout: float, wlog: Path, apc: bool) -> dict:
-    """One request: sent, bracketed by the worker log; its row (a transport fault propagates: the run aborts)."""
+def witness_entries(text: str, rid, module_sha: str) -> list:
+    """Part S: the witness's lines of request `rid` in its log window. No `select` entry (the witness did not load or
+    did not see the request), an entry of another witness file, or a fault inside the witness: a harness fault."""
+    out = []
+    for line in text.splitlines():
+        m = WITNESS_RE.search(line)
+        if m:
+            try:
+                e = json.loads(m.group(1))
+            except ValueError as err:
+                raise fault(f"{rid}: unreadable witness line: {err}") from err
+            if e.get("request") == rid:
+                out.append(e)
+    bad = [e for e in out if e.get("event") == "fault" or e.get("witness_sha256") != module_sha]
+    if bad or not any(e.get("event") == "select" for e in out):
+        raise fault(f"{rid}: witness " + (f"fault {bad[0].get('fault') or 'of another witness file'}" if bad
+                                          else "reported no select (not loaded?)"))
+    return out
+
+
+def serve(live, req: dict, body: dict, mdir: Path, timeout: float, wlog: Path, apc: bool, witness=None) -> dict:
+    """One request: sent, bracketed by the worker log; its row (a transport fault propagates: the run aborts).
+    `witness`: the module sha of a Part S run (its entries join the row)."""
     hdr = {SESSION_HEADER: req["chat_id"]} if req["chat_id"] else {}
     off0 = live.log_size(wlog)
     sent = wire(body, mdir)
@@ -925,6 +973,13 @@ def serve(live, req: dict, body: dict, mdir: Path, timeout: float, wlog: Path, a
             if time.monotonic() >= deadline:
                 raise fault(f"{req['rid']}: the cancelled request is still in flight after {CANCEL_SETTLE_S} s")
             live.sleep(2)
+        rid = c.get("response_id")
+        if (apc or witness) and rid:
+            text = log_text(live, wlog, off0, rid, apc)
+            if apc:                             # its start, for Part S to compare (the partial answer is not)
+                row["routes"] = [x for x in S1.parse_routes(text) if x["request_id"] == rid]
+            if witness:
+                row["witness"] = witness_entries(text, rid, witness)
         return row
     res = live.chat(req["rid"], hdr, sent, timeout)
     bad = s34.answer_problems(res)
@@ -943,6 +998,8 @@ def serve(live, req: dict, body: dict, mdir: Path, timeout: float, wlog: Path, a
                timings={k: (res.get("timings") or {}).get(k) for k in ("prompt_n", "cache_n", "predicted_n")},
                routes=[x for x in S1.parse_routes(text) if x["request_id"] == rid], cuts=sorted(cuts),
                memory=S1.parse_memory(text).get(rid), response_id=rid, wall_s=res.get("wall_s"))
+    if witness:
+        row["witness"] = witness_entries(text, rid, witness)
     return row
 
 
@@ -965,7 +1022,8 @@ def run_case(live, case: list, rec: dict, pre: dict, a, mdir: Path, timeout: flo
             save()
             continue
         body = fill(req["body"], replies)
-        row = serve(live, req, body, mdir, timeout, wlog, pre["arm"] in APC_ARMS)
+        row = serve(live, req, body, mdir, timeout, wlog, pre["arm"] in APC_ARMS,
+                    (pre.get("witness") or {}).get("module_sha256"))
         replies[req["rid"]] = row["reply"]
         rows.append(row)
         rec["rows"].append(row)
@@ -998,6 +1056,8 @@ def cmd_run(a, live_factory=None) -> int:
         unknown = sorted(set(names) - {c[0]["case"] for c in cases_of(sdoc)})
         if unknown:
             raise Refused(f"--cases names no case of the schedule: {unknown}")
+        if getattr(a, "witness", False):
+            pre["witness"] = witness_facts()
         live = (live_factory or Live)(pre["wt"], pre["registry"], pre["doc"], pre["wt"] / "logs" / "main_model.log",
                                       arm_env(pre["arm"], a))
         if live.ports_busy():
@@ -1013,6 +1073,8 @@ def cmd_run(a, live_factory=None) -> int:
     todo = [c for c in cases_of(sdoc) if not names or c[0]["case"] in names]
     if names:
         rec["cases"] = names
+    if pre.get("witness"):
+        rec["witness"] = pre["witness"]
 
     def save():
         s34.atomic_write(out, scrub(rec))
@@ -1121,10 +1183,13 @@ def strip_ids(calls: list) -> list:
             for c in calls or []]
 
 
-def record_problems(rec: dict, arm: str, sdoc: dict, ssha: str) -> list:
+def record_problems(rec: dict, arm: str, sdoc: dict, ssha: str, witnessed: bool = False) -> list:
     p = []
     if rec.get("schema") != SCHEMA_ARM or rec.get("arm") != arm:
         p.append(f"{arm}: not a {SCHEMA_ARM} record of arm {arm}")
+    if bool((rec.get("args") or {}).get("witness") or rec.get("witness")) != witnessed:
+        p.append(f"{arm}: a witnessed record (Part S) is never an arm of Part P" if not witnessed
+                 else f"{arm}: not a witnessed record (run --witness)")
     want = [r["rid"] for r in sdoc["requests"]]
     if arm == "old" and rec.get("status") == "smoke" and rec.get("cases") == ["image_swap"]:
         want = [r["rid"] for r in sdoc["requests"] if r["case"] == "image_swap"]      # the known positive only
@@ -1306,6 +1371,131 @@ def cmd_compare(a) -> int:
     for ln in v["table"]:
         print(f"| {ln['rid']} | {ln['kind']} | {ln.get('expected', '-')} | {ln.get('got', '-')} | {ln.get('window', '-')} | "
               f"{'; '.join(ln['results'])} |")
+    print(f"{v['verdict']}: {len(v['fails'])} FAIL, {len(v['voids'])} VOID")
+    return VERDICT_RC[v["verdict"]]
+
+
+# ================================================================================================== Part S: the witness
+def twin_of(wrec: dict, apcs: list):
+    """The unwitnessed apc record of the same build (pins, registry), schedule and settings."""
+    def key(rec):
+        return (rec.get("pins"), rec.get("registry_sha256"), rec.get("schedule_sha256"), rec.get("model"),
+                {k: v for k, v in (rec.get("args") or {}).items() if k != "witness"})
+    return next((r for r in apcs if key(r) == key(wrec)), None)
+
+
+def route_start(row: dict):
+    """A cancelled request's start: the restored tokens of its route line (None when the row holds none)."""
+    return ((row.get("routes") or [{}])[-1]).get("restored_tokens")
+
+
+def witness_verdict(pairs: list, sdoc: dict, ssha: str) -> dict:
+    """PASS: every warm request has a witness row, every row is equal, the known positives fire, every way occurs, and
+    each witnessed run starts and answers as its unwitnessed twin. A differing row: FAIL. A way or a positive that does
+    not occur, or another start / answer without a differing row: VOID, named."""
+    by = {r["rid"]: r for r in sdoc["requests"]}
+    fails, voids, table, ways, fired, costs = [], [], [], set(), set(), []
+    for wrec, twin in pairs:
+        tag, twins = f"max_hot {wrec['args'].get('apc_max_hot')}", {x["rid"]: x for x in twin["rows"]}
+        bad_cases = set()
+        for x in wrec["rows"]:
+            rid, case, ents = x["rid"], x["case"], x.get("witness") or []
+            line = {"rid": rid, "run": tag, "restores": [], "results": []}
+            table.append(line)
+            if x.get("skipped"):
+                voids.append(f"{tag} {rid}: not sent ({x['skipped']}): its restores are not witnessed")
+                line["results"].append("skipped")
+                continue
+            for e in ents:
+                if e.get("event") == "label":
+                    fails.append(f"{tag} {rid}: the record left at {e.get('boundary')} is labelled with other tokens "
+                                 f"than the request wrote")
+                    bad_cases.add(case)
+                if e.get("event") == "cut" and e.get("equal") is not True:
+                    fails.append(f"{tag} {rid}: the cut to the prompt end at {e.get('boundary')} ({e.get('where')}) "
+                                 f"differs from its prompt-end copy: {e.get('diffs')}")
+                    bad_cases.add(case)
+                c = e.get("check")
+                b = e.get("boundary")
+                if e.get("event") == "select" and not c and isinstance(b, int) and b > 0:
+                    fails.append(f"{tag} {rid}: restored at {b} ({e.get('route')}) and no witness row for that restore")
+                    bad_cases.add(case)
+                    line["results"].append("witness MISSING")
+                if not c:
+                    continue
+                if (c.get("copies_for_key") or 0) > 1 and c.get("copies_equal") is not True:
+                    c = {**c, "equal": False, "reason": c.get("reason") or "copies for this key not shown equal"}
+                ways |= set(c.get("ways") or [])
+                fired |= {k for k, v in (c.get("positives") or {}).items() if v is True}
+                costs.append((c.get("boundary"), c.get("witness_s"), e.get("held_bytes")))
+                line["restores"].append({k: c.get(k) for k in ("route", "boundary", "retained_before", "kinds",
+                                                                "rows_after_written_by", "equal", "witness_s")})
+                if not c.get("equal"):
+                    why = (f"no witness copy ({c.get('reason')}; {c.get('other_media_copies')} of other media)"
+                           if c.get("missing") else f"state {c.get('state_diffs')}, continuation "
+                                                    f"{c.get('continuation_diffs')}"
+                           + (f" ({c['reason']})" if c.get("reason") else ""))
+                    fails.append(f"{tag} {rid}: the restore at {c.get('boundary')} ({c.get('route')}) differs from "
+                                 f"its witness: {why}")
+                    bad_cases.add(case)
+                line["results"].append(f"{c.get('route')}@{c.get('boundary')} {'equal' if c.get('equal') else 'DIFFERS'}")
+            got = x.get("cached_tokens")
+            if isinstance(got, int) and got > 0 and not any((e.get("check") or {}).get("boundary") == got for e in ents):
+                fails.append(f"{tag} {rid}: warm ({got} tokens reused) and no witness row for that restore")
+                bad_cases.add(case)
+                line["results"].append("witness MISSING")
+            t = twins.get(rid) or {}
+            if by[rid]["cancel"]:                 # its start (the route line) only: the partial answer is timing
+                got, want = route_start(x), route_start(t)
+                differs = got is None or got != want
+            else:
+                want = t.get("cached_tokens")
+                differs = want != got or t.get("identity") != x.get("identity")
+            if differs:
+                if case in bad_cases:
+                    line["results"].append("start / answer differs from the unwitnessed run (a differing row above)")
+                else:
+                    voids.append(f"{tag} {rid}: start {got} / answer differ from the unwitnessed apc record "
+                                 f"(start {want}) without a differing row: the witness changed it")
+                    line["results"].append("changed by the witness?")
+    voids += [f"known positive `{k}` never detected ({sdoc['model']})" for k in WITNESS_POSITIVES if k not in fired]
+    voids += [f"way `{k}` did not occur" for k in WITNESS_WAYS if k not in ways]
+    verdict = "FAIL" if fails else "VOID" if voids else "PASS"
+    secs = [s for _, s, _ in costs if isinstance(s, (int, float))]
+    return {"schema": SCHEMA_WITNESS_VERDICT, "verdict": verdict, "schedule_sha256": ssha, "model": sdoc["model"],
+            "fails": fails, "voids": voids, "ways": sorted(ways), "positives": sorted(fired), "table": table,
+            "costs": {"restores": len(costs), "witness_s_max": max(secs, default=None),
+                      "witness_s_mean": round(sum(secs) / len(secs), 3) if secs else None,
+                      "largest_boundary": max((b for b, _, _ in costs if isinstance(b, int)), default=None),
+                      "held_bytes_max": max((h for _, _, h in costs if isinstance(h, int)), default=None)},
+            "records": [{k: w.get(k) for k in ("instrument_sha256", "args", "pins", "witness")} for w, _ in pairs]}
+
+
+def cmd_witness_verdict(a) -> int:
+    try:
+        sdoc, ssha = load_schedule(a.schedule)
+        wrecs = [json.loads(Path(f).read_text()) for f in a.witnessed]
+        apcs = [json.loads(Path(f).read_text()) for f in a.apc]
+        p = [x for r in wrecs for x in record_problems(r, "apc", sdoc, ssha, witnessed=True)]
+        p += [x for r in apcs for x in record_problems(r, "apc", sdoc, ssha)]
+        pairs = [(r, twin_of(r, apcs)) for r in wrecs]
+        p += [f"witnessed record {i + 1}: no unwitnessed apc record of the same build, schedule and settings"
+              for i, (_, t) in enumerate(pairs) if t is None]
+        if p:
+            raise Refused("; ".join(p[:6]))
+        if Path(a.out).exists():
+            raise Refused(f"{a.out} exists")
+    except (Refused, OSError, ValueError, KeyError) as e:
+        print(f"REFUSED: {e}", file=sys.stderr)
+        return EXIT_REFUSED
+    v = witness_verdict(pairs, sdoc, ssha)
+    W.write_new(Path(a.out), v)
+    print("| request | run | restores (route, boundary, retained end, kinds, rows after written by, equal, s) | result |"
+          "\n|---|---|---|---|")
+    for ln in v["table"]:
+        rs = "; ".join(f"{r['route']} {r['boundary']} <{r['retained_before']} {r['kinds']} {r['rows_after_written_by']} "
+                       f"{r['equal']} {r['witness_s']}" for r in ln["restores"]) or "-"
+        print(f"| {ln['rid']} | {ln['run']} | {rs} | {'; '.join(ln['results']) or '-'} |")
     print(f"{v['verdict']}: {len(v['fails'])} FAIL, {len(v['voids'])} VOID")
     return VERDICT_RC[v["verdict"]]
 
@@ -1579,6 +1769,12 @@ def main(argv=None) -> int:
     r.add_argument("--session-max", type=int, default=SESSION_MAX)
     r.add_argument("--swap-model")
     r.add_argument("--cases", help="comma-separated case names: a smoke, never graded")
+    r.add_argument("--witness", action="store_true", help="Part S: load the witness into the worker (arm apc only)")
+    wv = sub.add_parser("witness-verdict")
+    wv.add_argument("--schedule", required=True)
+    wv.add_argument("--witnessed", action="append", required=True)
+    wv.add_argument("--apc", action="append", required=True, help="the unwitnessed apc record(s) of the same build")
+    wv.add_argument("--out", required=True)
     c = sub.add_parser("compare")
     c.add_argument("--schedule", required=True)
     for arm in ARMS:
@@ -1595,7 +1791,7 @@ def main(argv=None) -> int:
     cp.add_argument("--capacity", required=True)
     a = ap.parse_args(argv)
     return {"freeze": cmd_freeze, "run": cmd_run, "compare": cmd_compare, "freeze-capacity": cmd_freeze_capacity,
-            "capacity": cmd_capacity}[a.cmd](a)
+            "capacity": cmd_capacity, "witness-verdict": cmd_witness_verdict}[a.cmd](a)
 
 
 if __name__ == "__main__":

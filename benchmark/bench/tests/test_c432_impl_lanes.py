@@ -233,7 +233,8 @@ def test_the_committed_policy_is_ready_and_carries_the_audited_classification():
     # C447 re-validation census (2026-12-12, L4): 58 modules reaching the real proc_guard scan or the provenance name scans moved
     # approved -> serial class b (test_m62_revision5 re-approved after the cold read); L7: the 52 modules running the real chain
     # runner with the sub-second test Timers moved approved -> serial class e
-    assert len(policy["approved"]) == 463 and len(policy["serial"]) == 172
+    # M87 s2 Part S (2026-12-25): test_m87_s2_witness_stack and test_m87_s2_witness_worker approved (scan clean)
+    assert len(policy["approved"]) == 465 and len(policy["serial"]) == 172
     ok, why, _ = L.shared_state(policy)
     assert ok, why
     stale = [f for f, r in L.classify(list(policy["approved"]), policy).items() if r["lane"] != "parallel"]
