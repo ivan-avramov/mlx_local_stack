@@ -1,6 +1,6 @@
 # M87 stage 2 — one copy per chat, images, chat-id hints: APC at least as good as the legacy cache
 
-Version 0.5 (2026-12-24, designer, session 44; v0.4 closed after panel round 3, the last; v0.5 adds only what the operator ruled since: scope 4 approved (C496), penalties (scope 10, C497), media read once (scope 5, C495), and video in the parity schedule; not reviewed again; four-eyes STRICT: a cache-memory data path). The operator approved the plan
+Version 0.6 (2026-12-24, designer, session 45: Go given, C500; scopes 5 and 10 leave the legacy route alone. v0.5, session 44: v0.4 closed after panel round 3, the last; v0.5 adds only what the operator ruled since: scope 4 approved (C496), penalties (scope 10, C497), media read once (scope 5, C495), and video in the parity schedule; not reviewed again; four-eyes STRICT: a cache-memory data path). The operator approved the plan
 (C494). Umbrella `docs/specs/m87-apc-retire-legacy.md`; stage 1 `docs/specs/s40-m87-s1-lazy-compaction.md` (v0.3.7), whose
 vocabulary, configuration, windows, reason codes and conversion bounds hold unless a line here changes them.
 Base: fork `mlx-vlm` `24232dcb` plus the C493 and C495 fixes, `mlx-serve` `370edb4`.
@@ -77,8 +77,8 @@ a chat holds its KV once; images are reused by content; and the limit covers eve
      Media already in the reused prefix are not handed to the model again.
    - Positions after a restore, and in the canonical replay, equal those of a cold run of the same request (grids and video timing
      included). Where the code cannot establish them, the request is served cold and nothing is stored.
-   - Media are read once: the request is generated from the inputs its admission counted. Today a chat fetches and prepares them twice, so a link
-     that works once fails, and one that changes is counted wrongly (C495).
+   - Media are read once on the serial route: the request is generated from the inputs its admission counted. Today a chat fetches and prepares them
+     twice, so a link that works once fails, and one that changes is counted wrongly (C495). The legacy route is not changed for this (C500).
    - Chats with media get a retention plan. Today only chats without media get one, because the plan renders and encodes text only;
      that is why such a chat reuses nothing with thinking on.
 6. **Chat-id hints.** The id resolved today (header, body, metadata) reaches the pool. The longest match by content is chosen first, over all
@@ -101,7 +101,8 @@ a chat holds its KV once; images are reused by content; and the limit covers eve
    what remains of the turn follows scope 1.
 9. **Dead code.** The TQ4-gate disk namespace goes (L52 (4)).
 10. **Penalties see the whole prompt** (C497). The repetition, presence and frequency penalties, and any processor that reads the token history, get
-    the reused tokens too, on the serial route and on the legacy one: an answer does not depend on what was reused.
+    the reused tokens too: an answer does not depend on what was reused. This is for the serial route; the legacy route gets it only where the
+    code is shared (C500).
 
 ## Constraints
 
