@@ -3,7 +3,7 @@
 THE one handoff. Read this, then `docs/PLAN.md` row **M87**, then `docs/open-questions.md` top entries (newest first, down to
 L62). Model names: FULL registry names. Review rounds: 3 per artifact, then the open findings go to the operator AS A TABLE
 (one row per finding, rec + counterpoint). A finding that relaxes a requirement goes to the operator, never inside a lead call.
-Before ANY gate, scan the commit: `git push --dry-run origin <sha>:refs/heads/main` must refuse only for the missing receipt (S44 lost both gates to one word). A stack gate must not cross local midnight: `test_p364_datefreeze` then skips itself and the gate FAILS on its skip list (S44, L68); it takes 2 h 20 min. In-session ids never enter records (C445); designer lead calls use `L<n>`. Decisions: next **C500**; lead calls next **L74**.
+Before ANY gate, scan the commit: `git push --dry-run origin <sha>:refs/heads/main` must refuse only for the missing receipt (S44 lost both gates to one word). A stack gate must not cross local midnight: `test_p364_datefreeze` then skips itself and the gate FAILS on its skip list (S44, L68); it takes 2 h 20 min. In-session ids never enter records (C445); designer lead calls use `L<n>`. Decisions: next **C501**; lead calls next **L75**.
 Standing authority C394 / C398 / C400 / C401 / C403: practical quality, decide within authority as recorded lead calls, every
 push needs its own word (asked in that turn).
 
