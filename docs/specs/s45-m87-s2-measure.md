@@ -1,8 +1,9 @@
 # M87 stage 2 — how parity and capacity are measured
 
-Version 0.5 (2026-12-25, designer, session 45; four-eyes LIGHT: an instrument, off the data path). 0.2, after reading the first delivery: check 3 knows
+Version 0.6 (2026-12-25, designer, session 45; four-eyes LIGHT: an instrument, off the data path). 0.2, after reading the first delivery: check 3 knows
 the prefill cuts, an answer without content is not a passed check, reuse coverage is shown, a run can name its cases. 0.3, after the first served trial, the checker and
-the panel (Sol 13, GLM 3 findings): the start after a fixed answer, a planted fact, tool turns compared, capacity stricter, no `resume`. 0.4 (L76): the cancel kind needs no legacy pair. 0.5: a request that reads a medium starts at 0. Measures acceptance criteria 2 and 3
+the panel (Sol 13, GLM 3 findings): the start after a fixed answer, a planted fact, tool turns compared, capacity stricter, no `resume`. 0.4 (L76): the cancel kind needs no legacy pair. 0.5: a request that reads a medium starts at 0.
+0.6: Part S. Measures acceptance criteria 2 and 3
 of `s44-m87-s2-parity.md` v0.6. Go: C500.
 
 ## Goal
@@ -87,7 +88,24 @@ served config, the router's ownership (M50) and the worker's argv and environmen
 
 ## Part S: strict identity inside APC (criterion 2, "within APC")
 
-In-process on real weights, once slices A and B exist; specified then. It follows the A1 probe (`benchmark/results/m87/s2/s45/a1/`).
+**Goal:** a request that starts from a kept state computes exactly what it would have computed from the state captured at that boundary in the run that wrote it.
+
+- `run --arm apc --witness`: the same frozen schedule, served the same way (mlx-serve, the committed registry, the worker's own command line), with a witness loaded into the worker process from this
+  repository. The fork is not changed. Only this option may add the witness's path to the worker's environment, and the environment check then accepts exactly that path. A witnessed record is
+  marked so; `compare` refuses it as an arm of Part P.
+- **Witness of a capture:** whenever the pool keeps a state (a rewind point of any kind, the retained end of a turn, a replay's end, what a cancel leaves), the witness copies the used rows and every
+  recurrent and metadata value at that boundary out of the live cache, with the code of the A1 harness (`mlx_vlm/tests/test_m87s2_a1.py` of the served fork), never with the code under test.
+- **Check of a restore:** when the pool hands a request its start (`live`, `apc`, `copy`; a cut or not), before the first new token is computed, the witness compares the handed cache with the copy for that
+  boundary and those tokens: used rows, recurrent state, metadata, bit for bit. It then continues a copy of each with the same tokens (a chunk of the request's own next text tokens where it has them, 16
+  greedy steps, one verify block with a partial accept): logits and end state bit-equal. The handed cache itself, the model's position state and the random state are left as they were.
+- **Row:** request, chat, route, boundary, retained end before the cut, the kinds of the point, how the rows after the boundary had been written, equal or the first differences, the witness's time.
+  A restore whose witness is missing is a FAIL, never skipped. A drafter's own state is not compared: every request resets it.
+- **Known positives, in the same run, on copies:** the later recurrent state kept at an earlier boundary; one changed row; one changed metadata value. Each must be detected at least once per model, else VOID.
+- **Verdict:** PASS when every warm request of the schedule has a row, every row is equal, the known positives fire, the ways `live`, `live` with a cut, `apc`, `copy`, after a replay, after a cancel, and
+  after a medium each occur, and the witnessed run answers every request as the unwitnessed `apc` record of the same build does (same start, same bytes: the witness changed nothing). A row that differs is a
+  FAIL; a way that does not occur, or a different start or answer without a differing row, is VOID, named.
+- One witnessed run may use `--apc-max-hot 1`, so that parked chats are restored from compact copies; both settings count toward the ways.
+- Limits: greedy continuation; lengths up to the crossing case (about 70K tokens).
 
 ## Records, verdict, failure
 
