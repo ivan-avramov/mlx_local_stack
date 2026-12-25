@@ -1,6 +1,7 @@
 # M87 stage 2 — how parity and capacity are measured
 
-Version 0.1 (2026-12-25, designer, session 45; four-eyes LIGHT: an instrument, off the data path). Measures acceptance criteria 2 and 3
+Version 0.2 (2026-12-25, designer, session 45; four-eyes LIGHT: an instrument, off the data path). 0.2, after reading the first delivery: check 3 knows
+the prefill cuts, an answer without content is not a passed check, reuse coverage is shown, a run can name its cases. Measures acceptance criteria 2 and 3
 of `s44-m87-s2-parity.md` v0.6. Go: C500.
 
 ## Goal
@@ -51,8 +52,13 @@ served config, the router's ownership (M50) and the worker's argv and environmen
   3. equality between arms: where both started at the same position with equal bodies and the same prefill partition of the whole history, the raw reasoning, content, tool calls, finish
      reason and completion count are equal. Otherwise the pair is listed. At least one compared pair per case kind, else VOID. The API returns no token ids; equal bytes and an equal
      count stand for them, as in stage 1.
+     The partition: both routes cut the prefill before the last user turn and at the prompt end; `apc` also cuts where it captures (a shared prefix, an interval), and logs each
+     capture (`store=1 boundary=N phase=prefill`). The row records these cuts. With a cut elsewhere, in this request or an earlier one of its case, the partitions differ: equal answers count as a
+     compared pair, different answers are listed with the cut that explains them. Without one, different answers are a FAIL.
+     The verdict also names the case kinds whose compared pairs all started cold: there reuse was not compared with legacy.
   4. against cold: `apc` against `apc-cold`: listed with the position of the first difference (another partition may differ, C457), never a verdict on its own; but
-     a media answer that names the wrong colour or shape, or an answer that quotes a marker planted in another chat, is a FAIL in every arm but `old`.
+     a media answer that names the wrong colour or shape, or an answer that quotes a marker planted in another chat, is a FAIL in every arm but `old`. A media request, or a first turn that asks for its own marker, whose answer has no content (cut by the
+     token limit while thinking) proves nothing: VOID for that row, in `apc`.
   5. known positive: `old` answers the swapped image with the old colour. If it does not, the media check proves nothing: VOID.
   6. image chats with thinking on: from turn 2 on, `apc` reads only the last turn's new tokens.
 
@@ -75,15 +81,17 @@ In-process on real weights, once slices A and B exist; specified then. It follow
 - One JSON per arm and process, written request by request; `resume` never continues a record whose shas differ. A transport error aborts, is never graded, and leaves
   `<out>.aborted.json`. A harness fault reruns that one chat, never the leg.
 - `compare` prints one table (request, case, start expected / got per arm, reuse per arm, compared or listed, result) and one line: PASS, FAIL or VOID, exit 0 / 3 / 4.
+- A cancelled request that is still in flight after the settle time is a harness fault, not a silent wait.
+- `run --cases a,b,c` runs the named cases (status `smoke`, never graded).
 - Every five minutes a progress line: requests done, the mean, the estimate, errors.
 - No absolute home path, user name or host name in a record.
 
 ## Acceptance of the instrument
 
 1. Hermetic tests with a fake server: a full PASS; and one seeded fault for each check, which it must catch: lower reuse, a wrong start, a changed answer at an equal start, a
-   wrong colour, a marker from another chat, a missing case kind, a known positive that does not fire, a window above the limit, a lost chat, a second backing.
+   wrong colour, no answer content, a marker from another chat, a missing case kind, a known positive that does not fire, a window above the limit, a lost chat, a second backing.
 2. `freeze` twice gives the same bytes.
-3. A served smoke of `legacy` with `Ornith-1.0-35B-mlx-uniform-4bit`, limited to three cases, run by the designer.
+3. A served smoke of `legacy` with `Ornith-1.0-35B-mlx-uniform-4bit`, limited to three cases, one of them with media, run by the designer.
 4. Module and tests together under 2,200 lines; the tests under 60 s.
 
 ## Not here
