@@ -1,6 +1,6 @@
 # M87 stage 2 — one copy per chat, images, chat-id hints: APC at least as good as the legacy cache
 
-Version 0.4 (2026-12-24, designer, session 44, after panel round 3, the last; four-eyes STRICT: a cache-memory data path). The operator approved the plan
+Version 0.5 (2026-12-24, designer, session 44; v0.4 closed after panel round 3, the last; v0.5 adds only what the operator ruled since: scope 4 approved (C496), penalties (scope 10, C497), media read once (scope 5, C495), and video in the parity schedule; not reviewed again; four-eyes STRICT: a cache-memory data path). The operator approved the plan
 (C494). Umbrella `docs/specs/m87-apc-retire-legacy.md`; stage 1 `docs/specs/s40-m87-s1-lazy-compaction.md` (v0.3.7), whose
 vocabulary, configuration, windows, reason codes and conversion bounds hold unless a line here changes them.
 Base: fork `mlx-vlm` `24232dcb` plus the C493 and C495 fixes, `mlx-serve` `370edb4`.
@@ -77,6 +77,8 @@ a chat holds its KV once; images are reused by content; and the limit covers eve
      Media already in the reused prefix are not handed to the model again.
    - Positions after a restore, and in the canonical replay, equal those of a cold run of the same request (grids and video timing
      included). Where the code cannot establish them, the request is served cold and nothing is stored.
+   - Media are read once: the request is generated from the inputs its admission counted. Today a chat fetches and prepares them twice, so a link
+     that works once fails, and one that changes is counted wrongly (C495).
    - Chats with media get a retention plan. Today only chats without media get one, because the plan renders and encodes text only;
      that is why such a chat reuses nothing with thinking on.
 6. **Chat-id hints.** The id resolved today (header, body, metadata) reaches the pool. The longest match by content is chosen first, over all
@@ -98,6 +100,8 @@ a chat holds its KV once; images are reused by content; and the limit covers eve
    the limit cannot be determined (a nested layout), there is no replay;
    what remains of the turn follows scope 1.
 9. **Dead code.** The TQ4-gate disk namespace goes (L52 (4)).
+10. **Penalties see the whole prompt** (C497). The repetition, presence and frequency penalties, and any processor that reads the token history, get
+    the reused tokens too, on the serial route and on the legacy one: an answer does not depend on what was reused.
 
 ## Constraints
 
@@ -137,13 +141,14 @@ without a reason; (T4) the limit crossed; (T5) reuse worse than legacy.
    - media: append, replace by equal size, reorder, remove, and change only the timing or a size, for image, video and audio; a text chat started from an image chat's root;
      positions after a restore and in a replay equal a cold run's;
    - one id for two chats: outputs as with two ids, and both chats' next turns;
+   - each penalty set, a short new turn on a long reused prefix: the same tokens as a cold run; a media link that answers once works;
    - a root still served after its owner was dropped; a hot chat dropped directly when compaction saves nothing;
    - a batch request with a full pool: it fits, waits, or is refused, with paused state as the only holder among the cases;
      a serial request that waits for a running batch does get its turn.
 2. **Parity, served, on V and `Ornith-1.0-35B-mlx-uniform-4bit`** (every served chat model has recurrent layers; a model without
    them is covered by criterion 1 only). One frozen schedule on the shipped legacy stack and on APC, deployed sampling, fixed seeds:
    two chats alternating; tool-call turns; an edited message; a regenerate; a branch and a return to the old branch; two chats with one
-   system prompt; a missing id; one id for two chats; an image chat, thinking on and off; an image swapped for one of equal size; a
+   system prompt; a missing id; one id for two chats; an image chat, thinking on and off; an image swapped for one of equal size; a video chat with a second turn, and its clip swapped; a
    cancel mid-stream; a turn after a model swap.
    - Reuse: APC's `cached_tokens` ≥ legacy's on every request. One lower value is a FAIL.
      The schedule fits both arms' memory without a drop, so that no reuse is lost to pressure; pressure is criterion 3's.
