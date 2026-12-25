@@ -799,6 +799,42 @@ def test_F10_capacity_losses(cap_doc, cap_rows):
     assert g["verdict"] == "VOID" and any("after a report without pool facts" in s for s in g["voids"])
 
 
+def with_old_version(r, then):
+    """A t2 replaces the model's answer: the pool keeps A's old version; at B t2 it needs room (`then`)."""
+    a, b = r["capacity/A/t2"], r["capacity/B/t2"]
+    was = next(z["tokens"] for z in r["capacity/C/t1"]["memory"]["records"] if z["chat_id"] == a["sessions"]["A"])
+    a["memory"]["records"].append({"chat_id": None, "kind": "branch", "tokens": was})
+    a["memory"]["kv_backings"] += 1
+    then(b, was)
+
+
+def test_an_old_version_kept_after_an_edit_is_no_extra_record_and_goes_first(cap_doc, cap_rows):
+    def goes(b, was):
+        size = next(z["tokens"] for z in b["memory"]["records"] if z["chat_id"] == b["sessions"]["B"])
+        b["memory"]["losses"] = [{"chat_id": None, "chat_boundary": was, "reason": "evicted"},
+                                 {"chat_id": b["sessions"]["B"], "chat_boundary": size, "reason": "rewound"}]
+    g = gate_of(cap_doc, cap_rows, lambda r: with_old_version(r, goes))
+    assert g["verdict"] == "PASS", g
+
+    def outlives_a_chat(b, was):                        # as served on 2026-12-25: the live chat C went, the old A stayed
+        m, c = b["memory"], b["sessions"]["C"]
+        m["losses"] = [{"chat_id": c, "chat_boundary": 9, "reason": "evicted"}]
+        m["records"] = [z for z in m["records"] if z["chat_id"] != c] + [{"chat_id": None, "kind": "branch", "tokens": was}]
+    g = gate_of(cap_doc, cap_rows, lambda r: with_old_version(r, outlives_a_chat), upto=5)
+    assert g["verdict"] == "FAIL" and any("while an old version of a chat was kept" in f for f in g["fails"])
+
+    def unknown(b, was):                                # a branch nobody's edit explains
+        b["memory"]["records"].append({"chat_id": None, "kind": "branch", "tokens": was + 1})
+        b["memory"]["kv_backings"] += 1
+    g = gate_of(cap_doc, cap_rows, lambda r: with_old_version(r, unknown), upto=5)
+    assert any("records not written down before the run" in f for f in g["fails"])
+
+
+def test_no_displaced_chat_after_the_fourth_is_void(cap_doc, cap_rows):
+    g = gate_of(cap_doc, cap_rows, lambda r: [x["memory"].__setitem__("losses", []) for x in r.values()])
+    assert any("nothing was displaced" in s for s in g["voids"])
+
+
 def test_F11_capacity_grades_only_at_its_settings(cap_doc, cap_rows):
     assert gate_of(cap_doc, cap_rows, limit=60 * GB)["verdict"] == "VOID"
     assert gate_of(cap_doc, cap_rows, max_hot=4)["verdict"] == "VOID"

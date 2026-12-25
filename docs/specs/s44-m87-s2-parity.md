@@ -1,6 +1,6 @@
 # M87 stage 2 — one copy per chat, images, chat-id hints: APC at least as good as the legacy cache
 
-Version 0.7 (2026-12-25, designer, session 45, after slice A's first served trial, L75: the anchor on every turn, captures add no prefill cut, optional points cost no record, the pool's report, records with an id. v0.6: Go given, C500; scopes 5 and 10 leave the legacy route alone. v0.5, session 44: v0.4 closed after panel round 3, the last; v0.5 adds only what the operator ruled since: scope 4 approved (C496), penalties (scope 10, C497), media read once (scope 5, C495), and video in the parity schedule; not reviewed again; four-eyes STRICT: a cache-memory data path). The operator approved the plan
+Version 0.8 (2026-12-25, designer, session 45: an old branch goes before any chat, L78). v0.7 (after slice A's first served trial, L75: the anchor on every turn, captures add no prefill cut, optional points cost no record, the pool's report, records with an id. v0.6: Go given, C500; scopes 5 and 10 leave the legacy route alone. v0.5, session 44: v0.4 closed after panel round 3, the last; v0.5 adds only what the operator ruled since: scope 4 approved (C496), penalties (scope 10, C497), media read once (scope 5, C495), and video in the parity schedule; not reviewed again; four-eyes STRICT: a cache-memory data path). The operator approved the plan
 (C494). Umbrella `docs/specs/m87-apc-retire-legacy.md`; stage 1 `docs/specs/s40-m87-s1-lazy-compaction.md` (v0.3.7), whose
 vocabulary, configuration, windows, reason codes and conversion bounds hold unless a line here changes them.
 Base: fork `mlx-vlm` `24232dcb` plus the C493 and C495 fixes, `mlx-serve` `370edb4`.
@@ -64,8 +64,9 @@ a chat holds its KV once; images are reused by content; and the limit covers eve
    prefix at which no state was captured.
 4. **Drop order.** This replaces stage 1's classes (C464) and L45's parked-entry priority. C464 was an operator ruling; the
    operator approved this change on 2026-12-24 (C496). When a slot is needed (`apc_max_hot`), the least recently used idle hot chat is compacted; room for
-   that is made as below, and if it would cost a more recently used record, that chat is dropped itself. When memory is needed, in turn: (a) release the allocator cache; (b) drop superseded records; (c) compact idle hot chats, least recently used first,
-   where that saves memory; (d) drop whole records, chats and roots alike, least recently used first, hot or parked. A root is used when a request starts
+   that is made as below, and if it would cost a more recently used chat or root, that chat is dropped itself. When memory is needed, in turn: (a) release the allocator cache; (b) drop superseded records; (c) compact idle hot chats, least recently used first,
+   where that saves memory; (d) drop whole records, hot or parked: old branches kept after an edit
+   first, however recent, then chats and roots alike, least recently used first (v0.8, L78). A root is used when a request starts
    from it. The requesting chat's restore source and the running request are never dropped, and its own old
    record only when nothing else is left (recorded). Rewind points are not dropped to make room: without the
    record's KV they are worth nothing, and with it they cost little.

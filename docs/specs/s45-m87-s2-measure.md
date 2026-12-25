@@ -1,9 +1,9 @@
 # M87 stage 2 — how parity and capacity are measured
 
-Version 0.6 (2026-12-25, designer, session 45; four-eyes LIGHT: an instrument, off the data path). 0.2, after reading the first delivery: check 3 knows
+Version 0.7 (2026-12-25, designer, session 45; four-eyes LIGHT: an instrument, off the data path). 0.2, after reading the first delivery: check 3 knows
 the prefill cuts, an answer without content is not a passed check, reuse coverage is shown, a run can name its cases. 0.3, after the first served trial, the checker and
 the panel (Sol 13, GLM 3 findings): the start after a fixed answer, a planted fact, tool turns compared, capacity stricter, no `resume`. 0.4 (L76): the cancel kind needs no legacy pair. 0.5: a request that reads a medium starts at 0.
-0.6: Part S. Measures acceptance criteria 2 and 3
+0.6: Part S. 0.7 (L78): the capacity roster's later turns are edits; their old versions. Measures acceptance criteria 2 and 3
 of `s44-m87-s2-parity.md` v0.6. Go: C500.
 
 ## Goal
@@ -82,7 +82,9 @@ served config, the router's ownership (M50) and the worker's argv and environmen
   tool-call turn (a fixed call and its result) of a chat that stays.
 - **Checks:** the limit is 45 and the served prompt lengths are the frozen ones, else no verdict; nothing is lost before the fourth chat comes; every second turn reuses ≥ 99 % of its history; no memory window of the worker above the limit; no transport error; the
   `/v1/completions` request stays inside the limit from its charge to its end; after each retire the pool reports one record per chat plus the written-down branches and roots, and as many distinct KV backings as
-  records; the chat the fourth one displaces is the least recently used, and its next turn reads what the schedule says; the other chats lose nothing.
+  records; from the fourth chat on, the chat displaced is the least recently used, and its next turn reads what the schedule says; the other chats lose nothing.
+  Every later turn of the roster replaces the model's answer, so it is an edit: the chat's old version may be kept as a branch while there is room (scope 2), or its loss recorded (`rewound`); neither counts
+  as an extra record or a lost chat. A chat dropped while an old version is still held is a FAIL. No chat displaced after the fourth came: VOID.
 - The pool's facts come from the worker's `/metrics` `apc` block and its memory lines. What stage 1 does not publish (records, distinct backings, the dropped chat and the reason) is an interface asked of the
   build: names are fixed when slice A is delivered; until then the reader is one function with its own tests.
 

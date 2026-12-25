@@ -1525,6 +1525,21 @@ def pool_facts(report) -> dict | None:
             "unnamed_losses": [x for x in losses if not x.get(LOSS_CHAT)]}
 
 
+def old_versions(report: dict, sid, before: dict, held: set) -> tuple:
+    """A turn that replaces the model's answer is an edit: the chat's record as it was (`before`: chat id -> tokens) is
+    kept as a branch while there is room, or its loss is recorded (`rewound`). Returns the report without those records
+    and losses, and the sizes of the old versions held after the request. `held`: those of the request before."""
+    known = held | {before.get(str(sid))}
+    is_old = lambda x: x.get("kind") == "branch" and x.get("tokens") in known             # noqa: E731
+    own = lambda x: str(x.get(LOSS_CHAT)) == str(sid) and x.get("reason") == "rewound"    # noqa: E731
+    gone = lambda x: not x.get(LOSS_CHAT) and x.get("chat_boundary") in held              # noqa: E731
+    recs = [x for x in report[POOL_RECORDS] if isinstance(x, dict)]
+    old = [x for x in recs if is_old(x)]
+    rest = {**report, POOL_RECORDS: [x for x in recs if not is_old(x)], POOL_BACKINGS: report[POOL_BACKINGS] - len(old),
+            "losses": [x for x in report.get("losses") or [] if isinstance(x, dict) and not own(x) and not gone(x)]}
+    return rest, {x["tokens"] for x in old}
+
+
 def cmd_freeze_capacity(a, tokenizer=None, corpus=None) -> int:
     """Stage 1's roster (A, B, C at 255K, its builders and sizes, the media-free check) plus a fourth chat D from the
     same corpus and builder, C t3 and D t2, and one `/v1/completions` request, in CAP_LAYOUT order."""
@@ -1595,8 +1610,9 @@ def cmd_freeze_capacity(a, tokenizer=None, corpus=None) -> int:
            "bodies": out_bodies,
            "rule": "graded only at 45 GiB, apc_max_hot 1 or 2 and the frozen prompt_tokens; nothing is lost before D "
                    "t1; every second turn reuses >= 99 % of its previous prompt whatever is reported lost, and so does "
-                   "every later turn of a chat that stays; D t1 displaces the least recently used chats, in that "
-                   "order (A first); a dropped chat then reads from the start; C t3 is a tool-call turn"}
+                   "every later turn of a chat that stays; from D t1 on the least recently used chats are displaced, in "
+                   "that order (A first), and never while an old version of a chat is kept (every later turn replaces the "
+                   "model's answer, so it is an edit); a dropped chat then reads from the start; C t3 is a tool-call turn"}
     W.write_new(out, doc)
     print(json.dumps({"out": str(out), "requests": [r["id"] for r in reqs]}))
     return EXIT_PASS
@@ -1604,6 +1620,7 @@ def cmd_freeze_capacity(a, tokenizer=None, corpus=None) -> int:
 
 def capacity_gate(doc: dict, rows: list, limit_bytes: int, max_hot: int = 2) -> dict:
     fails, voids, order, alive = [], [], [], set()
+    before, held, displaced = {}, set(), False  # each chat's record size and the old versions held, as last reported
     prev, blind, pressure = {}, False, False    # blind: a report without pool facts -- membership unknown from then on
     if limit_bytes != LIMIT_GB << 30 or max_hot not in (1, 2):
         voids.append(f"limit {limit_bytes} bytes / apc_max_hot {max_hot}: graded only at {LIMIT_GB} GiB and 1 or 2")
@@ -1633,6 +1650,12 @@ def capacity_gate(doc: dict, rows: list, limit_bytes: int, max_hot: int = 2) -> 
             elif short:
                 (voids if blind else fails).append(f"{rid}: reused {cached} < {REUSE_MIN:.0%} of {prev[chat]}"
                                                    + (" (the pool's drops are not observable)" if blind else ""))
+        kept = set()
+        if pool_facts(rep) is not None:
+            sizes = {str(z.get("chat_id")): z.get("tokens") for z in rep[POOL_RECORDS]
+                     if isinstance(z, dict) and z.get("kind", "chat") == "chat"}
+            rep, now = old_versions(rep, x["sessions"].get(chat), before, held)
+            kept, before, held = held & now, sizes, now
         facts = pool_facts(rep)
         if facts is None:
             if chat != "completions":       # the /v1/completions row's pool facts are checked when it publishes them
@@ -1646,6 +1669,9 @@ def capacity_gate(doc: dict, rows: list, limit_bytes: int, max_hot: int = 2) -> 
                                                         else "before the fourth chat came"))
             elif names != lru[: len(names)]:
                 fails.append(f"{rid}: dropped {names}, the least recently used chats are {lru[: len(names)]}")
+            if names and kept:
+                fails.append(f"{rid}: dropped {names} while an old version of a chat was kept ({sorted(kept)} tokens)")
+            displaced |= pressure and bool(names)
             alive -= set(names)
             if facts["unnamed_losses"]:
                 fails.append(f"{rid}: a loss without a chat id {facts['unnamed_losses'][:2]}")
@@ -1658,13 +1684,13 @@ def capacity_gate(doc: dict, rows: list, limit_bytes: int, max_hot: int = 2) -> 
                 fails.append(f"{rid}: records not written down before the run: {facts['extra']}")
             if facts["backings"] != len(facts["records"]):
                 fails.append(f"{rid}: {facts['backings']} KV backings for {len(facts['records'])} records")
-            if (chat, x["turn"]) == ("D", 1) and not facts["lost"]:
-                voids.append(f"{rid}: the fourth chat displaced nothing (no pressure at this limit)")
         if chat == "completions":
             continue
         alive.add(chat)
         order = [c for c in order if c != chat] + [chat]
         prev[chat] = x["prompt_tokens"]
+    if pressure and not blind and not displaced:
+        voids.append("from the fourth chat on nothing was displaced (no pressure at this limit)")
     if not any(x["chat"] == "completions" and (x.get("memory") or {}).get("windows") for x in rows):
         voids.append("the /v1/completions request has no memory report (its charge is not observable)")
     verdict = "FAIL" if fails else "VOID" if voids else "PASS"
