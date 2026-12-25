@@ -1136,6 +1136,7 @@ def compare(recs: dict, sdoc: dict, ssha: str) -> dict:
     table, fails, voids = [], [], []
     compared, warm, reuse = {k: 0 for k in CASE_KINDS}, {k: 0 for k in CASE_KINDS}, {"compared": 0, "listed": 0}
     case_rows, case_cuts = {"legacy": {}, "apc": {}}, {}
+    cancelled, forgot = {r["rid"] for r in sdoc["requests"] if r["cancel"]}, set()
     for arm, rows in case_rows.items():
         for r in sdoc["requests"]:
             rows.setdefault(r["case"], []).append(by[arm][r["rid"]])
@@ -1172,6 +1173,8 @@ def compare(recs: dict, sdoc: dict, ssha: str) -> dict:
             out("FAIL", f"{rid}: reuse apc {c} < legacy {lr['cached_tokens']}", "reuse FAIL", line)
         elif not same:
             line["results"].append("reuse listed (inputs differ)")
+        if o["source"] in cancelled and c > 0 and not lr["cached_tokens"]:
+            forgot.add(r["kind"])       # legacy keeps nothing after a cancel: the two arms cannot start equal
         # 2. start: where the schedule says, and the usage equal to the worker's route line
         if spec["mode"] == "abs" and r["expect"]["text_only"] and p != r["expect"]["tokens"]:
             out("VOID", f"{rid}: served prompt_tokens {p} != frozen {r['expect']['tokens']} (the written-down position "
@@ -1241,12 +1244,13 @@ def compare(recs: dict, sdoc: dict, ssha: str) -> dict:
                          f"positive did not fire, or no `old` record: the media check proves nothing)")
     if C is None:
         voids.append("no `apc-cold` record: the cold control is missing")
-    missing = [k for k, n in compared.items() if n == 0]
+    missing = [k for k, n in compared.items() if n == 0 and k not in forgot]
     if missing:
         voids.append(f"case kinds without a compared pair: {missing}")
     verdict = "FAIL" if fails else "VOID" if voids else "PASS"
     return {"schema": SCHEMA_VERDICT, "verdict": verdict, "schedule_sha256": ssha, "model": sdoc["model"],
             "fails": fails, "voids": voids, "compared_per_kind": compared,
+            "no_pair_kinds": [k for k in CASE_KINDS if k in forgot and not compared[k]],
             "cold_only_kinds": [k for k in CASE_KINDS if compared[k] and not warm[k]], "reuse_coverage": reuse,
             "table": table, "records": {arm: {k: rec.get(k) for k in ("schedule_sha256", "registry_sha256", "instrument_sha256",
                                                                        "args", "pins")} for arm, rec in recs.items()}}

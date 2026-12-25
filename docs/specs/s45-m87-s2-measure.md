@@ -1,8 +1,8 @@
 # M87 stage 2 — how parity and capacity are measured
 
-Version 0.3 (2026-12-25, designer, session 45; four-eyes LIGHT: an instrument, off the data path). 0.2, after reading the first delivery: check 3 knows
+Version 0.4 (2026-12-25, designer, session 45; four-eyes LIGHT: an instrument, off the data path). 0.2, after reading the first delivery: check 3 knows
 the prefill cuts, an answer without content is not a passed check, reuse coverage is shown, a run can name its cases. 0.3, after the first served trial, the checker and
-the panel (Sol 13, GLM 3 findings): the start after a fixed answer, a planted fact, tool turns compared, capacity stricter, no `resume`. Measures acceptance criteria 2 and 3
+the panel (Sol 13, GLM 3 findings): the start after a fixed answer, a planted fact, tool turns compared, capacity stricter, no `resume`. 0.4 (L76): the cancel kind needs no legacy pair. Measures acceptance criteria 2 and 3
 of `s44-m87-s2-parity.md` v0.6. Go: C500.
 
 ## Goal
@@ -63,6 +63,8 @@ served config, the router's ownership (M50) and the worker's argv and environmen
      capture (`store=1 boundary=N phase=prefill`). The row records these cuts. With a cut elsewhere, in this request or an earlier one of its case, the partitions differ: equal answers count as a
      compared pair, different answers are listed with the cut that explains them. Without one, different answers are a FAIL.
      The verdict also names the case kinds whose compared pairs all started cold: there reuse was not compared with legacy.
+     Exception (L76): after a cancel the legacy cache keeps nothing and starts at 0, so where `apc` resumes the cancelled prompt no equal pair can exist. The verdict names that kind
+     (`no_pair_kinds`) instead of a VOID; its answers are shown by Part S, which must include a restore after a cancel.
   4. against cold: `apc` against `apc-cold`: listed with the position of the first difference (another partition may differ, C457), never a verdict on its own; but
      a media answer that names the wrong colour or shape, or an answer that quotes a marker planted in another chat, is a FAIL in every arm but `old`. A media request, or a first turn that asks for its own marker, whose answer has no content (cut by the
      token limit while thinking) proves nothing: VOID for that row, in `apc`.

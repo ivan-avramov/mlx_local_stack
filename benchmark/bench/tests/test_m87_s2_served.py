@@ -500,6 +500,19 @@ def test_F4_cold_only_kinds_and_a_stuck_cancel(records, sched, tmp_path, monkeyp
     assert rc == 1 and "still in flight" in json.loads(Path(f"{out}.aborted.json").read_text())["abort"]
 
 
+def test_a_cancel_the_legacy_cache_forgets_is_no_missing_pair(records, sched):
+    recs = mutate(records[0], "legacy", "cancel/C/t2", cached_tokens=0)      # as served: legacy keeps nothing after a cancel
+    v = verdict(sched, recs)
+    assert v["verdict"] == "PASS" and v["no_pair_kinds"] == ["cancel"], (v["fails"][:3], v["voids"][:3])
+    assert v["compared_per_kind"]["cancel"] == 0
+    both_cold = mutate(recs, "apc", "cancel/C/t2", cached_tokens=0, identity={"content_sha256": "x"})
+    v = verdict(sched, both_cold)                                              # APC lost it too: no excuse
+    assert v["verdict"] == "FAIL" and v["no_pair_kinds"] == []
+    other = mutate(records[0], "legacy", "swap/X/t1", input_sha256="x")        # any other kind still needs its pair
+    other = mutate(other, "legacy", "swap/X/t2", input_sha256="x")
+    assert any("['swap']" in x for x in verdict(sched, other)["voids"])
+
+
 def test_F5_no_invented_tool_call_and_a_capacity_tool_turn(tmp_path, sched, monkeypatch, records, cap_doc):
     rc, out, w = run_arm(tmp_path, sched, "apc", monkeypatch, fault={"no_call": True}, cases="tool")
     rec = json.loads(out.read_text())
