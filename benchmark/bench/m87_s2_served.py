@@ -1540,9 +1540,26 @@ def old_versions(report: dict, sid, before: dict, held: set) -> tuple:
     return rest, {x["tokens"] for x in old}
 
 
-def cmd_freeze_capacity(a, tokenizer=None, corpus=None) -> int:
+def quoted_tokens_extra(body: dict, template_kwargs: dict) -> int:
+    """How many tokens longer the server's prompt is than the plain tokenizer's, for one text body: a special token quoted
+    in a message stays text on the server (C461), and the capacity corpus is source code that quotes some."""
+    try:
+        from huggingface_hub import snapshot_download  # noqa: E402  lazy: heavy
+        from mlx_vlm.prompt_provenance import recertify_request  # noqa: E402  lazy: heavy
+    except ImportError as e:
+        raise Refused(f"the server's prompt encoding cannot be imported: {e}") from e
+    r = recertify_request({**body, "chat_template_kwargs": template_kwargs},
+                          snapshot_download(s34.V_TOKENIZER, local_files_only=True))
+    if not r["new_ids"] or not r["today_ids"] or not r["profile"]:
+        raise Refused(f"the server's encoding of a capacity body is not known (profile {r['profile']}, "
+                      f"rejected {r['rejected']})")
+    return len(r["new_ids"]) - len(r["today_ids"])
+
+
+def cmd_freeze_capacity(a, tokenizer=None, corpus=None, quoted_extra=quoted_tokens_extra) -> int:
     """Stage 1's roster (A, B, C at 255K, its builders and sizes, the media-free check) plus a fourth chat D from the
-    same corpus and builder, C t3 and D t2, and one `/v1/completions` request, in CAP_LAYOUT order."""
+    same corpus and builder, C t3 and D t2, and one `/v1/completions` request, in CAP_LAYOUT order. The frozen lengths are
+    the server's (`quoted_tokens_extra`)."""
     out = Path(a.out)
     try:
         if out.exists():
@@ -1596,6 +1613,8 @@ def cmd_freeze_capacity(a, tokenizer=None, corpus=None) -> int:
                 b = s34.body(m)
                 hdr = bodies[(chat, 1)][1] if chat in "ABC" else {SESSION_HEADER: "m87s2-capacity-D"}
                 n_tok = len(ids)
+            if n_tok is not None:
+                n_tok += quoted_extra(b, tkw)
             sha = sha256_bytes(canon(b))
             out_bodies[sha] = b
             reqs.append({"id": f"capacity/{chat}/t{turn}", "chat": chat, "turn": turn, "body_sha256": sha,

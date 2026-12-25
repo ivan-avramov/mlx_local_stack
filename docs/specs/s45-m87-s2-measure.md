@@ -1,9 +1,10 @@
 # M87 stage 2 — how parity and capacity are measured
 
-Version 0.7 (2026-12-25, designer, session 45; four-eyes LIGHT: an instrument, off the data path). 0.2, after reading the first delivery: check 3 knows
+Version 0.8 (2026-12-25, designer, session 45; four-eyes LIGHT: an instrument, off the data path). 0.2, after reading the first delivery: check 3 knows
 the prefill cuts, an answer without content is not a passed check, reuse coverage is shown, a run can name its cases. 0.3, after the first served trial, the checker and
 the panel (Sol 13, GLM 3 findings): the start after a fixed answer, a planted fact, tool turns compared, capacity stricter, no `resume`. 0.4 (L76): the cancel kind needs no legacy pair. 0.5: a request that reads a medium starts at 0.
-0.6: Part S. 0.7 (L78): the capacity roster's later turns are edits; their old versions. Measures acceptance criteria 2 and 3
+0.6: Part S. 0.7 (L78): the capacity roster's later turns are edits; their old versions. 0.8: the roster's frozen lengths are the
+server's, which keeps a quoted special token as text (C461). Measures acceptance criteria 2 and 3
 of `s44-m87-s2-parity.md` v0.6. Go: C500.
 
 ## Goal

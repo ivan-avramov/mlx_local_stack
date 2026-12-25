@@ -644,12 +644,12 @@ def s1_file(tmp: Path) -> Path:
     return p
 
 
-def freeze_capacity(s1_path, out, extra=None) -> int:
+def freeze_capacity(s1_path, out, extra=None, quoted=lambda body, tkw: 0) -> int:
     mp = pytest.MonkeyPatch()
     mp.setattr(S1, "templated_ids", fake_tids)
     a = SimpleNamespace(s1_capacity=str(s1_path), out=str(out), repo=".", tokenizer_factory=None, extra_record=extra)
     try:
-        return M.cmd_freeze_capacity(a, tokenizer=object(), corpus=CORPUS)
+        return M.cmd_freeze_capacity(a, tokenizer=object(), corpus=CORPUS, quoted_extra=quoted)
     finally:
         mp.undo()
 
@@ -660,6 +660,24 @@ def cap_doc(tmp_path_factory):
     out = tmp / "cap.json"
     assert freeze_capacity(s1_file(tmp), out) == 0
     return out, json.loads(out.read_text())
+
+
+def test_the_frozen_length_counts_quoted_special_tokens_as_the_server_encodes_them(tmp_path, cap_doc):
+    """Session 45: the roster's corpus is source code that quotes special tokens; the server keeps them as text (C461), so
+    its prompts are longer than the plain tokenizer's count."""
+    seen = []
+
+    def quoted(body, tkw):
+        seen.append(tkw)
+        return 7 if len(body["messages"]) == 1 else 9
+    out = tmp_path / "cap.json"
+    assert freeze_capacity(s1_file(tmp_path), out, quoted=quoted) == 0
+    plain = {r["id"]: r["frozen_prompt_tokens"] for r in cap_doc[1]["requests"]}
+    doc = json.loads(out.read_text())
+    got = {r["id"]: r["frozen_prompt_tokens"] for r in doc["requests"]}
+    n_msgs = {r["id"]: len(doc["bodies"][r["body_sha256"]].get("messages") or []) for r in doc["requests"]}
+    assert got == {k: None if v is None else v + (7 if n_msgs[k] == 1 else 9) for k, v in plain.items()}
+    assert len(seen) == sum(v is not None for v in plain.values()) and all(t == {"enable_thinking": True} for t in seen)
 
 
 def window(kind, active, peak):
