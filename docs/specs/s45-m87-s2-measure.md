@@ -1,8 +1,8 @@
 # M87 stage 2 — how parity and capacity are measured
 
-Version 0.4 (2026-12-25, designer, session 45; four-eyes LIGHT: an instrument, off the data path). 0.2, after reading the first delivery: check 3 knows
+Version 0.5 (2026-12-25, designer, session 45; four-eyes LIGHT: an instrument, off the data path). 0.2, after reading the first delivery: check 3 knows
 the prefill cuts, an answer without content is not a passed check, reuse coverage is shown, a run can name its cases. 0.3, after the first served trial, the checker and
-the panel (Sol 13, GLM 3 findings): the start after a fixed answer, a planted fact, tool turns compared, capacity stricter, no `resume`. 0.4 (L76): the cancel kind needs no legacy pair. Measures acceptance criteria 2 and 3
+the panel (Sol 13, GLM 3 findings): the start after a fixed answer, a planted fact, tool turns compared, capacity stricter, no `resume`. 0.4 (L76): the cancel kind needs no legacy pair. 0.5: a request that reads a medium starts at 0. Measures acceptance criteria 2 and 3
 of `s44-m87-s2-parity.md` v0.6. Go: C500.
 
 ## Goal
@@ -52,7 +52,8 @@ served config, the router's ownership (M50) and the worker's argv and environmen
   prompt end, before a named user turn, a shared prefix, or cold), turned into a token position by rendering that message prefix with the
   model's tokenizer; for a chat with media by the worker's own counts. A record ends after the answer only as far as the history really repeats
   it: when the served answer is not, byte for byte, the assistant text the next request carries, or was a tool call, the start is the prompt end of the source (the common prefix of the two
-  renderings). The schedule holds both positions; the arm's recorded answer decides which one applies. A request always reads at least one token. A small tolerance for the generation prompt is stated in the schedule.
+  renderings). The schedule holds both positions; the arm's recorded answer decides which one applies. A request whose read part
+  would hold a medium (a picture added or swapped) is expected to start at 0: the parity specification's scope 5 reads it from the start. A request always reads at least one token. A small tolerance for the generation prompt is stated in the schedule.
 - **Checks per request:**
   1. reuse: `cached_tokens` of `apc` ≥ that of `legacy`. One lower value: FAIL.
   2. start: `apc` starts where the schedule says. Elsewhere: FAIL.

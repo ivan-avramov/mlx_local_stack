@@ -115,6 +115,14 @@ def test_case_table_and_expected_starts(sched):
     assert all(r["rid"] in table for r in doc["requests"])
 
 
+def test_a_request_that_reads_a_medium_starts_from_zero(sched):
+    by = {r["rid"]: r for r in sched[1]["requests"]}        # scope 5: the part that is read holds no medium
+    for rid in ("image_swap/K/t2", "image_swap/M/t2", "video/V/t3"):
+        assert by[rid]["expect"]["options"] == [] and by[rid]["expect"]["reads_media"], rid
+    for rid in ("image_think/I/t2", "image_swap/K/t3", "video/V/t2"):        # only text after the start: it may be warm
+        assert by[rid]["expect"]["options"], rid
+
+
 def test_F17_the_picture_is_swapped_in_the_history(sched, records):
     by = {r["rid"]: r for r in sched[1]["requests"] if r["case"] == "image_swap"}
     assert sorted(by) == ["image_swap/K/t1", "image_swap/K/t2", "image_swap/K/t3", "image_swap/M/t1", "image_swap/M/t2"]
@@ -122,13 +130,11 @@ def test_F17_the_picture_is_swapped_in_the_history(sched, records):
     assert [rid for rid, r in by.items() if r["old_answer"]] == ["image_swap/K/t2"]
     palette = set().union(*M.OTHER.values(), *(v[1:] for v in M.MEDIA.values()))
     for rid, r in by.items():
-        assert r["answer"] and r["expect"]["options"] or rid.endswith("t1")
+        assert r["answer"] and (r["expect"]["options"] or r["expect"]["reads_media"]) or rid.endswith("t1")
         media = [i for i, m in enumerate(r["messages"]) if isinstance(m.get("content"), list)]
         assert media == [1] and (rid.endswith("t1") or len(r["messages"]) > 2)       # the picture sits in the history
         assert not any(set(M.words(m.get("content") or "")) & palette for m in r["messages"] if m["role"] == "assistant")
-    for rid in ("image_swap/K/t2", "image_swap/M/t2"):       # before the swapped user turn, fixed tokens
-        o = by[rid]["expect"]["options"][0]
-        assert o["boundary"] == "before user 1" and o["at"]["mode"] == "abs" and o["at"]["at"] > 0
+    for rid in ("image_swap/K/t2", "image_swap/M/t2"):       # the new picture is read: from the start
         assert verdict(sched, mutate(records[0], "apc", rid, content="a green square"))["verdict"] == "FAIL"  # media
 
 

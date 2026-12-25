@@ -394,7 +394,7 @@ def resolve(req: dict, by: dict, render, media_sha: dict) -> dict:
     it (that option's start is then the larger one); else freeze refuses."""
     msgs = render_form(req["messages"], media_sha)
     me = render(msgs, req["tools"], True, req["thinking"])
-    opts, unwritable = [], []
+    opts, unwritable, reads = [], [], False
     for cand in req["expect_from"]:
         try:
             o = option(req, cand, by, render, media_sha, msgs, me)
@@ -403,7 +403,9 @@ def resolve(req: dict, by: dict, render, media_sha: dict) -> dict:
                 raise
             unwritable.append(e)
             continue
-        if o:
+        if o is READS_MEDIA:
+            reads = True
+        elif o:
             opts.append(o)
     for e in unwritable:
         if not any(o.get("cover", -1) >= e.pos for o in opts):
@@ -411,9 +413,12 @@ def resolve(req: dict, by: dict, render, media_sha: dict) -> dict:
     for o in opts:
         o.pop("cover", None)
     lu = [i for i, m in enumerate(msgs) if m["role"] == "user"][-1]
-    return {"options": opts, "tokens": len(me), "text_only": not any(variable(m) for m in req["messages"]),
+    return {"options": opts, "reads_media": reads, "tokens": len(me), "text_only": not any(variable(m) for m in req["messages"]),
             "last_user": at(render, req, msgs, boundary(render, msgs, lu, req["tools"], req["thinking"]),
                             "the last user turn")}
+
+
+READS_MEDIA = {"reads_media": True}      # the boundary exists, but the part after it holds a medium
 
 
 def option(req: dict, cand: list, by: dict, render, media_sha: dict, msgs: list, me: list) -> dict | None:
@@ -421,6 +426,9 @@ def option(req: dict, cand: list, by: dict, render, media_sha: dict, msgs: list,
     smsgs = render_form(src["messages"], media_sha)
     sids = render(smsgs, src["tools"], True, src["thinking"])
     o = {"source": src["rid"], "boundary": kind if kind != "anchor" else f"before user {cand[2]}"}
+
+    def reads_media(i):         # scope 5: a part that is read holds no medium, else the request is read from the start
+        return any(isinstance(m.get("content"), list) for m in req["messages"][i:])
     if kind == "prompt_end":
         p = lcp(me, sids)      # a regenerate: the whole earlier prompt; after a cancel: up to its re-tokenised tail
         if p < len(sids) - TOL:
@@ -433,6 +441,8 @@ def option(req: dict, cand: list, by: dict, render, media_sha: dict, msgs: list,
         p, svar = lcp(me, sids), [i for i, x in enumerate(src["messages"]) if variable(x)]
         if svar and msg_end(render, smsgs, svar[-1], src["tools"], src["thinking"]) > p:
             raise Refused(f"{req['rid']}: the prompt end of {src['rid']} has served content after it")
+        if reads_media(n):
+            return READS_MEDIA
         m = req["messages"][n]
         o.update(at=at(render, req, msgs, boundary(render, msgs, n + 1, req["tools"], req["thinking"]), "the kept end"),
                  carries=None if "carry" in m else m["content"],          # None: the arm's own answer, carried
@@ -442,6 +452,8 @@ def option(req: dict, cand: list, by: dict, render, media_sha: dict, msgs: list,
         pos = boundary(render, smsgs, ui, src["tools"], src["thinking"])
         if lcp(me, sids) < pos:
             return None
+        if reads_media(ui):
+            return READS_MEDIA
         o["at"] = at(render, req, msgs, pos, "the anchor")
     else:
         raise Refused(f"{req['rid']}: unknown boundary {kind!r}")
@@ -477,7 +489,7 @@ def cold_problems(rq: list, render, media_sha: dict) -> list:
     p, seen = [], {}
     for r in rq:
         me = render(render_form(r["messages"], media_sha), r["tools"], True, r["thinking"])
-        if not r["expect"]["options"] and not r["swap_before"]:
+        if not r["expect"]["options"] and not r["swap_before"] and not r["expect"]["reads_media"]:
             m = max([lcp(me, o) for o in seen.get(r["case"], [])] or [0])
             if m > COLD_SLACK:
                 p.append(f"{r['rid']}: expected cold but shares {m} tokens with an earlier request of its case")
