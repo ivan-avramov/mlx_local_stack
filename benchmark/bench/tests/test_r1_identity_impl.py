@@ -74,7 +74,8 @@ def test_make_arms_command_and_its_refusals(tmp_path, monkeypatch):
 
 def test_arm_shas_refuse_equal_gitlinks_and_foreign_base_pins(tmp_path):
     world = T.build_world(tmp_path)
-    same = argparse.Namespace(**T.sha_args(world, r1_vlm_sha=world["forks"]["mlx-vlm"][0]))
+    same = argparse.Namespace(**T.sha_args(world, r1_vlm_sha=world["forks"]["mlx-vlm"][0],
+                                              r1_serve_sha=world["forks"]["mlx-serve"][0]))
     with pytest.raises(R.Refused, match="equal today"):
         R.arm_shas(world["repo"], world["base"], same)
     foreign = argparse.Namespace(**T.sha_args(world, today_vlm_sha=world["forks"]["mlx-vlm"][1]))

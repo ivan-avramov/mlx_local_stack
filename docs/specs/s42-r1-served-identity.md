@@ -1,6 +1,6 @@
 # R1 served identity: does the release change what each served model answers?
 
-Version 0.4.3 (2026-12-22, designer, session 44; v0.4.3: a base that has `recertify_request` (every release since R1) serves its new ids, so its quoted count is its own new-id count; the instrument now also compares R1 with a later release; v0.4.2 (2026-12-18, session 42): panel round 2 (`reviews/s42/r1id-change-r2/`) — provenance of the instrument and its oracles; v0.4.1: the long fixture literal-free and a `quoted` fixture — the V smoke's long prompt quoted 66 special-token spellings, L55; v0.4: panel round 1 (`$STACK_WORKDIR/reviews/s42/r1id-change-r1/`) — served-code and configuration proof, a carry-over decision separate from the observed match; v0.3.1: a cache-hit fixture is never attributed (checker delivery 2); v0.3: verdicts judged per fixture, the tool-call digest, the task model's served path — checker delivery 1; v0.2: two full-length fixtures per model (C473); four-eyes LIGHT — a benchmark instrument, off the served data path; its verdicts
+Version 0.4.4 (2026-12-25, designer, session 45; v0.4.4: a candidate may move one fork alone, the arms then differ in exactly that gitlink; v0.4.3 (2026-12-22, session 44): a base that has `recertify_request` (every release since R1) serves its new ids, so its quoted count is its own new-id count; the instrument now also compares R1 with a later release; v0.4.2 (2026-12-18, session 42): panel round 2 (`reviews/s42/r1id-change-r2/`) — provenance of the instrument and its oracles; v0.4.1: the long fixture literal-free and a `quoted` fixture — the V smoke's long prompt quoted 66 special-token spellings, L55; v0.4: panel round 1 (`$STACK_WORKDIR/reviews/s42/r1id-change-r1/`) — served-code and configuration proof, a carry-over decision separate from the observed match; v0.3.1: a cache-hit fixture is never attributed (checker delivery 2); v0.3: verdicts judged per fixture, the tool-call digest, the task model's served path — checker delivery 1; v0.2: two full-length fixtures per model (C473); four-eyes LIGHT — a benchmark instrument, off the served data path; its verdicts
 decide which certifications carry over to the R1 bump). Authority: C468 (3), C469; template: `docs/specs/s37-m86-w4-served.md`
 (the M86 W4 served instrument, `benchmark/bench/m86_w4_served.py`); fixture policy after C77 / C84.
 
@@ -17,12 +17,12 @@ per model.
 ## Arms
 
 Two stack worktrees, each ONE local commit on the base (this repository's HEAD at freeze): `today` — gitlinks as the base pins
-them (`mlx-vlm` `4cd6fd40`, `mlx-serve` `19159d1`), nothing else; `r1` — both gitlinks to the release candidate (default
+them (`mlx-vlm` `4cd6fd40`, `mlx-serve` `19159d1`), nothing else; `r1` — the gitlinks to the release candidate, those that move (at least one) (default
 `mlx-vlm` `91c32f4b`, `mlx-serve` `1b1c4fe`: fork `main` with upstream MLX-VLM 0.8.4, M87 stage 1 and quoted-special-tokens
 delivery 1), nothing else. The registry file is byte-identical in both arms. The later special-token profiles change no clean
 prompt by construction (spec `s40-special-token-literals.md` criterion 2, proven on CPU by `recertify_request`); a candidate
 with them may be served as a further `r1` arm with the same fixtures. A proof step records the arms' git facts (one parent,
-exactly the two gitlinks differ) before any router starts. Each arm is served by a lean router as `m86_w4_served` does
+exactly the moved gitlinks differ) before any router starts. Each arm is served by a lean router as `m86_w4_served` does
 (`MLX_VLM_CACHE_SESSION_MAX=1`, no OWUI, `APC_ENABLED` absent, launched via `scripts/clean_agent_env.sh`, M50 ownership
 verified before any request, stopped via the arm's `scripts/stack_stop.sh`, `:8000` verified free between arms).
 

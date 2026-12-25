@@ -1,5 +1,6 @@
-"""R1 served identity instrument (spec `docs/specs/s42-r1-served-identity.md` v0.4.3; template `bench.m86_w4_served`).
+"""R1 served identity instrument (spec `docs/specs/s42-r1-served-identity.md` v0.4.4; template `bench.m86_w4_served`).
 
+v0.4.4: a candidate may move one fork alone; the arms then differ in exactly that gitlink.
 v0.4.3: the base of a later release (R1 and after) has recertify_request and serves its new ids; its quoted count is that.
 
 v0.4.2 (Provenance of the instrument and its oracles):
@@ -342,17 +343,21 @@ def base_gitlinks(repo: Path, base: str) -> dict:
     return {sub: W.git(["rev-parse", f"{base}:{sub}"], repo).strip() for sub, _ in SUBMODULES}
 
 
+def moved_links(today: dict, r1: dict) -> list:
+    """The gitlinks the r1-type arm moves."""
+    return sorted(sub for sub in r1 if r1[sub] != today[sub])
+
+
 def arm_shas(repo: Path, base: str, a) -> tuple[dict, dict]:
     """(today gitlinks = the base's own, verified to be the named today pins; r1 gitlinks resolved in the sibling forks).
-    Both gitlinks must differ between the arms."""
+    At least one gitlink must differ between the arms (v0.4.4: a change of one fork alone is a candidate too)."""
     today = base_gitlinks(repo, base)
     want = W.fork_shas(repo, a.today_vlm_sha, a.today_serve_sha)
     if today != want:
         raise Refused(f"the base pins {today}, not the named today forks {want}")
     r1 = W.fork_shas(repo, a.r1_vlm_sha, a.r1_serve_sha)
-    same = [sub for sub in r1 if r1[sub] == today[sub]]
-    if same:
-        raise Refused(f"r1 gitlink(s) {same} equal today's (exactly the two gitlinks must differ)")
+    if not moved_links(today, r1):
+        raise Refused("the r1 gitlinks equal today's (nothing to compare)")
     return today, r1
 
 
@@ -399,9 +404,9 @@ def cmd_make_arms(a) -> int:
     return EXIT_OK
 
 
-def arm_proof(wt: Path, arm: str, base: str, shas: dict, base_reg: bytes) -> dict:
+def arm_proof(wt: Path, arm: str, base: str, shas: dict, base_reg: bytes, moved: list) -> dict:
     """Git facts of one arm: clean, forks checked out as pinned, ONE parent = the base, the tree diff base -> arm exactly
-    nothing (today) or exactly the two gitlinks to the named shas (r1), the registry blob byte-identical to the base's."""
+    nothing (today) or exactly the `moved` gitlinks to the named shas (r1), the registry blob byte-identical to the base's."""
     pins = s34.arm_pins(wt)
     head = pins["head"]
     if pins["parents"] != [base]:
@@ -410,7 +415,7 @@ def arm_proof(wt: Path, arm: str, base: str, shas: dict, base_reg: bytes) -> dic
     if links != shas:
         raise Refused(f"{arm}: gitlinks {links} != {shas}")
     entries = W.diff_entries(wt, base, head)
-    want = [] if arm == TODAY else sorted(s for s, _ in SUBMODULES)
+    want = [] if arm == TODAY else moved
     if sorted(e["path"] for e in entries) != want:
         raise Refused(f"{arm}: the tree diff base -> arm is {sorted(e['path'] for e in entries)}, not exactly {want}")
     for e in entries:
@@ -427,14 +432,15 @@ def arm_proof(wt: Path, arm: str, base: str, shas: dict, base_reg: bytes) -> dic
 
 def prove(repo: Path, arms_dir: Path, base: str, today: dict, r1: dict, label: str) -> dict:
     base_reg = s34._blob(repo, base, REGISTRY)
-    arms = {TODAY: arm_proof((arms_dir / TODAY).resolve(), TODAY, base, today, base_reg),
-            label: arm_proof((arms_dir / label).resolve(), label, base, r1, base_reg)}
+    moved = moved_links(today, r1)
+    arms = {TODAY: arm_proof((arms_dir / TODAY).resolve(), TODAY, base, today, base_reg, moved),
+            label: arm_proof((arms_dir / label).resolve(), label, base, r1, base_reg, moved)}
     th, rh = arms[TODAY]["head"], arms[label]["head"]
     if th == rh:
         raise Refused(f"the two arms share a head {th[:12]}")
     cross = W.diff_entries((arms_dir / label).resolve(), th, rh)
-    if sorted(e["path"] for e in cross) != sorted(s for s, _ in SUBMODULES):
-        raise Refused(f"today -> {label} differs in {sorted(e['path'] for e in cross)}, not exactly the two gitlinks")
+    if sorted(e["path"] for e in cross) != moved:
+        raise Refused(f"today -> {label} differs in {sorted(e['path'] for e in cross)}, not exactly {moved}")
     import yaml  # lazy
     reg_models = [m["model"] for m in registry_models(yaml.safe_load(base_reg.decode("utf-8")))]
     return {"schema": SCHEMA_PROOF, "status": "ok", "at": s34.now(), "base": base, "r1_label": label,
