@@ -332,7 +332,7 @@ def test_INVAR_fourth_chat_displacing_nothing_is_void_not_pass(cap):
         d1["records"].append({"chat_id": sid, "kind": "chat", "tokens": 1})
         d1["kv_backings"] += 1
     g = gate(cap, f, rows_to=8)
-    assert g["verdict"] == "VOID" and any("displaced nothing" in s for s in g["voids"])
+    assert g["verdict"] == "VOID" and any("nothing was displaced" in s for s in g["voids"])
 
 
 def test_INVAR_missing_pool_facts_are_void_never_pass(cap):
