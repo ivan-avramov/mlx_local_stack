@@ -44,8 +44,22 @@ All four chats were held at once after D's first turn; A went when B's next turn
 root: in every window at most one layer is held twice. The smallest margin left of the 64 MiB is 63 MiB. The known positive, today's whole-cache restore, exceeds its bound by 1.1 to
 15.8 GB in every cell. The identity after a restore is not repeated here; the restores above show it.
 
-## Pending
+## The shipped route with APC off (criterion 5): IDENTICAL on all six served models
 
-The shipped route with APC off (criterion 5).
+`identity/verdict.json` (`bench.r1_identity`, `docs/specs/s42-r1-served-identity.md` v0.4.4, both arms from stack `175ace5df`): `mlx-vlm` `c522fa28` (as shipped) against `a6d6e282`,
+the same `mlx-serve` `370edb48`. 143 requests per arm in full (not smoke) runs: judging, code, long context, math, tools, and pictures on the four vision models. Reasoning, answer, tool
+calls, token counts and finish reason are equal in every request; every repeat is stable; the worker command lines are equal. The sensitivity control passes: the instrument sees a
+changed input on both arms. Level: the served response; token ids are not observed.
+
+| model | verdict |
+|---|---|
+| `Qwen3.8-27B-Fable-Distill-OptiQ-4.5bpw-mixed` | IDENTICAL |
+| `Ornith-1.0-35B-mlx-uniform-4bit` | IDENTICAL |
+| `Qwen3.8-27B-mlx-uniform-4bit` | IDENTICAL |
+| `Qwen3.6-27B-Opus-Distill-OptiQ-4bit` | IDENTICAL |
+| `NVIDIA-Nemotron-3.5-Lightning-30B-A3B-4bit` | IDENTICAL |
+| `mlx-community/Qwen2.5-1.5B-Instruct-4bit` (task model) | IDENTICAL |
+
+The fixture file (sha256 `ea055946...`, bound in the verdict) quotes corpus text and source verbatim and goes to `evidence` with the raw answers.
 
 Raw records: the `evidence` branch, with this session's harvest.
