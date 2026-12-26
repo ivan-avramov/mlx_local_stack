@@ -1,9 +1,9 @@
-# Handoff — 2026-12-26 (session 45: M87 stage 2 SHIPPED and pushed; next M87 stage 3)
+# Handoff — 2026-12-26 (session 46, first half: the slow prefills traced to the animated wallpaper, the workdir cleaned up; next M87 stage 3)
 
 THE one handoff. Read this, then `docs/PLAN.md` row **M87**, then `docs/open-questions.md` top entries (newest first, down to
 C494). Model names: FULL registry names. Review rounds: 3 per artifact, then the open findings go to the operator AS A TABLE
 (one row per finding, rec + counterpoint). A finding that relaxes a requirement goes to the operator, never inside a lead call.
-In-session ids never enter records (C445); designer lead calls use `L<n>`. Decisions: next **C506**; lead calls next **L82**.
+In-session ids never enter records (C445); designer lead calls use `L<n>`. Decisions: next **C507**; lead calls next **L84**.
 Standing authority C394 / C398 / C400 / C401 / C403: practical quality, decide within authority as recorded lead calls, every
 push needs its own word (asked in that turn), and so does a stack bump on `main`.
 
@@ -51,10 +51,11 @@ Side queue: record the macOS version in the provenance and refuse a capacity run
 
 0. Session start: show the operator the plan overview first (the map above, the current phase expanded into steps) and wait for the go. Homebrew is usually upgraded between sessions: check the tg2 Gradle
    baseline (C360) and `bench.stack_lanes status`.
-1. **Long prefills are 20 to 30 % slower than in early December, on the shipped route too (L81; cause unknown).** Settle it before any timing of stage 3: the operator restarts the box;
-   one 240K prefill on the shipped stack; near 690 s it was the box, near 870 s compare the fork before R1 (`4cd6fd40`) with `main`. Writing the specification does not wait for it.
+1. **After the restart: one more 240K prefill** (`zsh $STACK_WORKDIR/l81/leg.sh l81-after-restart`, in its own session; about 16 minutes; it refuses a busy idle GPU). With the animated wallpaper off it took 727 s
+   against 863 to 879 s on 2026-12-22 (L82, `benchmark/results/r1/capacity/s46/`). At or below about 730 s: L81 is closed, go on. Clearly slower: compare the fork before R1 (`4cd6fd40`) with `main`.
+   Then the two leaks of files (L83), tests first: the Docker test's folders, and the opencode snapshots of finished runs, by a step after harvest.
 2. The weekly serial reference (S37-P49) is due about 2026-12-29: last run 2026-12-22 (L68). About 4.6 h, quiet box, not across local midnight.
-3. M87 stage 3: write its specification (umbrella `docs/specs/m87-apc-retire-legacy.md`, stage 3) and bring it to the operator. It must take up:
+3. M87 stage 3: write its specification (umbrella `docs/specs/m87-apc-retire-legacy.md`, stage 3) and bring it to the operator. Ruled (C506): the first pick is certified in full, every other served model passes stage 2's comparison before it is switched; the joint-decoding repair comes FIRST; the 64 GB target is a memory budget on this 128 GB box, said so in the README. The umbrella still says "across users never" (C435 changed it): correct it with the specification. It must take up:
    - L79's known limit: requests decoded together on a TurboQuant cache are charged 3N − 2 full-length caches (about 20 GB for two on `Qwen3.8-27B-Fable-Distill-OptiQ-4.5bpw-mixed`, 35 GB for three), so a third waits under 45 GB. The repair is a filter and a join in place in `turboquant.py`.
    - R6: prefill and decode speed under the pool's allocator limit (`docs/specs/s44-m87-s2-parity.md`, "Not in this stage"); do it after L81. And L79's list of residuals.
    - Defaults, switch cost and memory per setting, the 64 GB target included (C430); from them the README's per-scenario table (C434), a draft today.
@@ -64,14 +65,15 @@ Side queue: record the macOS version in the provenance and refuse a capacity run
 
 ## Open for the operator
 
-- Restart the box before step 1 of NEXT.
-- Remove the four old gate leftovers (10 GB, last section).
+- Restart the box before step 1 of NEXT, with a still wallpaper (never an animated one: L82).
 
 ## Worktrees and scratch (each: resolution)
 
 - `$STACK_WORKDIR/m87s2/`: briefs, reports, run queues and logs of stage 2, harvested; its code copies are removed. Keep `runs/forkgate.sh`, `runs/stackgate.sh`, `runs/stackdep.sh` (gates in turn, and the fork-dependent stack tests; `dep.par` / `dep.ser` list them, split `dep.ser` to go faster), `watchf.sh`, `runs/harvest_list.py`; the rest goes when stage 3 starts.
 - `$STACK_WORKDIR/upstream-pr/`: the checkout behind #3054 to #3057; remove when they close.
-- `$STACK_WORKDIR/gate/scratch/`: four leftovers of interrupted gates of earlier sessions (10 GB: `mlx-vlm-63000eb46ba2-…`, `stack-67908a4b33eb-…`, `stack-acaca05cc2f1-…`, `stack-fe34c98d548a-…`); remove on the operator's word.
+- `$STACK_WORKDIR/l81/`: the prefill launcher (`leg.sh`), and the scripts and logs of the clean-up (L83). Remove when L81 is closed.
+- `$STACK_WORKDIR/fe-*`: only briefs, reports, reviews and `saved/` (patches, untracked files and unpublished commits of the removed checkouts) are left.
+- `$STACK_WORKDIR/m76/` (about 1 million files) and `opencode_transcripts/` (0.7 million; `bench.stl_recert` reads it): run records, not yet checked against `evidence`; keep until they are.
 - `$STACK_WORKDIR/r1id/arms3/{today,r1}` (archived): `bench.stl_recert` reads them by default. Keep until the next release.
 - Older, due: `c485/`, `c493/` (reviews and logs of shipped work), `sync-s44/`, `gate-s43/` (their launch scripts are superseded by the three above), the four-eyes dirs `fe-*` up to session 43. Look inside before removing.
 - `mlx-vlm` branch `s37/main-merge-unload-fix`: keep (S37-P20 cites `0cce75c2`; a fork has no pushable archive refs).
