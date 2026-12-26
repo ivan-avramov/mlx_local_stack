@@ -55,10 +55,9 @@ idle chats and incremental restore, then per-user isolation, and the legacy path
 2. **Multi-chat single-user parity** (fork): content routing, memory-budget retention, vision salt, ring / rewind, replay, cancel,
    swap clears all caches. Acceptance: a parity suite — N interleaved chats (incl. edited history, branch, image turn, tool turn,
    cancel mid-stream) — outputs identical to the legacy path; reuse (`cached_tokens`) ≥ legacy's per request.
-3. **Certify V on APC** (S34-P8 instrument + an APC phase) + capacity; memory thresholds revisited (incl. the 64 GB target).
+3. **Certify on APC** (`docs/specs/s46-m87-s3-certify.md`, C506): the join / leave memory peak of requests decoded together repaired first; speed under the pool's allocator limit; the first pick certified in full, every other served chat model by stage 2's comparison; memory settings and defaults revisited (the 64 GB target as a 45 GB budget on this box).
 4. **Switch** the daily driver, bench routers, harness readers and AGENTS to APC (one commit set; operator's word).
-5. **Multi-user:** tenant from an authenticated principal, forwarded by the router; serial path accepts per-request tenants;
-   isolation tests (no cross-tenant hit, timing included where measurable).
+5. **Two users, a smoke** (C435): shared-prefix hits, no content of one user in the other's answers. Isolation per user stays a possible later setting (the cache key keeps an empty tenant slot).
 6. **Retire legacy:** caller inventory empty; the legacy path unreachable in every supported mode; code removed from the fork.
 
 ## Rulings on the v0.1 open questions (C428, C429)
@@ -72,10 +71,10 @@ Vocabulary (C429): **hot** = full preallocated floor resident, ready; **warm** =
    or a cold one started). Warm chats share a budget, LRU beyond it (warm → cold). Total resident (weights + MTP head + hot floor
    + warm store + working set) < 45 GB on a 64 GB box; warm store up to ≈ 10 GB where that headroom allows. The budget is
    configurable (bytes), bounded by the 45 GB total; stage 3 measures switch cost and memory per setting and revisits the defaults.
-3. **Prefix sharing:** within one user yes; across users never (tenant salt).
+3. **Prefix sharing:** within one user and across users (C435 replaced "across users never"); the empty tenant slot in the key remains.
 4. **Legacy during stages 1–4:** the shipped default until stage 4's switch; removed at stage 6.
 5. **Model-swap session-clear bug:** fixed now (fork, test-first, S36-P12), ahead of stage 2.
 
 ## Non-goals
 
-Disk-backed APC, distributed workers, batched (continuous-batching) serving, changing V's sampling or certification.
+Disk-backed APC, distributed workers, fast parallel decoding of several chats (its own item after stage 5, see stage 3's "Not in this stage"), changing V's sampling or certification.
