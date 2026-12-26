@@ -121,6 +121,13 @@ MLX_VLM_FORK_SCAN_EXCEPTIONS = {
     "3f57bddf35941c19143fb7599690535cd1888858": "fa1906a18351d65c7e039ff9dac6ec81a1d969875e36a61a0ed2742a293640f2",
     "ac0df5cf8c7862c6c5b74d5456d99309467f5580": "dc103f970f1ae1493538a5ddaa951bcb2ca3d6bca6813738d5d68b11eec1b7a3",
     "b96f5430fc84e7b47a8d87dc5cfabe403383f9d3": "666b14b7d27fda7c2fe797fe040beb66b485c261b6af37f703b533e463df3cb9",
+    # M87 stage 2: a variable in two checker's tests (code false positives, no PII).
+    "0ccda400b2b60dd7f02c5996dccfd71560b07d74": "f6ea72f20709f5c940e9b92b172ca724d1de437059d38cd2d6fbc00b8198fbc1",
+    "2ade551b400e22e04d269cf0130652ff731989a6": "1b0c7f2991403b76d9e5cf2f6aafe9cd702eb35a8b97dd27fe4c671e39ccadca",
+}
+# The stack's own commits, same rule: a constant in a test (M87 stage 2, no PII).
+STACK_SCAN_EXCEPTIONS = {
+    "25d8a52e97af7839336e6ca0734136aa93651993": "a59fba27ff3815ac14ce0501fd02473a9951c4f71f5a0a2b4c2fb2ca4bc44062",
 }
 AUDITS = ("check_upstream_parity.py", "check_upstream_symbols.py", "check_upstream_deletions.py", "check_fork_markers.py",
           "check_dead_helpers.py", "check_body_divergence.py", "check_upstream_registries.py", "check_call_arguments.py")
@@ -1586,6 +1593,8 @@ def check_lines(repo, repo_dir, remote, lines, *, gate_dir, digest_for, forks=No
         exceptions = None
         if repo == "mlx-vlm" and remote == "origin" and remote_url in MLX_VLM_ORIGIN_URLS:  # C470: every origin ref
             exceptions = {**MLX_VLM_UPSTREAM_SCAN_EXCEPTIONS, **MLX_VLM_FORK_SCAN_EXCEPTIONS}
+        elif repo == "stack" and remote == "origin" and identity(remote_url) == "stack":
+            exceptions = STACK_SCAN_EXCEPTIONS
         ref_out += _scan(repo_dir, introduced(repo_dir, remote, sha, exclude_evidence=remote_ref != EVIDENCE_REF),
                          naming=not evidence, exceptions=exceptions)
         if repo == "stack" and remote_ref.startswith("refs/tags/"):

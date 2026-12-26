@@ -17,7 +17,7 @@ from bench import modelnames, piicheck
 
 CURRENT_POLICY = "d" * 64
 SSH_ORIGIN = "git@github.com:ivan-avramov/mlx-vlm"
-APPROVED_FORK_COMMITS = {  # C470 + C477 + the C484 sync: exactly these eight, nothing else
+APPROVED_FORK_COMMITS = {  # C470 + C477 + the C484 sync + M87 stage 2: exactly these ten, nothing else
     "274a5fe0c2944f1549af219836809e2eaeb8e627",
     "f98644e5668d8721523d43b23a997117f2eed024",
     "df2439f0bc85a304746d9cc0468272e358cfc307",
@@ -26,7 +26,10 @@ APPROVED_FORK_COMMITS = {  # C470 + C477 + the C484 sync: exactly these eight, n
     "3f57bddf35941c19143fb7599690535cd1888858",  # C484 sync: the v0.8.6 merge (five)
     "ac0df5cf8c7862c6c5b74d5456d99309467f5580",  # C484 sync: review fixes (four)
     "b96f5430fc84e7b47a8d87dc5cfabe403383f9d3",  # C484 sync: review fixes (two)
+    "0ccda400b2b60dd7f02c5996dccfd71560b07d74",  # M87 stage 2: a variable in a checker's test (two)
+    "2ade551b400e22e04d269cf0130652ff731989a6",  # M87 stage 2: the same variable (three)
 }
+APPROVED_STACK_COMMITS = {"25d8a52e97af7839336e6ca0734136aa93651993"}  # M87 stage 2: a constant in a test (one)
 
 
 def _git(cwd, *args):
@@ -195,3 +198,30 @@ def test_shipped_fingerprints_match_the_real_commits_findings_today():
         findings = _findings(fork, sha)
         assert findings, sha
         assert G.MLX_VLM_FORK_SCAN_EXCEPTIONS[sha] == _fingerprint(findings), sha
+
+
+def test_the_stacks_own_exceptions_are_exactly_the_approved_commits_and_match_todays_scan():
+    assert set(G.STACK_SCAN_EXCEPTIONS) == APPROVED_STACK_COMMITS
+    root = Path(G.__file__).resolve().parents[2]
+    for sha in sorted(APPROVED_STACK_COMMITS):
+        findings = _findings(root, sha)
+        assert findings and all(" naming: " in f for f in findings), sha
+        assert G.STACK_SCAN_EXCEPTIONS[sha] == _fingerprint(findings), sha
+
+
+STACK_ORIGIN = "git@github.com:ivan-avramov/mlx_local_stack.git"
+
+
+@pytest.mark.parametrize("overrides, passes", [
+    ({"repo": "stack", "url": STACK_ORIGIN}, True),
+    ({"repo": "stack", "url": STACK_ORIGIN, "remote": "other"}, False),
+    ({"repo": "stack", "url": "https://example.invalid/ivan-avramov/mlx_local_stack.git"}, False),
+    ({"repo": "stack", "url": None}, False),
+    ({"repo": "mlx-vlm"}, False),
+])
+def test_a_stack_exception_applies_to_the_stacks_canonical_origin_only(case, monkeypatch, overrides, passes):
+    monkeypatch.setattr(G, "MLX_VLM_FORK_SCAN_EXCEPTIONS", {}, raising=False)
+    monkeypatch.setattr(G, "STACK_SCAN_EXCEPTIONS", {case["ours"]: _fingerprint(case["findings"])}, raising=False)
+    _receipt(case, case["ours"], repo=overrides["repo"])
+    left = [x for x in _check(case, case["ours"], **overrides) if " naming: " in x]
+    assert left == ([] if passes else case["findings"])
