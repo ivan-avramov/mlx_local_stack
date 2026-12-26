@@ -1,5 +1,7 @@
 # M87 — retire the legacy session cache in favour of APC (one user, many chats; then many users)
 
+**Status 2026-12-26:** stage 1 DONE (L48), stage 2 DONE and shipped with APC off (C505, L80); stage 3 is next.
+
 Version 0.2 (2026-12-10, designer, S36: the open questions answered by C428 / C429; four-eyes STRICT per stage). v0.1 2026-12-09. Rulings:
 C428, C429, C430, C423, C424 (lazy shrink + incremental restore on APC), operator 2026-12-09 ("single user but having multiple chats … I do also
 want to support multiple users"). Inventory input: `docs/specs/m87-0-inventory.md` (search agent's map, designer spot-checks).

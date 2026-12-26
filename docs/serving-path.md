@@ -30,6 +30,8 @@ Per-model `generation_defaults` in `main_models.yaml` → mlx-serve forwards it 
 
 ### Dedicated single-principal APC worker (instructions only — no launcher, no service)
 
+**Correction 2026-12-26 (M87 stages 1 and 2, L80):** the text below describes `348379f4d`. Since `mlx-vlm` `c978de9a` serial APC also serves chats with pictures, audio and video, keeps several chats under one memory limit (`apc_max_hot`, `apc_memory_limit_gb`), and was measured through mlx-serve against the shipped cache. It is still off everywhere: stage 3 certifies it, stage 4 switches (operator's word).
+
 Serial text APC (`mlx-vlm` `348379f4d`, see [serial APC ownership notes](../src/mlx-vlm/docs/serial-apc-ownership.md)) is a candidate isolated validation profile on the **existing direct MLX-VLM worker**; the stack integration profile is **awaiting runtime qualification**. It is used never through `runserver.sh`, the managed router or any shared client path:
 
 - Launch `python -m mlx_vlm.server` by hand, bound to `127.0.0.1`, with a **required bearer token** supplied only through the private worker environment (`MLX_VLM_SERVER_API_KEY`, from a private source; never `--api-key`, so it stays out of process arguments, and never written to a file in this repo or to logs). The token establishes the deployment boundary; the tenant label is only a cache namespace.

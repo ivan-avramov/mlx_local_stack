@@ -251,6 +251,8 @@ box; vision graft + logit check is minutes.
   says 4-bit, weights are ~8-bit) — check `effective_bits` before trusting a name.
 - Public `oQ*`/`omlx` quant families are a DIFFERENT quantizer from this repo's `mlx_optiq` —
   do not read one as if it were ours.
+- Check that the model's position ids and attention masks depend on the tokens and the media alone. The
+  chat cache (APC) does not key on them; a model that breaks this must not run with APC (C503, L79).
 - A `role: main` entry with no `family` fails `configgen check` loudly; a `presentation` block
   missing any of `role/display_name/context/output` does too.
 

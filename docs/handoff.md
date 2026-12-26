@@ -3,7 +3,7 @@
 THE one handoff. Read this, then `docs/PLAN.md` row **M87**, then `docs/open-questions.md` top entries (newest first, down to
 C494). Model names: FULL registry names. Review rounds: 3 per artifact, then the open findings go to the operator AS A TABLE
 (one row per finding, rec + counterpoint). A finding that relaxes a requirement goes to the operator, never inside a lead call.
-In-session ids never enter records (C445); designer lead calls use `L<n>`. Decisions: next **C506**; lead calls next **L81**.
+In-session ids never enter records (C445); designer lead calls use `L<n>`. Decisions: next **C506**; lead calls next **L82**.
 Standing authority C394 / C398 / C400 / C401 / C403: practical quality, decide within authority as recorded lead calls, every
 push needs its own word (asked in that turn), and so does a stack bump on `main`.
 
@@ -30,7 +30,7 @@ start_new_session=True)`), never `nohup … &` (L63). A resumed session must run
 | 5 | Multi-user: tenants, isolation | |
 | 6 | Retire the legacy cache | |
 
-Side queue: C458 test timers, the L40 naming-parser hardening, instrument hardening (L47 / L49), a snapshot-completeness guard (L56), capture every agentic request body at server ingress in future runs
+Side queue: record the macOS version in the provenance and refuse a capacity run on a busy idle GPU (L81), C458 test timers, the L40 naming-parser hardening, instrument hardening (L47 / L49), a snapshot-completeness guard (L56), capture every agentic request body at server ingress in future runs
 (L64), the criterion-2 driver's `literal_token_index` mislabel (L65 residual), a sorted `run`-time readout (L65 residual), the `mlx-vlm` folder `tests_cpu` (102 of its 137 tests fail on the shipped
 `main` too, mostly names its hand-made modules lack; no gate runs it: repair or retire it).
 
@@ -43,27 +43,35 @@ Side queue: C458 test timers, the L40 naming-parser hardening, instrument harden
 
 ## State
 
+- The upstream project moved to `Neywa-Labs/mlx-vlm`: point the fork's `upstream` remote there at the next sync (last synced `aaa362c0`).
+
 - `origin/main` holds `5f64b59aa` (gate PASS) plus records, pinning the fork mains `mlx-vlm` `c978de9a` and `mlx-serve` `370edb48`.
 
 ## NEXT (in order)
 
 0. Session start: show the operator the plan overview first (the map above, the current phase expanded into steps) and wait for the go. Homebrew is usually upgraded between sessions: check the tg2 Gradle
    baseline (C360) and `bench.stack_lanes status`.
-1. M87 stage 3: write its specification (umbrella `docs/specs/m87-apc-retire-legacy.md`, stage 3) and bring it to the operator. It must take up:
+1. **Long prefills are 20 to 30 % slower than in early December, on the shipped route too (L81; cause unknown).** Settle it before any timing of stage 3: the operator restarts the box;
+   one 240K prefill on the shipped stack; near 690 s it was the box, near 870 s compare the fork before R1 (`4cd6fd40`) with `main`. Writing the specification does not wait for it.
+2. The weekly serial reference (S37-P49) is due about 2026-12-29: last run 2026-12-22 (L68). About 4.6 h, quiet box, not across local midnight.
+3. M87 stage 3: write its specification (umbrella `docs/specs/m87-apc-retire-legacy.md`, stage 3) and bring it to the operator. It must take up:
    - L79's known limit: requests decoded together on a TurboQuant cache are charged 3N − 2 full-length caches (about 20 GB for two on `Qwen3.8-27B-Fable-Distill-OptiQ-4.5bpw-mixed`, 35 GB for three), so a third waits under 45 GB. The repair is a filter and a join in place in `turboquant.py`.
-   - R6 (measured in stage 3, C459) and L79's list of residuals.
+   - R6: prefill and decode speed under the pool's allocator limit (`docs/specs/s44-m87-s2-parity.md`, "Not in this stage"); do it after L81. And L79's list of residuals.
+   - Defaults, switch cost and memory per setting, the 64 GB target included (C430); from them the README's per-scenario table (C434), a draft today.
+   - The reused prefix written by the verify path (L14, `docs/specs/s38-m86-w4-c1-crossing.md`): not reachable on the shipped route, reachable on APC.
    - The certification state: the pick is certified on the legacy route; stage 3 decides what carries over by identity and what is run again.
-2. The side queue below fills idle GPU and review time.
+4. The side queue above fills idle GPU and review time.
 
 ## Open for the operator
 
-- None.
+- Restart the box before step 1 of NEXT.
+- Remove the four old gate leftovers (10 GB, last section).
 
 ## Worktrees and scratch (each: resolution)
 
 - `$STACK_WORKDIR/m87s2/`: briefs, reports, run queues and logs of stage 2, harvested; its code copies are removed. Keep `runs/forkgate.sh`, `runs/stackgate.sh`, `runs/stackdep.sh` (gates in turn, and the fork-dependent stack tests; `dep.par` / `dep.ser` list them, split `dep.ser` to go faster), `watchf.sh`, `runs/harvest_list.py`; the rest goes when stage 3 starts.
 - `$STACK_WORKDIR/upstream-pr/`: the checkout behind #3054 to #3057; remove when they close.
-- `$STACK_WORKDIR/reviews/s45/scan-exceptions-r1/checkout`: a clone; remove any time.
+- `$STACK_WORKDIR/gate/scratch/`: four leftovers of interrupted gates of earlier sessions (10 GB: `mlx-vlm-63000eb46ba2-…`, `stack-67908a4b33eb-…`, `stack-acaca05cc2f1-…`, `stack-fe34c98d548a-…`); remove on the operator's word.
 - `$STACK_WORKDIR/r1id/arms3/{today,r1}` (archived): `bench.stl_recert` reads them by default. Keep until the next release.
 - Older, due: `c485/`, `c493/` (reviews and logs of shipped work), `sync-s44/`, `gate-s43/` (their launch scripts are superseded by the three above), the four-eyes dirs `fe-*` up to session 43. Look inside before removing.
 - `mlx-vlm` branch `s37/main-merge-unload-fix`: keep (S37-P20 cites `0cce75c2`; a fork has no pushable archive refs).
