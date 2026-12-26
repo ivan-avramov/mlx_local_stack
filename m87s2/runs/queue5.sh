@@ -1,0 +1,7 @@
+#!/bin/zsh
+# acceptance smoke of the instrument, then the whole reference arms (legacy, old) of the parity run, both models
+cd $STACK_WORKDIR/m87s2; until grep -q ALLDONE runs/queue4.log; do sleep 3; done
+O=Ornith-1.0-35B-mlx-uniform-4bit; V=Qwen3.8-27B-Fable-Distill-OptiQ-4.5bpw-mixed
+go() { n=$1; shift; python3 run-arm.py p1/$n $STACK_WORKDIR/m87s2/tool run "$@" --out $STACK_WORKDIR/m87s2/runs/p1/$n.json; until grep -q END $STACK_WORKDIR/m87s2/runs/p1/$n.status 2>/dev/null; do sleep 2; done; echo "$n $(tail -1 $STACK_WORKDIR/m87s2/runs/p1/$n.status)"; tail -1 $STACK_WORKDIR/m87s2/runs/p1/$n.status | grep -q 'rc=0' }
+go smoke-legacy-ornith --arm legacy --arm-worktree $STACK_WORKDIR/m87s2/arms/legacy --model $O --schedule $STACK_WORKDIR/m87s2/runs/p1/ornith.json --cases alt,tool,image_swap && go old-ornith --arm old --arm-worktree $STACK_WORKDIR/m87s2/arms/old --model $O --schedule $STACK_WORKDIR/m87s2/runs/p1/ornith.json --cases image_swap && go old-v --arm old --arm-worktree $STACK_WORKDIR/m87s2/arms/old --model $V --schedule $STACK_WORKDIR/m87s2/runs/p1/v.json --cases image_swap && echo SMOKEDONE && go legacy-ornith --arm legacy --arm-worktree $STACK_WORKDIR/m87s2/arms/legacy --model $O --schedule $STACK_WORKDIR/m87s2/runs/p1/ornith.json && go legacy-v --arm legacy --arm-worktree $STACK_WORKDIR/m87s2/arms/legacy --model $V --schedule $STACK_WORKDIR/m87s2/runs/p1/v.json
+echo "ALLDONE rc=$?"

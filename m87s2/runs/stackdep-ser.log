@@ -1,0 +1,68 @@
+.................................................................s..s... [  4%]
+.......F................................................................ [  8%]
+........................................................................ [ 12%]
+........................................................................ [ 16%]
+........................................................................ [ 20%]
+........................................................................ [ 24%]
+........................................................................ [ 28%]
+........................................................................ [ 32%]
+........................................................................ [ 36%]
+........................................................................ [ 40%]
+........................................................................ [ 45%]
+........................................................................ [ 49%]
+........................................................................ [ 53%]
+........................................................................ [ 57%]
+........................................................................ [ 61%]
+........................................................................ [ 65%]
+........................................................................ [ 69%]
+........................................................................ [ 73%]
+........................................................................ [ 77%]
+........................................................................ [ 81%]
+........................................................................ [ 86%]
+........................................................................ [ 90%]
+........................................................................ [ 94%]
+........................................................................ [ 98%]
+..............................                                           [100%]
+=================================== FAILURES ===================================
+_____ test_the_frozen_runner_and_serving_pin_identities_of_the_base_commit _____
+
+    def test_the_frozen_runner_and_serving_pin_identities_of_the_base_commit():
+        for rel, sha in S.FROZEN_RUNNERS.items():
+            assert S.sha256_file(S.REPO / rel) == sha, rel
+        paths = tuple(S.BASE_GITLINKS)
+    
+        def links_at(ref):
+            rows = subprocess.check_output(["git", "ls-tree", ref, *paths], cwd=S.REPO, text=True)
+            return {path: sha for mode, kind, sha, path in (row.split() for row in rows.splitlines())
+                    if (mode, kind) == ("160000", "commit")}
+    
+        assert links_at(S.BASE_STACK_COMMIT) == S.BASE_GITLINKS
+        head = links_at("HEAD")
+        assert set(head) == set(paths)
+        rows = subprocess.check_output(["git", "ls-files", "-s", *paths], cwd=S.REPO, text=True)
+        index = {path: sha for mode, sha, stage, path in (row.split() for row in rows.splitlines())
+                 if (mode, stage) == ("160000", "0")}
+        assert index == head
+        for path, sha in head.items():
+            checkout = S.REPO / path
+            assert Path(subprocess.check_output(["git", "rev-parse", "--show-toplevel"], cwd=checkout, text=True).strip()) == checkout
+>           assert subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=checkout, text=True).strip() == sha
+E           AssertionError: assert 'c978de9ab3e6...0081c87da1038' == 'c522fa288a8c...297dc4bd2b3a0'
+E             
+E             - c522fa288a8cd1a4c1e7593ed82297dc4bd2b3a0
+E             + c978de9ab3e6b90f9d324b38b400081c87da1038
+
+bench/tests/test_b2_frozen_s0_support.py:340: AssertionError
+=============================== warnings summary ===============================
+<frozen importlib._bootstrap>:488
+  <frozen importlib._bootstrap>:488: DeprecationWarning: builtin type SwigPyPacked has no __module__ attribute
+
+<frozen importlib._bootstrap>:488
+  <frozen importlib._bootstrap>:488: DeprecationWarning: builtin type SwigPyObject has no __module__ attribute
+
+-- Docs: https://docs.pytest.org/en/stable/how-to/capture-warnings.html
+=========================== short test summary info ============================
+SKIPPED [1] bench/tests/test_b2_frozen_s0_support.py:135: baseline-only: C221 requires picks / --models after the B2 base
+SKIPPED [1] bench/tests/test_b2_frozen_s0_support.py:183: baseline-only: C221 requires picks / --models after the B2 base
+1 failed, 1755 passed, 2 skipped, 2 warnings in 2870.16s (0:47:50)
+sys:1: DeprecationWarning: builtin type swigvarlink has no __module__ attribute
