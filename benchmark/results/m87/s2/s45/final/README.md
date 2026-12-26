@@ -1,6 +1,6 @@
 # M87 stage 2: the final build (2026-12-25 UTC)
 
-Fork `mlx-vlm` `ece0a94f` (branch `m87/stage2`, not pushed); `a6d6e282` adds tests and one comment, the branch head `4e9f6547` changes two test files. Criteria: `docs/specs/s44-m87-s2-parity.md` v0.8; instrument
+Fork `mlx-vlm` `ece0a94f` (branch `m87/stage2`, not pushed); `a6d6e282` adds tests and one comment, `4e9f6547` and the branch head `c978de9a` change test files only. Criteria: `docs/specs/s44-m87-s2-parity.md` v0.8; instrument
 `bench.m87_s2_served` at `96ae396d1`, measuring spec `docs/specs/s45-m87-s2-measure.md` v0.8. Limit 45 GB, deployed sampling, fixed seeds, the schedules and shipped-cache records of `../slice-b/`.
 
 ## Parity with the shipped cache (criterion 2): PASS on both models
