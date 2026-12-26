@@ -1,9 +1,9 @@
-# Handoff — 2026-12-26 (session 46, first half: the slow prefills traced to the animated wallpaper, the workdir cleaned up; next M87 stage 3)
+# Handoff — 2026-12-26 (session 46: the slow prefills traced to the animated wallpaper, the workdir cleaned up; M87 stage 3 has its Go, part A and the measuring tools are being built)
 
 THE one handoff. Read this, then `docs/PLAN.md` row **M87**, then `docs/open-questions.md` top entries (newest first, down to
 C494). Model names: FULL registry names. Review rounds: 3 per artifact, then the open findings go to the operator AS A TABLE
 (one row per finding, rec + counterpoint). A finding that relaxes a requirement goes to the operator, never inside a lead call.
-In-session ids never enter records (C445); designer lead calls use `L<n>`. Decisions: next **C507**; lead calls next **L85**.
+In-session ids never enter records (C445); designer lead calls use `L<n>`. Decisions: next **C508**; lead calls next **L86**.
 Standing authority C394 / C398 / C400 / C401 / C403: practical quality, decide within authority as recorded lead calls, every
 push needs its own word (asked in that turn), and so does a stack bump on `main`.
 
@@ -25,7 +25,7 @@ start_new_session=True)`), never `nohup … &` (L63). A resumed session must run
 |---|---|---|
 | 1 | Release R1, the upstream sync, the idle-watcher fix, batches by sampling settings, images / video / audio in chats | DONE — landed and pushed (C482, C489, C486, C485, C492, C493, C495) |
 | 2 | M87 stage 2 — APC matches the shipped cache for one user with several chats | DONE — landed and pushed (C500 to C505, L74 to L80) |
-| **3** | **M87 stage 3 — certify `Qwen3.8-27B-Fable-Distill-OptiQ-4.5bpw-mixed` on APC; capacity and memory settings revisited (the 64 GB target included)** | **◀ next: the specification** |
+| **3** | **M87 stage 3 — certify `Qwen3.8-27B-Fable-Distill-OptiQ-4.5bpw-mixed` on APC; capacity and memory settings revisited (the 64 GB target included)** | **◀ building: `docs/specs/s46-m87-s3-certify.md` v0.2 (Go: C507)** |
 | 4 | Switch the daily driver, the benchmark routers, the harness readers and AGENTS to APC (operator's word) | |
 | 5 | Multi-user: tenants, isolation | |
 | 6 | Retire the legacy cache | |
@@ -52,14 +52,10 @@ Side queue: record the macOS version in the provenance and refuse a capacity run
 0. Session start: show the operator the plan overview first (the map above, the current phase expanded into steps) and wait for the go. Homebrew is usually upgraded between sessions: check the tg2 Gradle
    baseline (C360) and `bench.stack_lanes status`.
 1. The slow prefills are settled (L84: 688 s after the restart; it was the state of the box).
-   Still to build: the two leaks of files (L83), tests first: the Docker test's folders, and the opencode snapshots of finished runs, by a step after harvest.
+   Leaks of files (L83): the Docker test's folders are fixed (`dd3ce602b`, not pushed: it needs a gate); still to build: a step after harvest that removes the opencode snapshots of finished runs (after the tg1 tool lands, it touches the same code).
 2. The weekly serial reference (S37-P49) is due about 2026-12-29: last run 2026-12-22 (L68). About 4.6 h, quiet box, not across local midnight.
-3. M87 stage 3: write its specification (umbrella `docs/specs/m87-apc-retire-legacy.md`, stage 3) and bring it to the operator. Ruled (C506): the first pick is certified in full, every other served model passes stage 2's comparison before it is switched; the joint-decoding repair comes FIRST; the 64 GB target is a memory budget on this 128 GB box, said so in the README. The umbrella still says "across users never" (C435 changed it): correct it with the specification. It must take up:
-   - L79's known limit: requests decoded together on a TurboQuant cache are charged 3N − 2 full-length caches (about 20 GB for two on `Qwen3.8-27B-Fable-Distill-OptiQ-4.5bpw-mixed`, 35 GB for three), so a third waits under 45 GB. The repair is a filter and a join in place in `turboquant.py`.
-   - R6: prefill and decode speed under the pool's allocator limit (`docs/specs/s44-m87-s2-parity.md`, "Not in this stage"); do it after L81. And L79's list of residuals.
-   - Defaults, switch cost and memory per setting, the 64 GB target included (C430); from them the README's per-scenario table (C434), a draft today.
-   - The reused prefix written by the verify path (L14, `docs/specs/s38-m86-w4-c1-crossing.md`): not reachable on the shipped route, reachable on APC.
-   - The certification state: the pick is certified on the legacy route; stage 3 decides what carries over by identity and what is run again.
+3. M87 stage 3 by its specification, in this order: part A built, checked (Claude Sonnet 5.5) and verified by the panel (one pass left in the budget: the verify) → A2 and A3 on the weights → part B (speed) → library frozen → part C and the proposed setting → A4, D1, D2 → D3 (tg1, about 12 h) → both gates → the operator. About 37 GPU hours.
+   tg2 only on the operator's word. Fast parallel decoding: after stage 5 (L85).
 4. The side queue above fills idle GPU and review time.
 
 ## Open for the operator
@@ -69,6 +65,7 @@ Side queue: record the macOS version in the provenance and refuse a capacity run
 ## Worktrees and scratch (each: resolution)
 
 - `$STACK_WORKDIR/m87s2/`: briefs, reports, run queues and logs of stage 2, harvested; its code copies are removed. Keep `runs/forkgate.sh`, `runs/stackgate.sh`, `runs/stackdep.sh` (gates in turn, and the fork-dependent stack tests; `dep.par` / `dep.ser` list them, split `dep.ser` to go faster), `watchf.sh`, `runs/harvest_list.py`; the rest goes when stage 3 starts.
+- `$STACK_WORKDIR/m87s3/`: stage 3. `impl/` (fork clone, branch `m87/stage3`: part A), `st-served/` and `st-tg1/` (stack worktrees, branches `m87/s3-served` and `m87/s3-tg1`: the measuring tools), briefs and reports in `A/`, `AC/` (checker), `I-served/`, `I-tg1/`, the reviews in `spec-r1/`; `helper.py` starts a helper. Merge the accepted diffs, then remove the copies.
 - `$STACK_WORKDIR/upstream-pr/`: the checkout behind #3054 to #3057; remove when they close.
 - `$STACK_WORKDIR/l81/`: the prefill launcher (`leg.sh`), and the scripts and logs of the clean-up (L83). Keep `leg.sh` for stage 3's timings; the rest goes when stage 3 starts.
 - `$STACK_WORKDIR/fe-*`: only briefs, reports, reviews and `saved/` (patches, untracked files and unpublished commits of the removed checkouts) are left.
