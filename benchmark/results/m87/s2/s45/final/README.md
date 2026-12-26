@@ -22,8 +22,23 @@ With one hot slot the counts are the same (no cold control was run for it, so it
 `restores-<model>.json`: 50 restores per model (25 with one hot slot, 25 with two) compared with the state the writing run held: all equal. Ways covered: hot, hot and cut, parked,
 copied, after a replay, after a cancel, after a medium. The known positives (one KV row, one later recurrent state, metadata) are caught.
 
+## Four 255K chats under the 45 GB limit (criterion 3): PASS with two and with one hot slot
+
+`capacity-hot2.json`, `capacity-hot1.json`: `Qwen3.8-27B-Fable-Distill-OptiQ-4.5bpw-mixed`, chats A to D of 255 000 tokens, a request on `/v1/completions` beside the full pool. GB is GiB here, as in the registry key.
+
+| | two hot | one hot |
+|---|---|---|
+| second and third turns of a kept chat | 27 to 34 s | 28 to 34 s |
+| tokens read again on such a turn | 43 to 64 | 43 to 64 |
+| a chat read from the start | 1035 to 1075 s | 1049 to 1111 s |
+| highest total-resident bound of any window | 44.48 GB | 44.36 GB |
+| chats dropped | A, once (the least recently used, as planned) | the same |
+| old versions of edited chats dropped | 3, each before any chat | 3, the same |
+
+All four chats were held at once after D's first turn; A went when B's next turn needed the room, and was read from the start on its return.
+
 ## Pending
 
-Four 255K chats with two and one hot slots (criterion 3); the conversions' memory (criterion 4); the shipped route with APC off (criterion 5).
+The conversions' memory (criterion 4); the shipped route with APC off (criterion 5).
 
 Raw records: the `evidence` branch, with this session's harvest.
