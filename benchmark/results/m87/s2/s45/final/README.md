@@ -37,8 +37,15 @@ copied, after a replay, after a cancel, after a medium. The known positives (one
 
 All four chats were held at once after D's first turn; A went when B's next turn needed the room, and was read from the start on its return.
 
+## Memory of the conversions (criterion 4): PASS
+
+`transient.json` (`benchmark/spikes/m87_s2_transient.py` at `e375e600a`, in-process, weights of `Qwen3.8-27B-Fable-Distill-OptiQ-4.5bpw-mixed`, TurboQuant and fp16 KV layouts, 32K, 128K and
+255K tokens, stage 1's prompts and margin of 64 MiB). Parking, unparking, keeping an old branch, a whole copy, a copy cut at a rewind point (from a parked and from a hot chat) and leaving a
+root: in every window at most one layer is held twice. The smallest margin left of the 64 MiB is 63 MiB. The known positive, today's whole-cache restore, exceeds its bound by 1.1 to
+15.8 GB in every cell. The identity after a restore is not repeated here; the restores above show it.
+
 ## Pending
 
-The conversions' memory (criterion 4); the shipped route with APC off (criterion 5).
+The shipped route with APC off (criterion 5).
 
 Raw records: the `evidence` branch, with this session's harvest.
