@@ -43,4 +43,9 @@ for two requests and 3.2 GB for three (released 3.5 and 6.3); the charge covers 
 - Decoding beside a long prompt is slow: 0.46 tokens per second for each of the two running requests at 88K tokens of width, against 15.0 for one alone. Three together at 35K: 1.5 each.
 - Answers equal the released fork's in the two-request case. In the three-request case the groups differ, and so do the texts from the point where they do; they equal candidate 2's at the 90 GB limit, where the group is the same.
 
+## With the sign of life (C508), local fork commit `3a547429` (`served-45gb-final.json`)
+
+A3 PASS: every request ends without an error, and no window crosses the limit. Three small requests: all three together, done after 220 s, peak 39.2 GB, texts equal candidate 3's. Three of 88K, 88K and 84K tokens: all three stream together for 374 s, peak 40.0 GB, the third's first token after 1,481 s
+(released: 1,982). Decoding together at this width is very slow: 0.53 tokens per second and request, 1.6 in all, against 15 for one request alone; in 1,857 s the three made 1,628 tokens, where the released fork, one after another, made 14,200 in 1,995 s.
+
 Limits: one model, one run per cell; the padded rows have the memory of long rows, not their content.
