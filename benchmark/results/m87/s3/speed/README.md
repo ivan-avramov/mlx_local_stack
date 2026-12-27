@@ -1,6 +1,6 @@
 # M87 stage 3, part B: speed of APC against the shipped cache
 
-Model `Qwen3.8-27B-Fable-Distill-OptiQ-4.5bpw-mixed`, one library in both arms, 45 GB, one hot slot, 2026-12-27. Instrument: `benchmark/bench/m87_s3_speed.py`. Diagnostic timing data; nothing here is graded.
+Model `Qwen3.8-27B-Fable-Distill-OptiQ-4.5bpw-mixed`, one library in both arms, 45 GB, one hot slot, 2026-12-27. **Verdict: PASS, with an allocator allowance of 2 GiB (`2gib/`).** Instrument: `benchmark/bench/m87_s3_speed.py`. Diagnostic timing data; nothing here is graded.
 
 ## `1gib/`: five blocks on `mlx-vlm` `3a547429` (allocator allowance 1 GiB)
 
@@ -30,3 +30,18 @@ The cold 16K cell alone, six runs per setup, 640 s idle before each setup, two s
 The limit is the cause: the shipped cache with it is slowed too, and APC without it is not slowed on the first run. The 4 GiB setup starts as fast as 2 and 8 GiB and slows down over its six runs; why was not looked at. 2 GiB, 4 GiB and 8 GiB were measured in one sweep each.
 
 **Taken:** 2 GiB (`mlx-vlm` local commit `229a6ea9`), the smallest value that starts as fast as the shipped cache. Admissions charge it, so 45 GB holds 1 GiB less than before. Part A's served memory check and part B start again on it, with idle time before every run.
+
+## `2gib/`: five blocks on `mlx-vlm` `229a6ea9`, 640 s idle before every run: **PASS**
+
+Rule: the upper bound of the median ratio is below 1.05 in every cell, read at five pairs. None rejected.
+
+| cell | first token | decoding |
+|---|---|---|
+| cold 16K | 1.003 [0.971, 1.037] | 1.003 [0.989, 1.021] |
+| cold 240K | 1.004 [0.950, 1.036] | 1.005 [0.971, 1.0497] |
+| warm, 102K reused | 0.969 [0.868, 0.992] | 0.987 [0.919, 1.012] |
+
+- The 240K decoding passes narrowly: with five pairs the upper bound is the largest single ratio (block 5, 256 tokens). Its median shows no slowdown.
+- The warm cell is not a shown gain: the shipped arm's own runs spread from 6.8 to 8.1 s, APC's from 6.8 to 7.0 s, and the reason was not looked at.
+- A 240K prompt takes 735 to 780 s on both arms, against 688 s on 2026-12-26 after a restart (L84); the reason is open.
+- The report's text on R6 still names 1 GiB; the records hold the limit in force, 2 GiB.
