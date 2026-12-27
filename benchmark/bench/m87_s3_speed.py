@@ -136,8 +136,12 @@ class Cutter:
     """Cuts windows of the corpus into messages of an exact rendered length; windows never overlap (a cursor)."""
 
     def __init__(self, tok, render, corpus: str, spellings=()):
-        self.tok, self.render, self.ids, self.cursor = tok, render, W.encode(tok, corpus), 0
         self.spellings = [s for s in spellings if s]
+        self.blanked = 0                      # our own text quotes special tokens often: a long window without one is rare
+        for s in self.spellings:
+            self.blanked += corpus.count(s)
+            corpus = corpus.replace(s, " ")
+        self.tok, self.render, self.ids, self.cursor = tok, render, W.encode(tok, corpus), 0
 
     def tokens(self, msgs: list, tools=None) -> list:
         return self.render(msgs, tools, True, True)
@@ -301,7 +305,8 @@ def cmd_freeze(a, tokenizer=None, render=None, corpus=None, sampling=None) -> in
         added = sorted((getattr(tokenizer, "get_added_vocab", lambda: {})() or {}).keys())
         cut = Cutter(tokenizer, render, corpus[:CORPUS_CHARS], added)
         doc = {"schema": SCHEMA_INPUTS, "model": MODEL, "instrument": "bench.m87_s3_speed", "tokenizer": facts,
-               "template_kwargs": tkw, "corpus": {**cmeta, "chars_used": min(len(corpus), CORPUS_CHARS)},
+               "template_kwargs": tkw, "corpus": {**cmeta, "chars_used": min(len(corpus), CORPUS_CHARS),
+                                                 "special_token_spellings_blanked": cut.blanked},
                "sampling": sampling, "tol": TOL,
                "decode": {"timed": DECODE_TIMED, "write": DECODE_WRITE, "agents": DECODE_AGENT},
                **build_inputs(cut, sampling)}

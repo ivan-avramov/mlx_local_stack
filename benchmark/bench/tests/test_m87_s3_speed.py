@@ -53,7 +53,8 @@ def render(msgs, tools, gen, think):
 def corpus(planted=False) -> str:
     rng = random.Random(5)
     text = " ".join(rng.choice(S2.WORDS) for _ in range(60_000))
-    return (SPECIAL + " " + text) if planted else text
+    # planted: quoted every 60 characters, as in our own text: no long window is free of it
+    return SPECIAL + SPECIAL.join(text[i: i + 60] for i in range(0, len(text), 60)) if planted else text
 
 
 @pytest.fixture(autouse=True)
@@ -96,6 +97,7 @@ def test_freeze_writes_exact_lengths_once_and_the_same_bytes(tmp_path, inputs):
     assert all(r["body"]["stream"] and isinstance(r["body"]["seed"], int) for r in M.all_requests(doc))
     planted = tmp_path / "p.json"                                            # a quoted special token is never cut in
     assert freeze(planted, planted=True) == 0 and SPECIAL not in planted.read_text()
+    assert json.loads(planted.read_text())["corpus"]["special_token_spellings_blanked"] > 1000
     bad = json.loads(inputs.read_text())
     bad["speed"]["cold16k"]["body"]["seed"] += 1
     (tmp_path / "bad.json").write_text(json.dumps(bad))
