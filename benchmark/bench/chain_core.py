@@ -408,6 +408,21 @@ class Chain:
     def arm(self):
         return self.config.arms[0]
 
+    @property
+    def cache(self):
+        """M87 stage 3: the chain's cache (`shipped` unless the config's schedule params record `cache: apc`)."""
+        schedule = getattr(self.config, "schedule", None)
+        params = schedule.get("params") if isinstance(schedule, dict) else None
+        return (params or {}).get("cache", "shipped")
+
+    @property
+    def one_item(self):
+        """M87 stage 3: one item per probe invocation (`schedule.params.one_item_per_invocation`, always on an APC chain), so
+        both arms of the comparison run in the same shape."""
+        schedule = getattr(self.config, "schedule", None)
+        params = schedule.get("params") if isinstance(schedule, dict) else None
+        return self.cache == "apc" or (params or {}).get("one_item_per_invocation") is True
+
     def arm_arg(self, name, arm):
         """An entry argument that is per-arm in the per-arm layout (a dict ARM -> value) and one value in the flat one."""
         value = getattr(self.a, name, None)
@@ -1350,6 +1365,10 @@ class Chain:
                     slot_base=f"{self.config.config_id}|{self.arm.arm}|{leg['model']}|{leg['session']}|{leg['lang']}",
                     invocations=[dict(kind=i["phase"], phase=i["phase"], names=list(i["names"]), limit=i["limit"],
                                       expect=list(i["expect"])) for i in leg["invocations"]]))
+                if self.one_item:                # M87 stage 3: one item per invocation (APC: the pool emptied before each)
+                    legs[-1]["invocations"] = [dict(inv, names=[n], limit=1 if inv["limit"] else None,
+                                                    expect=[f"{leg['lang']}/{n}"])
+                                               for inv in legs[-1]["invocations"] for n in inv["names"]]
                 if self.freezes_schedule:        # P426: the leg-level ledger key (the per-item ledger is a later slice)
                     legs[-1]["realized_key"] = schedules.leg_key(dict(block=idx, lang=leg["lang"], model=block["model"],
                                                                       session=block["session"], items=leg["full_names"]))
@@ -2090,6 +2109,7 @@ class Chain:
         if self.needs_docker(leg["lang"]) and not self.docker_ok():
             raise co.ChainAbort("docker gate FAIL before launch")                                    # P290
         self.before_invocation(load, leg, inv)
+        reset = self.ops.apc_reset(leg["model"]) if self.cache == "apc" else None      # M87 stage 3: the item starts empty
         ids = list(inv["expect"])
         view = dict(leg, out=str(out), model=leg["model"], phase=inv["phase"], model_load=load["idx"])
         view["prior_files"], view["prior_ids"] = self.prior_rows(load, leg)
@@ -2108,6 +2128,8 @@ class Chain:
             att["arm"] = arm
         rec = self.register_invocation(load, leg, inv, n, out, ids)
         rec["nonce"] = nonce
+        if reset is not None:
+            rec["apc_pool_reset"] = reset
         self.attempts.append(att)
         self.write_json("running")                      # the invocation is in the inventory BEFORE its probe exists
         self.log(f"START {leg['stem']} attempt {n} ({inv['phase']}, {len(ids)} items): {' '.join(cmd[2:])}")
@@ -2123,6 +2145,8 @@ class Chain:
         self.write_json("running")
         sup = self.supervise(att, proc, view, step, load, rec=rec, inv=inv, base=base)
         att["rc"] = proc.returncode
+        if reset is not None:                           # M87 stage 3: the item's APC bracket closes when its probe is gone
+            rec["apc_served"] = self.ops.apc_after_item(leg["model"], reset)
         self.hydrate_from_manifest(att, view, out, rec)
         att["outcome"] = sup["state"]
         co.atomic_json(ajson, self.p426_persist(att))
@@ -3549,6 +3573,7 @@ class Chain:
             if wk["registry_sha256"] != self.ops.overlay_sha():
                 why.append("worker registry_sha256 differs from the overlay")
         why += self.evidence_policy_problems(man)
+        why += self.cache_problems(man)
         if man.get("transport_abort"):
             why.append("manifest already records transport_abort")
         why += [f"{f}_invalid" for f in co.malformed_identity(man, spec)]
@@ -3562,6 +3587,13 @@ class Chain:
         got = (man.get("runtime") or {}).get("evidence_policy")
         return [] if got == P426_EVIDENCE_POLICY else [
             f"evidence_policy: {got!r} != {P426_EVIDENCE_POLICY!r} (tg1-p426 requires TG1_P426_EVIDENCE)"]
+
+    def cache_problems(self, man):
+        """M87 stage 3: the manifest's recorded cache facts against the chain's cache (`chain_ops.cache_fact_problems`). An APC
+        chain needs every fact to say APC; a shipped chain refuses any fact that says APC (an absent fact is not one)."""
+        rt = man.get("runtime") or {}
+        return [f"cache {self.cache}: {p}" for p in co.cache_fact_problems(self.cache, rt.get("apc_enabled"), rt.get("arm_identity"),
+                                                                         strict=False)]
 
     def probe_code_arg(self, arm):
         return self.arm_arg("probe_code_sha", arm) if self.per_arm else self.a.probe_code_sha
