@@ -21,7 +21,7 @@ The token ids are equal. The line "A2: FAIL" in `engine-compare.txt` stands: the
 
 The answers are equal, character for character (kept here as length and sha256). All three stream at the same time, one token each per step.
 
-**By width** (`width-probe.py`, `width-released.json`): short requests padded to a width stand for long ones. A decode step takes 20.5 KB per token of width and request beside the caches (three at 258K: 15.9 GB), also for one request alone on this route.
+**By width** (`width-probe.py`, `width-released.json`): short requests padded to a width stand for long ones. A decode step takes 20.5 KB per token of width and request beside the caches (three at 258K: 15.9 GB). **Correction 2026-12-27:** the row for one request holds only for a padded one, as this probe pads. A request that runs alone has no padding and takes the fast kernels: 0.28 GB beside its cache at 96K tokens of width (released fork, served, 45 GB limit).
 Embeddings of a prompt: held 1.0, peak 1.5 times its size in bf16.
 
 Limits: one model, one run per cell; the padded rows have the memory of long rows, not their content.
