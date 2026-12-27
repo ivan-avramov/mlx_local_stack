@@ -91,15 +91,23 @@ The panel used 38 shared items (approximate MDE 20pp). Vision gates establish bo
 
 **The first pick ships TurboQuant 4-bit KV + `tq4_attention: m72_v1` (M76 stage 4 V, CERTIFIED 2026-12-07, C412; X before it, C396) with exact MTP verify below 65 536 tokens (`tq4_exact_verify_below: 65536`, M86 W4, CERTIFIED 2026-12-15, C452: bit-identical to X across the agentic range, V's kernel and speed above it); the second retains TQ4.** V passed every stage-4 gate against the previously shipped X and against native16 (A1, A5, A7 vs both; A8 vs X; panel complete, 0 flags, a directional lean to X on open answers and one tg1 session) and decodes 1.27× faster than X at long context (≈ 1.00× at short / agentic context, same memory); its MTP verify kernel is not bit-identical to MTP-off decode (a lossy lever, S33-P26; follow-ups W1 / W2 / W4 in PLAN M86). X passed every M76 axis against native16 (A1, A5, A7, A8 by the pre-registered rule; panel complete, 0 flags) for −13 GB at 256K, which fits the 48 GB laptop variants and leaves room for auxiliary models (C379), at 0.80–0.97× native16 decode and 0.95–0.98× prefill. The native16 history: native16 also beat uniform8 on measured capacity/long-context speed in C82. The shipped native16 configuration now passes the full existing vision smoke; retrieval passes all25 prompts through128K and chain-4 tracking all39 through156K. Phase2 qualification is complete at the approved C84/C88/C89 scope; these bounded checks did not show a difference at their sample size (washes; five items per axis, MDE far above 5 pp) and make no general native16 equivalence claim. C84 compares the repaired stack with its initial merged state; the original pre-merge quality comparison remains open. Five items per axis give an MDE far above 5pp (a wash by construction). [Full report, paired intervals and source provenance](docs/stack-certification-2026-09-14.md).
 
-## Multi-chat cache (M87) — per-scenario draft (C434; not yet shipped)
+## Multi-chat cache (M87): settings by scenario (proposed, not yet shipped)
 
-DRAFT from the measurements of M87 stage 1 (`benchmark/results/m87/s1/s41/S41.md`) and stage 2 (`benchmark/results/m87/s2/s45/final/README.md`); APC stays off in every shipped and bench configuration until stage 3 certifies it per model and stage 4 switches. The policy surface is two registry keys, `apc_max_hot` and `apc_memory_limit_gb`.
+Measured in M87 stage 3 on `Qwen3.8-27B-Fable-Distill-OptiQ-4.5bpw-mixed` with TQ4 KV ([speed](benchmark/results/m87/s3/speed/README.md), [switching](benchmark/results/m87/s3/switch/README.md), [capacity](benchmark/results/m87/s3/capacity/README.md), [subagents](benchmark/results/m87/s3/subagents/README.md), [joined requests](benchmark/results/m87/s3/joint-peaks/README.md)). APC stays off in every shipped configuration until its certification is complete and stage 4 switches it on. Two registry keys set it: `apc_max_hot` (chats kept ready to run) and `apc_memory_limit_gb` (GiB of MLX memory for the model, all chats and the running request).
 
-| scenario (this box, `Qwen3.8-27B-Fable-Distill-OptiQ-4.5bpw-mixed`, TQ4 KV) | draft setting | measured |
+**Proposed for every scenario: `apc_max_hot: 1`, `apc_memory_limit_gb: 45`.**
+
+| scenario | what to expect at the proposed setting | shipped cache (two sessions) |
 |---|---|---|
-| one user, one or two long chats alternating | `apc_max_hot 2`, `apc_memory_limit_gb 45` | both ≈ 255K chats return with full reuse; ≈ 0.2 s switch; max resident bound 43.7 GB |
-| one user, tight memory | `apc_max_hot 1`, `apc_memory_limit_gb 45` | the same two-chat reuse at one compaction + ≈ 0.2 s restore per switch; 43.6 GB |
-| four long (≈ 255K) chats | `apc_max_hot 2` or `1`, `apc_memory_limit_gb 45` | three stay warm (turns of 27 to 34 s); the least recently used one is dropped and read again in full; highest bound 44.48 GiB; shorter chats fit proportionally more |
+| one user, one or two chats | a continued chat starts as fast as today; coming back to the other chat costs up to about 0.5 s more than staying | the same, by design without that cost (not timed) |
+| one user, many chats | three chats of ≈ 255K tokens stay; a fourth drops the one used longest ago, which is then read again in full (≈ 15 min). Shorter chats: more fit | two chats stay, whatever their length |
+| one user, a main chat with three subagents | eight turns in 538 s; every follow-up reuses its history; the subagents' shared instructions are read once, not three times | 3,177 s; 5 of 28 follow-ups reuse their history |
+| several users | as many chats of one user: requests are answered in turn, chats share the memory (not measured on its own) | the same, with two chats |
+
+- **`apc_max_hot: 2`** gained about 0.2 s in one of six returns to another chat, and with three chats the memory held only one hot chat anyway.
+- **A larger limit (projected, not measured):** each further chat of ≈ 255K tokens needs about 6.4 GB, so about six fit at 64 and about ten at 90.
+- **45 is a memory budget measured on a 128 GB machine, not a test of a 64 GB one:** the pressure other programs put on a smaller machine is untested (C506).
+- Plain `/v1/completions` requests can be decoded together; three of ≈ 85K tokens fit under 45 but decode slowly (L88).
 
 ## Documentation
 
