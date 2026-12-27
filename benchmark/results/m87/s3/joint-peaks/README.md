@@ -48,4 +48,15 @@ for two requests and 3.2 GB for three (released 3.5 and 6.3); the charge covers 
 A3 PASS: every request ends without an error, and no window crosses the limit. Three small requests: all three together, done after 220 s, peak 39.2 GB, texts equal candidate 3's. Three of 88K, 88K and 84K tokens: all three stream together for 374 s, peak 40.0 GB, the third's first token after 1,481 s
 (released: 1,982). Decoding together at this width is very slow: 0.53 tokens per second and request, 1.6 in all, against 15 for one request alone; in 1,857 s the three made 1,628 tokens, where the released fork, one after another, made 14,200 in 1,995 s.
 
+## With 2 GiB of allocator allowance (L89), local fork commit `229a6ea9` (`served-45gb-2gib.json`)
+
+A3 PASS again: no errors, every text equal to the run on `3a547429`. Highest upper bound of resident memory (active peak plus what the allocator may keep) 43.8 GB of 48.3 GB.
+
+| case | peak, GB | upper bound, GB | first token of the third | all three stream for | all done |
+|---|---|---|---|---|---|
+| 9K, 2K, 35K tokens | 39.2 (39.2) | 42.2 | 109 s (115) | 25 s (37) | 202 s (220) |
+| 88K, 88K, 84K tokens | 40.2 (40.0) | 43.8 | 1,370 s (1,481) | 298 s (374) | 1,669 s (1,857) |
+
+In brackets: with 1 GiB. Joined decoding took about a fifth to a third less time; one run each, so a direction, not a measured gain.
+
 Limits: one model, one run per cell; the padded rows have the memory of long rows, not their content.
