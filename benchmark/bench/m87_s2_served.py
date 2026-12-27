@@ -23,6 +23,14 @@ record helpers unchanged.
 Exit codes. freeze / freeze-capacity: 0 written, 2 refused. run: 0 recorded; 2 refused before launch; 1 aborted after
 launch (transport, ownership, a changed worker): <out>.aborted.json, never graded. compare / witness-verdict / capacity: 0 PASS, 3 FAIL,
 4 VOID, 2 refused (records inconsistent); capacity: 1 aborted on an ownership fault, 3 on a transport error (a check).
+
+M87 stage 3 (part D 2 of `docs/specs/s46-m87-s3-certify.md`): all five served chat models. A text-only model
+(`TEXT_ONLY_MODELS`) freezes a schedule without the media cases; what does not apply (those kinds and the `old`
+swapped-picture control, shown on the vision models) is written into the schedule (`not_applicable`) and named in the
+verdict. The other models' schedules are byte-identical to stage 2's. `compare` counts apart compared warm, compared cold
+only and listed, and a listed answer must still pass its own check (planted code, picture, the tool called with its
+arguments). `witness-verdict` counts how the reused rows had been written (`rows_below_written_by`: prefill, replay,
+decode = generated) and names every request that reused a generated row.
 """
 from __future__ import annotations
 
@@ -51,8 +59,13 @@ from bench.s34_carry_over import Refused, Transport, canon, portable, scrub, sha
 
 SCRIPT_SHA256 = sha256_bytes(Path(__file__).read_bytes())
 Abort = W.Abort
-MODELS = ("Qwen3.8-27B-Fable-Distill-OptiQ-4.5bpw-mixed", "Ornith-1.0-35B-mlx-uniform-4bit")
+MODELS = ("Qwen3.8-27B-Fable-Distill-OptiQ-4.5bpw-mixed", "Ornith-1.0-35B-mlx-uniform-4bit",
+          "NVIDIA-Nemotron-3.5-Lightning-30B-A3B-4bit", "Qwen3.8-27B-mlx-uniform-4bit", "Qwen3.6-27B-Opus-Distill-OptiQ-4bit")
 CAP_MODEL = MODELS[0]
+TEXT_ONLY_MODELS = ("NVIDIA-Nemotron-3.5-Lightning-30B-A3B-4bit",)       # reads text only (no vision capability)
+MEDIA_KINDS = ("image_think", "image_nothink", "image_swap", "video")
+TEXT_ONLY_CONTROLS = ("old: the swapped-picture known positive (image_swap); shown on the vision models",)
+TEXT_ONLY_WITNESS_WAYS = ("after_medium",)       # stage 3 (Sol 11): a restore with media below it needs media
 ARMS = ("legacy", "apc", "apc-cold", "old")
 APC_ARMS = ("apc", "apc-cold")
 DEFAULT_PINS = {"legacy": {"vlm": "c522fa28", "serve": "370edb4"}, "old": {"vlm": "24232dcb", "serve": "370edb4"}}
@@ -230,10 +243,13 @@ def R(case, chat, turn, msgs, expect=(), *, cid=True, tools=None, think=True, ca
                            and marker(case, chat) in msgs[-1]["content"]}
 
 
-def build_cases(cross_words: tuple = (0, 0)) -> list:
+def build_cases(cross_words: tuple = (0, 0), text_only: bool = False) -> list:
     """The case table, in send order (each case runs on a fresh cache). `expect_from`: the candidate boundaries the
     request may continue from -- (`kept_end`, rid), (`prompt_end`, rid), (`anchor`, rid, k = before rid's k-th user
-    turn); none: cold. Freeze resolves the largest usable one into a position."""
+    turn); none: cold. Freeze resolves the largest usable one into a position. `text_only` (stage 3): without the
+    MEDIA_KINDS cases, the rest unchanged."""
+    if text_only:
+        return [r for r in build_cases(cross_words) if r["kind"] not in MEDIA_KINDS]
     rq = []
     # two chats alternating (served replies carried)
     a1, b1 = [sys_msg(1, 300), passage("alt", "A", 11, 1800)], [sys_msg(2, 300), passage("alt", "B", 12, 1800)]
@@ -511,7 +527,7 @@ def cold_problems(rq: list, render, media_sha: dict) -> list:
 def body_of(req: dict, model: str, sampling: dict) -> dict:
     b = {"model": model, "messages": req["messages"], "max_tokens": MAX_TOKENS, "stream": bool(req["cancel"]),
          "seed": rowschema.sample_seed(req["rid"], 0, SEED_BASE), "enable_thinking": bool(req["thinking"]),
-         **{k: sampling[k] for k in W.SAMPLING_KEYS}}
+         **{k: sampling[k] for k in W.SAMPLING_KEYS if k in sampling}}
     if req["tools"]:
         b["tools"] = req["tools"]
     return b
@@ -536,12 +552,15 @@ def registry_model(registry: Path, model: str) -> tuple[dict, dict]:
 
 
 def deployed_sampling(registry: Path, model: str) -> dict:
+    """Stage 3 (Sol 10): the sampling keys the registry deploys for the model (temperature and top_p at least); the
+    keys it does not deploy are left out of the bodies, as the server's own defaults apply to them, and named in the
+    schedule (`not_deployed_sampling`, see build_schedule)."""
     from bench.model_params import params_for  # lazy: yaml
     p = params_for(model, profile="deployed", registry_path=str(registry))
-    missing = [k for k in W.SAMPLING_KEYS if p.get(k) is None]
+    missing = [k for k in ("temperature", "top_p") if p.get(k) is None]
     if missing:
         raise Refused(f"deployed generation_defaults of {model} lack {missing}")
-    return {k: p[k] for k in W.SAMPLING_KEYS}
+    return {k: p[k] for k in W.SAMPLING_KEYS if p.get(k) is not None}
 
 
 def size_crossing(render, media_sha) -> tuple:
@@ -554,17 +573,19 @@ def size_crossing(render, media_sha) -> tuple:
         if CROSS_T1 - 4096 <= n1 <= CROSS_T1 and n2 >= CROSS_T2:
             return w1, w2
         w1 = max(1000, int(w1 * (CROSS_T1 - 2048) / max(n1, 1)))
-        if n2 - n1 < CROSS_T2 - CROSS_T1 + 1024:
+        if n2 - n1 < CROSS_T2 - CROSS_T1 + 1024 or CROSS_T1 - 4096 <= n1 <= CROSS_T1:   # turn 1 fits: turn 2 is short
             w2 = int(w2 * 1.3) + 200
     raise Refused(f"crossing chat cannot be sized ({n1} / {n2} tokens; need <= {CROSS_T1} then >= {CROSS_T2})")
 
 
 def build_schedule(model: str, render, sampling: dict, tokenizer_facts: dict) -> tuple[dict, dict]:
-    files = {n: media_bytes(n) for n in MEDIA}
+    text_only = model in TEXT_ONLY_MODELS
+    files = {} if text_only else {n: media_bytes(n) for n in MEDIA}
     msha = {n: sha256_bytes(b) for n, b in files.items()}
-    rq = build_cases(size_crossing(render, msha))
+    cw = size_crossing(render, msha)
+    rq = build_cases(cw, True) if text_only else build_cases(cw)
     by = {r["rid"]: r for r in rq}
-    if len(by) != len(rq) or [k for k in CASE_KINDS if k not in {r["kind"] for r in rq}]:
+    if len(by) != len(rq) or [k for k in applicable_kinds(text_only) if k not in {r["kind"] for r in rq}]:
         raise Refused("case table: duplicate request ids or a missing case kind")
     for r in rq:
         r["expect"] = resolve(r, by, render, msha)
@@ -576,15 +597,29 @@ def build_schedule(model: str, render, sampling: dict, tokenizer_facts: dict) ->
     doc = {"schema": SCHEMA_SCHEDULE, "model": model, "instrument": "bench.m87_s2_served", "tol": TOL,
            "cold_slack": COLD_SLACK, "gate_t": GATE_T, "max_tokens": MAX_TOKENS, "sampling": sampling, "min_read": 1,
            "tokenizer": tokenizer_facts, "media": {n: {"sha256": msha[n], "kind": MEDIA[n][0], "colour": MEDIA[n][1],
-                                                       "shape": MEDIA[n][2], "bytes": len(files[n])} for n in MEDIA},
+                                                       "shape": MEDIA[n][2], "bytes": len(files[n])} for n in files},
            "rule": "expected start = the largest of the options' positions (none: cold), at most prompt_tokens - "
                    "min_read (a request always reads at least one token); a window [position - tol, position]. A "
                    "kept_end option holds two positions: `at` when the arm's recorded answer of the source is, byte "
                    "for byte, `carries` (null: the arm's own answer, carried) and no tool call, else `prompt_end`. "
                    "Modes: `abs` a token position; `from_end` the served prompt_tokens - k (media or a carried reply "
                    "before it: the worker's own counts); `src_end` the source's served prompt_tokens - k",
+           **({"not_applicable": not_applicable(model)} if text_only else {}),
+           # stage 3 (Sol 10): only where the registry deploys fewer keys, so a full model's schedule sha is unchanged
+           **({"not_deployed_sampling": [k for k in W.SAMPLING_KEYS if k not in sampling]}
+              if any(k not in sampling for k in W.SAMPLING_KEYS) else {}),
            "requests": rq}
     return doc, files
+
+
+def applicable_kinds(text_only: bool) -> list:
+    return [k for k in CASE_KINDS if not (text_only and k in MEDIA_KINDS)]
+
+
+def not_applicable(model: str) -> dict:
+    """Stage 3: what does not apply to a text-only model, written into its schedule before the run."""
+    return {"why": f"{model} reads text only", "kinds": list(MEDIA_KINDS), "controls": list(TEXT_ONLY_CONTROLS),
+            "witness_ways": list(TEXT_ONLY_WITNESS_WAYS)}
 
 
 def table_markdown(doc: dict) -> str:
@@ -616,6 +651,10 @@ def cmd_freeze(a, render=None, sampling=None) -> int:
         if render is None:
             reg = Path(a.registry or paths.repo_root() / W.REGISTRY)
             _, entry = registry_model(reg, a.model)
+            vision = "vision" in ((entry.get("presentation") or {}).get("capabilities") or [])
+            if vision == (a.model in TEXT_ONLY_MODELS):       # stage 3: the schedule's media follow the registry
+                raise Refused(f"{a.model}: registry capabilities {'carry' if vision else 'lack'} vision, the instrument "
+                              f"freezes it {'text-only' if vision else 'with media'}: they must agree")
             tok = s34.load_tokenizer(entry["hf_path"], getattr(a, "tokenizer_factory", None))
             facts = s34.tokenizer_facts(tok, entry["hf_path"])
             facts.pop("name_or_path", None)
@@ -1183,6 +1222,26 @@ def strip_ids(calls: list) -> list:
             for c in calls or []]
 
 
+TOOL_ASKED = {"name": "get_weather", "arguments": {"city": "Paris"}}     # what TOOL_USER asks for
+
+
+def asks_tool(r: dict) -> bool:
+    """The request whose user turn asks for the call (the tool case's first turn)."""
+    return r["kind"] == "tool" and r["turn"] == "1"
+
+
+def called_as_asked(reply: dict) -> bool:
+    for c in strip_ids((reply or {}).get("tool_calls")):
+        try:
+            args = json.loads(c["arguments"]) if isinstance(c["arguments"], str) else c["arguments"]
+        except ValueError:
+            continue
+        if c["name"] == TOOL_ASKED["name"] and isinstance(args, dict) and \
+                TOOL_ASKED["arguments"]["city"].lower() in str(args.get("city", "")).lower():    # "Paris, France" too
+            return True
+    return False
+
+
 def record_problems(rec: dict, arm: str, sdoc: dict, ssha: str, witnessed: bool = False) -> list:
     p = []
     if rec.get("schema") != SCHEMA_ARM or rec.get("arm") != arm:
@@ -1229,6 +1288,7 @@ def compare(recs: dict, sdoc: dict, ssha: str) -> dict:
         if skipped:
             out("VOID", f"{rid}: not sent on {skipped} ({by[skipped[0]][rid]['skipped']}): kind {r['kind']} is not "
                         f"measured", "skipped", line)
+            line["class"] = "skipped"
             continue
         if r["cancel"]:
             bad = [a for a in ("legacy",) + APC_ARMS if a in by and   # a true mid-stream close, never an early end
@@ -1237,6 +1297,7 @@ def compare(recs: dict, sdoc: dict, ssha: str) -> dict:
                 out("VOID", f"{rid}: the stream was not cut mid-stream on {bad}: the cancel kind is not measured",
                     "cancel VOID", line)
             line["results"].append("cancelled: listed")
+            line["class"] = "listed"
             continue
         p, c = ar["prompt_tokens"], ar["cached_tokens"]
         lo, hi, o, spec = start_window(r, A, p)
@@ -1272,13 +1333,17 @@ def compare(recs: dict, sdoc: dict, ssha: str) -> dict:
                 compared[r["kind"]] += 1
                 warm[r["kind"]] += c > 0
                 line["results"].append("compared equal")
+                line["class"] = "compared_warm" if c > 0 else "compared_cold_only"
             elif cuts:
                 line["results"].append(f"listed: answers differ, other prefill partition (extra cuts {cuts})")
+                line["class"] = "listed"
             else:
                 out("FAIL", f"{rid}: equal start {c} and history, different answers "
                             f"({[k for k in li if li[k] != ai.get(k)]})", "equality FAIL", line)
+                line["class"] = "differs"
         else:
             line["results"].append("listed")
+            line["class"] = "listed"
         # 4. answers: media, own codes, another chat's codes; the cold control
         for arm in ("legacy",) + APC_ARMS:
             x = (by.get(arm) or {}).get(rid)
@@ -1304,6 +1369,11 @@ def compare(recs: dict, sdoc: dict, ssha: str) -> dict:
             has = cold is not None and r["fact"] in (cold["reply"].get("content") or "")
             out("FAIL" if has else "VOID", f"{rid} apc: the answer lacks its own planted code {r['fact']}"
                 + (" which apc-cold gives" if has else " (apc-cold lacks it too)"), "planted code", line)
+        if asks_tool(r) and not called_as_asked(ar["reply"]):     # stage 3: listed or compared, its own check
+            has = called_as_asked(lr["reply"])                    # the reference arm makes it: APC changed it
+            out("FAIL" if has else "VOID", f"{rid} apc: no {TOOL_ASKED['name']} call with {TOOL_ASKED['arguments']} "
+                f"(calls {strip_ids(ar['reply'].get('tool_calls'))})"
+                + (" which legacy makes" if has else " (legacy does not make it either)"), "tool call", line)
         if cold is not None:
             if cold["input_sha256"] == ar["input_sha256"]:
                 line["first_diff_vs_cold"] = first_diff(ar["reply"], cold["reply"])
@@ -1321,12 +1391,15 @@ def compare(recs: dict, sdoc: dict, ssha: str) -> dict:
                          f"positive did not fire, or no `old` record: the media check proves nothing)")
     if C is None:
         voids.append("no `apc-cold` record: the cold control is missing")
-    missing = [k for k, n in compared.items() if n == 0 and k not in forgot]
+    na = sdoc.get("not_applicable")              # stage 3: a text-only schedule names what does not apply
+    missing = [k for k, n in compared.items() if n == 0 and k not in forgot and not (na and k in na["kinds"])]
     if missing:
         voids.append(f"case kinds without a compared pair: {missing}")
     verdict = "FAIL" if fails else "VOID" if voids else "PASS"
+    counts = {k: sum(1 for ln in table if ln.get("class") == k)
+              for k in ("compared_warm", "compared_cold_only", "listed", "differs", "skipped")}
     return {"schema": SCHEMA_VERDICT, "verdict": verdict, "schedule_sha256": ssha, "model": sdoc["model"],
-            "fails": fails, "voids": voids, "compared_per_kind": compared,
+            "fails": fails, "voids": voids, "counts": counts, "not_applicable": na, "compared_per_kind": compared,
             "no_pair_kinds": [k for k in CASE_KINDS if k in forgot and not compared[k]],
             "cold_only_kinds": [k for k in CASE_KINDS if compared[k] and not warm[k]], "reuse_coverage": reuse,
             "table": table, "records": {arm: {k: rec.get(k) for k in ("schedule_sha256", "registry_sha256", "instrument_sha256",
@@ -1371,6 +1444,9 @@ def cmd_compare(a) -> int:
     for ln in v["table"]:
         print(f"| {ln['rid']} | {ln['kind']} | {ln.get('expected', '-')} | {ln.get('got', '-')} | {ln.get('window', '-')} | "
               f"{'; '.join(ln['results'])} |")
+    print(f"counts: {v['counts']}" + (f"; not applicable ({v['not_applicable']['why']}): kinds "
+                                      f"{v['not_applicable']['kinds']}, controls {v['not_applicable']['controls']}"
+                                      if v.get("not_applicable") else ""))
     print(f"{v['verdict']}: {len(v['fails'])} FAIL, {len(v['voids'])} VOID")
     return VERDICT_RC[v["verdict"]]
 
@@ -1395,6 +1471,10 @@ def witness_verdict(pairs: list, sdoc: dict, ssha: str) -> dict:
     not occur, or another start / answer without a differing row: VOID, named."""
     by = {r["rid"]: r for r in sdoc["requests"]}
     fails, voids, table, ways, fired, costs = [], [], [], set(), set(), []
+    written, generated, maybe = {"prefill": 0, "replay": 0, "decode": 0}, [], []
+    # stage 3 (Sol 11): the ways that apply to the frozen schedule (a text-only schedule has no restore after a medium)
+    na_ways = list((sdoc.get("not_applicable") or {}).get("witness_ways") or [])
+    need_ways = [k for k in WITNESS_WAYS if k not in na_ways]
     for wrec, twin in pairs:
         tag, twins = f"max_hot {wrec['args'].get('apc_max_hot')}", {x["rid"]: x for x in twin["rows"]}
         bad_cases = set()
@@ -1428,8 +1508,17 @@ def witness_verdict(pairs: list, sdoc: dict, ssha: str) -> dict:
                 ways |= set(c.get("ways") or [])
                 fired |= {k for k, v in (c.get("positives") or {}).items() if v is True}
                 costs.append((c.get("boundary"), c.get("witness_s"), e.get("held_bytes")))
+                below = c.get("rows_below_written_by")       # stage 3 (D 4): how the reused rows had been written
+                for how in below if isinstance(below, list) else ["unknown"]:
+                    written[how] = written.get(how, 0) + 1
+                if isinstance(below, list) and "decode" in below:
+                    # stage 3 (Sol 11): several matching copies give the union of their writers, marked ambiguous: a
+                    # request whose reused rows may have been written by decoding is named too, apart
+                    (maybe if c.get("written_by_ambiguous") else generated).append(
+                        f"{tag} {rid} at {c.get('boundary')} ({c.get('route')})")
                 line["restores"].append({k: c.get(k) for k in ("route", "boundary", "retained_before", "kinds",
-                                                                "rows_after_written_by", "equal", "witness_s")})
+                                                                "rows_below_written_by", "rows_after_written_by",
+                                                                "equal", "witness_s")})
                 if not c.get("equal"):
                     why = (f"no witness copy ({c.get('reason')}; {c.get('other_media_copies')} of other media)"
                            if c.get("missing") else f"state {c.get('state_diffs')}, continuation "
@@ -1459,11 +1548,15 @@ def witness_verdict(pairs: list, sdoc: dict, ssha: str) -> dict:
                                  f"(start {want}) without a differing row: the witness changed it")
                     line["results"].append("changed by the witness?")
     voids += [f"known positive `{k}` never detected ({sdoc['model']})" for k in WITNESS_POSITIVES if k not in fired]
-    voids += [f"way `{k}` did not occur" for k in WITNESS_WAYS if k not in ways]
+    voids += [f"way `{k}` did not occur" for k in need_ways if k not in ways]
     verdict = "FAIL" if fails else "VOID" if voids else "PASS"
     secs = [s for _, s, _ in costs if isinstance(s, (int, float))]
     return {"schema": SCHEMA_WITNESS_VERDICT, "verdict": verdict, "schedule_sha256": ssha, "model": sdoc["model"],
             "fails": fails, "voids": voids, "ways": sorted(ways), "positives": sorted(fired), "table": table,
+            # restores counted once per way their reused rows had been written (one restore may count under two)
+            "rows_below_written_by": written, "reused_generated_rows": generated,
+            "maybe_reused_generated_rows": maybe, "ways_required": need_ways,
+            "ways_not_applicable": {k: (sdoc.get("not_applicable") or {}).get("why") for k in na_ways},
             "costs": {"restores": len(costs), "witness_s_max": max(secs, default=None),
                       "witness_s_mean": round(sum(secs) / len(secs), 3) if secs else None,
                       "largest_boundary": max((b for b, _, _ in costs if isinstance(b, int)), default=None),
@@ -1496,6 +1589,9 @@ def cmd_witness_verdict(a) -> int:
         rs = "; ".join(f"{r['route']} {r['boundary']} <{r['retained_before']} {r['kinds']} {r['rows_after_written_by']} "
                        f"{r['equal']} {r['witness_s']}" for r in ln["restores"]) or "-"
         print(f"| {ln['rid']} | {ln['run']} | {rs} | {'; '.join(ln['results']) or '-'} |")
+    print(f"reused rows written by: {v['rows_below_written_by']}; requests reusing a generated row: "
+          f"{v['reused_generated_rows'] or 'none'}; that may have (several copies, ambiguous): "
+          f"{v['maybe_reused_generated_rows'] or 'none'}; ways not applicable: {v['ways_not_applicable'] or 'none'}")
     print(f"{v['verdict']}: {len(v['fails'])} FAIL, {len(v['voids'])} VOID")
     return VERDICT_RC[v["verdict"]]
 

@@ -235,6 +235,17 @@ def written_by(segments, lo: int, hi: int) -> list:
     return out
 
 
+def written_by_copies(found, n: int) -> tuple:
+    """Stage 3 (Sol 11): which matching copy the pool restored cannot be told, so the writers of rows [0, n) are the
+    union of what every matching copy says (in first-seen order); ambiguous when several copies match."""
+    out = []
+    for c in found:
+        for how in written_by(c.segments, 0, n):
+            if how not in out:
+                out.append(how)
+    return out, len(found) > 1
+
+
 class Req:
     def __init__(self, rid, tokens, extra, media):
         self.rid, self.tokens, self.extra, self.media = rid, list(tokens), extra, media
@@ -350,8 +361,8 @@ class Witness:
         flaws = [d for c in found for d in (c.flaw or [])]
         row.update(equal_state=not diffs and not apart and not flaws,
                    state_diffs=([_diff(d) for d in diffs[:4]] + flaws)[:4], copies_equal=not apart,
-                   writer=cp.writer.rid, copy_how=cp.how, copies_for_key=len(found),
-                   rows_below_written_by=written_by(cp.segments, 0, n))
+                   writer=cp.writer.rid, copy_how=cp.how, copies_for_key=len(found))
+        row["rows_below_written_by"], row["written_by_ambiguous"] = written_by_copies(found, n)
         if apart:
             row["reason"] = f"{apart} of the {len(found)} copies for this key differ from the newest: the source's " \
                             f"cannot be told"

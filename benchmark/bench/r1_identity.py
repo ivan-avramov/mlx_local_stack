@@ -1,5 +1,19 @@
 """R1 served identity instrument (spec `docs/specs/s42-r1-served-identity.md` v0.4.4; template `bench.m86_w4_served`).
 
+v0.5 (M87 stage 3, part D 1 of `docs/specs/s46-m87-s3-certify.md`): `--apc-candidate` (prove-arms, freeze, run) states a
+  candidate arm that differs from `today` in APC alone: the same gitlinks, the registry differing only by lines of the two
+  keys `apc_max_hot` / `apc_memory_limit_gb` on model entries (both on each), served with exactly the APC environment of
+  `bench.m87_s2_served` (`APC_ENV`). The proof records the keys; run checks the worker's APC pool against them, empties the
+  pool before every request (`/v1/cache/reset`) and records the worker's route line and store captures per row. Both arms
+  then carry the option: each worker loads the start-up hook `r1_cuts_hook` (recorded by sha), which writes the measured
+  chunk lengths of every prefill (`bench.r1_prefill_cuts`). compare allows in the served configuration exactly the APC
+  flags with the proven values and the `apc` health keys, and gives ONE verdict for its one model, axis by axis; an axis
+  carries only if every answer is equal, no token was reused on either arm, the pool served the request, the measured cuts
+  are equal (a missing list is no evidence), kernels and predictor are equal as recorded and the fixture did what its axis
+  is about; the exit code follows the verdict. freeze
+  under the option adds `long-128k` to the first pick (its long context is certified to 128K; `long` reaches 72K) and the
+  position of the last user turn of every fixture. Without the option nothing changes.
+
 v0.4.4: a candidate may move one fork alone; the arms then differ in exactly that gitlink.
 v0.4.3: the base of a later release (R1 and after) has recertify_request and serves its new ids; its quoted count is that.
 
@@ -245,6 +259,60 @@ HEALTH_VOLATILE_KEYS = ("count", "progress", "preload", "status", "ready", "dist
 TOOL_USER = "What's the weather in Paris right now? Use the tool."        # bench.stack_smoke.case_tool_continuation turn 1
 EXIT_OK, EXIT_ABORT, EXIT_REFUSED, EXIT_DIFFERENT, EXIT_INCONCLUSIVE, EXIT_INVALID, EXIT_INCOMPLETE = 0, 1, 2, 3, 4, 5, 6
 EXIT_SMOKE = 7                                 # v0.4 (Sol 4 / GLM 4): a smoke compare, never a certification verdict
+# v0.5 (M87 stage 3, D 1): a candidate that differs in APC alone (`--apc-candidate`)
+APC_KEYS = ("apc_max_hot", "apc_memory_limit_gb")
+APC_FLAGS = {"apc_max_hot": "--apc-max-hot", "apc_memory_limit_gb": "--apc-memory-limit-gb"}
+APC_KEY_LINE_RE = re.compile(r"^\s+(apc_max_hot|apc_memory_limit_gb):\s*[0-9.]+\s*(#.*)?$")
+LONG128_ID, LONG128_TARGET = "long-128k", 128 * 1024      # the first pick's certified long context
+LONG128_CTX = LONG128_TARGET + 1024                        # the slice's target: the served prompt lies above 128K
+AXES = {"math500": "reasoning", "humanevalplus": "code", "mbppplus": "code", "cjudge": "judging",
+        "long-context": "long context", "tool": "tools", "visionqa": "pictures"}
+CERTIFIED_LENGTH = {"long context": LONG128_TARGET}
+SENTINELS = ("\u2400", "\u2401")
+
+
+def apc_env() -> dict:
+    from bench import m87_s2_served as S2  # noqa: E402  lazy: the stage 2 instrument's APC environment
+    return dict(S2.APC_ENV)
+
+
+# v0.5 fix round (Sol 8, F3): the cuts of each prefill measured on BOTH arms by a start-up hook in the worker (no fork
+# change): `r1_cuts_hook/sitecustomize.py` loads `r1_prefill_cuts.py`, which replaces `mlx_vlm.prefill_profile.from_env`
+# with a recorder that evaluates nothing and writes one `SABLE_R1_PREFILL {json}` line per prefill
+CUTS_HOOK = Path(__file__).resolve().parent / "r1_cuts_hook"
+CUTS_FILE = Path(__file__).resolve().parent / "r1_prefill_cuts.py"
+CUTS_RE = re.compile(r"SABLE_R1_PREFILL (\{.*\})\s*$")
+
+
+def cuts_facts() -> dict:
+    """The hook as this run loads it (by sha); its directory holds the hook alone (PYTHONPATH shadows nothing)."""
+    extra = sorted(p.name for p in CUTS_HOOK.iterdir() if p.name not in ("sitecustomize.py", "__pycache__"))
+    if extra:
+        raise Refused(f"{portable(CUTS_HOOK)} holds more than the hook: {extra}")
+    return {"hook": portable(CUTS_HOOK), "hook_sha256": sha256_file(CUTS_HOOK / "sitecustomize.py"),
+            "module": portable(CUTS_FILE), "module_sha256": sha256_file(CUTS_FILE)}
+
+
+def pythonpath_problems(who: str, env) -> list:
+    """v0.5: under --apc-candidate a process carries PYTHONPATH = exactly the cuts hook directory."""
+    got = (env or {}).get("PYTHONPATH")
+    if got is None or os.path.realpath(got) != os.path.realpath(CUTS_HOOK):
+        return [f"{who} PYTHONPATH is not exactly the prefill-cuts hook directory (--apc-candidate)"]
+    return []
+
+
+def parse_prefills(text: str) -> list:
+    out = []
+    for ln in text.splitlines():
+        m = CUTS_RE.search(ln)
+        if m:
+            try:
+                e = json.loads(m.group(1))
+            except ValueError:
+                e = {"unparsed": m.group(1)[:200]}
+            if e.get("event") != "armed":
+                out.append(e)
+    return out
 
 
 def say(msg: str) -> None:
@@ -355,6 +423,8 @@ def arm_shas(repo: Path, base: str, a) -> tuple[dict, dict]:
     want = W.fork_shas(repo, a.today_vlm_sha, a.today_serve_sha)
     if today != want:
         raise Refused(f"the base pins {today}, not the named today forks {want}")
+    if getattr(a, "apc_candidate", False):      # v0.5: the candidate differs in APC alone, never in a fork
+        return today, dict(today)
     r1 = W.fork_shas(repo, a.r1_vlm_sha, a.r1_serve_sha)
     if not moved_links(today, r1):
         raise Refused("the r1 gitlinks equal today's (nothing to compare)")
@@ -404,7 +474,7 @@ def cmd_make_arms(a) -> int:
     return EXIT_OK
 
 
-def arm_proof(wt: Path, arm: str, base: str, shas: dict, base_reg: bytes, moved: list) -> dict:
+def arm_proof(wt: Path, arm: str, base: str, shas: dict, base_reg: bytes, moved: list, apc: bool = False) -> dict:
     """Git facts of one arm: clean, forks checked out as pinned, ONE parent = the base, the tree diff base -> arm exactly
     nothing (today) or exactly the `moved` gitlinks to the named shas (r1), the registry blob byte-identical to the base's."""
     pins = s34.arm_pins(wt)
@@ -415,26 +485,63 @@ def arm_proof(wt: Path, arm: str, base: str, shas: dict, base_reg: bytes, moved:
     if links != shas:
         raise Refused(f"{arm}: gitlinks {links} != {shas}")
     entries = W.diff_entries(wt, base, head)
-    want = [] if arm == TODAY else moved
+    cand = apc and arm != TODAY
+    want = [] if arm == TODAY else [REGISTRY] if cand else moved
     if sorted(e["path"] for e in entries) != want:
         raise Refused(f"{arm}: the tree diff base -> arm is {sorted(e['path'] for e in entries)}, not exactly {want}")
     for e in entries:
-        if e["status"] != "M" or e["mode_old"] != "160000" or e["mode_new"] != "160000" or e["new"] != shas[e["path"]]:
+        if cand:
+            if e["status"] != "M" or e["mode_old"] != e["mode_new"] or e["mode_new"] == "160000":
+                raise Refused(f"{arm}: registry change {e} (need {REGISTRY} modified in place)")
+        elif e["status"] != "M" or e["mode_old"] != "160000" or e["mode_new"] != "160000" or e["new"] != shas[e["path"]]:
             raise Refused(f"{arm}: gitlink change {e} (need a gitlink -> gitlink move to {shas[e['path']][:12]})")
     blob = s34._blob(wt, head, REGISTRY)
-    if blob != base_reg:
+    keys = None
+    if cand:
+        keys, bad = apc_registry_change(base_reg, blob)
+        if bad:
+            raise Refused(f"{arm}: {REGISTRY} does not differ from the base's in the APC keys alone: {bad[:4]}")
+    elif blob != base_reg:
         raise Refused(f"{arm}: committed {REGISTRY} differs from the base's (the registry is byte-identical in every arm)")
     if sha256_file(wt / REGISTRY) != sha256_bytes(blob):
         raise Refused(f"{arm}: worktree {REGISTRY} differs from its committed blob")
     return {"arm": arm, "worktree": portable(wt), "head": head, "parents": pins["parents"], "tree_diff": entries,
-            "gitlinks": links, "registry_sha256": sha256_bytes(blob), "pins": pins}
+            "gitlinks": links, "registry_sha256": sha256_bytes(blob), "pins": pins, **({"apc_keys": keys} if cand else {})}
 
 
-def prove(repo: Path, arms_dir: Path, base: str, today: dict, r1: dict, label: str) -> dict:
+def apc_registry_change(base_reg: bytes, arm_reg: bytes) -> tuple[dict, list]:
+    """v0.5: ({model: {apc_max_hot, apc_memory_limit_gb}}, problems). The candidate's registry is the base's plus lines of
+    the two keys alone (no line removed or changed), both keys on each entry that has one, at least one entry; apart from
+    the keys the two parse equal; the base carries neither key."""
+    import difflib  # noqa: E402
+    import yaml  # noqa: E402  lazy
+    a, b = base_reg.decode("utf-8").splitlines(), arm_reg.decode("utf-8").splitlines()
+    d = list(difflib.ndiff(a, b))
+    p = [f"line removed or changed: {x[2:][:80]!r}" for x in d if x.startswith("- ")]
+    p += [f"line added: {x[2:][:80]!r}" for x in d if x.startswith("+ ") and not APC_KEY_LINE_RE.match(x[2:])]
+    da, db = yaml.safe_load("\n".join(a)) or {}, yaml.safe_load("\n".join(b)) or {}
+    keys, models = {}, []
+    for e in db.get("models") or []:
+        got = {k: e[k] for k in APC_KEYS if isinstance(e, dict) and k in e}
+        if got:
+            if set(got) != set(APC_KEYS):
+                p.append(f"{e.get('name')} carries {sorted(got)} (an APC entry carries both keys)")
+            keys[e.get("name")] = got
+        models.append({k: v for k, v in e.items() if k not in APC_KEYS} if isinstance(e, dict) else e)
+    if any(isinstance(e, dict) and k in e for e in da.get("models") or [] for k in APC_KEYS):
+        p.append("the base registry carries an APC key already")
+    if {**db, "models": models} != da:
+        p.append("apart from the APC keys the registry parses differently")
+    if not keys:
+        p.append("no model entry carries the APC keys")
+    return keys, p
+
+
+def prove(repo: Path, arms_dir: Path, base: str, today: dict, r1: dict, label: str, apc: bool = False) -> dict:
     base_reg = s34._blob(repo, base, REGISTRY)
-    moved = moved_links(today, r1)
-    arms = {TODAY: arm_proof((arms_dir / TODAY).resolve(), TODAY, base, today, base_reg, moved),
-            label: arm_proof((arms_dir / label).resolve(), label, base, r1, base_reg, moved)}
+    moved = [REGISTRY] if apc else moved_links(today, r1)
+    arms = {TODAY: arm_proof((arms_dir / TODAY).resolve(), TODAY, base, today, base_reg, moved, apc),
+            label: arm_proof((arms_dir / label).resolve(), label, base, r1, base_reg, moved, apc)}
     th, rh = arms[TODAY]["head"], arms[label]["head"]
     if th == rh:
         raise Refused(f"the two arms share a head {th[:12]}")
@@ -443,7 +550,8 @@ def prove(repo: Path, arms_dir: Path, base: str, today: dict, r1: dict, label: s
         raise Refused(f"today -> {label} differs in {sorted(e['path'] for e in cross)}, not exactly {moved}")
     import yaml  # lazy
     reg_models = [m["model"] for m in registry_models(yaml.safe_load(base_reg.decode("utf-8")))]
-    return {"schema": SCHEMA_PROOF, "status": "ok", "at": s34.now(), "base": base, "r1_label": label,
+    extra = {"apc_candidate": {"label": label, "keys": arms[label]["apc_keys"], "env": apc_env()}} if apc else {}
+    return {**extra, "schema": SCHEMA_PROOF, "status": "ok", "at": s34.now(), "base": base, "r1_label": label,
             "gitlinks": {TODAY: today, label: r1}, "registry_sha256": sha256_bytes(base_reg), "cross_diff": cross,
             "registry_models": reg_models,             # v0.4 (Sol 4): completeness is judged against the proven registry
             "instrument_defaults": instrument_defaults(), "arms": arms}
@@ -458,7 +566,7 @@ def cmd_prove_arms(a) -> int:
         repo = Path(a.repo).resolve()
         base = W.full_sha(repo, a.base)
         today, r1 = arm_shas(repo, base, a)
-        proof = prove(repo, Path(a.arms_dir).resolve(), base, today, r1, label)
+        proof = prove(repo, Path(a.arms_dir).resolve(), base, today, r1, label, bool(getattr(a, "apc_candidate", False)))
     except (Refused, OSError, ValueError, subprocess.SubprocessError) as e:
         print(f"REFUSED: {e}", file=sys.stderr)
         return EXIT_REFUSED
@@ -506,8 +614,8 @@ def deployed_params(doc: dict, spec: dict, registry_path: Path) -> dict:
     return p
 
 
-def layout(vision: bool, sensitivity: bool) -> list:
-    """[(fixture id, kind, bench)] in send order."""
+def layout(vision: bool, sensitivity: bool, long128: bool = False) -> list:
+    """[(fixture id, kind, bench)] in send order (v0.5: `long-128k` before `quoted`, under --apc-candidate only)."""
     out = [(f"{b}-{i}", "capped", b) for b in CAPPED_BENCHES for i in range(1, ITEMS_PER_BENCH + 1)]
     out.append(("tool", "tool", "tool"))
     if vision:
@@ -516,6 +624,8 @@ def layout(vision: bool, sensitivity: bool) -> list:
             ("long", "long", "long-context")]
     if sensitivity:
         out.append(("sensitivity", "sensitivity", "math500"))
+    if long128:
+        out.append((LONG128_ID, "long", "long-context"))
     out.append(("quoted", "quoted", "quoted"))     # v0.4.1: last, so every earlier fixture keeps its position
     return out
 
@@ -556,7 +666,11 @@ def estimate_for(prompt_tokens, max_tokens: int) -> float:
 
 def chat_tokens(tok, messages: list, thinking: bool, tools=None):
     """Input tokens of `messages` with the model's chat template, generation prompt added, thinking as deployed."""
-    kw = {"tokenize": True, "add_generation_prompt": True, "enable_thinking": thinking}
+    return len(chat_ids(tok, messages, thinking, tools))
+
+
+def chat_ids(tok, messages: list, thinking: bool, tools=None, gen: bool = True) -> list:
+    kw = {"tokenize": True, "add_generation_prompt": gen, "enable_thinking": thinking}
     if tools:
         kw["tools"] = tools
     ids = tok.apply_chat_template(messages, **kw)
@@ -564,7 +678,18 @@ def chat_tokens(tok, messages: list, thinking: bool, tools=None):
         ids = ids["input_ids"]
     if ids and isinstance(ids[0], (list, tuple)):
         ids = ids[0]
-    return len(ids)
+    return list(ids)
+
+
+def last_user_at(tok, messages: list, thinking: bool, tools=None) -> int:
+    """v0.5: where the last user turn's content begins (its header included): the common prefix of two renderings that
+    differ only in that message's text. Only the messages before it are rendered, so a medium in it does not matter."""
+    lu = max(i for i, m in enumerate(messages) if m.get("role") == "user")
+    a, b = (chat_ids(tok, messages[:lu] + [{"role": "user", "content": s}], thinking, tools, gen=False) for s in SENTINELS)
+    n = 0
+    while n < min(len(a), len(b)) and a[n] == b[n]:
+        n += 1
+    return n
 
 
 def plain_body(model: str, messages: list, params: dict, seed: int, tools=None) -> dict:
@@ -731,12 +856,12 @@ def fixture(fid: str, kind: str, bench: str, body: dict, *, item_id=None, seed: 
 
 
 def build_model_fixtures(spec: dict, deployed: dict, chosen: dict, vitem: dict, tok, corpus_text: str,
-                         sensitivity: bool, spellings=()) -> list:
+                         sensitivity: bool, spellings=(), apc: bool = False) -> list:
     from bench import generate  # lazy: the harness's request builder
     from bench import stack_smoke  # lazy: the C84 tool smoke's schema
     model, cap = spec["model"], spec["cap"]
     thinking = bool(deployed.get("enable_thinking"))
-    lay = layout(spec["vision"], sensitivity)
+    lay = layout(spec["vision"], sensitivity, apc and model == V_MODEL)
     rep = set(repeat_ids(lay))
     capped = dict(deployed, max_tokens=CAP_MAX_TOKENS)
     out = {}
@@ -775,6 +900,17 @@ def build_model_fixtures(spec: dict, deployed: dict, chosen: dict, vitem: dict, 
                           cap=cap, params=lparams, repeat=True, ctx=ctx, offset=off,
                           literal_filter={"dropped_files": dropped, "corpus_chars": len(ltext),
                                           "corpus_sha256": sha256_bytes(ltext.encode("utf-8"))})
+    if apc and model == V_MODEL:            # v0.5: the first pick's certified long context (128K)
+        if cap < LONG128_CTX + LONG_MARGIN:
+            raise Refused(f"{model}: cap {cap} has no room for the {LONG128_ID} fixture ({LONG128_CTX} tokens)")
+        s128 = rowschema.sample_seed(LONG128_ID, 0, base=SEED_BASE)
+        try:
+            m128, off128 = W.code_messages(tok, W.encode(tok, ltext), LONG128_CTX, s128)
+        except Refused as e:
+            raise Refused(f"{model}: no literal-free {LONG128_ID} slice: {e}") from e
+        out[LONG128_ID] = fixture(LONG128_ID, "long", "long-context", plain_body(model, m128, lparams, s128), seed=s128,
+                                  P=chat_tokens(tok, m128, thinking), cap=cap, params=lparams, repeat=False,
+                                  ctx=LONG128_CTX, offset=off128, certified_length=LONG128_TARGET)
     if sensitivity:
         m1 = out["math500-1"]
         out["sensitivity"] = bench_fx("sensitivity", "sensitivity", "math500", chosen["math500"][0], capped,
@@ -790,6 +926,10 @@ def build_model_fixtures(spec: dict, deployed: dict, chosen: dict, vitem: dict, 
     qparams = dict(deployed, max_tokens=QUOTED_MAX_TOKENS)
     out["quoted"] = fixture("quoted", "quoted", "quoted", plain_body(model, qmsgs, qparams, qseed), seed=qseed,
                             P=chat_tokens(tok, qmsgs, thinking), cap=cap, params=qparams, repeat=False)
+    if apc:                                 # v0.5: the cut both routes make before the last user turn, per fixture
+        for f in out.values():
+            b = f["body"]
+            f["last_user_at"] = last_user_at(tok, b["messages"], thinking, b.get("tools"))
     return [out[fid] for fid, _, _ in lay]
 
 
@@ -820,12 +960,14 @@ def fixtures_problems(doc: dict) -> list:
         p.append(f"sensitivity model {sens!r} is not a frozen model")
     for m in models:
         name = m.get("model")
-        lay = layout(bool(m.get("vision")), name == sens)
+        lay = layout(bool(m.get("vision")), name == sens, bool(doc.get("apc_candidate")) and name == V_MODEL)
         fx = m.get("fixtures") or []
         if [(f.get("id"), f.get("kind"), f.get("bench")) for f in fx] != lay:
             p.append(f"{name}: fixtures {[f.get('id') for f in fx]} != the layout {[x[0] for x in lay]}")
             continue
         rep = set(repeat_ids(lay))
+        if doc.get("apc_candidate") and not all(isinstance(f.get("last_user_at"), int) for f in fx):
+            p.append(f"{name}: a fixture without last_user_at (--apc-candidate fixtures carry it)")
         deployed_mt = (m.get("sampling") or {}).get("max_tokens")
         spellings = (m.get("literals") or {}).get("spellings")
         if not (isinstance(spellings, list) and spellings and all(isinstance(s, str) and s for s in spellings)):
@@ -1079,6 +1221,9 @@ def cmd_freeze(a, tokenizer_for=None, loader=None, recertify=None, processor_for
         sens = a.sensitivity_model
         if sens not in [s["model"] for s in specs]:
             raise Refused(f"--sensitivity-model {sens!r} is not among the frozen models")
+        apc = bool(getattr(a, "apc_candidate", False))
+        if apc and V_MODEL not in [s["model"] for s in specs]:
+            raise Refused(f"--apc-candidate freezes the first pick's fixtures ({V_MODEL}): it is not among the models")
         # v0.4 (Sol 5): any loader / tokenizer factory is recorded, and makes the fixtures non-certifying
         factories = {"tokenizer": "in-process" if tokenizer_for is not None else getattr(a, "tokenizer_factory", None) or None,
                      "loader": "in-process" if loader is not None else getattr(a, "loader_factory", None) or None,
@@ -1134,7 +1279,7 @@ def cmd_freeze(a, tokenizer_for=None, loader=None, recertify=None, processor_for
         for s in specs:
             tok = toks[s["model"]]
             fx = build_model_fixtures(s, deployed[s["model"]], chosen, vitem, tok, text, s["model"] == sens,
-                                      spell[s["model"]])
+                                      spell[s["model"]], apc)
             q = fx[-1]
             q["expected_prompt_tokens"], q["expected_source"], q["recertify"] = quoted_expectations(
                 arms, label, recertify, s["hf_path"], q["body"])
@@ -1167,6 +1312,9 @@ def cmd_freeze(a, tokenizer_for=None, loader=None, recertify=None, processor_for
             "sampling_source": f"params_for(model, profile='deployed') on {base[:12]}:{REGISTRY}; task model: "
                                "task_model.generation_defaults",
             "selection": sel, "corpus": corpus, "models": models}
+    if apc:                                 # v0.5: fixtures for an APC-alone candidate (long-128k, last_user_at)
+        fdoc["apc_candidate"] = True
+        fdoc["params"]["long128_ctx"] = LONG128_CTX
     # v0.4.2 (Sol 3, Sol 4): a factory, a modified / uncommitted instrument or a control other than V's: diagnostic only
     fdoc["non_certifying_reasons"] = certification_problems(fdoc)
     fdoc["non_certifying"] = bool(fdoc["non_certifying_reasons"])
@@ -1257,7 +1405,7 @@ def parse_completion(r: dict, rid: str, wall: float) -> dict:
             "prompt_tokens": usage.get("prompt_tokens"),
             "cached_tokens": (usage.get("prompt_tokens_details") or {}).get("cached_tokens"),
             "draft": {k: timings.get(k) for k in ("draft_kind", "draft_rounds", "draft_n", "draft_n_accepted")},
-            "wall_s": wall}
+            "wall_s": wall, "response_id": r.get("id") if isinstance(r.get("id"), str) else None}
 
 
 def bracket_problems(res: dict, pids: list, worker_pid) -> list:
@@ -1331,19 +1479,22 @@ def code_problems(who: str, code, wt: Path) -> list:
     return p + s34.import_problems(who, code.get("origins") or {}, wt, FORK_MODULES)
 
 
-def env_override_problems(who: str, env, wt: Path) -> list:
-    """No uv project / environment or PYTHONPATH override; VIRTUAL_ENV absent or the arm's own .venv (as `uv run` sets it)."""
+def env_override_problems(who: str, env, wt: Path, hook: bool = False) -> list:
+    """No uv project / environment or PYTHONPATH override; VIRTUAL_ENV absent or the arm's own .venv (as `uv run` sets it).
+    v0.5: `hook` (--apc-candidate) allows PYTHONPATH that is exactly the prefill-cuts hook directory."""
     if env is None:
         return [f"{who} environment unreadable"]
+    allowed = hook and not pythonpath_problems(who, env)
     p = [f"{who} environment carries {k} (an override of the arm's code)" for k in ("UV_PROJECT", "UV_PROJECT_ENVIRONMENT",
-                                                                                   "PYTHONPATH") if k in env]
+                                                                                   "PYTHONPATH") if k in env
+         and not (k == "PYTHONPATH" and allowed)]
     ve = env.get("VIRTUAL_ENV")
     if ve is not None and os.path.realpath(ve) != os.path.realpath(wt / ".venv"):
         p.append(f"{who} environment carries VIRTUAL_ENV={portable(ve)} (not the arm's .venv)")
     return p
 
 
-def served_code_check(live, who: str, facts: dict, wt: Path) -> None:
+def served_code_check(live, who: str, facts: dict, wt: Path, hook: bool = False) -> None:
     """Abort unless the running process `who` serves the arm's own code."""
     fn = getattr(live, "process_code", None)
     if not callable(fn):
@@ -1352,7 +1503,7 @@ def served_code_check(live, who: str, facts: dict, wt: Path) -> None:
         code = fn(who, facts)
     except Refused as e:
         raise Abort(f"{who}: {e}") from e
-    bad = env_override_problems(who, facts.get("env"), wt) + code_problems(who, code, wt)
+    bad = env_override_problems(who, facts.get("env"), wt, hook) + code_problems(who, code, wt)
     if bad:
         raise Abort("; ".join(bad))
 
@@ -1400,7 +1551,27 @@ def runtime_report(argv: list, health: dict) -> dict:
     return {"draft_kind": flag_value(argv, "--draft-kind") or "off", "kv": kv_flags(argv), "health": scrub(health)}
 
 
-def worker_problems(w: dict, spec: dict, st_pid) -> list:
+def apc_env_problems(who: str, env, want: dict) -> list:
+    """v0.5: the APC candidate's process carries exactly the APC environment (names and values)."""
+    got = {k: (env or {}).get(k) for k in s34.apc_vars(env)}
+    return [] if got == want else [f"{who} APC variables {sorted(got)} are not exactly {sorted(want)} with their values"]
+
+
+def apc_pool_problems(health, metrics, keys: dict) -> list:
+    """v0.5: the worker serves the serial APC pool at the proven keys."""
+    from bench import m87_s1_served as S1  # noqa: E402  lazy
+    serial = S1.apc_block_of(metrics).get("serial")
+    if not (isinstance(health, dict) and health.get("apc_enabled") is True and isinstance(serial, dict)):
+        return ["worker reports no serial APC pool (apc_enabled / apc.serial)"]
+    p = []
+    if serial.get("max_hot") != keys.get("apc_max_hot"):
+        p.append(f"serial max_hot {serial.get('max_hot')!r} != the proven {keys.get('apc_max_hot')!r}")
+    if serial.get("memory_limit_bytes") != int(float(keys.get("apc_memory_limit_gb") or 0) * (1 << 30)):
+        p.append(f"serial memory_limit_bytes {serial.get('memory_limit_bytes')!r} != {keys.get('apc_memory_limit_gb')} GiB")
+    return p
+
+
+def worker_problems(w: dict, spec: dict, st_pid, apc_env_want: dict | None = None) -> list:
     argv = w.get("argv") or []
     p = []
     if flag_value(argv, "--model") != spec["hf_path"]:
@@ -1410,7 +1581,10 @@ def worker_problems(w: dict, spec: dict, st_pid) -> list:
     env = w.get("env") or {}
     if env.get("MLX_VLM_CACHE_SESSION_MAX") != "1":
         p.append(f"worker MLX_VLM_CACHE_SESSION_MAX={env.get('MLX_VLM_CACHE_SESSION_MAX')!r}")
-    p += [f"worker environment carries {k}" for k in s34.apc_vars(env)]
+    if apc_env_want is None:
+        p += [f"worker environment carries {k}" for k in s34.apc_vars(env)]
+    else:
+        p += apc_env_problems("worker", env, apc_env_want)
     if st_pid != w.get("pid"):
         p.append(f"router worker status pid {st_pid!r} != the worker listening ({w.get('pid')})")
     return p
@@ -1504,6 +1678,28 @@ class RouterLive(_ServedCode, W.Live):
     unset_after_env = OVERRIDE_VARS
     uv_run = UV_RUN
     chat_base = s34.ROUTER
+
+
+class ApcRouterLive(RouterLive):
+    """v0.5: the APC candidate's router (launched with the APC environment) plus the worker's /metrics, the pool reset and
+    the worker log, as stage 1's `M87Live` reads them."""
+
+    def worker_metrics(self) -> dict:
+        from bench import m87_s1_served as S1  # noqa: E402  lazy
+        return S1.M87Live.worker_metrics(self)
+
+    def cache_reset(self) -> dict:
+        from bench import m87_s1_served as S1  # noqa: E402  lazy
+        return S1.M87Live.cache_reset(self)
+
+    def log_size(self, path):
+        return s34.log_size(path)
+
+    def log_window(self, path, start, end) -> str:
+        return s34.log_window(path, start, end)
+
+    def sleep(self, s: float) -> None:
+        time.sleep(s)
 
 
 def _expand(tok: str, env: dict) -> str:
@@ -1679,8 +1875,16 @@ def preflight(a) -> dict:
     bad = proof_pin_problems(pins, parm, arm)
     if bad:
         raise Refused("; ".join(bad))
+    apc = proof.get("apc_candidate")       # v0.5: an APC-alone candidate, stated in the proof and on the command line
+    cand = bool(apc) and arm == apc.get("label")
+    if bool(getattr(a, "apc_candidate", False)) != bool(apc):
+        raise Refused(f"--apc-candidate goes with a proof of an APC candidate ({(apc or {}).get('label')!r}), on both "
+                      f"arms (the prefill cuts are measured on both), and only with it")
+    if bool(fdoc.get("apc_candidate")) != bool(apc):
+        raise Refused("fixtures frozen with --apc-candidate go with an APC candidate proof, and only with it")
     reg_sha = sha256_file(registry)
-    if reg_sha != parm.get("registry_sha256") or reg_sha != (fdoc.get("registry") or {}).get("sha256"):
+    frozen_reg = proof.get("registry_sha256") if cand else reg_sha
+    if reg_sha != parm.get("registry_sha256") or frozen_reg != (fdoc.get("registry") or {}).get("sha256"):
         raise Refused(f"{REGISTRY} of the arm worktree differs from the proven / frozen registry")
     if fdoc.get("base") != proof.get("base"):
         raise Refused(f"fixtures were frozen on {str(fdoc.get('base'))[:12]}, the arms branch from {str(proof.get('base'))[:12]}")
@@ -1692,6 +1896,8 @@ def preflight(a) -> dict:
     if len(set(names)) != len(names):
         raise Refused(f"--models repeats a model: {names}")
     kinds = {frozen[x]["kind"] for x in names}
+    if cand and [x for x in names if x not in (apc.get("keys") or {})]:
+        raise Refused(f"--models {[x for x in names if x not in apc['keys']]} carry no APC keys in the candidate registry")
     if "task" in kinds and len(names) != 1:
         raise Refused("the task model runs alone (its own server, not the router): one `run` with --models <task model>")
     limit = getattr(a, "limit", None)
@@ -1710,7 +1916,9 @@ def preflight(a) -> dict:
                      "p1": sel, "p2": repeats(sel)})
     pre = {"arm": arm, "out": out, "wt": wt, "registry": registry, "fixtures": fdoc, "fixtures_sha256": fsha,
            "proof_sha256": proof_sha, "proof": proof, "pins": pins, "doc": doc, "plan": plan, "limit": limit,
-           "kind": kinds.pop()}
+           "kind": kinds.pop(), "apc": dict(apc) if cand else None, "cuts": cuts_facts() if apc else None}
+    if apc and pre["kind"] != "router":
+        raise Refused("--apc-candidate runs router models (the task model stays without APC)")
     if pre["kind"] == "task":
         ms = wt / "openwebui-init" / "model_settings.json"
         tid = json.loads(ms.read_text()).get("task_model_id") if ms.is_file() else names[0]
@@ -1744,7 +1952,42 @@ class Progress:
                           "preconditions": row["preconditions"]})
 
 
-def send_fixtures(live, arm, k, spec, fixtures, worker_pid, pid_fn, timeout_override, prog, prec, raw) -> None:
+def apc_seen(live, apc: dict, off0, res: dict, rid: str, attempt: int):
+    """v0.5: the worker's lines for one request of the APC candidate: its route lines and its prefill cuts. A missing route
+    line is a harness fault: None on the first attempt (the item is sent again), an abort on the second."""
+    from bench import m87_s1_served as S1  # noqa: E402  lazy
+    from bench import m87_s2_served as S2  # noqa: E402  lazy
+    rsp = res.get("response_id")
+    try:
+        text = S2.log_text(live, apc["wlog"], off0, rsp, True)
+    except S1.InstrumentFault as e:
+        if attempt == 2:
+            raise Abort(f"{rid}: harness fault twice: {e}") from e
+        say(f"{rid}: harness fault (the item is sent again): {e}")
+        return None
+    captures = sorted(int(m.group(3)) for m in map(S1.STORE_RE.search, text.splitlines())
+                      if m and m.group(1) == rsp and m.group(2) == "1" and m.group(5) == "prefill")
+    return {"reset": True, "response_id": rsp, "routes": [x for x in S1.parse_routes(text) if x["request_id"] == rsp],
+            "captures": captures}
+
+
+def prefill_seen(live, wlog, off0) -> list:
+    """v0.5: the cuts hook's lines of one request (waited for up to stage 2's route wait); none: an empty list, which is
+    no evidence (the axis does not carry), never a fault."""
+    from bench import m87_s2_served as S2  # noqa: E402  lazy
+    deadline = time.monotonic() + S2.ROUTE_WAIT_S
+    while True:
+        try:
+            got = parse_prefills(live.log_window(wlog, off0, live.log_size(wlog)))
+        except (OSError, ValueError, Transport):
+            got = []
+        if got or time.monotonic() >= deadline:
+            return got
+        live.sleep(0.5)
+
+
+def send_fixtures(live, arm, k, spec, fixtures, worker_pid, pid_fn, timeout_override, prog, prec, raw, apc=None,
+                  cuts=None) -> None:
     for fx in fixtures:
         session = f"r1id-{arm}-{spec['model']}-p{k}-{fx['id']}-{time.time_ns()}"
         rid = f"{spec['model']}/{fx['id']}/p{k}"
@@ -1752,16 +1995,32 @@ def send_fixtures(live, arm, k, spec, fixtures, worker_pid, pid_fn, timeout_over
         wire = json.dumps(fx["body"]).encode()
         if sha256_bytes(canon(json.loads(wire))) != fx["body_sha256"]:
             raise Abort(f"{rid}: the body to be sent does not hash to the frozen body_sha256")
-        live.worker_health()
-        s0 = pid_fn()
-        live.last_sent_sha256 = None
-        res = live.chat(rid, {SESSION_HEADER: session}, fx["body"], timeout_override or fx["timeout_s"])
-        sent = getattr(live, "last_sent_sha256", None)
-        if sent != sha256_bytes(wire):
-            raise Abort(f"{rid}: sent bytes sha256 {str(sent)[:12]} is not the frozen body's {sha256_bytes(wire)[:12]}")
-        live.worker_health()
-        s1 = pid_fn()
+        for attempt in (1, 2):
+            if apc is not None:             # v0.5: the pool emptied before every request of the APC candidate
+                live.cache_reset()
+            if cuts is not None:
+                off0 = live.log_size(cuts["wlog"])
+            h0 = live.worker_health()
+            s0 = pid_fn()
+            live.last_sent_sha256 = None
+            res = live.chat(rid, {SESSION_HEADER: session}, fx["body"], timeout_override or fx["timeout_s"])
+            sent = getattr(live, "last_sent_sha256", None)
+            if sent != sha256_bytes(wire):
+                raise Abort(f"{rid}: sent bytes sha256 {str(sent)[:12]} is not the frozen body's {sha256_bytes(wire)[:12]}")
+            h1 = live.worker_health()
+            s1 = pid_fn()
+            seen = None if apc is None else apc_seen(live, apc, off0, res, rid, attempt)
+            if apc is None or seen is not None:
+                break
         row = _row(arm, k, spec, fx, res, s0, s1, session, sent)
+        if apc is not None:
+            row["apc"] = seen
+        if cuts is not None:                # v0.5: the measured prefill cuts and kernel routes of this request
+            row["prefills"] = prefill_seen(live, cuts["wlog"], off0)
+            try:                            # a worker without route counters records none: no kernel evidence
+                row["kernels"] = W.delta(W.route_counts_of(h0), W.route_counts_of(h1))
+            except Abort:
+                row["kernels"] = None
         prec["rows"].append(row)
         raw[f"{spec['model']}|{k}|{fx['id']}"] = raw_fields(res)
         probs = bracket_problems(res, [s0, s1], worker_pid)
@@ -1771,23 +2030,31 @@ def send_fixtures(live, arm, k, spec, fixtures, worker_pid, pid_fn, timeout_over
         prog.row(spec["model"], row, res)
 
 
-def router_process(live, k, arm, spec, fixtures, timeout_override, prog, prior_pids, raw) -> dict:
+def router_process(live, k, arm, spec, fixtures, timeout_override, prog, prior_pids, raw, apc=None, cuts=None) -> dict:
     live.post("/v1/models/load", {"model": spec["model"], "keep_alive": "240m"}, LOAD_TIMEOUT)
     w = live.worker_facts()
     health = live.worker_health()
     st_pid = W.status_pid(live.router_status())
-    bad = worker_problems(w, spec, st_pid)
+    bad = worker_problems(w, spec, st_pid, None if apc is None else apc["env"])
+    if apc is not None:                     # v0.5: the serial pool at the proven keys; the worker log of this model
+        from bench import m87_s2_served as S2  # noqa: E402  lazy
+        bad += apc_pool_problems(health, live.worker_metrics(), apc["keys"][spec["model"]])
+        apc = dict(apc, wlog=S2.worker_log(apc.get("router_env"), None, spec["model"]))
+    if cuts is not None:                    # v0.5: the hook on the worker's PYTHONPATH; the worker log of this model
+        from bench import m87_s2_served as S2  # noqa: E402  lazy
+        bad += pythonpath_problems("worker", w.get("env"))
+        cuts = dict(cuts, wlog=S2.worker_log(cuts.get("router_env"), None, spec["model"]))
     if w.get("pid") in prior_pids:
         bad.append(f"worker pid {w.get('pid')} is the earlier process's (no fresh worker)")
     if bad:
         raise Abort("; ".join(bad))
-    served_code_check(live, "worker", w, live.wt)
+    served_code_check(live, "worker", w, live.wt, cuts is not None)
     prec = {"process": k, "worker": {"pid": w["pid"], "argv": scrub(w.get("argv")), "cwd": portable(w.get("cwd"))},
             "runtime_report": runtime_report(w.get("argv"), health), "rows": [], "loaded_at": s34.now()}
     say(f"{arm} {spec['model']} process {k}: worker pid {w['pid']} runtime {prec['runtime_report']['kv']}")
     try:
         send_fixtures(live, arm, k, spec, fixtures, w["pid"], lambda: W.status_pid(live.router_status()),
-                      timeout_override, prog, prec, raw)
+                      timeout_override, prog, prec, raw, apc, cuts)
     finally:
         prog.last_process = prec
     live.post("/v1/models/unload", {"model": spec["model"]}, 120)
@@ -1842,6 +2109,14 @@ def execute(pre: dict, live, timeout_override, ready_timeout: float, estimate_s=
            "smoke": pre["limit"] is not None, "limit": pre["limit"],
            "started": s34.now(), "power_start": power_record(live), "estimate_s": round(est, 1), "total_requests": total,
            "models": [], "status": "running"}
+    apc, cuts = pre.get("apc"), pre.get("cuts")
+    if cuts:                                # v0.5: the hook that measured the prefill cuts, by sha (both arms)
+        rec["prefill_cuts"] = dict(cuts)
+    if apc:                                 # v0.5: the candidate states what it differs in, and what read its lines
+        from bench import m87_s1_served as S1  # noqa: E402  lazy
+        from bench import m87_s2_served as S2  # noqa: E402  lazy
+        rec["apc_candidate"] = {**apc, "stage2_instrument_sha256": S2.SCRIPT_SHA256,
+                                "stage1_instrument_sha256": sha256_file(S1.__file__)}
     watch = watch or Watch(total, est, f"r1id/{arm}")
     prog = Progress(arm, total, watch)
     raw: dict = {}
@@ -1858,10 +2133,18 @@ def execute(pre: dict, live, timeout_override, ready_timeout: float, estimate_s=
                 raise Abort("M50: served config sha256 differs from the arm registry")
             owner = live.router_owner()
             bad = W.router_problems(owner, wt, live.descends(owner.get("pid")))
+            if apc:                         # v0.5: exactly the APC environment instead of none
+                bad = [x for x in bad if "APC variables must be absent" not in x]
+                bad += apc_env_problems("router", owner.get("env"), apc["env"])
+                apc = dict(apc, router_env=owner.get("env") or {})
+            if cuts:                        # v0.5: exactly the cuts hook on PYTHONPATH (both arms)
+                bad = [x for x in bad if x != "router environment carries PYTHONPATH"]
+                bad += pythonpath_problems("router", owner.get("env"))
+                cuts = dict(cuts, router_env=owner.get("env") or {})
             if bad:
                 raise Abort("; ".join(bad))
             owned = True
-            served_code_check(live, "router", owner, wt)
+            served_code_check(live, "router", owner, wt, bool(cuts))
             if not live.router_ready(ready_timeout):
                 raise Abort(f"router /health not 200 within {ready_timeout} s")
             rec["router"] = {"entry": scrub(entry_blk), "pid": entry_blk.get("pid"),
@@ -1880,7 +2163,8 @@ def execute(pre: dict, live, timeout_override, ready_timeout: float, estimate_s=
                 prog.last_process = None
                 try:
                     if spec["kind"] == "router":
-                        prec = router_process(live, k, arm, spec, fixtures, timeout_override, prog, pids, raw)
+                        prec = router_process(live, k, arm, spec, fixtures, timeout_override, prog, pids, raw, apc,
+                                              cuts)
                     else:
                         prec = task_process(live, k, arm, spec, fixtures, timeout_override, ready_timeout, prog, pids, raw,
                                             pre["task_argv"])
@@ -1942,6 +2226,9 @@ def cmd_run(a, live_factory=None) -> int:
         pre = preflight(a)
         if live_factory is not None:
             live = live_factory(pre)
+        elif pre.get("cuts"):              # v0.5: both arms load the cuts hook; the candidate adds the APC environment
+            live = ApcRouterLive(pre["wt"], pre["registry"], pre["doc"], pre["wt"] / "logs" / "main_model.log",
+                                 {"PYTHONPATH": str(CUTS_HOOK), **((pre.get("apc") or {}).get("env") or {})})
         elif pre["kind"] == "router":
             live = RouterLive(pre["wt"], pre["registry"], pre["doc"], pre["wt"] / "logs" / "main_model.log")
         else:
@@ -2028,6 +2315,43 @@ def record_problems(rec: dict, arm: str, fdoc: dict, fsha: str, proof: dict, psh
                     p.append(f"{where}: the row's tool_calls do not hash to its tool_calls_sha256")
                 if not isinstance(r.get("preconditions"), list):
                     p.append(f"{where}: no preconditions list")
+    return p
+
+
+def apc_record_problems(apc: dict, label: str, today: list, cand: list) -> list:
+    """v0.5: the candidate's records ran with the proven APC statement and every row carries its route evidence; today's
+    records ran without one."""
+    p = []
+    if apc.get("label") != label:
+        p.append(f"the proof's APC candidate is {apc.get('label')!r}, the compared arm is {label!r}")
+    for rec, _ in today:
+        if rec.get("apc_candidate"):
+            p.append(f"{TODAY}: the record ran as an APC candidate")
+    for rec, _ in cand:
+        got = rec.get("apc_candidate") or {}
+        if {k: got.get(k) for k in ("label", "keys", "env")} != {k: apc.get(k) for k in ("label", "keys", "env")}:
+            p.append(f"{label}: the record's APC statement is not the proof's")
+        for m in rec.get("models") or []:
+            for x in m.get("processes") or []:
+                for r in x.get("rows") or []:
+                    if not isinstance(r.get("apc"), dict):
+                        p.append(f"{label} {m.get('model')} p{x.get('process')} {r.get('fixture')}: no APC route evidence")
+    # fix round (Sol 8): both arms ran with the prefill-cuts hook, one and the same by sha, and every row kept its lines
+    hooks = set()
+    for lbl, recs in ((TODAY, today), (label, cand)):
+        for rec, _ in recs:
+            pc = rec.get("prefill_cuts") or {}
+            if not (pc.get("hook_sha256") and pc.get("module_sha256")):
+                p.append(f"{lbl}: the record ran without the prefill-cuts hook (--apc-candidate on both arms)")
+            hooks.add((pc.get("hook_sha256"), pc.get("module_sha256")))
+            for m in rec.get("models") or []:
+                for x in m.get("processes") or []:
+                    for r in x.get("rows") or []:
+                        if not isinstance(r.get("prefills"), list):
+                            p.append(f"{lbl} {m.get('model')} p{x.get('process')} {r.get('fixture')}: no prefill-cuts "
+                                     f"record")
+    if len(hooks) > 1:
+        p.append("the arms ran with different prefill-cuts hooks")
     return p
 
 
@@ -2136,11 +2460,38 @@ def _flat(d, prefix=""):
     return out
 
 
-def configuration_differences(a: dict, b: dict, la: str, lb: str) -> list:
+def without_apc_flags(argv: list, keys: dict) -> list:
+    """v0.5: the argv without the APC flags that carry exactly the proven values (any other value stays: a difference)."""
+    want = {APC_FLAGS[k]: v for k, v in keys.items()}
+    out, i = [], 0
+    while i < len(argv):
+        t = argv[i]
+        name, eq, val = t.partition("=") if isinstance(t, str) else (t, "", "")
+        if name in want:
+            v = val if eq else (argv[i + 1] if i + 1 < len(argv) else None)
+            try:
+                same = v is not None and float(v) == float(want[name])
+            except (TypeError, ValueError):
+                same = False
+            if same:
+                i += 1 if eq else 2
+                continue
+        out.append(t)
+        i += 1
+    return out
+
+
+def configuration_differences(a: dict, b: dict, la: str, lb: str, apc_keys: dict | None = None) -> list:
+    """v0.5: with `apc_keys` (b is the APC candidate) exactly b's APC flags at the proven values and the `apc` health keys
+    are allowed to differ; nothing else."""
     out = []
     pa, pb = {x["process"]: x for x in a["m"]["processes"]}, {x["process"]: x for x in b["m"]["processes"]}
     for k in sorted(set(pa) & set(pb)):
         ca, cb = configuration(pa[k], a["worktree"]), configuration(pb[k], b["worktree"])
+        if apc_keys is not None:
+            cb["argv"] = without_apc_flags(cb["argv"], apc_keys)
+            ca["health"], cb["health"] = ({h: v for h, v in c["health"].items() if "apc" not in str(h).lower()}
+                                          for c in (ca, cb))
         if ca["draft_kind"] != cb["draft_kind"]:
             out.append(f"p{k} draft_kind: {la} {ca['draft_kind']!r} vs {lb} {cb['draft_kind']!r}")
         kva, kvb = ca["kv"] or {}, cb["kv"] or {}
@@ -2216,7 +2567,92 @@ def quoted_check(f, rows: dict, la: str, lb: str) -> dict:
                            "note": "diagnostic only: never an axis, never part of IDENTICAL, never counted for determinism"}}
 
 
-def model_verdict(name: str, fx: dict, a: dict, b: dict, la: str, lb: str) -> dict:
+def apc_served(r: dict) -> bool:
+    """v0.5: the pool was emptied and the worker's route line names the request as a cold start of the pool: route
+    `cold`, nothing restored (a request APC passed by, rejected or restored is not served cold by the pool)."""
+    s = r.get("apc") or {}
+    rt = (s.get("routes") or [None])[-1]
+    return bool(s.get("reset")) and isinstance(rt, dict) and rt.get("route") == "cold" and rt.get("restored_tokens") == 0
+
+
+def prefill_splits(r: dict):
+    """v0.5 (Sol 8): the request's own prompt prefills as the hook measured them (the ones that start at 0: a later
+    prefill, e.g. the replay of the answer, starts past the prompt), each as its chunk lengths plus the final prompt step
+    (the served prompt length minus where the chunks end). None: no evidence (no line, an aborted or unparsed one)."""
+    pts = (r.get("identity") or {}).get("prompt_tokens")
+    own = [p for p in r.get("prefills") or [] if p.get("start") == 0]
+    if not own or not isinstance(pts, int) or any(p.get("aborted") or not isinstance(p.get("end"), int)
+                                                  or not isinstance(p.get("chunks"), list) for p in own):
+        return None
+    return [list(p["chunks"]) + [pts - p["end"]] for p in own]
+
+
+def apc_axes(fx: dict, a: dict, b: dict, differing: list, config: list, tool: dict) -> dict:
+    """v0.5 (D 1), per axis of the first pick. An axis carries over only if all hold, for every fixture of the axis and
+    every process both arms observed: every answer equal; 0 tokens reused on both arms; the pool served the request
+    (route `cold` after the reset); the prefill cuts measured on both arms equal (a missing list is no evidence); the
+    kernel routes and the predictor equal as recorded; the served configuration differs in APC alone; and the fixture
+    did what the axis is about by the instrument's own coverage checks (the tools fixture called the tool with its
+    arguments; long context reached its certified length)."""
+    ra, rb = _rows(a["m"]), _rows(b["m"])
+    diff = {d["fixture"] for d in differing}
+    axes: dict = {}
+    for fid, f in fx.items():
+        if f["kind"] not in ("quoted", "sensitivity"):
+            axes.setdefault(AXES.get(f["bench"], f["bench"]), []).append(fid)
+    out = {}
+    for name, fids in axes.items():
+        missing = [fid for fid in fids if fid not in ra.get(1, {}) or fid not in rb.get(1, {})]
+        pairs = [(fid, k, ra[k][fid], rb[k][fid]) for k in sorted(set(ra) & set(rb)) for fid in fids
+                 if fid in ra[k] and fid in rb[k]]
+        reused = sorted({f"{fid} p{k}" for fid, k, x, y in pairs if x.get("cached_tokens") != 0 or y.get("cached_tokens") != 0})
+        unserved = sorted({f"{fid} p{k}" for fid, k, _, y in pairs if not apc_served(y)})
+        no_cuts = sorted({f"{fid} p{k}" for fid, k, x, y in pairs if prefill_splits(x) is None or prefill_splits(y) is None})
+        cut_diff = {f"{fid} p{k}": {"today": prefill_splits(x), "candidate": prefill_splits(y)} for fid, k, x, y in pairs
+                    if prefill_splits(x) is not None and prefill_splits(y) is not None and prefill_splits(x) != prefill_splits(y)}
+        kernels = sorted({f"{fid} p{k}" for fid, k, x, y in pairs if x.get("kernels") is None or x.get("kernels") != y.get("kernels")})
+        predictor = sorted({f"{fid} p{k}" for fid, k, x, y in pairs if x.get("draft") != y.get("draft")})
+        longest = max((r["identity"].get("prompt_tokens") or 0 for _, _, x, y in pairs for r in (x, y)), default=None)
+        cert = CERTIFIED_LENGTH.get(name)
+        cover = ([f"the tool fixture did not call the tool as asked: {tool.get('why') or tool.get('status')}"]
+                 if name == "tools" and tool.get("status") != "covered" else []) + \
+                ([f"longest prompt {longest} below the certified {cert}"] if cert and (longest or 0) < cert else [])
+        why = ([f"not observed in both arms: {missing}"] if missing else []) + \
+              ([f"answers differ: {sorted(diff & set(fids))}"] if diff & set(fids) else []) + \
+              ([f"tokens reused (not cold on both arms): {reused}"] if reused else []) + \
+              ([f"not served cold by the pool (route line missing, passed by, rejected or restored): {unserved}"]
+               if unserved else []) + \
+              ([f"no measured prefill cuts (no evidence): {no_cuts}"] if no_cuts else []) + \
+              ([f"prefill cut elsewhere: {sorted(cut_diff)}"] if cut_diff else []) + \
+              ([f"kernel routes differ or were not recorded: {kernels}"] if kernels else []) + \
+              ([f"predictor differs: {predictor}"] if predictor else []) + cover + \
+              ([f"the served configuration differs beyond APC: {config[:3]}"] if config else [])
+        out[name] = {"fixtures": fids, "answers_equal": not diff & set(fids), "reused_none": not reused,
+                     "served_by_apc": not unserved, "cuts_measured": not no_cuts, "cuts_equal": not no_cuts and not cut_diff,
+                     "cut_differences": cut_diff, "kernels_equal": not kernels, "predictor_equal": not predictor,
+                     "covered": not cover, "longest_prompt": longest, "certified_length": cert, "carries": not why,
+                     "why": why}
+    return out
+
+
+def apc_verdict(name: str, v: dict, *, smoke: bool, cert_problems, sens: dict) -> dict:
+    """v0.5 (Sol 9): ONE verdict for the one model the option ran on, from its axes and the run's own conditions."""
+    reasons = (["a smoke compare"] if smoke else []) + (["not every frozen fixture was observed"] if not v["complete"]
+                                                         else []) + list(cert_problems or [])
+    if v["quoted"]["status"] != "PASS":
+        reasons.append(f"quoted-encoding check {v['quoted']['status']}")
+    if sens.get("model") == name and sens["status"] != "PASS":
+        reasons.append(f"sensitivity control {sens['status']} (it must differ, on clean rows)")
+    axes = v["apc_axes"]
+    carried = sorted(n for n, x in axes.items() if x["carries"])
+    verdict = "SMOKE" if smoke else "CARRIES" if axes and not reasons and len(carried) == len(axes) else "DOES NOT CARRY"
+    return {"model": name, "verdict": verdict, "carried": carried,
+            "not_carried": {n: x["why"] for n, x in axes.items() if not x["carries"]}, "reasons": reasons,
+            "rule": "CARRIES when every axis carries over and the run is complete, certifying, not a smoke, its quoted "
+                    "check passes and (where this model holds it) the sensitivity control differs"}
+
+
+def model_verdict(name: str, fx: dict, a: dict, b: dict, la: str, lb: str, apc_keys: dict | None = None) -> dict:
     if a["limit"] != b["limit"]:
         raise Refused(f"{name}: limit {a['limit']!r} on {la} vs {b['limit']!r} on {lb}")
     ra, rb = _rows(a["m"]), _rows(b["m"])
@@ -2267,7 +2703,7 @@ def model_verdict(name: str, fx: dict, a: dict, b: dict, la: str, lb: str) -> di
         differing.append({"fixture": fid, "bench": fx[fid]["bench"], "kind": fx[fid]["kind"], "attributed": attributed,
                           "processes": sorted(int(k) for k in by_process), "by_process": by_process,
                           "fields": first["fields"], "first_differing_offset": first["first_differing_offset"]})
-    config = configuration_differences(a, b, la, lb)
+    config = configuration_differences(a, b, la, lb, apc_keys)
     quoted = quoted_check(fx.get("quoted"), quoted_rows, la, lb)
     reasons = ((["configuration"] if config else []) + (["input_change"] if input_changes else [])
                + (["identity"] if any(d["attributed"] and d["fixture"] not in input_changes for d in differing) else [])
@@ -2291,7 +2727,8 @@ def model_verdict(name: str, fx: dict, a: dict, b: dict, la: str, lb: str) -> di
     axes = sorted({f["bench"] for f in fx.values() if f["kind"] != "quoted"})     # v0.4.1: quoted is never an axis
     argv = {la: [x["worker"].get("argv") for x in a["m"]["processes"]],
             lb: [x["worker"].get("argv") for x in b["m"]["processes"]]}
-    return {"verdict": verdict, "reason": reason, "reasons": reasons, "differing": differing,
+    extra = {"apc_axes": apc_axes(fx, a, b, differing, config, tool_axis(fx, ra))} if apc_keys is not None else {}
+    return {**extra, "verdict": verdict, "reason": reason, "reasons": reasons, "differing": differing,
             "input_changes": input_changes, "unstable": unstable, "preconditions": pre, "unclean_repeats": unclean,
             "configuration_differences": config,
             "recertify_axes": axes if config else sorted({d["bench"] for d in differing if d["attributed"]}),
@@ -2362,6 +2799,9 @@ def compare(fdoc, fsha, proof, psha, today: list, r1: list, smoke: bool) -> dict
         bad += record_problems(rec, TODAY, fdoc, fsha, proof, psha, smoke) or raw_problems(rawdoc, rec, TODAY)
     for rec, rawdoc in r1:
         bad += record_problems(rec, label, fdoc, fsha, proof, psha, smoke) or raw_problems(rawdoc, rec, label)
+    apc = proof.get("apc_candidate")        # v0.5: only under the option; otherwise nothing below changes
+    if apc:
+        bad += apc_record_problems(apc, label, today, r1)
     versions = sorted({rec.get("instrument_sha256") for rec, _ in today + r1})
     if len(versions) > 1:                                       # v0.4 (GLM 5)
         bad.append(f"records made by different instrument versions: {[str(x)[:12] for x in versions]}")
@@ -2370,7 +2810,11 @@ def compare(fdoc, fsha, proof, psha, today: list, r1: list, smoke: bool) -> dict
     A, B = merge(today, TODAY), merge(r1, label)
     frozen = {m["model"]: m for m in fdoc["models"]}
     names = [n for n in frozen if n in A and n in B]
-    models = {n: model_verdict(n, {f["id"]: f for f in frozen[n]["fixtures"]}, A[n], B[n], TODAY, label) for n in names}
+    keys = (lambda n: (apc["keys"].get(n) or {})) if apc else (lambda n: None)
+    if apc and len(names) != 1:             # v0.5 (Sol 9): one verdict for the one model the option ran on
+        raise Refused(f"--apc-candidate compares exactly one model; the records hold {names}")
+    models = {n: model_verdict(n, {f["id"]: f for f in frozen[n]["fixtures"]}, A[n], B[n], TODAY, label, keys(n))
+              for n in names}
     sens_model = fdoc.get("sensitivity_model")
     sens = (sensitivity_check(sens_model, {TODAY: A[sens_model], label: B[sens_model]}) if sens_model in names
             else {"model": sens_model, "status": "NOT_RUN", "arms": {}})
@@ -2394,7 +2838,12 @@ def compare(fdoc, fsha, proof, psha, today: list, r1: list, smoke: bool) -> dict
     for v in models.values():
         v["carry_over"] = carry_over(v, smoke=smoke, non_certifying=cert_problems, sens=sens, missing=missing,
                                      invalid=overall == "INVALID")
-    return {"schema": SCHEMA_VERDICT, "at": s34.now(), "smoke": smoke,
+    extra = {}
+    if apc:                                 # v0.5 (Sol 9): the option's verdict replaces the all-models summary
+        n = names[0]
+        extra = {"apc_verdict": apc_verdict(n, models[n], smoke=smoke, cert_problems=cert_problems, sens=sens)}
+        overall = extra["apc_verdict"]["verdict"]
+    return {**extra, "schema": SCHEMA_VERDICT, "at": s34.now(), "smoke": smoke,
             "level": "served response identity (sha256 of the raw reasoning, content and tool-call fields with their "
                      "presence; completion and prompt tokens; finish_reason) and served configuration; token ids are not "
                      "observed",
@@ -2408,6 +2857,9 @@ def compare(fdoc, fsha, proof, psha, today: list, r1: list, smoke: bool) -> dict
             # v0.4 (Sol 4 / GLM 4): a smoke compare is SMOKE, never a certification-shaped verdict; the full rule's
             # outcome is kept as a diagnostic
             "overall": "SMOKE" if smoke else overall, "overall_if_certifying": overall}
+
+
+APC_VERDICT_RC = {"CARRIES": EXIT_OK, "DOES NOT CARRY": EXIT_DIFFERENT, "SMOKE": EXIT_SMOKE}
 
 
 def _load_with_raw(path) -> tuple[dict, dict | None]:
@@ -2432,6 +2884,11 @@ def cmd_compare(a) -> int:
         print(f"REFUSED: {e}" if isinstance(e, Refused) else f"REFUSED: {type(e).__name__}: {e}", file=sys.stderr)
         return EXIT_REFUSED
     write_new(out, verdict)
+    if "apc_verdict" in verdict:            # v0.5: one model, axis by axis; the exit code follows the verdict
+        av = verdict["apc_verdict"]
+        print(json.dumps({"model": av["model"], "verdict": av["verdict"], "carried": av["carried"],
+                          "not_carried": av["not_carried"], "reasons": av["reasons"]}))
+        return APC_VERDICT_RC[av["verdict"]]
     print(json.dumps({"models": {k: v["verdict"] for k, v in verdict["models"].items()},
                       "carry_over": {k: v["carry_over"]["decision"] for k, v in verdict["models"].items()},
                       "sensitivity": verdict["sensitivity"]["status"], "overall": verdict["overall"]}))
@@ -2465,8 +2922,11 @@ def main(argv=None) -> int:
     shas(p)
     p.add_argument("--arms-dir", required=True)
     p.add_argument("--out", required=True)
+    apc_opt = "the r1-label arm is an APC candidate: today's forks, the registry plus apc_max_hot / apc_memory_limit_gb"
+    p.add_argument("--apc-candidate", action="store_true", help=apc_opt)
     p = sub.add_parser("freeze")
     common(p)
+    p.add_argument("--apc-candidate", action="store_true", help=apc_opt + " (adds the long-128k fixture)")
     p.add_argument("--out", required=True)
     p.add_argument("--models", default=None, help="comma list (default: every registry model)")
     p.add_argument("--sensitivity-model", default=V_MODEL)
@@ -2491,6 +2951,7 @@ def main(argv=None) -> int:
     p.add_argument("--timeout", type=float, default=None, help="per request (default: the fixture's frozen timeout_s)")
     p.add_argument("--ready-timeout", type=float, default=300.0)
     p.add_argument("--estimate-h", type=float, default=None, help="the leg's estimate for the watcher's ETA comparison")
+    p.add_argument("--apc-candidate", action="store_true", help=apc_opt + " (must match the proof)")
     p = sub.add_parser("compare")
     p.add_argument("--fixtures", required=True)
     p.add_argument("--proof", required=True)
