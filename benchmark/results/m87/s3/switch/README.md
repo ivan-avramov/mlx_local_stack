@@ -14,5 +14,5 @@ Seconds to the first token of a continued chat (1,024 new tokens):
 
 - **A parked chat costs little:** compacting the chat that leaves takes 0.2 to 0.4 s, expanding the one that returns 0.13 to 0.23 s. Read cold, the same chats take 43, 290 to 305 and 804 to 864 s.
 - **Two slots rarely help at 45 GB:** only one of the six returns after another chat found its chat hot (128K, about 0.2 s sooner). With three chats the memory held one hot chat in both settings.
-- Every return took the intended boundary; nothing was read again. Highest upper bound of resident memory 45.6 GB of 48.3 GB in both.
+- Every return took the intended boundary; nothing was read again. Highest active peak 44.9 GB (one slot) and 45.2 GB (two); with the 2 GiB the allocator may keep, at most 47.0 and 47.4 GB of 48.3 GB.
 - Not reached: a hot return at 32K and, with two slots, a parked one at 128K (in counted rows).
