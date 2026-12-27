@@ -1,6 +1,6 @@
 # M87 stage 3 — joining rows without the memory peak, then APC certified, measured and given its defaults
 
-Version 0.2 (2026-12-26, designer, session 46: panel round 1 and the step-back applied, ledger at the end; not reviewed again; four-eyes STRICT: a cache data path and a certification). Rulings: C506 (scope), C429 / C430 / C434 (settings), C435 (shared prefixes), C172 / C173 (rules).
+Version 0.3 (2026-12-27 UTC, designer, session 46: part A's price corrected from measurements on the real weights, L86; v0.2 had panel round 1 and the step-back applied, ledger at the end; four-eyes STRICT: a cache data path and a certification). Rulings: C506 (scope), C429 / C430 / C434 (settings), C435 (shared prefixes), C172 / C173 (rules).
 Umbrella `docs/specs/m87-apc-retire-legacy.md`; stage 2 `docs/specs/s44-m87-s2-parity.md` and its instrument `docs/specs/s45-m87-s2-measure.md`, whose vocabulary holds.
 Base: `mlx-vlm` `c978de9a`, `mlx-serve` `370edb48`.
 
@@ -8,8 +8,8 @@ Base: `mlx-vlm` `c978de9a`, `mlx-serve` `370edb48`.
 
 After this stage the operator can switch the stack to APC (stage 4) on evidence. Four things are missing today:
 
-- Requests decoded together on a TurboQuant cache need far more memory than they hold: N rows peak at 3N - 2 full-length caches (L79), about 20 GB for two on
-  `Qwen3.8-27B-Fable-Distill-OptiQ-4.5bpw-mixed` where they hold 10. Under the 45 GB limit a third waits.
+- Requests decoded together on a TurboQuant cache are **charged** 3N - 2 full-length caches (L79), about 21 GB for two and 37 GB for three on `Qwen3.8-27B-Fable-Distill-OptiQ-4.5bpw-mixed`. Under the 45 GB limit a third waits.
+  L79 measured that peak on a small model only. On the real weights the released engine peaks at 14.1 GB for two and 22.2 GB for three (they hold 10.6 and 16.0; L86). So the price is wrong, and nothing in the released engine bounds the peak.
 - The first pick is certified on the shipped cache only, and three served chat models never ran on APC.
 - APC's effect on speed is not known: during a request it holds MLX's allocator cache at 1 GiB (R6).
 - The defaults of `apc_max_hot` and `apc_memory_limit_gb` are guesses, and the README's scenario table is a draft.
@@ -22,12 +22,16 @@ What helps them in this stage is APC: it keeps several agents' histories warm an
 
 ## Part A: joining and leaving without the peak (fork, first)
 
-1. When a row joins or leaves a batch on the TurboQuant cache, the memory held beside the group is a few copies of **one layer**, not of the whole cache. That holds on the real engine, from before the pending work is drained to the end of the
+1. When a row joins or leaves a batch on the TurboQuant cache, the memory held beside the group is at most **one new copy of one layer** for the group's rows, plus temporaries of one row of that layer. The unquantized last layer counts too: it is the largest (1.07 GB per row of 5.3). That holds on the real engine, from before the pending work is drained to the end of the
    first decode step after the change, with the allocator limit in force there. So whoever still refers to the old layers (the incoming batch's cache list, its callers, unevaluated tokens) must let go of them layer by layer too.
 2. **Storage never grows past what the rows need.** The group keeps exactly the full-length floor for every row while its positions fit in it. Today a join of nearly full rows allocates up to 1.25 floors per row, and a short row left behind keeps that
    (shown: 2,487 and 2,560 positions under a floor of 2,048); the admission prices one floor.
 3. The contents do not change: right after each join or leave, and after the next decode step, each row's used storage, padding, offsets, position index, mask, codecs and next token equal today's; so do the token ids that follow.
-4. The admission (`apc_admission.py`) charges what the repaired engine takes on this layout, never less than its measured peak: every term that describes a join, a leave, a step's copy or a row that has just left is derived again, not only `PINNED_COPIES`.
+4. The admission (`apc_admission.py`) charges what the repaired engine takes on this layout, never less than its measured peak, and not much more. Per row of a group whose widest row needs `w` tokens (prompt plus its token budget):
+   - one full-length floor, plus the larger of one row of the largest layer (a join or a leave) and the row's share of a decode step. Joined rows, and a request alone on this route, never take the fast kernels: a step holds two layers' keys and values in fp32 and one in fp16
+     over the padded width, `5 * (2 * kv_heads * head_dim * 2)` bytes per token of `w` (measured: 20.5 KB on this model, for one, two and three rows from 4K to 258K tokens; charged today: next to nothing);
+   - until its first token only: its prompt chunk's workspace, its embeddings (two copies in the dtype they are computed in; measured 1.5), its media towers. After that this part is given back.
+   A join that widens the group raises the peers' share too. The new price applies only where the floor is the whole context; otherwise, and for a group wider than the floor, stage 2's price stays.
 5. An error in the middle of a join or a leave ends the requests of that batch and drops its engine at once: nothing filters or evaluates the half-changed batch again. Every client gets its error, the charges and references are released, the pool's idle chats are
    untouched, and the next request is served. A join with a side that holds rows but no storage is refused before anything changes (today it gives a wrong cache; no caller does it).
 6. Not changed: chats that the serial or session route serves, the fp16 layout and its charge, and pausing a request (it takes a copy of its row first; its present charge stays).
@@ -37,9 +41,9 @@ How this is built is the implementer's choice. A prototype without a model that 
 **Acceptance A**
 - A1. Hermetic, on the real engine classes and arrays: joins and leaves in every order (shorter joins longer, longer joins shorter, first / middle / last leaves, a batch without rows, a padded survivor left alone, a nearly full row joins, leaves and another joins), every TurboQuant
   state type, with and without a floor. In **each** ordering: contents as in 3, peak as in 1, capacity as in 2, and the charge at least the peak in every window. Today's code is the known positive that breaks the peak and the capacity. An injected failure at each layer of a join and of a leave, through the server's own error path.
-- A2. On the weights of `Qwen3.8-27B-Fable-Distill-OptiQ-4.5bpw-mixed`, the engine in-process, one schedule fixed by step counts (three rows, two joins, three leaves, 2K to 32K tokens), base against repair: token ids equal; peak above the larger group at most twice one layer's rows of that
-  group plus 64 MiB; the charge covers the peak. The base run must show the old peak, else the run proves nothing.
-- A3. Served, 45 GB limit, no idle chat held, prompts, lengths and arrival fixed beforehand: three requests on `/v1/completions` are decoded in one batch at the same time (three rows in the engine, not three open streams), and no window crosses the limit. On the base the third waits.
+- A2. On the weights of `Qwen3.8-27B-Fable-Distill-OptiQ-4.5bpw-mixed`, the engine in-process, one schedule fixed by step counts (three rows, two joins, three leaves, 2K to 32K tokens), base against repair: token ids equal; peak above the larger group at most one layer's rows of that
+  group plus one row of it plus 64 MiB; in every window, change and step apart, the charge in force covers the raw peak, workspace included. A missing window or charge fails. The base run has to break the bound, else the run proves nothing.
+- A3. Served, 45 GB limit, no idle chat held, prompts, lengths and arrival fixed beforehand: three requests on `/v1/completions` are decoded in one batch at the same time (three rows in the engine, not three open streams), and no window crosses the limit. On the base the third waits. Then once with three requests of about 100K tokens of width each. Answers equal the base's where both decode the same group.
 - A4. With APC off, single requests are answered as before on all six served models (`bench.r1_identity`), and one request alone on `/v1/completions` too. Joined rows are A1 to A3's.
 
 ## Part B: speed under the pool's allocator limit (R6), before the library is frozen
@@ -132,3 +136,16 @@ it gives up joined decoding, and a later request waits longer for its first toke
 | A4 reads as if it covered joined rows (G F5) | adopted |
 | VOID is not a pass (G F6) | adopted: D 2 |
 | three runs are too few for a 5 % rule (G F7) | adapted: five, then ten, with the interval |
+
+## Panel ledger, round 2 (verify of part A's candidate 2; Sol 6 points, GLM 4 minor and 1 note; raw in `$STACK_WORKDIR/m87s3/rev-a/`)
+
+| finding | disposition |
+|---|---|
+| the price is not tied to the engine's own floor; the driver waits for the GPU before it measures, mixes two phases and lets missing data pass (S5) | adopted: A 4 (last sentence), A2 |
+| a leave that fails while a request is paused bypasses the clean-up of the batch (S4) | adopted: A 5 holds for pausing too |
+| the unquantized last layer can grow past the floor after a leave (S2) | adopted: A 1 and A 2 hold for every layer of this layout |
+| without a floor the first step after a join grows every layer at once (S1) | declined: every served model has the floor at the context (standing rule); the new price does not apply there |
+| two sides that both have rows and no storage; deeper nested layers (S3) | declined: nothing is lost or misread when neither side has storage; no served layout nests deeper |
+| DFlash batches are not repaired (S6) | declined: none is served; they keep stage 2's price |
+| a group wider than the floor keeps the old price (G1) | declined: a group is as wide as its widest row, and a row is capped at the floor |
+| the donor's cache is emptied (G2); pausing on this layout has no test (G3) | adapted: one test that pauses and resumes on this layout, and the donor's use documented |
