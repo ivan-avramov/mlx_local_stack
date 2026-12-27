@@ -3,7 +3,8 @@ Groups of two and three. Each next request is sent when the one before it has st
 Prompts of fixed character lengths, fixed seeds. Never graded."""
 import json,sys,time,threading,http.client,os,re
 M="Qwen3.8-27B-Fable-Distill-OptiQ-4.5bpw-mixed"; OUT,SRC,LOG=sys.argv[1],open(sys.argv[2],encoding="utf-8",errors="ignore").read(),sys.argv[3]
-def job(name,ctx,gen,off,row,fifth):
+STOP=threading.Event()
+def job(name,ctx,gen,off,row,fifth,last=False):
     p=f"Notes {name}.\n"+SRC[off:off+int(ctx*3.2)]+"\n\nWrite a long, detailed essay about the material above, section by section.\n\nEssay:\n"
     b=dict(model=M,prompt=p,stream=True,stream_options={"include_usage":True},max_tokens=gen,temperature=0.5,top_p=0.95,top_k=20,seed=870+off%97)
     c=http.client.HTTPConnection("127.0.0.1",8000,timeout=2400); row.update(name=name,ctx=ctx,gen=gen,sent=time.time(),t=[])
@@ -17,12 +18,15 @@ def job(name,ctx,gen,off,row,fifth):
             if ch.get("text"): row["t"].append(time.time()); row["text"]=row.get("text","")+ch["text"]
             if ch.get("finish_reason"): row["finish"]=ch["finish_reason"]
             if len(row["t"])>=5: fifth.set()
+            if STOP.is_set() and not last: row["finish"]="stopped by the client"; break
     except Exception as e: row["error"]=repr(e)
-    finally: row["end"]=time.time(); fifth.set()
-def group(tag,jobs):
-    o0=os.path.getsize(LOG); rows=[]; th=[]
+    finally:
+        row["end"]=time.time(); fifth.set(); c.close()
+        if last: STOP.set()
+def group(tag,jobs,stop=False):
+    STOP.clear(); o0=os.path.getsize(LOG); rows=[]; th=[]
     for name,ctx,gen,off in jobs:
-        row,ev={},threading.Event(); rows.append(row); t=threading.Thread(target=job,args=(name,ctx,gen,off,row,ev)); t.start(); th.append(t); ev.wait(2400)
+        row,ev={},threading.Event(); rows.append(row); t=threading.Thread(target=job,args=(name,ctx,gen,off,row,ev,stop and name==jobs[-1][0])); t.start(); th.append(t); ev.wait(2400)
     [t.join() for t in th]; time.sleep(3)
     with open(LOG,"rb") as f: f.seek(o0); text=f.read().decode(errors="ignore")
     for r in rows:
@@ -35,4 +39,6 @@ def group(tag,jobs):
 out=[group("warm-up",[("w",500,40,0)]),
      group("two",[("a",8000,700,5000),("b",2000,120,90000)]),
      group("three",[("a",8000,1100,5000),("b",2000,600,90000),("c",32000,60,200000)])]
+if "wide" in sys.argv[4:]:   # about 100K tokens of width each; a and b are stopped once c has ended
+    out.append(group("three-wide",[("a",83000,8000,0),("b",83000,6000,70000),("c",83000,200,150000)],stop=True))
 json.dump(out,open(OUT,"w"),indent=1); print("CLIENT DONE",flush=True); sys.exit(0 if not any(e for g in out for e in g["errors"]) else 1)
