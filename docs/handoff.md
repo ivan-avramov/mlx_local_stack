@@ -1,9 +1,9 @@
-# Handoff — 2026-12-26 (session 46: the slow prefills traced to the animated wallpaper, the workdir cleaned up; M87 stage 3 has its Go, part A and the measuring tools are being built)
+# Handoff — 2026-12-28 UTC (session 46: M87 stage 3 — the repair, speed, memory and settings are done; the certification runs)
 
 THE one handoff. Read this, then `docs/PLAN.md` row **M87**, then `docs/open-questions.md` top entries (newest first, down to
-C494). Model names: FULL registry names. Review rounds: 3 per artifact, then the open findings go to the operator AS A TABLE
+C506). Model names: FULL registry names. Review rounds: 3 per artifact, then the open findings go to the operator AS A TABLE
 (one row per finding, rec + counterpoint). A finding that relaxes a requirement goes to the operator, never inside a lead call.
-In-session ids never enter records (C445); designer lead calls use `L<n>`. Decisions: next **C508**; lead calls next **L87**.
+In-session ids never enter records (C445); designer lead calls use `L<n>`. Decisions: next **C511**; lead calls next **L91**.
 Standing authority C394 / C398 / C400 / C401 / C403: practical quality, decide within authority as recorded lead calls, every
 push needs its own word (asked in that turn), and so does a stack bump on `main`.
 
@@ -25,7 +25,7 @@ start_new_session=True)`), never `nohup … &` (L63). A resumed session must run
 |---|---|---|
 | 1 | Release R1, the upstream sync, the idle-watcher fix, batches by sampling settings, images / video / audio in chats | DONE — landed and pushed (C482, C489, C486, C485, C492, C493, C495) |
 | 2 | M87 stage 2 — APC matches the shipped cache for one user with several chats | DONE — landed and pushed (C500 to C505, L74 to L80) |
-| **3** | **M87 stage 3 — certify `Qwen3.8-27B-Fable-Distill-OptiQ-4.5bpw-mixed` on APC; capacity and memory settings revisited (the 64 GB target included)** | **◀ building: `docs/specs/s46-m87-s3-certify.md` v0.2 (Go: C507)** |
+| **3** | **M87 stage 3 — certify `Qwen3.8-27B-Fable-Distill-OptiQ-4.5bpw-mixed` on APC; capacity and memory settings revisited (the 64 GB target included)** | **◀ certification running: `docs/specs/s46-m87-s3-certify.md` v0.3 (Go: C507)** |
 | 4 | Switch the daily driver, the benchmark routers, the harness readers and AGENTS to APC (operator's word) | |
 | 5 | Multi-user: tenants, isolation | |
 | 6 | Retire the legacy cache | |
@@ -34,38 +34,52 @@ Side queue: record the macOS version in the provenance and refuse a capacity run
 (L64), the criterion-2 driver's `literal_token_index` mislabel (L65 residual), a sorted `run`-time readout (L65 residual), the `mlx-vlm` folder `tests_cpu` (102 of its 137 tests fail on the shipped
 `main` too, mostly names its hand-made modules lack; no gate runs it: repair or retire it).
 
-## Session 45 result
+## Session 46 so far (M87 stage 3; each result has a README under `benchmark/results/m87/s3/`)
 
-- **M87 stage 2 shipped:** fork `main` `c978de9a` (17 commits), stack `main` `5f64b59aa`; both gates PASS on exactly these commits. APC stays off in every shipped configuration.
-  Results: `benchmark/results/m87/s2/s45/final/README.md` (L80); slices `slice-a/`, `slice-b/`; assumption A1 `a1/`.
-- **Four upstream bugs offered (C499):** pull requests #3054 to #3057 on `Neywa-Labs/mlx-vlm`. They stay open and unsigned by the operator's decision (the sign-off needs work by hand): not tracked, never raise it again. Take upstream's version at the next sync if they are merged.
-- **Raw records:** `evidence` `81252c196`; arm commits under `refs/archive/s45/`.
+The library under test is `mlx-vlm` `229a6ea9` (branch `m87/s3-join`, local: fork folder and `$STACK_WORKDIR/m87s3/impl`; `bf90a19c` on top is a developer script only). Any later change to it repeats what it can affect.
+
+| Step | State |
+|---|---|
+| A: the memory of requests decoded together (A1 to A3) | DONE, PASS (L86 to L88, C508; `joint-peaks/`) |
+| B: speed against the shipped cache | DONE, PASS after the allocator allowance went from 1 to 2 GiB (L89; `speed/`) |
+| C: switching, capacity, subagents, defaults | DONE; `apc_max_hot: 1`, `apc_memory_limit_gb: 45` (C509; `switch/`, `capacity/`, `subagents/`) |
+| D 1: cold requests | DONE, all 26 answers identical (L90; `identity-on/`) |
+| D 2: continued chats, five models | PASS on `Qwen3.8-27B-Fable-Distill-OptiQ-4.5bpw-mixed` and `Ornith-1.0-35B-mlx-uniform-4bit`; the other three are refused at load (**C510, open**; `continued/`) |
+| **A 4: APC off, six models answer as before** | **◀ RUNNING: `m87s3/E/run.sh`, log `E/status`, ends with `EEND`** |
+| D 3: tg1, shipped cache then APC, about 12 h | QUEUED: `m87s3/D3/run.sh` waits for `EEND`, log `D3/run.status`, ends with `ALLDONE` |
+| Fork gate, stack gate, README, records, the operator's word on the bump | to do |
+
+- A 4's own comparison will fail (the script named the second arm's files `r1-m87s3-a4-today-<model>.json`; the answers are fine): run `m87s3/A4/compare.sh` after `EEND`. Then one request alone on `/v1/completions`, APC off, released library against the candidate.
+- D 3: read `D3/long-check-*.out` and `D3/long-compare.json`; the rule is C173; add the two-judge panel; harvest, then `bench.opencode_snapshots --apply`.
+- The slower 240K prompts (735 to 780 s on both caches, 688 s on 26 December) are not explained.
 
 ## State
 
 - The upstream project moved to `Neywa-Labs/mlx-vlm`: point the fork's `upstream` remote there at the next sync (last synced `aaa362c0`).
-
-- `origin/main` holds `5f64b59aa` (gate PASS) plus records, pinning the fork mains `mlx-vlm` `c978de9a` and `mlx-serve` `370edb48`.
+- **Four upstream bugs offered (C499):** pull requests #3054 to #3057 there. They stay open and unsigned by the operator's decision: not tracked, never raise it again. Take upstream's version at the next sync if they are merged.
+- Stage 2's raw records: `evidence` `81252c196`; its arm commits under `refs/archive/s45/`.
+- `origin/main` is `3317847f8`; everything after it is local (tools, records, decisions) and needs the full gate before its push. It pins the fork mains `mlx-vlm` `c978de9a` and `mlx-serve` `370edb48`.
 
 ## NEXT (in order)
 
 0. Session start: show the operator the plan overview first (the map above, the current phase expanded into steps) and wait for the go. Homebrew is usually upgraded between sessions: check the tg2 Gradle
    baseline (C360) and `bench.stack_lanes status`.
-1. The slow prefills are settled (L84: 688 s after the restart; it was the state of the box).
-   Leaks of files (L83): the Docker test's folders are fixed (`dd3ce602b`, not pushed: it needs a gate); still to build: a step after harvest that removes the opencode snapshots of finished runs (after the tg1 tool lands, it touches the same code).
-2. The weekly serial reference (S37-P49) is due about 2026-12-29: last run 2026-12-22 (L68). About 4.6 h, quiet box, not across local midnight.
-3. M87 stage 3 by its specification, in this order: part A built, checked (Claude Sonnet 5.5) and verified by the panel (one pass left in the budget: the verify) → A2 and A3 on the weights → part B (speed) → library frozen → part C and the proposed setting → A4, D1, D2 → D3 (tg1, about 12 h) → both gates → the operator. About 37 GPU hours.
-   tg2 only on the operator's word. Fast parallel decoding: after stage 5 (L85).
+1. Finish the table above, in its order. When C510 is approved: correct the estimate (tests first; the first pick's charges stay the same to the byte; checked against the real peak of a 255K prompt), then D 2 on the three refused models and `Ornith-1.0-35B-mlx-uniform-4bit` (about 3 GPU hours; the shipped-cache records in `m87s3/D2/` are reusable), before the gates.
+   Before the gates: the text "1 GiB" in the report note of `bench/m87_s3_speed.py` is outdated. tg2 only if tg1 is undecided and the operator says so (C507). Fast parallel decoding: after stage 5 (L85).
+2. The weekly serial reference is due about 2026-12-29: last run 2026-12-22 (L68). About 4.6 h, quiet box, not across local midnight.
+3. Upgrade the fork's `.venv` to `transformers` 5.15.0 or later (its tests need it).
 4. The side queue above fills idle GPU and review time.
 
 ## Open for the operator
 
-- Nothing. Keep a still wallpaper (never an animated one: L82).
+- C510: may the estimate be corrected although the library was frozen?
+- C509: the limit of 45 covers the main worker alone; the target of about 48 GB is for the whole stack. Keep 45, or lower it to about 42? D 3's APC half reads the setting when it starts.
+- Later: the bump on `main`, and every push. Keep a still wallpaper (never an animated one: L82).
 
 ## Worktrees and scratch (each: resolution)
 
 - `$STACK_WORKDIR/m87s2/`: briefs, reports, run queues and logs of stage 2, harvested; its code copies are removed. Keep `runs/forkgate.sh`, `runs/stackgate.sh`, `runs/stackdep.sh` (gates in turn, and the fork-dependent stack tests; `dep.par` / `dep.ser` list them, split `dep.ser` to go faster), `watchf.sh`, `runs/harvest_list.py`; the rest goes when stage 3 starts.
-- `$STACK_WORKDIR/m87s3/`: stage 3. `impl/` (fork clone, branch `m87/stage3`: part A), `st-served/` and `st-tg1/` (stack worktrees, branches `m87/s3-served` and `m87/s3-tg1`: the measuring tools), briefs and reports in `A/`, `AC/` (checker), `I-served/`, `I-tg1/`, the reviews in `spec-r1/`; `helper.py` starts a helper. Merge the accepted diffs, then remove the copies.
+- `$STACK_WORKDIR/m87s3/`: stage 3. `impl/` (fork clone), `arms/` (five stack worktrees; `b2ship` and `b2apc` serve D 3), `A4/arms/`, `D1/arms/` (two each): archive the commits that records cite, then remove when stage 3 lands. `helper.py` starts a helper; the other folders hold briefs, reports, queues and logs.
 - `$STACK_WORKDIR/upstream-pr/`: the checkout behind #3054 to #3057; remove when they close.
 - `$STACK_WORKDIR/l81/`: the prefill launcher (`leg.sh`), and the scripts and logs of the clean-up (L83). Keep `leg.sh` for stage 3's timings; the rest goes when stage 3 starts.
 - `$STACK_WORKDIR/fe-*`: only briefs, reports, reviews and `saved/` (patches, untracked files and unpublished commits of the removed checkouts) are left.
