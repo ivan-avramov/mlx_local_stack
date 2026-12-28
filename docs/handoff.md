@@ -44,7 +44,7 @@ Parts A to D 2 ran on `mlx-vlm` `229a6ea9`; from the runs in front of D 3 on the
 | B: speed against the shipped cache | DONE, PASS after the allocator allowance went from 1 to 2 GiB (L89; `speed/`) |
 | C: switching, capacity, subagents, defaults | DONE at 45; the limit is now 42 (C511) and both repeats at 42 are done (L92) (C509; `switch/`, `capacity/`, `subagents/`) |
 | D 1: cold requests | DONE, all 26 answers identical (L90; `identity-on/`) |
-| D 2: continued chats, five models | PASS on `Qwen3.8-27B-Fable-Distill-OptiQ-4.5bpw-mixed` and `Ornith-1.0-35B-mlx-uniform-4bit`; the other three are refused at load; the estimate behind it is corrected (C510, L91), D 2 is repeated for them and for `Ornith-1.0-35B-mlx-uniform-4bit` (`m87s3/D2b/`; `continued/`) |
+| D 2: continued chats, five models | DONE: PASS on `Qwen3.8-27B-Fable-Distill-OptiQ-4.5bpw-mixed` (45), `Ornith-1.0-35B-mlx-uniform-4bit` (45 and 42) and `Qwen3.8-27B-mlx-uniform-4bit` (42); the other two have no differing answer but one VOID row each, their supplements run after tg1 (L93; `continued/`) |
 | A 4: APC off, six models answer as before | DONE, all six identical (`identity-off/`); one request alone on `/v1/completions` is still to do |
 | **D 3: tg1, shipped cache then APC, about 12 h, and the runs in front of it** | **◀ RUNNING:** `m87s3/D3/run43.sh`: C 4 and C 2 at 42 done (L92), one 255K chat per model for the real peak done (`peaks/`: at most 35.3 GB by macOS, the limit holds); D 2 again on four models done (`continued/`); **tg1 since 2026-12-28 08:00 UTC, shipped arm first**; log `D3/run.status`, ends with `ALLDONE` |
 | Fork gate, stack gate, README, records, the operator's word on the bump | to do |
