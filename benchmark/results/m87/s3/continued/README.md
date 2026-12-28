@@ -15,15 +15,16 @@ In each of the two: 15 answers compared warm, 20 compared cold only, 12 listed w
 **The refusal rests on an estimate that is too high.** APC charges 8 bytes per attention score (two copies in fp32) for the prompt's largest step: 24 to 32 GiB at 256K tokens. The probe (`score-memory-probe.py`, one attention step at 32K keys, bf16 and fp16) shows about 2 bytes with 256-wide heads, and nothing with 128-wide heads, which MLX reads with its fused kernel.
 The first pick is not concerned: its `fused_v1` policy caps this term. The probe is one layer on random numbers; the models themselves were not measured.
 
-## The three refused models at the limit of 42, after the estimate was corrected (2026-12-28 UTC)
+## The four models whose charge changed, at the limit of 42, after the estimate was corrected (2026-12-28 UTC)
 
-`mlx-vlm` `334da343` (C510, L91), otherwise as above. The shipped and old reference runs are new, taken on 2026-12-27.
+`mlx-vlm` `334da343` (C510, L91), otherwise as above. The shipped and old reference runs of the first three are new, taken on 2026-12-27; `Ornith-1.0-35B-mlx-uniform-4bit` repeats its PASS at 45 (`*-at42.json`).
 
 | model | continued chats | restored states | equal, warm / cold only | listed | differing |
 |---|---|---|---|---|---|
 | `Qwen3.8-27B-mlx-uniform-4bit` | PASS | PASS | 14 / 20 | 13 | 0 |
 | `Qwen3.6-27B-Opus-Distill-OptiQ-4bit` | **VOID**, no FAIL | PASS | 15 / 20 | 12 | 0 |
 | `NVIDIA-Nemotron-3.5-Lightning-30B-A3B-4bit` (text only) | **VOID**, no FAIL | PASS | 13 / 13 | 8 | 0 |
+| `Ornith-1.0-35B-mlx-uniform-4bit` | PASS | PASS | 15 / 20 | 12 | 0 |
 
 Each VOID is one request that the model does not answer usefully with any cache, so its own check shows nothing (L93):
 
