@@ -19,4 +19,4 @@ The history's answers are fixed, so both arms do the same work. Shipped: two ses
 
 ## Again at the default of 42 (45.1 GB), `mlx-vlm` `334da343`, 2026-12-28 (C511)
 
-`agents-apc-at42.json`: the eight turns take  s (538 s at 45; one run each, so the difference is not a finding). 28 of 28 follow-ups reuse their history, the same 207,842 tokens are read, and nothing a chat needed was dropped. Highest active peak 42.2 GB (at most 44.3 GB with what the allocator may keep); macOS charged the process at most 43.6 GB.
+`agents-apc-at42.json`: the eight turns take 489 s (538 s at 45; one run each, so the difference is not a finding). 28 of 28 follow-ups reuse their history, the same 207,842 tokens are read, and nothing a chat needed was dropped. Highest active peak 42.2 GB (at most 44.3 GB with what the allocator may keep); macOS charged the process at most 43.6 GB.
