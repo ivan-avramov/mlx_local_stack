@@ -114,9 +114,9 @@ MORE, ASK = "More code from the same project:\n\n", "\n\nIn one sentence: what d
 ANSWER = s34.CAP_ECHO
 SESSION_HEADER = S2.SESSION_HEADER
 ALLOCATOR_NOTE = (
-    "R6: during a request APC holds MLX's allocator cache at 1 GiB; the shipped cache leaves it at the worker's own setting. "
-    "The closest existing setting is the registry key `cache_limit_gb` (worker flag `--cache-limit-gb`): `cache_limit_gb: 1` "
-    "on the shipped arm's entry caps the allocator cache at 1 GiB for the whole process, not only during a request as APC "
+    "R6: during a request APC holds MLX's allocator cache at 2 GiB; the shipped cache leaves it at the worker's own setting. "
+    "The closest existing setting is the registry key `cache_limit_gb` (worker flag `--cache-limit-gb`): `cache_limit_gb: 2` "
+    "on the shipped arm's entry caps the allocator cache at 2 GiB for the whole process, not only during a request as APC "
     "does; it is a registry change, so it is its own worktree (a stack commit). Such a run is a control: `run --control "
     "NAME` on both arms of that comparison, reported only under `report --control`, apart from the verdict. Each row holds "
     "the allocator's limit, cached and active bytes at the request's start as far as the worker reports them (APC's memory "
