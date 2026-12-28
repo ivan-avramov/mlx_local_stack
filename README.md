@@ -95,11 +95,11 @@ The panel used 38 shared items (approximate MDE 20pp). Vision gates establish bo
 
 Measured in M87 stage 3 on `Qwen3.8-27B-Fable-Distill-OptiQ-4.5bpw-mixed` with TQ4 KV ([speed](benchmark/results/m87/s3/speed/README.md), [switching](benchmark/results/m87/s3/switch/README.md), [capacity](benchmark/results/m87/s3/capacity/README.md), [subagents](benchmark/results/m87/s3/subagents/README.md), [joined requests](benchmark/results/m87/s3/joint-peaks/README.md)). APC stays off in every shipped configuration until its certification is complete and stage 4 switches it on. Two registry keys set it: `apc_max_hot` (chats kept ready to run) and `apc_memory_limit_gb` (GiB of MLX memory for the model, all chats and the running request).
 
-**Default for every scenario: `apc_max_hot: 1`, `apc_memory_limit_gb: 42`, which is 45.1 GB for the main model's worker alone (C511).** The target is a 64 GB machine on which the whole stack uses about 48 GB, a guideline and not a strict cutoff (C79, C509). The limit does not count the task model, the router, OpenWebUI or the worker's ordinary memory, so 42 leaves about 3 GB for them; the total was not measured. **The figures in the table were measured at 45** (C509); the subagents and the four long chats are being repeated at 42, where probably two chats of ≈ 255K stay, not three.
+**Default for every scenario: `apc_max_hot: 1`, `apc_memory_limit_gb: 42`, which is 45.1 GB for the main model's worker alone (C511).** The target is a 64 GB machine on which the whole stack uses about 48 GB, a guideline and not a strict cutoff (C79, C509). The limit does not count the task model, the router, OpenWebUI or the worker's ordinary memory, so 42 leaves about 3 GB for them; the total was not measured. The figures in the table were measured at 45; the subagents and the four long chats were repeated at 42 with the same outcome, and macOS charged the worker at most 43.6 GB (L92).
 
 Both keys stand in the model's entry in `main_models.yaml`; `mlx-serve` passes them to the `mlx-vlm` worker when it starts, so a change needs the model to be loaded again. `apc_max_hot` is an upper bound, not the number of chats kept: other chats stay packed in memory, and the worker decides at every request how many of all of them fit under the limit. A limit too small for the model and one chat is refused at load.
 
-| scenario | what to expect (measured at 45) | shipped cache (two sessions) |
+| scenario | what to expect at the default | shipped cache (two sessions) |
 |---|---|---|
 | one user, one or two chats | a continued chat starts as fast as today; coming back to the other chat costs up to about 0.5 s more than staying | the same, by design without that cost (not timed) |
 | one user, many chats | three chats of ≈ 255K tokens stay; a fourth drops the one used longest ago, which is then read again in full (≈ 15 min). Shorter chats: more fit | two chats stay, whatever their length |
@@ -109,7 +109,7 @@ Both keys stand in the model's entry in `main_models.yaml`; `mlx-serve` passes t
 - **`apc_max_hot: 2`** gained about 0.2 s in one of six returns to another chat, and with three chats the memory held only one hot chat anyway.
 - **A larger limit (projected, not measured):** each further chat of ≈ 255K tokens needs about 6.4 GB, so about six fit at 64 and about ten at 90.
 - **The limit is a budget for MLX memory, measured on a 128 GB machine:** how a smaller machine behaves when other programs need memory too is untested (C506).
-- Plain `/v1/completions` requests can be decoded together; three of ≈ 85K tokens fit under 45 but decode slowly (L88).
+- Plain `/v1/completions` requests can be decoded together; three of ≈ 85K tokens fit under 45 but decode slowly (L88; not measured at 42). Beside three chats of ≈ 255K, one such request drops the oldest chat at 42 (L92).
 
 ## Documentation
 

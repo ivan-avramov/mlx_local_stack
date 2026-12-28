@@ -3,7 +3,7 @@
 THE one handoff. Read this, then `docs/PLAN.md` row **M87**, then `docs/open-questions.md` top entries (newest first, down to
 C506). Model names: FULL registry names. Review rounds: 3 per artifact, then the open findings go to the operator AS A TABLE
 (one row per finding, rec + counterpoint). A finding that relaxes a requirement goes to the operator, never inside a lead call.
-In-session ids never enter records (C445); designer lead calls use `L<n>`. Decisions: next **C512**; lead calls next **L92**.
+In-session ids never enter records (C445); designer lead calls use `L<n>`. Decisions: next **C512**; lead calls next **L93**.
 Standing authority C394 / C398 / C400 / C401 / C403: practical quality, decide within authority as recorded lead calls, every
 push needs its own word (asked in that turn), and so does a stack bump on `main`.
 
@@ -42,7 +42,7 @@ Parts A to D 2 ran on `mlx-vlm` `229a6ea9`; from the runs in front of D 3 on the
 |---|---|
 | A: the memory of requests decoded together (A1 to A3) | DONE, PASS (L86 to L88, C508; `joint-peaks/`) |
 | B: speed against the shipped cache | DONE, PASS after the allocator allowance went from 1 to 2 GiB (L89; `speed/`) |
-| C: switching, capacity, subagents, defaults | DONE at 45; the limit is now 42 (C511), so the subagents and the capacity run are repeated in front of D 3 (`m87s3/C42/`) (C509; `switch/`, `capacity/`, `subagents/`) |
+| C: switching, capacity, subagents, defaults | DONE at 45; the limit is now 42 (C511) and both repeats at 42 are done (L92) (C509; `switch/`, `capacity/`, `subagents/`) |
 | D 1: cold requests | DONE, all 26 answers identical (L90; `identity-on/`) |
 | D 2: continued chats, five models | PASS on `Qwen3.8-27B-Fable-Distill-OptiQ-4.5bpw-mixed` and `Ornith-1.0-35B-mlx-uniform-4bit`; the other three are refused at load; the estimate behind it is corrected (C510, L91), D 2 is repeated for them and for `Ornith-1.0-35B-mlx-uniform-4bit` (`m87s3/D2b/`; `continued/`) |
 | A 4: APC off, six models answer as before | DONE, all six identical (`identity-off/`); one request alone on `/v1/completions` is still to do |
