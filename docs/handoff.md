@@ -3,7 +3,7 @@
 THE one handoff. Read this, then `docs/PLAN.md` row **M87**, then `docs/open-questions.md` top entries (newest first, down to
 C506). Model names: FULL registry names. Review rounds: 3 per artifact, then the open findings go to the operator AS A TABLE
 (one row per finding, rec + counterpoint). A finding that relaxes a requirement goes to the operator, never inside a lead call.
-In-session ids never enter records (C445); designer lead calls use `L<n>`. Decisions: next **C512**; lead calls next **L91**.
+In-session ids never enter records (C445); designer lead calls use `L<n>`. Decisions: next **C512**; lead calls next **L92**.
 Standing authority C394 / C398 / C400 / C401 / C403: practical quality, decide within authority as recorded lead calls, every
 push needs its own word (asked in that turn), and so does a stack bump on `main`.
 
@@ -36,7 +36,7 @@ Side queue: record the macOS version in the provenance and refuse a capacity run
 
 ## Session 46 so far (M87 stage 3; each result has a README under `benchmark/results/m87/s3/`)
 
-The library under test is `mlx-vlm` `229a6ea9` (branch `m87/s3-join`, local: fork folder and `$STACK_WORKDIR/m87s3/impl`; `bf90a19c` on top is a developer script only). Any later change to it repeats what it can affect.
+Parts A to D 2 ran on `mlx-vlm` `229a6ea9`; from the runs in front of D 3 on the library is `334da343` (L91: only APC's memory estimate changed; the first pick's charges are the same). Branch `m87/s3-join`, local: fork folder and `$STACK_WORKDIR/m87s3/impl`. Any later change repeats what it can affect.
 
 | Step | State |
 |---|---|
@@ -44,9 +44,9 @@ The library under test is `mlx-vlm` `229a6ea9` (branch `m87/s3-join`, local: for
 | B: speed against the shipped cache | DONE, PASS after the allocator allowance went from 1 to 2 GiB (L89; `speed/`) |
 | C: switching, capacity, subagents, defaults | DONE at 45; the limit is now 42 (C511), so the subagents and the capacity run are repeated in front of D 3 (`m87s3/C42/`) (C509; `switch/`, `capacity/`, `subagents/`) |
 | D 1: cold requests | DONE, all 26 answers identical (L90; `identity-on/`) |
-| D 2: continued chats, five models | PASS on `Qwen3.8-27B-Fable-Distill-OptiQ-4.5bpw-mixed` and `Ornith-1.0-35B-mlx-uniform-4bit`; the other three are refused at load; the estimate behind it is being corrected (C510, approved; `continued/`) |
+| D 2: continued chats, five models | PASS on `Qwen3.8-27B-Fable-Distill-OptiQ-4.5bpw-mixed` and `Ornith-1.0-35B-mlx-uniform-4bit`; the other three are refused at load; the estimate behind it is corrected (C510, L91), D 2 is repeated for them and for `Ornith-1.0-35B-mlx-uniform-4bit` (`m87s3/D2b/`; `continued/`) |
 | **A 4: APC off, six models answer as before** | **◀ RUNNING: `m87s3/E/run.sh`, log `E/status`, ends with `EEND`** |
-| D 3: tg1, shipped cache then APC, about 12 h | QUEUED: `m87s3/D3/run42.sh` waits for `EEND`, repeats the two runs at 42, then tg1; log `D3/run.status`, ends with `ALLDONE`. If a repeat does not pass, the APC half waits for the file `D3/apc-go` |
+| D 3: tg1, shipped cache then APC, about 12 h | QUEUED: `m87s3/D3/run43.sh` waits for `EEND`; then C 4 and C 2 at 42 (`C42/`), one 255K chat per model for the real peak (`D2b/peak-*.json`), D 2 again (`D2b/`), then tg1; log `D3/run.status`, ends with `ALLDONE`. If a repeat does not pass, the APC half waits for the file `D3/apc-go` |
 | Fork gate, stack gate, README, records, the operator's word on the bump | to do |
 
 - A 4's own comparison will fail (the script named the second arm's files `r1-m87s3-a4-today-<model>.json`; the answers are fine): run `m87s3/A4/compare.sh` after `EEND`. Then one request alone on `/v1/completions`, APC off, released library against the candidate.
@@ -64,7 +64,7 @@ The library under test is `mlx-vlm` `229a6ea9` (branch `m87/s3-join`, local: for
 
 0. Session start: show the operator the plan overview first (the map above, the current phase expanded into steps) and wait for the go. Homebrew is usually upgraded between sessions: check the tg2 Gradle
    baseline (C360) and `bench.stack_lanes status`.
-1. Finish the table above, in its order. C510 is approved: correct the estimate (tests first; the first pick's charges stay the same to the byte; checked against the real peak of a 255K prompt), then D 2 on the three refused models and `Ornith-1.0-35B-mlx-uniform-4bit` (about 3 GPU hours; the shipped-cache records in `m87s3/D2/` are reusable), before the gates.
+1. Finish the table above, in its order. The peak runs decide whether the estimate and the limit hold: compare MLX's and macOS's peak (`m87s3/C42/ledger.jsonl` logs every process of the stack; stop it at the end) with 42 GiB, and add the task model, the router and OpenWebUI for the total against about 48 GB (C511).
    Before the gates: the text "1 GiB" in the report note of `bench/m87_s3_speed.py` is outdated. tg2 only if tg1 is undecided and the operator says so (C507). Fast parallel decoding: after stage 5 (L85).
 2. The weekly serial reference is due about 2026-12-29: last run 2026-12-22 (L68). About 4.6 h, quiet box, not across local midnight.
 3. Upgrade the fork's `.venv` to `transformers` 5.15.0 or later (its tests need it).
