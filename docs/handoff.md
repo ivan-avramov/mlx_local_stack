@@ -46,12 +46,12 @@ Parts A to D 2 ran on `mlx-vlm` `229a6ea9`; from the runs in front of D 3 on the
 | D 1: cold requests | DONE, all 26 answers identical (L90; `identity-on/`) |
 | D 2: continued chats, five models | PASS on `Qwen3.8-27B-Fable-Distill-OptiQ-4.5bpw-mixed` and `Ornith-1.0-35B-mlx-uniform-4bit`; the other three are refused at load; the estimate behind it is corrected (C510, L91), D 2 is repeated for them and for `Ornith-1.0-35B-mlx-uniform-4bit` (`m87s3/D2b/`; `continued/`) |
 | A 4: APC off, six models answer as before | DONE, all six identical (`identity-off/`); one request alone on `/v1/completions` is still to do |
-| **D 3: tg1, shipped cache then APC, about 12 h, and the runs in front of it** | **◀ RUNNING:** `m87s3/D3/run43.sh` waits for `EEND`; then C 4 and C 2 at 42 (`C42/`), one 255K chat per model for the real peak (`D2b/peak-*.json`), D 2 again (`D2b/`), then tg1; log `D3/run.status`, ends with `ALLDONE`. If a repeat does not pass, the APC half waits for the file `D3/apc-go` |
+| **D 3: tg1, shipped cache then APC, about 12 h, and the runs in front of it** | **◀ RUNNING:** `m87s3/D3/run43.sh`: C 4 and C 2 at 42 done (L92), one 255K chat per model for the real peak done (`peaks/`: at most 35.3 GB by macOS, the limit holds); **now D 2 again on four models (`D2b/`, ends `D2BEND`)**, then tg1 by itself; log `D3/run.status`, ends with `ALLDONE` |
 | Fork gate, stack gate, README, records, the operator's word on the bump | to do |
 
 - Left of A 4: one request alone on `/v1/completions`, APC off, released library against the candidate (arms `m87s3/A4/arms/`).
 - D 3: read `D3/long-check-*.out` and `D3/long-compare.json`; the rule is C173; add the two-judge panel; harvest, then `bench.opencode_snapshots --apply`.
-- The slower 240K prompts (735 to 780 s on both caches, 688 s on 26 December) are not explained.
+- The slower 240K prompts (735 to 780 s on both caches, 688 s on 26 December) are not explained; the two plain TurboQuant models also read 255K at 116 to 118 tokens/s against 128 to 130 in October and November (`peaks/`).
 
 ## State
 
@@ -64,7 +64,7 @@ Parts A to D 2 ran on `mlx-vlm` `229a6ea9`; from the runs in front of D 3 on the
 
 0. Session start: show the operator the plan overview first (the map above, the current phase expanded into steps) and wait for the go. Homebrew is usually upgraded between sessions: check the tg2 Gradle
    baseline (C360) and `bench.stack_lanes status`.
-1. Finish the table above, in its order. The peak runs decide whether the estimate and the limit hold: compare MLX's and macOS's peak (`m87s3/C42/ledger.jsonl` logs every process of the stack; stop it at the end) with 42 GiB, and add the task model, the router and OpenWebUI for the total against about 48 GB (C511).
+1. Finish the table above, in its order. The limit holds at the worker's real peak (`peaks/`). Still open: the total of the whole stack against about 48 GB at its peak (C511): the router takes 0.06 GB, the title model peaked at 3.5 GB, the container runtime took 0.9 GB with no container running (highest 2.7); OpenWebUI is not measured. Measure it after tg1. `m87s3/C42/ledger.py` logs every process of the stack to `ledger.jsonl`; stop it at the end.
    Before the gates: the text "1 GiB" in the report note of `bench/m87_s3_speed.py` is outdated. tg2 only if tg1 is undecided and the operator says so (C507). Fast parallel decoding: after stage 5 (L85).
 2. The weekly serial reference is due about 2026-12-29: last run 2026-12-22 (L68). About 4.6 h, quiet box, not across local midnight.
 3. Upgrade the fork's `.venv` to `transformers` 5.15.0 or later (its tests need it).
