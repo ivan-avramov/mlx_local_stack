@@ -50,7 +50,7 @@ Parts A to D 2 ran on `mlx-vlm` `229a6ea9`; from the runs in front of D 3 on the
 | Fork gate, stack gate, README, records, the operator's word on the bump | to do |
 
 - Left of A 4: one request alone on `/v1/completions`, APC off, released library against the candidate (arms `m87s3/A4/arms/`).
-- D 2 so far: `Qwen3.6-27B-Opus-Distill-OptiQ-4bit` has no differing answer and restores PASS, but VOID on one picture question it does not answer with any cache (L93); `m87s3/SW/run.sh` (detached) asks it otherwise after tg1; log `SW/status`, ends `SWDONE`, verdict `SW/verdict.json`.
+- D 2 at 42 (`continued/`): `Qwen3.8-27B-mlx-uniform-4bit` PASS; `Qwen3.6-27B-Opus-Distill-OptiQ-4bit` and `NVIDIA-Nemotron-3.5-Lightning-30B-A3B-4bit` have no differing answer and restores PASS, but one VOID row each (L93). `m87s3/SW/run.sh` and `run2.sh` (detached) run a supplement for each after tg1; log `SW/status`, ends `SHDONE`; verdicts `SW/verdict.json`, `SW/shared5-verdict.json`. `Ornith-1.0-35B-mlx-uniform-4bit` at 42 is running.
 - D 3: read `D3/long-check-*.out` and `D3/long-compare.json`; the rule is C173; add the two-judge panel; harvest, then `bench.opencode_snapshots --apply`.
 - The slower 240K prompts (735 to 780 s on both caches, 688 s on 26 December) are not explained; the two plain TurboQuant models also read 255K at 116 to 118 tokens/s against 128 to 130 in October and November (`peaks/`).
 
