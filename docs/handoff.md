@@ -36,7 +36,7 @@ Side queue: record the macOS version in the provenance and refuse a capacity run
 
 ## Session 46 so far (M87 stage 3; each result has a README under `benchmark/results/m87/s3/`)
 
-Parts A to D 2 ran on `mlx-vlm` `229a6ea9`; from the runs in front of D 3 on the library is `334da343` (L91: only APC's memory estimate changed; the first pick's charges are the same). Branch `m87/s3-join`, local: fork folder and `$STACK_WORKDIR/m87s3/impl`. Any later change repeats what it can affect.
+Parts A to D 2 ran on `mlx-vlm` `229a6ea9`; the runs in front of D 3 and tg1 ran on `334da343` (L91: only APC's memory estimate changed), and the library is now `9df0f493` (L94: the estimate once more, for two models; the first pick's charges are the same throughout). Branch `m87/s3-join`, local: fork folder and `$STACK_WORKDIR/m87s3/impl`. Any later change repeats what it can affect.
 
 | Step | State |
 |---|---|
@@ -44,14 +44,13 @@ Parts A to D 2 ran on `mlx-vlm` `229a6ea9`; from the runs in front of D 3 on the
 | B: speed against the shipped cache | DONE, PASS after the allocator allowance went from 1 to 2 GiB (L89; `speed/`) |
 | C: switching, capacity, subagents, defaults | DONE at 45; the limit is now 42 (C511) and both repeats at 42 are done (L92) (C509; `switch/`, `capacity/`, `subagents/`) |
 | D 1: cold requests | DONE, all 26 answers identical (L90; `identity-on/`) |
-| D 2: continued chats, five models | DONE: PASS on `Qwen3.8-27B-Fable-Distill-OptiQ-4.5bpw-mixed` (45), `Ornith-1.0-35B-mlx-uniform-4bit` (45 and 42) and `Qwen3.8-27B-mlx-uniform-4bit` (42); the other two have no differing answer but one VOID row each, their supplements run after tg1 (L93; `continued/`) |
-| A 4: APC off, six models answer as before | DONE, all six identical (`identity-off/`); one request alone on `/v1/completions` is still to do |
-| **D 3: tg1, shipped cache then APC, about 12 h, and the runs in front of it** | **◀ RUNNING:** `m87s3/D3/run43.sh`: C 4 and C 2 at 42 done (L92), one 255K chat per model for the real peak done (`peaks/`: at most 35.3 GB by macOS, the limit holds); D 2 again on four models done (`continued/`); **tg1 since 2026-12-28 08:00 UTC, shipped arm first**; log `D3/run.status`, ends with `ALLDONE` |
+| D 2: continued chats, five models | DONE: PASS on `Qwen3.8-27B-Fable-Distill-OptiQ-4.5bpw-mixed` (45), `Ornith-1.0-35B-mlx-uniform-4bit` (45 and 42) and `Qwen3.8-27B-mlx-uniform-4bit` (42); the other two had one VOID row each, both filled by supplements (L93; `continued/`) |
+| A 4: APC off, six models answer as before | DONE, all six identical, and one request alone on `/v1/completions` as well (`identity-off/`) |
+| D 3: tg1, shipped cache and APC | DONE, **PASS**: 43 of 43 in both sessions on both caches, all 449 comparable messages identical, the panel a wash (`tg1/`); tg2 is not needed |
+| **L94: the estimate repaired; continued chats and the 255K peak again on two models** | **◀ RUNNING:** `m87s3/L94/run44.sh`, about 3.5 h; log `L94/status`, ends `L94END`; verdicts `parity-*.json`, `restores-*.json`, `peak-*.json` there |
 | Fork gate, stack gate, README, records, the operator's word on the bump | to do |
 
-- Left of A 4: one request alone on `/v1/completions`, APC off, released library against the candidate (arms `m87s3/A4/arms/`).
-- D 2 at 42 (`continued/`): `Qwen3.8-27B-mlx-uniform-4bit` PASS; `Qwen3.6-27B-Opus-Distill-OptiQ-4bit` and `NVIDIA-Nemotron-3.5-Lightning-30B-A3B-4bit` have no differing answer and restores PASS, but one VOID row each (L93). `m87s3/SW/run.sh` and `run2.sh` (detached) run a supplement for each after tg1; log `SW/status`, ends `SHDONE`; verdicts `SW/verdict.json`, `SW/shared5-verdict.json`. `Ornith-1.0-35B-mlx-uniform-4bit` PASS.
-- D 3: read `D3/long-check-*.out` and `D3/long-compare.json`; the rule is C173; add the two-judge panel; harvest, then `bench.opencode_snapshots --apply`.
+- Raw transcripts of tg1 (`m87s3/tg1-{shipped,apc}-long`) and the stage's raw logs are not on `evidence` yet; after that, `bench.opencode_snapshots --apply`.
 - The slower 240K prompts (735 to 780 s on both caches, 688 s on 26 December) are not explained; the two plain TurboQuant models also read 255K at 116 to 118 tokens/s against 128 to 130 in October and November (`peaks/`).
 
 ## State
@@ -65,8 +64,8 @@ Parts A to D 2 ran on `mlx-vlm` `229a6ea9`; from the runs in front of D 3 on the
 
 0. Session start: show the operator the plan overview first (the map above, the current phase expanded into steps) and wait for the go. Homebrew is usually upgraded between sessions: check the tg2 Gradle
    baseline (C360) and `bench.stack_lanes status`.
-1. Finish the table above, in its order. The limit holds at the worker's real peak (`peaks/`). Still open: the total of the whole stack against about 48 GB at its peak (C511): the router takes 0.06 GB, the title model peaked at 3.5 GB, the container runtime took 0.9 GB with no container running (highest 2.7); OpenWebUI is not measured. Measure it after tg1. `m87s3/C42/ledger.py` logs every process of the stack to `ledger.jsonl`; stop it at the end.
-   Before the gates: the text "1 GiB" in the report note of `bench/m87_s3_speed.py` is outdated. tg2 only if tg1 is undecided and the operator says so (C507). Fast parallel decoding: after stage 5 (L85).
+1. Finish the table above, in its order. The limit holds at the worker's real peak (`peaks/`). Still open: the total of the whole stack against about 48 GB at its peak (C511): the router takes 0.06 GB, the title model peaked at 3.5 GB, the container runtime took 0.9 GB with no container running (highest 2.7); OpenWebUI is not measured. Measure it before the end of the stage. `m87s3/C42/ledger.py` logs every process of the stack to `ledger.jsonl`; stop it at the end.
+   Fast parallel decoding: after stage 5 (L85).
 2. The weekly serial reference is due about 2026-12-29: last run 2026-12-22 (L68). About 4.6 h, quiet box, not across local midnight.
 3. Upgrade the fork's `.venv` to `transformers` 5.15.0 or later (its tests need it).
 4. The side queue above fills idle GPU and review time.
