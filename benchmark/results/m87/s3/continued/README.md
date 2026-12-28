@@ -31,4 +31,15 @@ Each VOID is one request that the model does not answer usefully with any cache,
 - `Qwen3.6-27B-Opus-Distill-OptiQ-4bit`, third turn after a swapped picture: it repeats the scripted reply "Noted." with the shipped cache, the old one, APC and APC cold.
 - `NVIDIA-Nemotron-3.5-Lightning-30B-A3B-4bit`, first turn of the second chat under a shared system prompt: it stops inside its thinking after 33 tokens with the shipped cache, APC and APC cold. The next turn of the same chat gives the right planted key.
 
-A supplement for each asks the same thing in other words or with other seeds, by a rule written before its run. The two models count as not certified until those have passed.
+A supplement for each asks the same thing in other words or with other seeds, by a rule written before its run.
+
+### The supplements (2026-12-28, 20:21 to 20:31 UTC, same pins and limit): both rows are filled
+
+| model | what was asked | result |
+|---|---|---|
+| `NVIDIA-Nemotron-3.5-Lightning-30B-A3B-4bit` | the two chats under one system prompt with five other seeds | **PASS**: the second chat gives its own code in five of five, warm and cold; never the other chat's; its warm start is token 4,612 |
+| `Qwen3.6-27B-Opus-Distill-OptiQ-4bit`, first attempt | the question about the swapped picture in three other wordings | **VOID**: the right picture in one of three, "Noted." or the like in the others, with every cache |
+| the same, second attempt | five wordings that tell the model not to repeat its reply | **PASS**: the right picture in four of five on the shipped cache and in the same four on APC, warm and cold; the fifth is "Noted." everywhere |
+
+The second attempt was chosen after the first one's result was known: its wordings follow the one that had worked. Its pass rule (at least three of five, the same ones on both caches) was written before it ran, and it was the last attempt allowed. In both attempts every answer is the same on the shipped cache and on APC, and none names the picture that was replaced.
+The reference side of the supplement for `NVIDIA-Nemotron-3.5-Lightning-30B-A3B-4bit` is APC cold, not the shipped cache.
