@@ -95,7 +95,7 @@ The panel used 38 shared items (approximate MDE 20pp). Vision gates establish bo
 
 Measured in M87 stage 3 on `Qwen3.8-27B-Fable-Distill-OptiQ-4.5bpw-mixed` with TQ4 KV ([speed](benchmark/results/m87/s3/speed/README.md), [switching](benchmark/results/m87/s3/switch/README.md), [capacity](benchmark/results/m87/s3/capacity/README.md), [subagents](benchmark/results/m87/s3/subagents/README.md), [joined requests](benchmark/results/m87/s3/joint-peaks/README.md)). APC stays off in every shipped configuration until its certification is complete and stage 4 switches it on. Two registry keys set it: `apc_max_hot` (chats kept ready to run) and `apc_memory_limit_gb` (GiB of MLX memory for the model, all chats and the running request).
 
-**Default for every scenario: `apc_max_hot: 1`, `apc_memory_limit_gb: 45`, aimed at a 64 GB machine (C509).**
+**Default for every scenario: `apc_max_hot: 1`, `apc_memory_limit_gb: 45`, which is 48.3 GB, the stack's memory target of about 48 GB (C79, C509).**
 
 Both keys stand in the model's entry in `main_models.yaml`; `mlx-serve` passes them to the `mlx-vlm` worker when it starts, so a change needs the model to be loaded again. `apc_max_hot` is an upper bound, not the number of chats kept: other chats stay packed in memory, and the worker decides at every request how many of all of them fit under the limit. A limit too small for the model and one chat is refused at load.
 
@@ -108,7 +108,7 @@ Both keys stand in the model's entry in `main_models.yaml`; `mlx-serve` passes t
 
 - **`apc_max_hot: 2`** gained about 0.2 s in one of six returns to another chat, and with three chats the memory held only one hot chat anyway.
 - **A larger limit (projected, not measured):** each further chat of ≈ 255K tokens needs about 6.4 GB, so about six fit at 64 and about ten at 90.
-- **45 is a memory budget measured on a 128 GB machine, not a test of a 64 GB one:** the pressure other programs put on a smaller machine is untested (C506).
+- **The limit is a budget for MLX memory, measured on a 128 GB machine:** how a smaller machine behaves when other programs need memory too is untested (C506).
 - Plain `/v1/completions` requests can be decoded together; three of ≈ 85K tokens fit under 45 but decode slowly (L88).
 
 ## Documentation
