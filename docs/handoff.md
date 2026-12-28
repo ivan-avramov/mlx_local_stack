@@ -3,7 +3,7 @@
 THE one handoff. Read this, then `docs/PLAN.md` row **M87**, then `docs/open-questions.md` top entries (newest first, down to
 C506). Model names: FULL registry names. Review rounds: 3 per artifact, then the open findings go to the operator AS A TABLE
 (one row per finding, rec + counterpoint). A finding that relaxes a requirement goes to the operator, never inside a lead call.
-In-session ids never enter records (C445); designer lead calls use `L<n>`. Decisions: next **C511**; lead calls next **L91**.
+In-session ids never enter records (C445); designer lead calls use `L<n>`. Decisions: next **C512**; lead calls next **L91**.
 Standing authority C394 / C398 / C400 / C401 / C403: practical quality, decide within authority as recorded lead calls, every
 push needs its own word (asked in that turn), and so does a stack bump on `main`.
 
@@ -42,11 +42,11 @@ The library under test is `mlx-vlm` `229a6ea9` (branch `m87/s3-join`, local: for
 |---|---|
 | A: the memory of requests decoded together (A1 to A3) | DONE, PASS (L86 to L88, C508; `joint-peaks/`) |
 | B: speed against the shipped cache | DONE, PASS after the allocator allowance went from 1 to 2 GiB (L89; `speed/`) |
-| C: switching, capacity, subagents, defaults | DONE; `apc_max_hot: 1`, `apc_memory_limit_gb: 45` (C509; `switch/`, `capacity/`, `subagents/`) |
+| C: switching, capacity, subagents, defaults | DONE at 45; the limit is now 42 (C511), so the subagents and the capacity run are repeated in front of D 3 (`m87s3/C42/`) (C509; `switch/`, `capacity/`, `subagents/`) |
 | D 1: cold requests | DONE, all 26 answers identical (L90; `identity-on/`) |
-| D 2: continued chats, five models | PASS on `Qwen3.8-27B-Fable-Distill-OptiQ-4.5bpw-mixed` and `Ornith-1.0-35B-mlx-uniform-4bit`; the other three are refused at load (**C510, open**; `continued/`) |
+| D 2: continued chats, five models | PASS on `Qwen3.8-27B-Fable-Distill-OptiQ-4.5bpw-mixed` and `Ornith-1.0-35B-mlx-uniform-4bit`; the other three are refused at load; the estimate behind it is being corrected (C510, approved; `continued/`) |
 | **A 4: APC off, six models answer as before** | **◀ RUNNING: `m87s3/E/run.sh`, log `E/status`, ends with `EEND`** |
-| D 3: tg1, shipped cache then APC, about 12 h | QUEUED: `m87s3/D3/run.sh` waits for `EEND`, log `D3/run.status`, ends with `ALLDONE` |
+| D 3: tg1, shipped cache then APC, about 12 h | QUEUED: `m87s3/D3/run42.sh` waits for `EEND`, repeats the two runs at 42, then tg1; log `D3/run.status`, ends with `ALLDONE`. If a repeat does not pass, the APC half waits for the file `D3/apc-go` |
 | Fork gate, stack gate, README, records, the operator's word on the bump | to do |
 
 - A 4's own comparison will fail (the script named the second arm's files `r1-m87s3-a4-today-<model>.json`; the answers are fine): run `m87s3/A4/compare.sh` after `EEND`. Then one request alone on `/v1/completions`, APC off, released library against the candidate.
@@ -64,7 +64,7 @@ The library under test is `mlx-vlm` `229a6ea9` (branch `m87/s3-join`, local: for
 
 0. Session start: show the operator the plan overview first (the map above, the current phase expanded into steps) and wait for the go. Homebrew is usually upgraded between sessions: check the tg2 Gradle
    baseline (C360) and `bench.stack_lanes status`.
-1. Finish the table above, in its order. When C510 is approved: correct the estimate (tests first; the first pick's charges stay the same to the byte; checked against the real peak of a 255K prompt), then D 2 on the three refused models and `Ornith-1.0-35B-mlx-uniform-4bit` (about 3 GPU hours; the shipped-cache records in `m87s3/D2/` are reusable), before the gates.
+1. Finish the table above, in its order. C510 is approved: correct the estimate (tests first; the first pick's charges stay the same to the byte; checked against the real peak of a 255K prompt), then D 2 on the three refused models and `Ornith-1.0-35B-mlx-uniform-4bit` (about 3 GPU hours; the shipped-cache records in `m87s3/D2/` are reusable), before the gates.
    Before the gates: the text "1 GiB" in the report note of `bench/m87_s3_speed.py` is outdated. tg2 only if tg1 is undecided and the operator says so (C507). Fast parallel decoding: after stage 5 (L85).
 2. The weekly serial reference is due about 2026-12-29: last run 2026-12-22 (L68). About 4.6 h, quiet box, not across local midnight.
 3. Upgrade the fork's `.venv` to `transformers` 5.15.0 or later (its tests need it).
@@ -72,9 +72,7 @@ The library under test is `mlx-vlm` `229a6ea9` (branch `m87/s3-join`, local: for
 
 ## Open for the operator
 
-- C510: may the estimate be corrected although the library was frozen?
-- C509: the limit of 45 covers the main worker alone; the target of about 48 GB is for the whole stack. Keep 45, or lower it to about 42? D 3's APC half reads the setting when it starts.
-- Later: the bump on `main`, and every push. Keep a still wallpaper (never an animated one: L82).
+- Nothing now. Later: the bump on `main`, and every push. Keep a still wallpaper (never an animated one: L82).
 
 ## Worktrees and scratch (each: resolution)
 

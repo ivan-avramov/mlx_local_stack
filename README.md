@@ -95,11 +95,11 @@ The panel used 38 shared items (approximate MDE 20pp). Vision gates establish bo
 
 Measured in M87 stage 3 on `Qwen3.8-27B-Fable-Distill-OptiQ-4.5bpw-mixed` with TQ4 KV ([speed](benchmark/results/m87/s3/speed/README.md), [switching](benchmark/results/m87/s3/switch/README.md), [capacity](benchmark/results/m87/s3/capacity/README.md), [subagents](benchmark/results/m87/s3/subagents/README.md), [joined requests](benchmark/results/m87/s3/joint-peaks/README.md)). APC stays off in every shipped configuration until its certification is complete and stage 4 switches it on. Two registry keys set it: `apc_max_hot` (chats kept ready to run) and `apc_memory_limit_gb` (GiB of MLX memory for the model, all chats and the running request).
 
-**Default for every scenario: `apc_max_hot: 1`, `apc_memory_limit_gb: 45`, which is 48.3 GB for the main model's worker alone (C509).** The target is a 64 GB machine on which the whole stack uses about 48 GB, a guideline and not a strict cutoff (C79, C509). The limit does not count the task model, the router, OpenWebUI or the worker's ordinary memory, so a stack at its limit ends somewhat above the target; the total was not measured.
+**Default for every scenario: `apc_max_hot: 1`, `apc_memory_limit_gb: 42`, which is 45.1 GB for the main model's worker alone (C511).** The target is a 64 GB machine on which the whole stack uses about 48 GB, a guideline and not a strict cutoff (C79, C509). The limit does not count the task model, the router, OpenWebUI or the worker's ordinary memory, so 42 leaves about 3 GB for them; the total was not measured. **The figures in the table were measured at 45** (C509); the subagents and the four long chats are being repeated at 42, where probably two chats of ≈ 255K stay, not three.
 
 Both keys stand in the model's entry in `main_models.yaml`; `mlx-serve` passes them to the `mlx-vlm` worker when it starts, so a change needs the model to be loaded again. `apc_max_hot` is an upper bound, not the number of chats kept: other chats stay packed in memory, and the worker decides at every request how many of all of them fit under the limit. A limit too small for the model and one chat is refused at load.
 
-| scenario | what to expect at the default | shipped cache (two sessions) |
+| scenario | what to expect (measured at 45) | shipped cache (two sessions) |
 |---|---|---|
 | one user, one or two chats | a continued chat starts as fast as today; coming back to the other chat costs up to about 0.5 s more than staying | the same, by design without that cost (not timed) |
 | one user, many chats | three chats of ≈ 255K tokens stay; a fourth drops the one used longest ago, which is then read again in full (≈ 15 min). Shorter chats: more fit | two chats stay, whatever their length |
