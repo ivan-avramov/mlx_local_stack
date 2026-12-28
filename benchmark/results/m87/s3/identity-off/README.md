@@ -6,4 +6,4 @@ Released `mlx-vlm` `c978de9a` (`today-*.json`) against the candidate `229a6ea9` 
 
 - The library changed afterwards in APC's memory estimate only (L91, `334da343`). That code runs when APC is on, so this result stands for it; the fork's full test gate runs on the final commit.
 - While the second arm of `Qwen3.6-27B-Opus-Distill-OptiQ-4bit` ran, the fork's tests ran beside it. The answers do not depend on it; its times are not used. The path of those tests is shortened in the record (`<scratch>`).
-- Open: one request alone on `/v1/completions` with APC off.
+- **One request alone on `/v1/completions`, APC off: PASS** (`completions/`, 2026-12-28): on the five chat models, prompts of about 2,000 and 30,000 tokens give the same 300 tokens on `c978de9a` and on `334da343`. The task model is not in this check.
