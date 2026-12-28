@@ -45,11 +45,11 @@ Parts A to D 2 ran on `mlx-vlm` `229a6ea9`; from the runs in front of D 3 on the
 | C: switching, capacity, subagents, defaults | DONE at 45; the limit is now 42 (C511), so the subagents and the capacity run are repeated in front of D 3 (`m87s3/C42/`) (C509; `switch/`, `capacity/`, `subagents/`) |
 | D 1: cold requests | DONE, all 26 answers identical (L90; `identity-on/`) |
 | D 2: continued chats, five models | PASS on `Qwen3.8-27B-Fable-Distill-OptiQ-4.5bpw-mixed` and `Ornith-1.0-35B-mlx-uniform-4bit`; the other three are refused at load; the estimate behind it is corrected (C510, L91), D 2 is repeated for them and for `Ornith-1.0-35B-mlx-uniform-4bit` (`m87s3/D2b/`; `continued/`) |
-| **A 4: APC off, six models answer as before** | **◀ RUNNING: `m87s3/E/run.sh`, log `E/status`, ends with `EEND`** |
-| D 3: tg1, shipped cache then APC, about 12 h | QUEUED: `m87s3/D3/run43.sh` waits for `EEND`; then C 4 and C 2 at 42 (`C42/`), one 255K chat per model for the real peak (`D2b/peak-*.json`), D 2 again (`D2b/`), then tg1; log `D3/run.status`, ends with `ALLDONE`. If a repeat does not pass, the APC half waits for the file `D3/apc-go` |
+| A 4: APC off, six models answer as before | DONE, all six identical (`identity-off/`); one request alone on `/v1/completions` is still to do |
+| **D 3: tg1, shipped cache then APC, about 12 h, and the runs in front of it** | **◀ RUNNING:** `m87s3/D3/run43.sh` waits for `EEND`; then C 4 and C 2 at 42 (`C42/`), one 255K chat per model for the real peak (`D2b/peak-*.json`), D 2 again (`D2b/`), then tg1; log `D3/run.status`, ends with `ALLDONE`. If a repeat does not pass, the APC half waits for the file `D3/apc-go` |
 | Fork gate, stack gate, README, records, the operator's word on the bump | to do |
 
-- A 4's own comparison will fail (the script named the second arm's files `r1-m87s3-a4-today-<model>.json`; the answers are fine): run `m87s3/A4/compare.sh` after `EEND`. Then one request alone on `/v1/completions`, APC off, released library against the candidate.
+- Left of A 4: one request alone on `/v1/completions`, APC off, released library against the candidate (arms `m87s3/A4/arms/`).
 - D 3: read `D3/long-check-*.out` and `D3/long-compare.json`; the rule is C173; add the two-judge panel; harvest, then `bench.opencode_snapshots --apply`.
 - The slower 240K prompts (735 to 780 s on both caches, 688 s on 26 December) are not explained.
 
