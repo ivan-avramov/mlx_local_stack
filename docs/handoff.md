@@ -9,6 +9,7 @@ push needs its own word (asked in that turn), and so does a stack bump on `main`
 
 **Before any gate** (session 45 lost two fork gates, session 44 three runs):
 - `git push --dry-run origin <sha>:refs/heads/main` must refuse only for the missing receipt.
+- Fork: run its formatting hooks on every changed file (`uvx pre-commit run --files ...`, twice: the second must pass); session 46 lost a fork gate to two unformatted test files.
 - Fork: run the guards the stage's own tests leave out (`test_dropped_upstream_guards.py`), and the stage's tests BEFORE other server tests in one process (a test that replaces a module's class and never restores it shows only so). Every new skip must be in `benchmark/gate/mlx-vlm.skips.txt`, and a removed test must leave it; that file is part of the policy, so the gate runs FROM a checkout that holds the change.
 - Stack: `bench.stack_lanes status` ends `stale=0 shared=current`; run the session's new stack tests and those that read the fork against the new pin; Docker up; do not cross local midnight (`test_p364_datefreeze`). 2 h 18 min; the fork gate 1 h 16 min.
 - A side checkout needs `mlx-vlm` and `mlx-serve` beside it (links do).
