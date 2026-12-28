@@ -16,3 +16,7 @@ The history's answers are fixed, so both arms do the same work. Shipped: two ses
 - Requests are still answered one after another on both arms: the wait that is left on APC is the queue.
 - Turn times are the last token of the turn's four requests. Rejected by the instrument, because the answer ended before its fixed 64 tokens: 3 rows on the shipped arm, 4 on APC. Their times are in the table; such an answer makes its turn slightly shorter, on both arms alike.
 - Nothing a chat needed was dropped on APC. Highest active peak 45.4 GB; with the 2 GiB the allocator may keep, at most 47.6 GB of 48.3 GB.
+
+## Again at the default of 42 (45.1 GB), `mlx-vlm` `334da343`, 2026-12-28 (C511)
+
+`agents-apc-at42.json`: the eight turns take  s (538 s at 45; one run each, so the difference is not a finding). 28 of 28 follow-ups reuse their history, the same 207,842 tokens are read, and nothing a chat needed was dropped. Highest active peak 42.2 GB (at most 44.3 GB with what the allocator may keep); macOS charged the process at most 43.6 GB.
