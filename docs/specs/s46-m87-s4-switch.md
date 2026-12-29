@@ -54,7 +54,7 @@ A lean router has no worker before the first request. So the registry's expectat
 
 **The empty start.** One helper empties the pool at the start of an item: the worker is idle, the reset is sent, the worker confirms it. Anything else aborts the run and grades nothing (transport rule). It belongs to the logical item, never to an HTTP request: the turns of an agent stay warm. Whatever runs the item owns it (the probe, also under a chain, which then no longer resets on its own): exactly one confirmed reset per attempt, recorded with the item.
 **Every entry point that sends requests to the router is either wired this way or refuses an APC model** and says so; none runs unwired. The build starts with that inventory; `run_reasoning`, `run_retrieval` and `retrieval` are on it besides the table's.
- On legacy nothing is sent and nothing changes (legacy items are mostly, not always, cold: repeated samples of one LiveCodeBench item share a prefix today; those rows stay as they are).
+On legacy nothing is sent and nothing changes (legacy items are mostly, not always, cold: repeated samples of one LiveCodeBench item share a prefix today; those rows stay as they are).
 
 | Part | Needed outcome |
 |---|---|
