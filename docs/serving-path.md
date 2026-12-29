@@ -30,7 +30,7 @@ Per-model `generation_defaults` in `main_models.yaml` → mlx-serve forwards it 
 
 ### Dedicated single-principal APC worker (instructions only — no launcher, no service)
 
-**Correction 2026-12-26 (M87 stages 1 and 2, L80):** the text below describes `348379f4d`. Since `mlx-vlm` `c978de9a` serial APC also serves chats with pictures, audio and video, keeps several chats under one memory limit (`apc_max_hot`, `apc_memory_limit_gb`), and was measured through mlx-serve against the shipped cache. It is still off everywhere: stage 3 certifies it, stage 4 switches (operator's word).
+**Correction 2026-12-26 (M87 stages 1 and 2, L80):** the text below describes `348379f4d`. Since `mlx-vlm` `c978de9a` serial APC also serves chats with pictures, audio and video, keeps several chats under one memory limit (`apc_max_hot`, `apc_memory_limit_gb`), and was measured through mlx-serve against the shipped cache. It is still off everywhere. **Stage 3 certified it on `Qwen3.8-27B-Fable-Distill-OptiQ-4.5bpw-mixed` (2026-12-29; `mlx-vlm` `edd858cf`; C507 to C512; `benchmark/results/m87/s3/`)** and found that the other chat models continue chats as on the shipped cache; the settings are `apc_max_hot: 1` and `apc_memory_limit_gb: 42` (C511; README, "Multi-chat cache"). Stage 4 switches (operator's word).
 
 Serial text APC (`mlx-vlm` `348379f4d`, see [serial APC ownership notes](../src/mlx-vlm/docs/serial-apc-ownership.md)) is a candidate isolated validation profile on the **existing direct MLX-VLM worker**; the stack integration profile is **awaiting runtime qualification**. It is used never through `runserver.sh`, the managed router or any shared client path:
 
