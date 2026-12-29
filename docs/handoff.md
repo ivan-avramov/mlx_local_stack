@@ -27,7 +27,7 @@ start_new_session=True)`), never `nohup … &` (L63). A resumed session must run
 | 1 | Release R1, the upstream sync, the idle-watcher fix, batches by sampling settings, images / video / audio in chats | DONE — landed and pushed (C482, C489, C486, C485, C492, C493, C495) |
 | 2 | M87 stage 2 — APC matches the shipped cache for one user with several chats | DONE — landed and pushed (C500 to C505, L74 to L80) |
 | **3** | **M87 stage 3 — certify `Qwen3.8-27B-Fable-Distill-OptiQ-4.5bpw-mixed` on APC; capacity and memory settings revisited (the 64 GB target included)** | DONE — landed and pushed (C506 to C512, L81 to L96) |
-| **4** | **Switch the daily driver, the benchmark routers, the harness readers and AGENTS to APC (operator's word)** | **◀ next: a specification, then the operator's go** |
+| **4** | **Switch the daily driver, the benchmark routers, the harness readers and AGENTS to APC (operator's word)** | **◀ specification `docs/specs/s46-m87-s4-switch.md` v0.3 after two panel rounds; waits for the operator's go to build** |
 | 5 | Multi-user: tenants, isolation | |
 | 6 | Retire the legacy cache | |
 
@@ -55,11 +55,11 @@ Parts A to D 2 ran on `mlx-vlm` `229a6ea9`; the runs in front of D 3 and tg1 ran
 | The operator's word: fork push, stack bump on `main`, stack push | DONE 2026-12-29 (C512) |
 | Weekly serial reference on `19d571e04` | DONE, PASS, 0 differences (4 h 19 min) |
 | Whole stack at its peak, APC on | DONE: 46.2 GB together, 47.5 if every part peaked at once (L96; `whole-stack/`) |
-| Raw records | on local `evidence` `d16214e0c` (stage 3 and all 192 tg1 transcripts; index `tg1/runs.jsonl`); **not pushed: needs the operator's word**; agent undo snapshots deleted |
+| Raw records | `evidence` `d16214e0c`, pushed (stage 3 and all 192 tg1 transcripts; index `tg1/runs.jsonl`); agent undo snapshots deleted |
 | Registry comment of the first pick | goes in with stage 4's registry change (L96) |
 
 - Speeds of this stage were taken in Automatic power mode (L95).
-- Every stack commit the stage's records cite stands under `refs/archive/s46/` (26 references; 23 of them not pushed yet). The three diagnostic `mlx-vlm` commits behind `reserve-2gib`, `reserve-4gib` and `reserve-8gib` (`36add116`, `066286bf`, `3dab6b65`: one constant each) are lost with their clone; the reserve's size is in the name. Archive an arm before its worktree goes.
+- Every stack commit the stage's records cite stands under `refs/archive/s46/` (26 references, pushed). The three diagnostic `mlx-vlm` commits behind `reserve-2gib`, `reserve-4gib` and `reserve-8gib` (`36add116`, `066286bf`, `3dab6b65`: one constant each) are lost with their clone; the reserve's size is in the name. Archive an arm before its worktree goes.
 - A push that mixes documents and `benchmark/results/` needs the full gate; push the results commit first, then the documents commit.
 
 ## State
@@ -67,20 +67,20 @@ Parts A to D 2 ran on `mlx-vlm` `229a6ea9`; the runs in front of D 3 and tg1 ran
 - The upstream project moved to `Neywa-Labs/mlx-vlm`: point the fork's `upstream` remote there at the next sync (last synced `aaa362c0`).
 - **Four upstream bugs offered (C499):** pull requests #3054 to #3057 there. They stay open and unsigned by the operator's decision: not tracked, never raise it again. Take upstream's version at the next sync if they are merged.
 - Stage 2's raw records: `evidence` `81252c196`; its arm commits under `refs/archive/s45/`.
-- `origin/main` is `19d571e04`; it pins the fork mains `mlx-vlm` `edd858cf` and `mlx-serve` `370edb48`. Commits after it are documents and records.
+- `origin/main` is `ed66c268b` (code as `19d571e04`); it pins the fork mains `mlx-vlm` `edd858cf` and `mlx-serve` `370edb48`.
 
 ## NEXT (in order)
 
 0. Session start: show the operator the plan overview first (the map above, the current phase expanded into steps) and wait for the go. Homebrew is usually upgraded between sessions: check the tg2 Gradle
    baseline (C360) and `bench.stack_lanes status`.
-1. Push `evidence` and the records on `main` once the operator says so (documents and results only: no gate).
-2. Stage 4: write its specification (the switch in `runserver.sh`, the benchmark routers, the harness readers that expect the session cache, AGENTS, `serving-path.md`, the registry keys `apc_max_hot: 1` / `apc_memory_limit_gb: 42` with the certification comment), then the operator's go. Fast parallel decoding: after stage 5 (L85). Next serial reference about 2027-01-05.
+1. Stage 4 after the go, in the specification's order: the `mlx-serve` change with its tests and gate, then the harness inventory and changes, `runserver.sh`, the registry and the documents on one branch; the acceptance runs; the gates; the operator's word. Fast parallel decoding: after stage 5 (L85).
+2. Next serial reference about 2027-01-05.
 3. Upgrade the fork's `.venv` to `transformers` 5.15.0 or later (its tests need it).
 4. The side queue above fills idle GPU and review time.
 
 ## Open for the operator
 
-- The pushes of `evidence` `d16214e0c`, of the 23 archive references and of the two record commits on `main`; the go for stage 4's specification. Keep a still wallpaper (never an animated one: L82).
+- The go to build stage 4 (its Q4 leaves the tg2 chain on legacy arms for now). Keep a still wallpaper (never an animated one: L82).
 
 ## Worktrees and scratch (each: resolution)
 
