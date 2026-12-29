@@ -33,6 +33,17 @@ Each VOID is one request that the model does not answer usefully with any cache,
 
 A supplement for each asks the same thing in other words or with other seeds, by a rule written before its run.
 
+### Two of them once more on `9df0f493`, after the second repair of the estimate (2026-12-28 UTC, L94)
+
+The repair changed the charges of these two models only. The reference runs are the ones above; the APC runs are new (`*-on-9df0f493.json`).
+
+| model | continued chats | restored states | equal, warm / cold only | listed | differing |
+|---|---|---|---|---|---|
+| `Qwen3.8-27B-mlx-uniform-4bit` | PASS | PASS | 14 / 20 | 13 | 0 |
+| `Qwen3.6-27B-Opus-Distill-OptiQ-4bit` | **VOID** on the same request as before, no FAIL | PASS | 15 / 20 | 12 | 0 |
+
+The VOID is the turn after the swapped picture that its supplement below fills. The released commit `edd858cf` differs from `9df0f493` in test and tool files alone.
+
 ### The supplements (2026-12-28, 20:21 to 20:31 UTC, same pins and limit): both rows are filled
 
 | model | what was asked | result |

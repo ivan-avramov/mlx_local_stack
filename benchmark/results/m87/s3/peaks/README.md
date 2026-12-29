@@ -18,6 +18,15 @@ GB (10^9). "MLX" is the highest active memory of any phase. "Bound" adds the 2 G
 - **All three formerly refused models load and work.** Every return reused the stored chat: all but 19 or 20 tokens of its prompt.
 - The highest point comes with the second chat, not with the long prompt: the small chat gets a full-length cache of its own while the long one stays packed in memory.
 
-**Not explained:** the two models that take the plain TurboQuant route read the long prompt at 116 and 118 tokens/s; earlier records of the shipped cache give 128 to 130 at 260K (P415, P475). One run each, on another day and another library, with no idle time before it, so this is no comparison. The first pick's shipped cache was slower than before as well (240K prompts, `../speed/`), where both caches read equally fast.
+## The two plain TurboQuant models again on `9df0f493` (L94, 2026-12-28 UTC)
+
+| model | MLX, all three | macOS, all three | long chat read | its return |
+|---|---|---|---|---|
+| `Qwen3.6-27B-Opus-Distill-OptiQ-4bit` | 32.2 | **33.5** | 2,470 s | 58 s |
+| `Qwen3.8-27B-mlx-uniform-4bit` | 32.2 | **34.1** | 2,395 s | 45 s |
+
+The same memory as before, as expected: only the estimate changed. Files: `peak-*-on-9df0f493.json`.
+
+**The slow reading is the machine, not the cache (L95):** these two models read the long prompt at 116 and 118 tokens/s in the first runs and 103 and 106 in the second, against 128 to 130 in October and November (P415, P475), and the first pick's shipped cache was slower than before as well (`../speed/`). A GPU under full load for minutes is held to a fraction of its power, and more so with other work on the machine. Compare speeds only between runs taken in turn under the same conditions.
 
 Not covered: the title model, the router, OpenWebUI and the container runtime, which the limit does not count.
