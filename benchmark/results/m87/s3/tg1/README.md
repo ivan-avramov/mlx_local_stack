@@ -31,3 +31,5 @@ Both caches solve all 86 tasks. In 58 the final code is the same to the byte; th
 | `gpt-5.6-sol-high` / `claude-opus-5-5` | 27 | 0.56 / 0.64 | 0.37 to 0.73 / 0.47 to 0.81 |
 
 A wash: every interval includes 0.5. One pair is left out because one of its four verdicts came back without a choice. The first start of `claude-opus-5-5` failed before it read a packet (its agent was not found); the second gave all 56 verdicts. Files: `panel.py`, `panel-frozen.json` (rubric, pairs, hashes), `panel-verdicts.jsonl`, `panel-score.json`.
+
+Raw transcripts: `runs.jsonl` names, for each of the 192 rows (182 long, 10 smoke), its run id and its folder on the `evidence` branch (`opencode_transcripts/…`: events, transcript, grades, final tree). The stage's other raw records are there under `m87s3/`.
