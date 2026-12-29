@@ -3,12 +3,12 @@
 THE one handoff. Read this, then `docs/PLAN.md` row **M87**, then `docs/open-questions.md` top entries (newest first, down to
 C506). Model names: FULL registry names. Review rounds: 3 per artifact, then the open findings go to the operator AS A TABLE
 (one row per finding, rec + counterpoint). A finding that relaxes a requirement goes to the operator, never inside a lead call.
-In-session ids never enter records (C445); designer lead calls use `L<n>`. Decisions: next **C512**; lead calls next **L96**.
+In-session ids never enter records (C445); designer lead calls use `L<n>`. Decisions: next **C513**; lead calls next **L96**.
 Standing authority C394 / C398 / C400 / C401 / C403: practical quality, decide within authority as recorded lead calls, every
 push needs its own word (asked in that turn), and so does a stack bump on `main`.
 
 **Before any gate** (session 45 lost two fork gates, session 44 three runs):
-- `git push --dry-run origin <sha>:refs/heads/main` must refuse only for the missing receipt.
+- `git push --dry-run origin <sha>:refs/heads/main`, in the FORK and in the stack, must refuse only for the missing receipt (session 46 found a naming refusal in the fork only after both gates had passed; an exception rolls the gate policy, and both gates repeat).
 - Fork, at the exact commit and with the library installed in the test environment: `uvx pre-commit run --all-files`; all nine audits of `dev/ci.py`; `pytest --collect-only mlx_vlm/tests` in ONE run. Session 46 lost three fork gates to unformatted files, an outdated pin of `test_server.py` in `.fork-marker-allowlist`, and two test files with the same name.
 - Fork: run the guards the stage's own tests leave out (`test_dropped_upstream_guards.py`), and the stage's tests BEFORE other server tests in one process (a test that replaces a module's class and never restores it shows only so). Every new skip must be in `benchmark/gate/mlx-vlm.skips.txt`, and a removed test must leave it; that file is part of the policy, so the gate runs FROM a checkout that holds the change.
 - Stack: `bench.stack_lanes status` ends `stale=0 shared=current`; run the session's new stack tests and those that read the fork against the new pin; Docker up; do not cross local midnight (`test_p364_datefreeze`). 2 h 18 min; the fork gate 1 h 16 min.
@@ -50,8 +50,8 @@ Parts A to D 2 ran on `mlx-vlm` `229a6ea9`; the runs in front of D 3 and tg1 ran
 | D 3: tg1, shipped cache and APC | DONE, **PASS**: 43 of 43 in both sessions on both caches, all 449 comparable messages identical, the panel a wash (`tg1/`); tg2 is not needed |
 | L94: the estimate repaired; two models again | DONE: PASS, and VOID only on the known picture turn; peaks 34.1 and 33.5 GB (`continued/`, `peaks/`) |
 | L95: why long prompts read slower | DONE: the machine's power, not the cache (`power/`); High Power mode is on since 2026-12-28 local |
-| Fork gate | DONE, PASS on `edd858cf` (`9df0f493` plus test and tool files) |
-| **Stack gate** | **◀** FAILED on `f58db9282` on one flaky chain test, fixed (C458); it runs again in the night of 2026-12-29 local, then the weekly serial reference of the same commit: `m87s3/gates/night.sh`, log `gates/status`, ends `NIGHTDONE` |
+| Gates, first round | PASS: fork `edd858cf`, stack `9aa266dc2` (2026-12-29 02:12 local); before that one chain test failed and was fixed (C458) |
+| **Gates, second round** | **◀** the push check refuses fork commit `334da343` for two test ids (C512, OPEN); the exception is on the bump branch and rolls the gate policy, so both gates run again: `m87s3/gates/night2.sh`, log `gates/status`, ends `NIGHTDONE`. Then the weekly serial reference on the commit that lands |
 | The operator's word: fork push, stack bump on `main`, stack push | to do |
 
 - Raw transcripts of tg1 (`m87s3/tg1-{shipped,apc}-long`) and the stage's raw logs are not on `evidence` yet; after that, `bench.opencode_snapshots --apply`.
@@ -70,13 +70,13 @@ Parts A to D 2 ran on `mlx-vlm` `229a6ea9`; the runs in front of D 3 and tg1 ran
    baseline (C360) and `bench.stack_lanes status`.
 1. Finish the table above, in its order. The limit holds at the worker's real peak (`peaks/`). Still open: the total of the whole stack against about 48 GB at its peak (C511): the router takes 0.06 GB, the title model peaked at 3.5 GB, the container runtime took 0.9 GB with no container running (highest 2.7); OpenWebUI is not measured. Measure it before the end of the stage. `m87s3/C42/ledger.py` logs every process of the stack to `ledger.jsonl`; stop it at the end.
    Fast parallel decoding: after stage 5 (L85).
-2. The weekly serial reference is due about 2026-12-29 and runs after the stack gate (`gates/night.sh`): last run 2026-12-22 (L68). About 4.6 h, quiet box, not across local midnight.
+2. The weekly serial reference is due about 2026-12-29 and runs after the second round of gates, on the commit that lands: last run 2026-12-22 (L68). About 4.6 h, quiet box, not across local midnight.
 3. Upgrade the fork's `.venv` to `transformers` 5.15.0 or later (its tests need it).
 4. The side queue above fills idle GPU and review time.
 
 ## Open for the operator
 
-- Nothing now. Later: the bump on `main`, and every push. Keep a still wallpaper (never an animated one: L82).
+- **C512**, the push-check exception. Then the fork push, the bump on `main` and the stack push. Keep a still wallpaper (never an animated one: L82).
 
 ## Worktrees and scratch (each: resolution)
 

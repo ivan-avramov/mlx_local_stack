@@ -17,7 +17,7 @@ from bench import modelnames, piicheck
 
 CURRENT_POLICY = "d" * 64
 SSH_ORIGIN = "git@github.com:ivan-avramov/mlx-vlm"
-APPROVED_FORK_COMMITS = {  # C470 + C477 + the C484 sync + M87 stage 2: exactly these ten, nothing else
+APPROVED_FORK_COMMITS = {  # C470 + C477 + the C484 sync + M87 stages 2 and 3: exactly these eleven, nothing else
     "274a5fe0c2944f1549af219836809e2eaeb8e627",
     "f98644e5668d8721523d43b23a997117f2eed024",
     "df2439f0bc85a304746d9cc0468272e358cfc307",
@@ -28,6 +28,7 @@ APPROVED_FORK_COMMITS = {  # C470 + C477 + the C484 sync + M87 stage 2: exactly 
     "b96f5430fc84e7b47a8d87dc5cfabe403383f9d3",  # C484 sync: review fixes (two)
     "0ccda400b2b60dd7f02c5996dccfd71560b07d74",  # M87 stage 2: a variable in a checker's test (two)
     "2ade551b400e22e04d269cf0130652ff731989a6",  # M87 stage 2: the same variable (three)
+    "334da3431c4f77cf0958b8b150ba67aba0a9ce30",  # M87 stage 3: test ids in two parameter lists (two)
 }
 APPROVED_STACK_COMMITS = {"25d8a52e97af7839336e6ca0734136aa93651993"}  # M87 stage 2: a constant in a test (one)
 

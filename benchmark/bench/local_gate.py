@@ -124,6 +124,8 @@ MLX_VLM_FORK_SCAN_EXCEPTIONS = {
     # M87 stage 2: a variable in two checker's tests (code false positives, no PII).
     "0ccda400b2b60dd7f02c5996dccfd71560b07d74": "f6ea72f20709f5c940e9b92b172ca724d1de437059d38cd2d6fbc00b8198fbc1",
     "2ade551b400e22e04d269cf0130652ff731989a6": "1b0c7f2991403b76d9e5cf2f6aafe9cd702eb35a8b97dd27fe4c671e39ccadca",
+    # M87 stage 3: test ids in two parameter lists (naming only, no PII).
+    "334da3431c4f77cf0958b8b150ba67aba0a9ce30": "9fd9963c5a61c8b52a8324ebf94f1d0da177cea249d2df933f1db1141ee24a16",
 }
 # The stack's own commits, same rule: a constant in a test (M87 stage 2, no PII).
 STACK_SCAN_EXCEPTIONS = {
