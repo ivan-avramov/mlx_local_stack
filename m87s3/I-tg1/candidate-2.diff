@@ -1,0 +1,1843 @@
+diff --git a/benchmark/bench/chain_core.py b/benchmark/bench/chain_core.py
+index 97e9a9065..f0d13cf7d 100644
+--- a/benchmark/bench/chain_core.py
++++ b/benchmark/bench/chain_core.py
+@@ -408,6 +408,21 @@ class Chain:
+     def arm(self):
+         return self.config.arms[0]
+ 
++    @property
++    def cache(self):
++        """M87 stage 3: the chain's cache (`shipped` unless the config's schedule params record `cache: apc`)."""
++        schedule = getattr(self.config, "schedule", None)
++        params = schedule.get("params") if isinstance(schedule, dict) else None
++        return (params or {}).get("cache", "shipped")
++
++    @property
++    def one_item(self):
++        """M87 stage 3: one item per probe invocation (`schedule.params.one_item_per_invocation`, always on an APC chain), so
++        both arms of the comparison run in the same shape."""
++        schedule = getattr(self.config, "schedule", None)
++        params = schedule.get("params") if isinstance(schedule, dict) else None
++        return self.cache == "apc" or (params or {}).get("one_item_per_invocation") is True
++
+     def arm_arg(self, name, arm):
+         """An entry argument that is per-arm in the per-arm layout (a dict ARM -> value) and one value in the flat one."""
+         value = getattr(self.a, name, None)
+@@ -1350,6 +1365,10 @@ class Chain:
+                     slot_base=f"{self.config.config_id}|{self.arm.arm}|{leg['model']}|{leg['session']}|{leg['lang']}",
+                     invocations=[dict(kind=i["phase"], phase=i["phase"], names=list(i["names"]), limit=i["limit"],
+                                       expect=list(i["expect"])) for i in leg["invocations"]]))
++                if self.one_item:                # M87 stage 3: one item per invocation (APC: the pool emptied before each)
++                    legs[-1]["invocations"] = [dict(inv, names=[n], limit=1 if inv["limit"] else None,
++                                                    expect=[f"{leg['lang']}/{n}"])
++                                               for inv in legs[-1]["invocations"] for n in inv["names"]]
+                 if self.freezes_schedule:        # P426: the leg-level ledger key (the per-item ledger is a later slice)
+                     legs[-1]["realized_key"] = schedules.leg_key(dict(block=idx, lang=leg["lang"], model=block["model"],
+                                                                       session=block["session"], items=leg["full_names"]))
+@@ -2090,6 +2109,7 @@ class Chain:
+         if self.needs_docker(leg["lang"]) and not self.docker_ok():
+             raise co.ChainAbort("docker gate FAIL before launch")                                    # P290
+         self.before_invocation(load, leg, inv)
++        reset = self.ops.apc_reset(leg["model"]) if self.cache == "apc" else None      # M87 stage 3: the item starts empty
+         ids = list(inv["expect"])
+         view = dict(leg, out=str(out), model=leg["model"], phase=inv["phase"], model_load=load["idx"])
+         view["prior_files"], view["prior_ids"] = self.prior_rows(load, leg)
+@@ -2108,6 +2128,8 @@ class Chain:
+             att["arm"] = arm
+         rec = self.register_invocation(load, leg, inv, n, out, ids)
+         rec["nonce"] = nonce
++        if reset is not None:
++            rec["apc_pool_reset"] = reset
+         self.attempts.append(att)
+         self.write_json("running")                      # the invocation is in the inventory BEFORE its probe exists
+         self.log(f"START {leg['stem']} attempt {n} ({inv['phase']}, {len(ids)} items): {' '.join(cmd[2:])}")
+@@ -2123,6 +2145,8 @@ class Chain:
+         self.write_json("running")
+         sup = self.supervise(att, proc, view, step, load, rec=rec, inv=inv, base=base)
+         att["rc"] = proc.returncode
++        if reset is not None:                           # M87 stage 3: the item's APC bracket closes when its probe is gone
++            rec["apc_served"] = self.ops.apc_after_item(leg["model"], reset)
+         self.hydrate_from_manifest(att, view, out, rec)
+         att["outcome"] = sup["state"]
+         co.atomic_json(ajson, self.p426_persist(att))
+@@ -3549,6 +3573,7 @@ class Chain:
+             if wk["registry_sha256"] != self.ops.overlay_sha():
+                 why.append("worker registry_sha256 differs from the overlay")
+         why += self.evidence_policy_problems(man)
++        why += self.cache_problems(man)
+         if man.get("transport_abort"):
+             why.append("manifest already records transport_abort")
+         why += [f"{f}_invalid" for f in co.malformed_identity(man, spec)]
+@@ -3563,6 +3588,13 @@ class Chain:
+         return [] if got == P426_EVIDENCE_POLICY else [
+             f"evidence_policy: {got!r} != {P426_EVIDENCE_POLICY!r} (tg1-p426 requires TG1_P426_EVIDENCE)"]
+ 
++    def cache_problems(self, man):
++        """M87 stage 3: the manifest's recorded cache facts against the chain's cache (`chain_ops.cache_fact_problems`). An APC
++        chain needs every fact to say APC; a shipped chain refuses any fact that says APC (an absent fact is not one)."""
++        rt = man.get("runtime") or {}
++        return [f"cache {self.cache}: {p}" for p in co.cache_fact_problems(self.cache, rt.get("apc_enabled"), rt.get("arm_identity"),
++                                                                         strict=False)]
++
+     def probe_code_arg(self, arm):
+         return self.arm_arg("probe_code_sha", arm) if self.per_arm else self.a.probe_code_sha
+ 
+diff --git a/benchmark/bench/chain_ops.py b/benchmark/bench/chain_ops.py
+index 01c068238..ed7c29a14 100644
+--- a/benchmark/bench/chain_ops.py
++++ b/benchmark/bench/chain_ops.py
+@@ -27,6 +27,72 @@ BUSY = ("mlx_vlm.server", "mlx_vlm/server", "mlx-serve start", "session_cache_pr
+ SELF_MARKERS = ("run_tg1_chain.py", "run_m64_chain.py", "run_inject.py", "drive_chain.sh", "drive_inject.sh")
+ GRADER_TIMEOUT_S = {"python": 300, "go": 180}
+ HEX64 = re.compile(r"^[0-9a-f]{64}$")
++# M87 stage 3 D 3 (`--cache apc`): the APC arm's environment is exactly `bench.m87_s2_served.APC_ENV` (tested equal; not
++# imported, so the chain's lifecycle closure stays free of the served instrument); the tenant is only a label. The two registry
++# keys an APC entry carries, and the worker flags mlx-serve emits for them.
++CACHES = ("shipped", "apc")
++APC_ENV = {"APC_ENABLED": "1", "MLX_VLM_SERIAL_TEXT_APC": "1", "APC_DEFAULT_TENANT": "m87s2", "APC_DISK_ENABLED": "0"}
++APC_KEYS = ("apc_max_hot", "apc_memory_limit_gb")
++APC_FLAGS = {"apc_max_hot": "--apc-max-hot", "apc_memory_limit_gb": "--apc-memory-limit-gb"}
++ENV_PAIR = re.compile(r"(?:^|\s)([A-Za-z_][A-Za-z0-9_]*)=(\S*)")
++# The item's APC bracket (read in the fork, mlx-vlm `apc_serial.py` / `generate/dispatch.py`): `exact_hits` and
++# `restored_tokens` move on the serial routes `apc` (a parked chat restored, `move`) and `copy` (another record's prefix);
++# route `live` (the chat continued in place, the usual turn of one agent) moves no counter and is seen only in the route line.
++APC_COUNTERS = ("exact_hits", "restored_tokens")
++APC_RESTORING_ROUTES = ("live", "apc", "copy")
++ROUTE_LINE = re.compile(r"SABLE_APC request=\S+ route=(\S+) restored_tokens=(\d+)")
++APC_IDLE_POLLS, APC_POLL_S, APC_METRICS_TRIES = 60, 2.0, 12       # in_flight == 0 within 120 s; counters within 22 s
++
++
++def is_apc_var(name):
++    """The APC variable rule of `s34_carry_over.apc_vars`: any `APC_*`, any name containing `SERIAL_TEXT_APC`."""
++    return name.startswith("APC_") or "SERIAL_TEXT_APC" in name
++
++
++def _num_eq(a, b):
++    try:
++        return a is not None and b is not None and not isinstance(b, bool) and float(a) == float(b)
++    except (TypeError, ValueError):
++        return False
++
++
++def apc_key_problems(entry):
++    """The two APC keys of a served entry: `apc_max_hot` an int >= 1, `apc_memory_limit_gb` a number > 0."""
++    hot, gb = entry.get("apc_max_hot"), entry.get("apc_memory_limit_gb")
++    bad = []
++    if not (isinstance(hot, int) and not isinstance(hot, bool) and hot >= 1):
++        bad.append("apc_max_hot")
++    if not (isinstance(gb, (int, float)) and not isinstance(gb, bool) and gb > 0):
++        bad.append("apc_memory_limit_gb")
++    return bad
++
++
++def cache_fact_problems(cache, apc_enabled, fingerprint, *, strict):
++    """M87 stage 3: a manifest's recorded cache facts (`runtime.apc_enabled`, the router's; `runtime.arm_identity`, the effective
++    worker fingerprint: `apc` from the verified router / worker environments, the served `entry`, the output `flags`) against the
++    arm's cache. APC: every fact must say APC with the entry's two keys. Shipped: no fact may say APC; `strict` (compare / check)
++    also requires the facts to be recorded."""
++    fp = fingerprint if isinstance(fingerprint, dict) else {}
++    apc, entry, flags = fp.get("apc"), fp.get("entry") or {}, fp.get("flags") or {}
++    p = []
++    if cache == "apc":
++        if apc != {"router": "1", "worker": "1"} or str(apc_enabled) != "1":
++            p.append(f"the recorded facts say APC off (router/worker APC_ENABLED {apc!r}, runtime.apc_enabled {apc_enabled!r})")
++        missing = apc_key_problems(entry)
++        if missing:
++            p.append(f"the fingerprint's served entry lacks {missing}")
++        for key, flag in APC_FLAGS.items():
++            if not _num_eq(flags.get(flag), entry.get(key)):
++                p.append(f"the fingerprint's worker {flag} {flags.get(flag)!r} != entry {key} {entry.get(key)!r}")
++        return p
++    on = ((isinstance(apc, dict) and any(v not in ("0",) for v in apc.values()))
++          or apc_enabled not in (None, "0", "unknown")
++          or any(entry.get(k) is not None for k in APC_KEYS) or any(f in flags for f in APC_FLAGS.values()))
++    if on:
++        p.append(f"a shipped arm ran with APC (router/worker APC_ENABLED {apc!r}, runtime.apc_enabled {apc_enabled!r})")
++    elif strict and (apc != {"router": "0", "worker": "0"} or str(apc_enabled) != "0"):
++        p.append(f"the APC facts are not recorded as off (router/worker {apc!r}, runtime.apc_enabled {apc_enabled!r})")
++    return p
+ 
+ 
+ class ChainAbort(Exception):
+@@ -97,10 +163,11 @@ def require_mtp(registry, names):
+ C177_KEYS = ("draft_kind", "draft_model", "mtp_verify_scan")      # the three registry keys an MTP-ON entry carries (B2 spec 6.2)
+ 
+ 
+-def require_served_entries(registry, models, predictor):
++def require_served_entries(registry, models, predictor, cache="shipped"):
+     """C221 (B2 spec 6.1 / 6.2): every model in `models` is a `models:` entry of the served committed registry, and
+     `--predictor` is an ASSERTION of that entry's committed state: `mtp` = all three C177 keys (draft_kind mtp, a draft_model,
+-    an mtp_verify_scan), `off` = none of them. Nothing is generated or rewritten; a mismatch raises ChainAbort."""
++    an mtp_verify_scan), `off` = none of them. M87 stage 3: `--cache` likewise: `apc` = both APC keys, `shipped` = neither.
++    Nothing is generated or rewritten; a mismatch raises ChainAbort."""
+     import yaml
+     try:
+         doc = yaml.safe_load(Path(registry).read_text()) or {}
+@@ -123,6 +190,15 @@ def require_served_entries(registry, models, predictor):
+     if problems:
+         raise ChainAbort(f"--predictor {predictor} asserts the committed entry state ("
+                          f"{'all three C177 keys' if predictor == 'mtp' else 'none of the C177 keys'}): " + "; ".join(problems))
++    for model in models:
++        entry = by_name[model]
++        if cache == "apc" and apc_key_problems(entry):
++            problems.append(f"{model}: lacks a valid {apc_key_problems(entry)}")
++        elif cache != "apc" and any(entry.get(k) is not None for k in APC_KEYS):
++            problems.append(f"{model}: carries {[k for k in APC_KEYS if entry.get(k) is not None]}")
++    if problems:
++        raise ChainAbort(f"--cache {cache} asserts the committed entry state ("
++                         f"{'both APC keys' if cache == 'apc' else 'no APC key'}): " + "; ".join(problems))
+ 
+ 
+ def make_overlay(src, dst, predictor="off", require=()):
+@@ -218,14 +294,20 @@ def default_parents(pid):
+     return chain
+ 
+ 
+-def env_tripwires(env_text, overlay):
+-    """Router/worker environment tripwires over `ps -E` output (spec 3, M59)."""
++def env_tripwires(env_text, overlay, cache="shipped"):
++    """Router/worker environment tripwires over `ps -E` output (spec 3, M59). M87 stage 3 `cache="apc"`: the APC variables
++    (by `is_apc_var`) are exactly `APC_ENV` (names only in the message); shipped: no `APC_ENABLED` at all (as before)."""
+     probs = []
+     if not re.search(rf"(^|\s)MLX_SERVE_CONFIG={re.escape(str(overlay))}(\s|$)", env_text):
+         probs.append("MLX_SERVE_CONFIG")
+     if not re.search(r"(^|\s)MLX_VLM_CACHE_SESSION_MAX=1(\s|$)", env_text):
+         probs.append("SESSION_MAX")
+-    if "APC_ENABLED" in env_text:
++    if cache == "apc":
++        got = {k: v for k, v in ENV_PAIR.findall(env_text or "") if is_apc_var(k)}
++        if got != APC_ENV:
++            wrong = sorted(k for k in set(got) | set(APC_ENV) if got.get(k) != APC_ENV.get(k))
++            probs.append(f"APC environment is not exactly the APC arm's (differs in {wrong})")
++    elif "APC_ENABLED" in env_text:
+         probs.append("APC_ENABLED present")
+     return probs
+ 
+@@ -256,9 +338,12 @@ class ChainOps:
+ 
+     def __init__(self, repo, workdir, overlay, log, *, sh=None, http=None, popen=None, sleep=time.sleep,
+                  create_time=None, base="http://localhost:8000", registry=None, env_source=None, kill=None, parents=None, killpg=None,
+-                 predictor="off", out_root=None):
++                 predictor="off", out_root=None, cache="shipped"):
+         self.repo, self.wd, self.overlay = Path(repo), Path(workdir), str(overlay)
+         self.predictor = predictor
++        if cache not in CACHES:
++            raise ValueError(f"cache must be one of {CACHES}")
++        self.cache = cache          # M87 stage 3: `apc` = the router runs with exactly APC_ENV, the worker must show the pool
+         # M63: an ON arm keeps its router TMPDIR and A4 logs under its own out-root; P340: so does an OFF arm with a
+         # non-default out-root (run_tg1_chain.make_ops); only the default OFF chain (out_root=None) keeps the C147 paths
+         self.a4_log_dir = Path(out_root) if out_root else self.wd / "c147"
+@@ -292,6 +377,10 @@ class ChainOps:
+                     k, v = line.split("=", 1)
+                     env[k.replace("export ", "").strip()] = v.strip().strip('"').strip("'")
+         env.pop("APC_ENABLED", None)
++        if self.cache == "apc":                    # exactly the APC arm's variables: none inherited from the shell or .env
++            for k in [k for k in env if is_apc_var(k)]:
++                env.pop(k)
++            env.update(APC_ENV)
+         env["STACK_WORKDIR"] = str(self.wd)
+         env["MLX_SERVE_CONFIG"] = self.overlay
+         env["MLX_VLM_CACHE_SESSION_MAX"] = "1"
+@@ -399,7 +488,8 @@ class ChainOps:
+             raise ChainAbort("REFUSED: busy processes present: " + "; ".join(busy)[:600])
+         env = self.env_base()
+         cmd = ["uv", "run", "--frozen", "--no-sync", "mlx-serve", "start"]
+-        self.log(f"RUN router: MLX_VLM_CACHE_SESSION_MAX=1 MLX_SERVE_CONFIG={self.overlay} {' '.join(cmd)} "
++        apc = "".join(f"{k}={v} " for k, v in APC_ENV.items()) if self.cache == "apc" else ""
++        self.log(f"RUN router: MLX_VLM_CACHE_SESSION_MAX=1 {apc}MLX_SERVE_CONFIG={self.overlay} {' '.join(cmd)} "
+                  f"(cwd={self.repo})")
+         (self.repo / "logs").mkdir(exist_ok=True)
+         with open(self.repo / "logs/main_model.log", "a") as lf:
+@@ -432,7 +522,7 @@ class ChainOps:
+             self.router = {"pid": pid, "create_time": self.create_time(pid), "spawned": spawned}    # ours from here on
+             self.router_config_sha = file_sha(self.overlay)
+             e = self.proc_env(pid)
+-            probs = (["not mlx-serve"] if "mlx-serve" not in e else []) + env_tripwires(e, self.overlay)
++            probs = (["not mlx-serve"] if "mlx-serve" not in e else []) + env_tripwires(e, self.overlay, self.cache)
+             cwd = self.sh(["lsof", "-a", "-p", str(pid), "-d", "cwd", "-Fn"]).stdout
+             if str(self.repo) not in cwd:
+                 probs.append("cwd not the stack repo")
+@@ -777,7 +867,7 @@ class ChainOps:
+             return None
+ 
+     def worker_env_check(self, pid):
+-        probs = env_tripwires(self.proc_env(pid), self.overlay)
++        probs = env_tripwires(self.proc_env(pid), self.overlay, self.cache)
+         if probs:
+             raise ChainAbort("TRIPWIRE: worker environment: " + "; ".join(probs))
+ 
+@@ -809,6 +899,7 @@ class ChainOps:
+             raise ChainAbort(f"TRIPWIRE: worker carries a predictor: {w[0][:300]}")
+         pid = int(w[0].split()[0])
+         self.worker_env_check(pid)
++        self.require_cache_state(model, toks, w[0])
+         ident = {"pid": pid, "create_time": self.create_time(pid), "cmdline": w[0]}  # P449: full — the receipts re-check it
+         self.log(f"worker pid={pid} cmdline: {w[0][:400]}")
+         self.loaded = model
+@@ -848,6 +939,153 @@ class ChainOps:
+             if got != expect:
+                 raise ChainAbort(f"TRIPWIRE: worker {flag} {got} != registry {key}={v!r}")
+ 
++    def _served_entry(self, model):
++        import yaml
++        try:
++            served = yaml.safe_load(Path(self.overlay).read_text()) or {}
++        except (OSError, yaml.YAMLError) as e:
++            raise ChainAbort(f"TRIPWIRE: served registry unreadable: {type(e).__name__}") from None
++        entry = next((m for m in served.get("models") or [] if isinstance(m, dict) and m.get("name") == model), None)
++        if entry is None:
++            raise ChainAbort(f"TRIPWIRE: {model} is not an entry of the served registry")
++        return served, entry
++
++    def require_cache_state(self, model, toks, cmdline):
++        """M87 stage 3: the loaded worker serves the arm's cache. Shipped: no APC flag in its argv. APC: its argv carries
++        exactly the entry's `--apc-max-hot` / `--apc-memory-limit-gb`, and its own /metrics report the serial APC pool with
++        that setting (so an arm cannot silently run without APC). Unreadable metrics after a bounded wait refuse."""
++        flags = {k: argv_flag(toks, f) for k, f in APC_FLAGS.items()}
++        if self.cache != "apc":
++            carried = [APC_FLAGS[k] for k, v in flags.items() if v]
++            if carried:
++                raise ChainAbort(f"TRIPWIRE: --cache shipped: the worker carries {carried}: {cmdline[:300]}")
++            return
++        _, entry = self._served_entry(model)
++        for key, flag in APC_FLAGS.items():
++            if len(flags[key]) != 1 or not _num_eq(flags[key][0], entry.get(key)):
++                raise ChainAbort(f"TRIPWIRE: worker {flag} {flags[key]} != registry {key}={entry.get(key)!r}")
++        metrics = None
++        for _ in range(12):
++            metrics = self.worker_metrics()
++            if metrics is not None:
++                break
++            self.sleep(5)
++        if metrics is None:
++            raise ChainAbort("TRIPWIRE: --cache apc: the worker's /metrics are unreadable (the APC pool is not shown)")
++        srv = metrics.get("server") if isinstance(metrics, dict) else None
++        blk = srv.get("apc") if isinstance(srv, dict) else None
++        serial = blk.get("serial") if isinstance(blk, dict) else None
++        if not (isinstance(blk, dict) and blk.get("enabled") is True and isinstance(serial, dict)):
++            raise ChainAbort("TRIPWIRE: --cache apc: the worker reports no serial APC pool (server.apc.enabled / serial)")
++        want = int(float(entry["apc_memory_limit_gb"]) * (1 << 30))
++        if serial.get("max_hot") != entry["apc_max_hot"] or serial.get("memory_limit_bytes") != want:
++            raise ChainAbort(f"TRIPWIRE: --cache apc: the worker's pool max_hot {serial.get('max_hot')!r} / memory_limit_bytes "
++                             f"{serial.get('memory_limit_bytes')!r} != registry {entry['apc_max_hot']} / {want}")
++        self.log(f"worker APC pool: max_hot={serial['max_hot']} memory_limit_bytes={serial['memory_limit_bytes']}")
++
++    def worker_post(self, path, body, timeout):
++        """POST to the registry's worker port (the bearer key when one is configured); returns the response bytes."""
++        import yaml
++        served = yaml.safe_load(Path(self.overlay).read_text()) or {}
++        headers = {"content-type": "application/json"}
++        key = self.env_base().get("MLX_VLM_SERVER_API_KEY")
++        if key:
++            headers["Authorization"] = "Bearer " + key
++        req = urllib.request.Request(f"http://127.0.0.1:{int(served['mlx_port'])}{path}", data=json.dumps(body).encode(),
++                                     method="POST", headers=headers)
++        with urllib.request.urlopen(req, timeout=timeout) as r:
++            return r.read()
++
++    def apc_counters(self, what):
++        """M87 stage 3: the worker's APC service counters (`/metrics` `server.apc`: `exact_hits`, `restored_tokens`, moved by
++        the serial pool's `move` (route apc) and `copy` routes; a chat continued in place, route `live`, moves neither).
++        Unreadable after a bounded wait aborts the chain."""
++        for n in range(APC_METRICS_TRIES):
++            blk = ((self.worker_metrics() or {}).get("server") or {}).get("apc")
++            got = {k: blk.get(k) for k in APC_COUNTERS} if isinstance(blk, dict) else {}
++            if all(type(v) is int and v >= 0 for v in got.values()) and len(got) == len(APC_COUNTERS):
++                return got
++            if n + 1 < APC_METRICS_TRIES:
++                self.sleep(APC_POLL_S)
++        raise ChainAbort(f"APC counters {what}: the worker's /metrics show no server.apc {list(APC_COUNTERS)}; the chain aborts")
++
++    def apc_log_path(self, model):
++        """The worker's stderr log, where its `SABLE_APC` route lines go: mlx-serve writes each worker attempt's stderr to
++        `$SABLE_MODEL_LOG_DIR` (else `$TMPDIR/mlx-manager-logs`) / `<model>.log`, from the router's environment (the rule of
++        `m87_s1_served.worker_log_path`)."""
++        env = self.env_base()
++        d = env.get("SABLE_MODEL_LOG_DIR") or os.path.join(env.get("TMPDIR") or str(self.tmpdir), "mlx-manager-logs")
++        return Path(d) / f"{model}.log"
++
++    def _log_size(self, model, what):
++        try:
++            return Path(self.apc_log_path(model)).stat().st_size
++        except OSError:
++            raise ChainAbort(f"APC bracket {what}: the worker log is unreadable; the chain aborts") from None
++
++    def apc_reset(self, model):
++        """M87 stage 3: empty the worker's APC pool before an invocation (one item), so no item starts from another item's (or
++        the A4 gate's) stored state, as on the shipped cache, where a new session never reuses another's (C102(b)). First the
++        worker must report no request in flight (`/metrics` `summary.in_flight == 0`, a bounded wait, else abort). The worker
++        must answer `{"enabled": true, "status": "cleared"}`; anything else, or a transport error, aborts the chain. The record
++        opens the item's APC bracket: the counters and the worker log's size right after the reset (`apc_after_item`)."""
++        if self.cache != "apc":
++            raise ChainAbort("apc_reset on a --cache shipped arm (the shipped arm resets nothing between items)")
++        why = self._require_own_router()
++        if why:
++            raise ChainAbort(f"APC pool reset refused (no HTTP sent): {why}")
++        polls, fl = 0, None
++        for polls in range(1, APC_IDLE_POLLS + 1):
++            fl = in_flight(self.worker_metrics() or {})
++            if fl == 0:
++                break
++            if polls < APC_IDLE_POLLS:
++                self.sleep(APC_POLL_S)
++        if fl != 0:
++            raise ChainAbort(f"APC pool reset refused (no HTTP sent): the worker still reports in_flight={fl} after "
++                             f"{APC_IDLE_POLLS * APC_POLL_S:.0f} s")
++        try:
++            raw = self.worker_post("/v1/cache/reset", {}, timeout=120)
++        except Exception as e:  # noqa: BLE001
++            raise ChainAbort(f"APC pool reset: transport error ({type(e).__name__}); the chain aborts, nothing is graded") from None
++        try:
++            doc = json.loads(raw)
++        except (TypeError, ValueError):
++            doc = None
++        if not (isinstance(doc, dict) and doc.get("enabled") is True and doc.get("status") == "cleared"):
++            raise ChainAbort(f"APC pool reset: the worker's answer is not cleared ({str(raw)[:200]})")
++        rec = {"enabled": True, "status": "cleared", "at": utc_stamp(), "in_flight_polls": polls,
++               "counters_after_reset": self.apc_counters("after the reset"), "log_offset": self._log_size(model, "after the reset")}
++        self.log(f"APC pool reset ({model}): cleared")
++        return rec
++
++    def apc_after_item(self, model, reset):
++        """M87 stage 3: close the item's APC bracket. The counters again, and the worker's `SABLE_APC request=<id> route=<r>
++        restored_tokens=<n>` lines in the log bytes [the reset's offset, now): only this item's requests (one item per
++        invocation, after the A4 gate and the reset). Route `live` (a chat continued in place) moves no counter, so the route
++        lines are the evidence for it. Unreadable counters or log abort the chain."""
++        after = self.apc_counters("after the item")
++        start = reset["log_offset"]
++        end = self._log_size(model, "after the item")
++        try:
++            data = self.read_log(self.apc_log_path(model), start, end) if end >= start else None
++        except OSError:
++            data = None
++        if data is None:
++            raise ChainAbort(f"APC bracket after the item: the worker log window [{start}, {end}) is unreadable (the log "
++                             "shrank or vanished); the chain aborts")
++        routes, restored = {}, 0
++        for m in ROUTE_LINE.finditer(data.decode("utf-8", "replace")):
++            routes[m.group(1)] = routes.get(m.group(1), 0) + 1
++            if m.group(1) in APC_RESTORING_ROUTES:
++                restored += int(m.group(2))
++        before = reset["counters_after_reset"]
++        rec = {"counters_after_item": after, "delta": {k: after[k] - before[k] for k in APC_COUNTERS},
++               "log_window": {"start": start, "end": end, "sha256": hashlib.sha256(data).hexdigest()},
++               "routes": dict(sorted(routes.items())), "route_restored_tokens": restored}
++        self.log(f"APC bracket ({model}): routes {rec['routes']} counters delta {rec['delta']}")
++        return rec
++
+     def _require_own_router(self):
+         """None when the sole :8000 listener IS the recorded router (pid + create_time); else the refusal reason."""
+         if self.router is None or not self.router.get("pid"):
+diff --git a/benchmark/bench/m87_s3_tg1.py b/benchmark/bench/m87_s3_tg1.py
+new file mode 100644
+index 000000000..9c99e6a20
+--- /dev/null
++++ b/benchmark/bench/m87_s3_tg1.py
+@@ -0,0 +1,738 @@
++"""M87 stage 3, part D 3 (`docs/specs/s46-m87-s3-certify.md`): tg1 on the shipped cache against APC, from two chain out-roots.
++
++  python -m bench.m87_s3_tg1 compare --shipped <out-root> --apc <out-root> --out <json>
++      [--stack-commit <shipped sha>:<apc sha>] [--fork-commit <src/mlx-vlm|src/mlx-serve>=<shipped sha>:<apc sha> ...]
++      [--workdir <dir>]
++  python -m bench.m87_s3_tg1 check --root <out-root> --cache shipped|apc [--workdir <dir>]
++
++`compare` refuses two arms of different shape (both run one item per probe invocation), an arm with any `check` problem, and
++arms whose identity differs in anything but the cache and the commits named on the command line, then writes per session: the
++strict pass rate per arm, the paired difference (APC - shipped) with its interval (`stats.paired_session_delta`, clustered by
++item), the C173 rule (`m76_rule.verdict`: PASS when the point is at least -5 pp and the loss bound at most 10 pp; LOSS; else
++UNDECIDED), the runaway flags, tokens read and reused, wall time, the same-seed reload control, and the requests whose whole
++visible input is equal in both arms, compared byte by byte. The verdict (`decide`) is the rule on s1 + s2 jointly with each
++session beside it (PASS only without a LOSS session; a smoke or a missing session / control is `diagnostic`); beside it the
++`certification` state is always `pending`, with what is open. `check` is the dry check of one arm (a smoke): what must hold in
++its records for a leg to count; on APC every item of two or more requests must show a restore from the pool in its bracket
++(the counters and the worker's route lines between the pool reset and the item's end). Both read rows only through
++`bench.chain_rows`; the registry diff of the two arms is recorded as not checked here.
++rc 0 = written / passed; rc 2 + one stderr line `REFUSED: <reason>` (compare writes nothing; check lists every problem).
++No absolute path, user or host name enters the record: out-roots are written relative to `$STACK_WORKDIR` or by name.
++"""
++from __future__ import annotations
++
++import argparse
++import copy
++import hashlib
++import json
++import os
++import sys
++from pathlib import Path
++
++from bench import chain_ops as co
++from bench import chain_rows as cr
++
++SCHEMA = "m87-s3-tg1-compare/1"
++ROLES = ("shipped", "apc")
++CERTIFYING = ("s1", "s2")                    # the two independently loaded sessions; `reload` is the same-seed control of s1
++CONTROL = ("s1", "reload")
++TAX = ("budget_hit", "turn_cap", "exec_timeout")
++EXACT_ALPHA = 0.05                           # the zero-discordance exact bound (C173), beside the 95 % two-sided interval
++SUBMODULES = ("src/mlx-vlm", "src/mlx-serve")
++MESSAGE_METHOD = (
++    "per item, the requests are the verified export's assistant messages in order (one per request; recorded requests of "
++    "the row's request_usage the export lacks are appended with no output). Output = the ordered parts: reasoning text "
++    "(the export holds it), text, tool name + JSON input, and the finish; environment = per tool call its input and result "
++    "(status and output, or the error text of a failed call). Request k's whole visible input is equal in both arms when "
++    "every earlier request is equal in output and environment (the system prompt, task and frozen date are equal by the "
++    "identity check) and, where both rows' request_usage name it, its prompt token count after rendering is equal. Every "
++    "request stands in the denominator (per item the larger count; an item without a transcript in one arm counts the "
++    "other's); requests whose input could not be shown equal, or with no visible output, are listed with their reason. "
++    "Share = equal-input requests / all requests.")
++REGISTRY_DIFF = ("not checked by this tool: the two registry_sha256 are recorded; the designer keeps the diff of the two "
++                 "registries (it must be the two APC keys alone)")
++TOKEN_METHOD = ("read = row traffic.input_tokens_incremental (the prompt tokens the server prefilled); prompt = the sum of the row's "
++                "request_usage prompt tokens; reused = prompt - read")
++PANEL = ("not computed here: no existing panel command takes chain out-roots; `bench.p426_panel` / `bench.m76_aa_panel` bind "
++         "their sides through committed B8 records and harvested evidence (an evidence ref), so the two out-roots are harvested first")
++
++
++class Refused(Exception):
++    pass
++
++
++# ---------------------------------------------------------------- reading one arm
++def _json(path, what):
++    try:
++        return json.loads(Path(path).read_text())
++    except (OSError, ValueError) as exc:
++        raise Refused(f"{what} unreadable ({type(exc).__name__})") from None
++
++
++def _resolve(root, rel):
++    p = Path(rel)
++    return p if p.is_absolute() else Path(root) / p
++
++
++def portable(path, workdir):
++    p = Path(path).resolve()
++    if workdir:
++        wd = Path(workdir).resolve()
++        if p == wd or wd in p.parents:
++            return "$STACK_WORKDIR/" + p.relative_to(wd).as_posix()
++    return p.name
++
++
++def _params(doc):
++    return ((doc.get("chain_config") or {}).get("schedule") or {}).get("params") or {}
++
++
++def cache_of(doc):
++    return _params(doc).get("cache", "shipped")
++
++
++def shape_of(doc):
++    """`one_item` when the chain ran one item per probe invocation (always on APC; on shipped by option), else `many`."""
++    return "one_item" if _params(doc).get("one_item_per_invocation") is True else "many"
++
++
++def load_arm(root, role, workdir=None):
++    """One finished chain out-root: its record, the scored slots (`chain_rows`) and the manifest of every counted invocation."""
++    root = Path(root)
++    doc = _json(root / "chain.json", f"{role}: chain.json")
++    if doc.get("status") != "finished" or doc.get("rc") != 0:
++        raise Refused(f"{role}: the chain did not finish (status {doc.get('status')!r}, rc {doc.get('rc')!r})")
++    if cache_of(doc) != role:
++        raise Refused(f"{role}: the out-root's chain ran with cache {cache_of(doc)!r}")
++    try:
++        table = cr.load_slots(doc, root)
++    except cr.ChainRowsError as exc:
++        raise Refused(f"{role}: the rows do not load ({exc})") from None
++    if table.running or table.blocked or table.pending_reruns:
++        raise Refused(f"{role}: slots are running, blocked or pending a re-run")
++    invs = [r for r in doc["progress"]["invocations"] if r["status"] in cr.COUNTED_STATUSES]
++    mans = [(rec, _json(_resolve(root, rec["manifest"]), f"{role}: manifest {Path(rec['manifest']).name}")) for rec in invs]
++    return dict(role=role, root=root, doc=doc, table=table, invocations=invs, manifests=mans, workdir=workdir)
++
++
++def slot_key(slot):
++    """(session, '<model>::<lang>/<item>') of a `config|arm|model|session|lang|item` slot."""
++    parts = slot.split("|")
++    if len(parts) != 6:
++        raise Refused(f"slot {slot!r} is not a tg1 slot")
++    _, _, model, session, lang, item = parts
++    return session, f"{model}::{lang}/{item}"
++
++
++def strict(scored):
++    """acc_strict: a passed AND converged row; an exhausted slot or a DNF is a strict fail."""
++    row = scored.row or {}
++    return 0 if scored.strict_fail or scored.source != "row" else int(row.get("passed") is True and row.get("converged") is True)
++
++
++def by_session(arm):
++    out = {}
++    for slot, scored in arm["table"].scored.items():
++        s, key = slot_key(slot)
++        out.setdefault(s, {})[key] = scored
++    return out
++
++
++def _evidence(row, kind, workdir, where):
++    """Bytes of the row's `<kind>` evidence file (`events` / `export`), verified against the row's evidence_sha256."""
++    field = {"events": "events_path", "export": "transcript_path"}[kind]
++    rel = row.get(field)
++    want = (row.get("evidence_sha256") or {}).get(kind)
++    if not isinstance(rel, str) or not isinstance(want, str):
++        raise Refused(f"{where}: the row records no {kind} file or sha256")
++    path = co.resolve_portable(rel, workdir) if workdir else Path(rel)
++    try:
++        data = Path(path).read_bytes()
++    except OSError:
++        raise Refused(f"{where}: the {kind} file is missing (run on the box before harvest, with --workdir)") from None
++    if hashlib.sha256(data).hexdigest() != want:
++        raise Refused(f"{where}: the {kind} file does not match the row's evidence_sha256")
++    return data
++
++
++def _canon(x):
++    return json.dumps(x, sort_keys=True, ensure_ascii=False, separators=(",", ":"))
++
++
++def assistant_messages(doc, where):
++    """The export's assistant messages, one per request (`arm_opencode.request_classes`), in order, normalized to
++    dict(id, tokens, finish, parts): the opencode v2 shape the tg1 probe writes (`messages[]` with `type: assistant`,
++    `tokens`, `content[]` of `reasoning` / `text` / `tool` parts) and the older `info.role` / `parts[]` shape."""
++    if not isinstance(doc, dict) or not isinstance(doc.get("messages"), list):
++        raise Refused(f"{where}: the export has no messages list")
++    out = []
++    for m in doc["messages"]:
++        if not isinstance(m, dict):
++            continue
++        info = m.get("info") if isinstance(m.get("info"), dict) else None
++        if (info or {}).get("role") == "assistant":
++            out.append(dict(id=info.get("id"), tokens=info.get("tokens"), finish=info.get("finish"), parts=m.get("parts") or []))
++        elif m.get("type") == "assistant":
++            out.append(dict(id=m.get("id"), tokens=m.get("tokens"), finish=m.get("finish"), parts=m.get("content") or []))
++    return out
++
++
++def export_doc(row, workdir, where):
++    try:
++        return json.loads(_evidence(row, "export", workdir, where))
++    except ValueError:
++        raise Refused(f"{where}: the export is not JSON") from None
++
++
++def first_request_reuse(row, workdir, where):
++    """cache.read of the item's first assistant message (its first request), from the verified export; None when absent."""
++    msgs = assistant_messages(export_doc(row, workdir, where), where)
++    if not msgs:
++        return None
++    read = ((msgs[0]["tokens"] or {}).get("cache") or {}).get("read") if isinstance(msgs[0]["tokens"], dict) else None
++    return read if isinstance(read, int) else None
++
++
++def request_count(row, workdir, where):
++    """The item's recorded requests: the export's assistant messages, or the row's request_usage when it names more."""
++    usage = row.get("request_usage") if isinstance(row.get("request_usage"), list) else []
++    return max(len(assistant_messages(export_doc(row, workdir, where), where)), len(usage))
++
++
++def _served(rec):
++    """(restored anything, what the bracket shows) of an APC invocation record's `apc_served` bracket."""
++    br = rec.get("apc_served")
++    if not isinstance(br, dict):
++        return False, "no APC bracket recorded (counters after the reset and after the item)"
++    delta, routes = br.get("delta") or {}, br.get("routes") or {}
++    restored = (any(isinstance(v, int) and v > 0 for v in delta.values())
++                or (isinstance(br.get("route_restored_tokens"), int) and br["route_restored_tokens"] > 0))
++    return restored, f"counters delta {delta}, routes {routes}, route restored_tokens {br.get('route_restored_tokens')}"
++
++
++# ---------------------------------------------------------------- the arm's own facts (`check`, and both sides of `compare`)
++def arm_problems(arm):
++    """What must hold in one arm's records for its leg to count (strict: a missing fact is a problem)."""
++    role, p = arm["role"], []
++    one = role == "apc" or shape_of(arm.get("doc") or {}) == "one_item"
++    for rec, man in arm["manifests"]:
++        rt = man.get("runtime") or {}
++        fp = rt.get("arm_identity") if isinstance(rt.get("arm_identity"), dict) else {}
++        p += [f"{Path(rec['file']).name}: {x}" for x in co.cache_fact_problems(role, rt.get("apc_enabled"), fp, strict=True)]
++        reset = rec.get("apc_pool_reset")
++        if one and len(rec["expected_slots"]) != 1:
++            p.append(f"{Path(rec['file']).name}: {len(rec['expected_slots'])} items in one invocation (the arm's shape is one "
++                     "item per invocation)")
++        if role == "apc":
++            if not (isinstance(reset, dict) and reset.get("enabled") is True and reset.get("status") == "cleared"):
++                p.append(f"{Path(rec['file']).name}: no recorded pool reset (cleared) before the invocation")
++        elif reset is not None or rec.get("apc_served") is not None:
++            p.append(f"{Path(rec['file']).name}: a shipped invocation records an APC pool reset or bracket")
++    recs = {}
++    for rec, _ in arm["manifests"]:
++        recs.setdefault(rec.get("file"), rec)
++    for slot, scored in sorted(arm["table"].scored.items()):
++        if scored.source != "row":
++            continue
++        where = f"{role} {slot}"
++        read = first_request_reuse(scored.row, arm["workdir"], where)
++        if read != 0:
++            p.append(f"{slot}: the item's first request reused {read!r} cached tokens (an item starts from no other state)")
++        if role != "apc":
++            continue
++        n = request_count(scored.row, arm["workdir"], where)
++        if n < 2:
++            continue                       # a single request starts cold on either cache: nothing to restore
++        rec = recs.get(getattr(scored, "file", None))
++        restored, shown = _served(rec) if rec is not None else (False, "no counted invocation record holds the row")
++        if not restored:
++            p.append(f"{slot}: not an APC item: {n} requests and nothing restored from the pool ({shown})")
++    return p
++
++
++# ---------------------------------------------------------------- identity
++def _fp_core(fp):
++    """The worker fingerprint without what the cache owns: the APC state, the two registry keys, the two worker flags."""
++    fp = copy.deepcopy(fp if isinstance(fp, dict) else {})
++    fp.pop("apc", None)
++    if isinstance(fp.get("entry"), dict):
++        for k in co.APC_KEYS:
++            fp["entry"].pop(k, None)
++    if isinstance(fp.get("flags"), dict):
++        for f in co.APC_FLAGS.values():
++            fp["flags"].pop(f, None)
++    return fp
++
++
++def _one(values, what):
++    vals = {json.dumps(v, sort_keys=True) for v in values}
++    if len(vals) != 1:
++        raise Refused(f"{what}: the arm's manifests disagree ({len(vals)} values)")
++    return json.loads(vals.pop())
++
++
++def identity(arm):
++    doc, mans = arm["doc"], [m for _, m in arm["manifests"]]
++    if not mans:
++        raise Refused(f"{arm['role']}: no counted invocation")
++    cfg = copy.deepcopy(doc.get("chain_config") or {})
++    ((cfg.get("schedule") or {}).get("params") or {}).pop("cache", None)
++    fam = cfg.get("out_root_family")                   # the cache owns its out-root family (`<base>-apc`)
++    if isinstance(fam, str) and cache_of(doc) == "apc" and fam.endswith("-apc"):
++        cfg["out_root_family"] = fam[: -len("-apc")]
++    git = [m.get("git") or {} for m in mans]
++    models = sorted({m.get("model") for m in mans})
++    return dict(
++        chain_config=cfg, predictor=doc.get("predictor"), mode=doc.get("mode"), smoke=doc.get("smoke"),
++        lifecycle={k: v for k, v in (doc.get("lifecycle") or {}).items() if k != "chain_config"},
++        campaign_core=(doc.get("artifacts") or {}).get("campaign_core"), frozen_prompt_date=doc.get("frozen_prompt_date"),
++        policy_sha256=doc.get("policy_sha256"), pinned={k: v for k, v in (doc.get("pinned") or {}).items() if k != "registry_sha256"},
++        runtime=_one([co.runtime_identity(m) for m in mans], f"{arm['role']}: pinned runtime fields"),
++        sampling_profile=_one([(m.get("runtime") or {}).get("sampling_profile", m.get("sampling_profile")) for m in mans],
++                              f"{arm['role']}: sampling profile"),
++        fingerprint={mod: _one([_fp_core((m.get("runtime") or {}).get("arm_identity")) for m in mans if m.get("model") == mod],
++                               f"{arm['role']}: worker fingerprint of {mod}") for mod in models},
++        stack_head=_one([g.get("stack_head") for g in git], f"{arm['role']}: git.stack_head"),
++        submodules=_one([g.get("submodules") for g in git], f"{arm['role']}: git.submodules"),
++        serving_path=_one([g.get("serving_path") for g in git], f"{arm['role']}: git.serving_path"))
++
++
++def _named(pair, a, b):
++    return pair is not None and all(isinstance(x, str) and len(y) >= 7 and x.startswith(y)
++                                    for x, y in ((a, pair[0]), (b, pair[1])))
++
++
++def identity_problems(a, b, *, stack=None, forks=None):
++    """Every difference of the shipped (a) and APC (b) identities that is neither the cache nor a commit named on the command
++    line. Returns (problems, allowed differences)."""
++    forks, problems, allowed = dict(forks or {}), [], {}
++    for k in ("chain_config", "predictor", "mode", "smoke", "lifecycle", "campaign_core", "frozen_prompt_date",
++              "policy_sha256", "pinned", "runtime", "sampling_profile", "fingerprint"):
++        if a[k] != b[k]:
++            problems.append(f"{k} differs")
++    if a["stack_head"] != b["stack_head"]:
++        if _named(stack, a["stack_head"], b["stack_head"]):
++            allowed["stack_head"] = [a["stack_head"], b["stack_head"]]
++        else:
++            problems.append(f"git.stack_head differs ({str(a['stack_head'])[:12]} / {str(b['stack_head'])[:12]}) and is not named "
++                            "by --stack-commit")
++    subs_a, subs_b = a["submodules"] or {}, b["submodules"] or {}
++    sp_a, sp_b = a["serving_path"] or {}, b["serving_path"] or {}
++    for sub in sorted(set(subs_a) | set(subs_b) | set(sp_a) | set(sp_b)):
++        ca, cb = subs_a.get(sub), subs_b.get(sub)
++        if ca != cb:
++            if _named(forks.get(sub), ca, cb):
++                allowed[sub] = [ca, cb]
++            else:
++                problems.append(f"git.submodules {sub} differs and is not named by --fork-commit")
++        elif sp_a.get(sub) != sp_b.get(sub):
++            problems.append(f"git.serving_path {sub} differs at the same commit")
++    return problems, allowed
++
++
++# ---------------------------------------------------------------- statistics
++def _verdict(result):
++    from bench import m76_rule
++    v = m76_rule.verdict_of(result, exact_alpha=EXACT_ALPHA)
++    return dict(v.as_dict(), loss_bound_pp=round(100 * v.loss_bound, 3))
++
++
++def combine(joint, per_session):
++    """The tg1 verdict (spec D 3; designer, round 2): the C173 rule on the certifying sessions jointly (as in M76), and each
++    session by itself beside it. PASS only when the joint result is PASS and no session is LOSS; a joint PASS with a LOSS
++    session is UNDECIDED (and says why); a joint LOSS is LOSS; else the joint result."""
++    losing = sorted(s for s, v in per_session.items() if v == "LOSS")
++    if joint == "PASS" and losing:
++        return dict(verdict="UNDECIDED", why=f"the joint result is PASS but session(s) {losing} by itself is LOSS")
++    return dict(verdict=joint, why=f"the joint result is {joint}" + (f"; session(s) {losing} LOSS" if losing else ""))
++
++
++def paired(b_map, a_map, sessions):
++    """APC - shipped over items x sessions (`paired_session_delta`, items resampled with their session vectors). `c173` is
++    the rule on these sessions jointly; over two or more sessions `verdict` is `combine` of it with each session's own."""
++    from bench import stats
++    items = sorted(set.intersection(*[set(b_map[s]) for s in sessions] + [set(a_map[s]) for s in sessions]))
++    if not items:
++        return None
++    a = {i: {s: a_map[s][i] for s in sessions} for i in items}
++    b = {i: {s: b_map[s][i] for s in sessions} for i in items}
++    res = stats.paired_session_delta(a, b, iters=10000, seed=426)       # a - b = APC - shipped
++    out = {k: res[k] for k in ("delta", "lo", "hi", "n_items", "n_sessions", "degenerate", "discordant_items",
++                               "discordance_upper")}
++    out["c173"] = _verdict(res)
++    if len(sessions) == 1:
++        out["verdict"] = out["c173"]
++        return out
++    per = {s: paired(b_map, a_map, [s]) for s in sessions}
++    out["per_session"] = {s: None if r is None else {k: r[k] for k in ("delta", "lo", "hi", "n_items")} | dict(
++        verdict=r["c173"]["verdict"], loss_bound_pp=r["c173"]["loss_bound_pp"]) for s, r in per.items()}
++    out["verdict"] = dict(combine(out["c173"]["verdict"], {s: (r or {}).get("verdict") for s, r in out["per_session"].items()}),
++                          joint=out["c173"]["verdict"])
++    return out
++
++
++def decide(bm, am, *, smoke, sessions):
++    """The record's verdict: `paired` on the two certifying sessions jointly (each beside it), and `diagnostic`, never
++    PASS, for a smoke, a missing certifying session or a missing reload control."""
++    cert = [s for s in CERTIFYING if s in sessions]
++    diag = []
++    if smoke:
++        diag.append("a smoke")
++    missing = [s for s in CERTIFYING if s not in sessions]
++    if missing:
++        diag.append(f"certifying session(s) {missing} missing")
++    if "reload" not in sessions:
++        diag.append("the same-seed reload control is missing")
++    numbers = paired(bm, am, cert) if cert else None
++    if diag:
++        result, why = "diagnostic", "; ".join(diag)
++    elif numbers is None:
++        result, why = "diagnostic", "no item is paired in every certifying session"
++    else:
++        result, why = numbers["verdict"]["verdict"], numbers["verdict"]["why"]
++    return dict(result=result, why=why, certifying_sessions=cert, paired=numbers,
++                rule="C173 on s1 + s2 jointly (APC - shipped, items resampled with their session vectors, as in M76): PASS "
++                     "when point >= -5 pp and loss bound <= 10 pp; LOSS when the interval is below 0 and the point below "
++                     "-5 pp; else UNDECIDED. PASS only if no session by itself is LOSS (else UNDECIDED); a smoke, a missing "
++                     "certifying session or reload control is diagnostic")
++
++
++def certification(sessions):
++    """Beside the number: the state is always `pending` here; `open` lists every message that differs on equal input (by
++    session and item) and the two-judge panel. This tool never closes it."""
++    open_ = []
++    for s, rec in sorted(sessions.items()):
++        for it in rec["messages"]["items"]:
++            first = it.get("first_difference") or {}
++            if first.get("kind") == "generation":
++                open_.append(dict(kind="message_differs_on_equal_input", session=s, item=it["id"], k=first.get("k"),
++                                  byte=first.get("byte")))
++    open_.append(dict(kind="two_judge_panel", what=PANEL))
++    return dict(state="pending", open=open_)
++
++
++def _flags(row):
++    flags = set(row.get("nonconv_flags") or [])
++    if row.get("nonconv_kind"):
++        flags.add(row["nonconv_kind"])
++    return flags
++
++
++def describe(slots):
++    """Per arm and session: strict rate, runaway flags, tokens, wall time (descriptive)."""
++    rows = [s.row or {} for s in slots.values()]
++    n = len(slots)
++    flags = {}
++    for s in slots.values():
++        for f in _flags(s.row or {}):
++            flags[f] = flags.get(f, 0) + 1
++    tok = dict(read=0, prompt=0, rows_without=0)
++    for r in rows:
++        inc = (r.get("traffic") or {}).get("input_tokens_incremental")
++        usage = r.get("request_usage")
++        if not isinstance(inc, int) or not isinstance(usage, list):
++            tok["rows_without"] += 1
++            continue
++        tok["read"] += inc
++        tok["prompt"] += sum(int(u[2]) for u in usage)
++    tok["reused"] = tok["prompt"] - tok["read"] if tok["rows_without"] < n else None
++    walls = [r["wall_s"] for r in rows if isinstance(r.get("wall_s"), (int, float))]
++    return dict(n=n, strict_passes=sum(strict(s) for s in slots.values()),
++                strict_rate=(sum(strict(s) for s in slots.values()) / n) if n else None,
++                dnf=sum(1 for s in slots.values() if s.source != "row"),
++                runaway=dict(flags={k: flags.get(k, 0) for k in sorted(set(TAX) | set(flags))},
++                             union=sum(1 for s in slots.values() if _flags(s.row or {}))),
++                tokens=dict(tok, method=TOKEN_METHOD), wall_s=dict(total=round(sum(walls), 3), n=len(walls)))
++
++
++# ---------------------------------------------------------------- messages
++def _tool_result(state):
++    """What the agent saw of a finished tool call: its status and its output, or its error text (a failed call's error
++    is part of the next request's input)."""
++    return _canon({k: state[k] for k in ("status", "output", "content", "error") if k in state})
++
++
++def export_messages(doc, where):
++    """[(messageID, output parts, environment)] per request (assistant message) of an export. Output = the ordered parts:
++    reasoning text, text, tool name + JSON input (any other part by its type and text) and the message's finish; environment
++    = per tool call its name, input and result (`_tool_result`). Part ids and times are not compared (they differ per run)."""
++    out = []
++    for m in assistant_messages(doc, where):
++        gen, env = [], []
++        for part in m["parts"]:
++            if not isinstance(part, dict):
++                continue
++            kind = part.get("type")
++            if kind in ("reasoning", "text"):
++                gen.append([kind, part.get("text")])
++            elif kind == "tool":
++                state = part.get("state") if isinstance(part.get("state"), dict) else {}
++                name = part.get("name", part.get("tool"))
++                gen.append(["tool", name, _canon(state.get("input"))])
++                env.append([name, _canon(state.get("input")), _tool_result(state)])
++            else:
++                gen.append([str(kind), part.get("text")])
++        gen.append(["finish", m.get("finish")])
++        out.append((m["id"], gen, env))
++    return out
++
++
++def ordered_messages(data, where):
++    """[(messageID, output parts, environment)] of one item: from an export (a JSON object with `messages`,
++    `export_messages`), else from an opencode events file (its `text` / `tool_use` events grouped by part.messageID in
++    first-appearance order; reasoning is not in the events)."""
++    from bench import p426_signals_divergence as D
++    try:
++        text = data.decode("utf-8")
++    except UnicodeDecodeError:
++        raise Refused(f"{where}: the file is not UTF-8") from None
++    try:
++        doc = json.loads(text)
++    except ValueError:
++        doc = None
++    if isinstance(doc, dict) and "messages" in doc:
++        return export_messages(doc, where)
++    order, msgs = [], {}
++    for n, line in enumerate(text.split("\n"), 1):
++        if not line.strip():
++            continue
++        try:
++            ev = json.loads(line)
++        except ValueError:
++            raise Refused(f"{where}: events line {n} is not JSON") from None
++        if not isinstance(ev, dict) or ev.get("type") not in ("text", "tool_use"):
++            continue
++        part = ev.get("part") if isinstance(ev.get("part"), dict) else {}
++        mid = part.get("messageID")
++        if not isinstance(mid, str) or not mid:
++            raise Refused(f"{where}: events line {n} has no part.messageID")
++        if mid not in msgs:
++            order.append(mid)
++            msgs[mid] = ([], [])
++        gen, env = msgs[mid]
++        if ev["type"] == "text":
++            if not isinstance(part.get("text"), str):
++                raise Refused(f"{where}: events line {n} is a text event without part.text")
++            gen.append(["text", part["text"]])
++        else:
++            try:
++                state = D._tool_state(part, where, n)
++            except Exception as exc:  # noqa: BLE001 -- the p426 helper raises its own refusal type
++                raise Refused(str(exc)) from None
++            gen.append(["tool", part.get("tool"), D._input_json(state)])
++            env.append([part.get("tool"), D._input_json(state), _tool_result(state)])
++    return [(m, msgs[m][0], msgs[m][1]) for m in order]
++
++
++def _bytes(parts):
++    return json.dumps(parts, ensure_ascii=False, separators=(",", ":")).encode()
++
++
++def _first_byte(x, y):
++    return next((i for i, (p, q) in enumerate(zip(x, y)) if p != q), min(len(x), len(y)))
++
++
++def prompts_of(row):
++    return {u[0]: u[2] for u in row.get("request_usage") or [] if isinstance(u, list) and len(u) >= 3}
++
++
++def compare_item(b_msgs, a_msgs, b_prompts, a_prompts):
++    """(equal-input messages, of them byte-identical, the first difference) for one item, shipped (b) against APC (a)."""
++    equal = identical = 0
++    for k in range(min(len(b_msgs), len(a_msgs))):
++        (mb, gb, eb), (ma, ga, ea) = b_msgs[k], a_msgs[k]
++        pb, pa = b_prompts.get(mb), a_prompts.get(ma)
++        if pb is not None and pa is not None and pb != pa:
++            return equal, identical, dict(k=k, kind="prompt_tokens", shipped=pb, apc=pa)
++        equal += 1
++        xb, xa = _bytes(gb), _bytes(ga)
++        if xb != xa:
++            return equal, identical, dict(k=k, kind="generation", byte=_first_byte(xb, xa),
++                                          shipped_sha256=hashlib.sha256(xb).hexdigest(), apc_sha256=hashlib.sha256(xa).hexdigest())
++        identical += 1
++        if eb != ea:
++            tool = next((x[0] for x, y in zip(eb, ea) if x != y), None)
++            return equal, identical, dict(k=k, kind="environment", tool=tool)
++    if len(b_msgs) == len(a_msgs):
++        return equal, identical, dict(k=None, kind="identical")
++    return equal, identical, dict(k=min(len(b_msgs), len(a_msgs)), kind="cutoff", shipped=len(b_msgs), apc=len(a_msgs))
++
++
++WHY_AFTER = {"generation": "after a message whose output differs", "environment": "after a tool result that differs",
++             "prompt_tokens": "its rendered prompt token count differs", "cutoff": "the other arm made no such request"}
++
++
++def _unproven(first, total):
++    """[{from, to, why}] of the requests whose input could not be shown equal, from the item's first difference."""
++    kind, k = first["kind"], first["k"]
++    if kind == "identical":
++        return []
++    start = k if kind in ("prompt_tokens", "cutoff") else k + 1
++    return [dict(k_from=start, k_to=total - 1, why=WHY_AFTER[kind])] if start < total else []
++
++
++def _requests(row, workdir, where):
++    """The item's requests from its verified export; recorded requests (`request_usage`) the export lacks are appended
++    as requests with no visible output."""
++    msgs = export_messages(export_doc(row, workdir, where), where)
++    seen = {m[0] for m in msgs}
++    extra = [u[0] for u in row.get("request_usage") or [] if isinstance(u, list) and u and u[0] not in seen]
++    return msgs + [(rid, [], []) for rid in extra], len(extra)
++
++
++def compare_messages(b_slots, a_slots, workdir, session):
++    """Per item: the requests (the export's assistant messages, every recorded request) of both arms compared in order.
++    Every request stands in the denominator (sum over items of the larger request count; an item without a transcript in
++    one arm counts the other arm's). Requests whose input could not be shown equal, and requests with no visible output,
++    are listed with their reason."""
++    items, totals = [], dict(messages=0, equal_input=0, identical=0, not_equal_input=0)
++    for key in sorted(set(b_slots) | set(a_slots)):
++        sb, sa = b_slots.get(key), a_slots.get(key)
++        have = {r: s for r, s in (("shipped", sb), ("apc", sa)) if s is not None and s.source == "row"}
++        if len(have) < 2:
++            got = {r: _requests(s.row, workdir, f"{r} {session} {key}")[0] for r, s in have.items()}
++            n = max((len(v) for v in got.values()), default=0)
++            missing = [r for r in ROLES if r not in have]
++            listed = [dict(k_from=0, k_to=n - 1, why=f"no transcript in the {' and '.join(missing)} arm (DNF)")] if n else []
++            totals["messages"] += n
++            totals["not_equal_input"] += n
++            items.append(dict(id=key, kind="not_compared", why=f"a DNF in the {' and '.join(missing)} arm", requests=n,
++                              listed=listed))
++            continue
++        (mb, xb), (ma, xa) = (_requests(sb.row, workdir, f"shipped {session} {key}"),
++                              _requests(sa.row, workdir, f"apc {session} {key}"))
++        eq, ident, first = compare_item(mb, ma, prompts_of(sb.row), prompts_of(sa.row))
++        n = max(len(mb), len(ma))
++        listed = _unproven(first, n)
++        silent = [k for k in range(n) if all(k >= len(m) or not [g for g in m[k][1] if g[0] != "finish"] for m in (mb, ma))]
++        listed += [dict(k_from=k, k_to=k, why="no visible output in either arm") for k in silent]
++        totals["messages"] += n
++        totals["equal_input"] += eq
++        totals["identical"] += ident
++        totals["not_equal_input"] += n - eq
++        items.append(dict(id=key, messages_shipped=len(mb), messages_apc=len(ma), equal_input=eq, identical=ident,
++                          first_difference=first, listed=listed, recorded_not_in_export=dict(shipped=xb, apc=xa)))
++    t = totals
++    return dict(t, share_equal_input=(t["equal_input"] / t["messages"]) if t["messages"] else None,
++                equal_input_not_identical=t["equal_input"] - t["identical"],
++                items_differing_on_equal_input=[it["id"] for it in items
++                                                if (it.get("first_difference") or {}).get("kind") == "generation"],
++                items=items)
++
++
++# ---------------------------------------------------------------- compare
++def compare(shipped_root, apc_root, *, stack=None, forks=None, workdir=None):
++    if Path(shipped_root).resolve() == Path(apc_root).resolve():
++        raise Refused("--shipped and --apc name the same out-root")
++    b, a = load_arm(shipped_root, "shipped", workdir), load_arm(apc_root, "apc", workdir)
++    shapes = {arm["role"]: shape_of(arm["doc"]) for arm in (b, a)}
++    if shapes["shipped"] != shapes["apc"]:
++        raise Refused(f"the arms ran in different shapes (shipped {shapes['shipped']}, apc {shapes['apc']}): run the shipped "
++                      "arm with --one-item-per-invocation")
++    for arm in (b, a):
++        bad = arm_problems(arm)
++        if bad:
++            raise Refused(f"{arm['role']}: {len(bad)} problem(s): " + "; ".join(bad))
++    problems, allowed = identity_problems(identity(b), identity(a), stack=stack, forks=forks)
++    if problems:
++        raise Refused("the arms differ in more than the cache and the named commits: " + "; ".join(problems))
++    bs, as_ = by_session(b), by_session(a)
++    if sorted(bs) != sorted(as_) or any(sorted(bs[s]) != sorted(as_[s]) for s in bs):
++        raise Refused("the arms ran different sessions or items")
++    for s in bs:
++        for key in bs[s]:
++            rb, ra = bs[s][key].row or {}, as_[s][key].row or {}
++            if bs[s][key].source == as_[s][key].source == "row" and rb.get("sampler_seed") != ra.get("sampler_seed"):
++                raise Refused(f"{s} {key}: the paired seeds differ")
++    bm = {s: {k: strict(v) for k, v in bs[s].items()} for s in bs}
++    am = {s: {k: strict(v) for k, v in as_[s].items()} for s in as_}
++    sessions = {}
++    for s in sorted(bs):
++        sessions[s] = dict(role="control" if s == "reload" else "certifying" if s in CERTIFYING else "other",
++                           shipped=describe(bs[s]), apc=describe(as_[s]), paired=paired(bm, am, [s]),
++                           messages=compare_messages(bs[s], as_[s], workdir, s))
++    control = {}
++    for role, m in (("shipped", bm), ("apc", am)):
++        if all(s in m for s in CONTROL):
++            from bench import stats
++            items = sorted(set(m["s1"]) & set(m["reload"]))
++            res = stats.paired_session_delta({i: {"x": m["reload"][i]} for i in items}, {i: {"x": m["s1"][i]} for i in items},
++                                             iters=10000, seed=426) if items else None
++            control[role] = None if res is None else dict(
++                n_items=res["n_items"], discordant_items=res["discordant_items"], delta=res["delta"], lo=res["lo"],
++                hi=res["hi"], what="reload - s1 within the arm (same seed, an independent load)")
++    wd = workdir
++    return dict(
++        schema=SCHEMA, spec="docs/specs/s46-m87-s3-certify.md D 3",
++        shipped=dict(out_root=portable(shipped_root, wd), cache="shipped"), apc=dict(out_root=portable(apc_root, wd), cache="apc"),
++        models=sorted({k.split("::")[0] for s in bs for k in bs[s]}),
++        shape=shapes["apc"],
++        identity=dict(equal="every recorded identity field but the cache facts", allowed_differences=allowed,
++                      registry_sha256={r: (arm["doc"].get("pinned") or {}).get("registry_sha256")
++                                       for r, arm in (("shipped", b), ("apc", a))},
++                      registry_diff=REGISTRY_DIFF),
++        verdict=decide(bm, am, smoke=bool(b["doc"].get("smoke")), sessions=sorted(bs)),
++        certification=certification(sessions),
++        sessions=sessions, reload_control=control, message_method=MESSAGE_METHOD, panel=PANEL)
++
++
++# ---------------------------------------------------------------- CLI
++def _pair(text, flag):
++    a, sep, b = (text or "").partition(":")
++    if not (sep and a and b):
++        raise Refused(f"{flag} must be <shipped sha>:<apc sha>")
++    return a, b
++
++
++def main(argv=None):
++    ap = argparse.ArgumentParser(prog="python -m bench.m87_s3_tg1", description=__doc__,
++                                 formatter_class=argparse.RawDescriptionHelpFormatter)
++    sub = ap.add_subparsers(dest="cmd", required=True)
++    c = sub.add_parser("compare")
++    c.add_argument("--shipped", required=True)
++    c.add_argument("--apc", required=True)
++    c.add_argument("--out", required=True)
++    c.add_argument("--stack-commit", default=None)
++    c.add_argument("--fork-commit", action="append", default=[])
++    c.add_argument("--workdir", default=None)
++    k = sub.add_parser("check")
++    k.add_argument("--root", required=True)
++    k.add_argument("--cache", required=True, choices=ROLES)
++    k.add_argument("--workdir", default=None)
++    a = ap.parse_args(argv)
++    workdir = a.workdir or os.environ.get("STACK_WORKDIR")
++    try:
++        if a.cmd == "check":
++            arm = load_arm(a.root, a.cache, workdir)
++            bad = arm_problems(arm)
++            for line in bad:
++                print(f"PROBLEM {line}")
++            print(f"{a.cache}: {len(arm['invocations'])} invocations, {len(arm['table'].scored)} scored slots, "
++                  f"{len(bad)} problems")
++            if bad:
++                raise Refused(f"{len(bad)} problem(s); the leg would not count")
++            return 0
++        out = Path(a.out)
++        if out.exists():
++            raise Refused(f"{out.name} exists (a record is never overwritten)")
++        forks = {}
++        for spec in a.fork_commit:
++            sub_, sep, pair = spec.partition("=")
++            if not sep or sub_ not in SUBMODULES:
++                raise Refused(f"--fork-commit must be <{'|'.join(SUBMODULES)}>=<shipped sha>:<apc sha>")
++            forks[sub_] = _pair(pair, "--fork-commit")
++        stack = _pair(a.stack_commit, "--stack-commit") if a.stack_commit else None
++        doc = compare(a.shipped, a.apc, stack=stack, forks=forks, workdir=workdir)
++        out.parent.mkdir(parents=True, exist_ok=True)
++        with open(out, "x") as f:
++            f.write(json.dumps(doc, indent=1, sort_keys=True) + "\n")
++        print(f"written {out.name}: verdict {doc['verdict']['result']} ({doc['verdict']['why']}); certification "
++              f"{doc['certification']['state']}, {len(doc['certification']['open'])} open")
++        return 0
++    except Refused as exc:
++        print(f"REFUSED: {exc}", file=sys.stderr)
++        return 2
++
++
++if __name__ == "__main__":
++    sys.exit(main())
+diff --git a/benchmark/bench/tests/test_m87_s3_tg1_cache.py b/benchmark/bench/tests/test_m87_s3_tg1_cache.py
+new file mode 100644
+index 000000000..a6ba09f03
+--- /dev/null
++++ b/benchmark/bench/tests/test_m87_s3_tg1_cache.py
+@@ -0,0 +1,225 @@
++"""M87 stage 3 D 3: the tg1 chain's `--cache apc|shipped` (ChainOps tripwires, the registry entry, the worker, the pool reset,
++the out-root families) on fake ps / HTTP. Every check has its known failing case here."""
++import json
++from pathlib import Path
++
++import pytest
++
++from bench import chain_ops as co
++from bench import m87_s2_served
++from bench.tests.test_chain_ops import Sh, _own_router_ops, _worker_ps
++
++PICK1 = co.PICK1
++KEYS = {"apc_max_hot": 2, "apc_memory_limit_gb": 45}
++APC_TEXT = " ".join(f"{k}={v}" for k, v in co.APC_ENV.items())
++
++
++def _registry(tmp_path, keys=None):
++    entry = {"name": PICK1, "hf_path": f"caslca/{PICK1}", **(keys or {})}
++    tmp_path.mkdir(parents=True, exist_ok=True)
++    path = tmp_path / "main_models.yaml"
++    path.write_text(json.dumps({"mlx_port": 8091, "models": [entry]}))      # JSON is YAML
++    return path
++
++
++def _ops(tmp_path, cache, keys=None, env_source=None):
++    reg = _registry(tmp_path, keys)
++    log = co.RunLog(tmp_path / "RUNLOG.md", out=lambda s: None)
++    sh = Sh(tmp_path)
++    sh.env = f"/usr/bin/mlx-serve start MLX_SERVE_CONFIG={reg} MLX_VLM_CACHE_SESSION_MAX=1 HOME=/x" + (
++        f" {APC_TEXT}" if cache == "apc" else "")
++    o = co.ChainOps(tmp_path, tmp_path, reg, log, sh=sh, http=lambda *a, **k: b"{}", sleep=lambda s: None,
++                    create_time=lambda pid: 1234.5, killpg=lambda *a: None, registry=reg, cache=cache,
++                    env_source={"HOME": "/h", "APC_ENABLED": "0", "APC_BLOCK_SIZE": "64"} if env_source is None else env_source)
++    o._sh = sh
++    o.worker_metrics = lambda: _metrics()           # never the real worker port: every test sets its own metrics
++    return o
++
++
++def _metrics(max_hot=2, gb=45, enabled=True, in_flight=0, hits=0, restored=0):
++    return {"summary": {"in_flight": in_flight},
++            "server": {"apc": {"enabled": enabled, "exact_hits": hits, "restored_tokens": restored,
++                               "serial": {"max_hot": max_hot, "memory_limit_bytes": int(gb * (1 << 30))}}}}
++
++
++def _apc_ops_with_log(tmp_path):
++    o = _ops(tmp_path, "apc", KEYS)
++    _own_router_ops(o, tmp_path)
++    o.start_router()
++    log = o.apc_log_path(PICK1)
++    log.parent.mkdir(parents=True, exist_ok=True)
++    log.write_bytes(b"SABLE_APC request=gate1 route=live restored_tokens=900 prefill_tokens=10\n")   # the A4 gate's
++    return o, log
++
++
++def test_the_apc_environment_is_the_stage_2_one_and_env_base_carries_exactly_it(tmp_path):
++    assert co.APC_ENV == m87_s2_served.APC_ENV
++    apc = _ops(tmp_path / "a", "apc").env_base()
++    assert {k: v for k, v in apc.items() if co.is_apc_var(k)} == co.APC_ENV          # APC_BLOCK_SIZE from the shell is dropped
++    shipped = _ops(tmp_path / "s", "shipped").env_base()
++    assert "APC_ENABLED" not in shipped and shipped["APC_BLOCK_SIZE"] == "64"        # shipped: exactly today's rule
++
++
++@pytest.mark.parametrize("cache,text,frag", [
++    ("apc", "", "APC environment"),                                                   # an arm that would run without APC
++    ("apc", APC_TEXT.replace("APC_DISK_ENABLED=0", "APC_DISK_ENABLED=1"), "APC_DISK_ENABLED"),
++    ("apc", APC_TEXT + " APC_BLOCK_SIZE=64", "APC_BLOCK_SIZE"),
++    ("shipped", "APC_ENABLED=1", "APC_ENABLED present"),                              # a shipped arm that ran with it
++])
++def test_env_tripwires_refuse_a_wrong_cache_environment(tmp_path, cache, text, frag):
++    base = f"mlx-serve MLX_SERVE_CONFIG=/r.yaml MLX_VLM_CACHE_SESSION_MAX=1 {text}"
++    assert any(frag in p for p in co.env_tripwires(base, "/r.yaml", cache))
++    good = f"mlx-serve MLX_SERVE_CONFIG=/r.yaml MLX_VLM_CACHE_SESSION_MAX=1 {APC_TEXT if cache == 'apc' else ''}"
++    assert co.env_tripwires(good, "/r.yaml", cache) == []
++
++
++def test_the_served_entry_must_carry_the_two_keys_on_apc_and_neither_on_shipped(tmp_path):
++    co.require_served_entries(_registry(tmp_path, KEYS), [PICK1], "off", cache="apc")
++    with pytest.raises(co.ChainAbort, match="apc_memory_limit_gb"):
++        co.require_served_entries(_registry(tmp_path, {"apc_max_hot": 2}), [PICK1], "off", cache="apc")
++    with pytest.raises(co.ChainAbort, match="apc_max_hot"):
++        co.require_served_entries(_registry(tmp_path, KEYS), [PICK1], "off")
++    co.require_served_entries(_registry(tmp_path), [PICK1], "off")
++
++
++@pytest.mark.parametrize("argv,metrics,frag", [
++    ("--apc-max-hot 2 --apc-memory-limit-gb 45", _metrics(), None),
++    ("--apc-memory-limit-gb 45", _metrics(), "--apc-max-hot"),
++    ("--apc-max-hot 2 --apc-memory-limit-gb 45", _metrics(enabled=False), "serial APC pool"),
++    ("--apc-max-hot 2 --apc-memory-limit-gb 45", _metrics(max_hot=1), "max_hot"),
++    ("--apc-max-hot 2 --apc-memory-limit-gb 45", None, "unreadable"),
++])
++def test_an_apc_worker_must_show_the_registry_setting_in_its_argv_and_its_own_metrics(tmp_path, argv, metrics, frag):
++    o = _ops(tmp_path, "apc", KEYS)
++    _own_router_ops(o, tmp_path)
++    o.start_router()
++    o._sh.ps = _worker_ps(PICK1, argv)
++    o.worker_metrics = lambda: metrics
++    if frag is None:
++        assert o.load(PICK1)["pid"] == 501
++    else:
++        with pytest.raises(co.ChainAbort, match=frag):
++            o.load(PICK1)
++
++
++def test_a_shipped_worker_with_an_apc_flag_is_refused(tmp_path):
++    o = _ops(tmp_path, "shipped")
++    _own_router_ops(o, tmp_path)
++    o.start_router()
++    o._sh.ps = _worker_ps(PICK1, "--apc-max-hot 2")
++    with pytest.raises(co.ChainAbort, match="--apc-max-hot"):
++        o.load(PICK1)
++
++
++@pytest.mark.parametrize("answer,frag", [
++    (b'{"enabled": true, "status": "cleared"}', None),
++    (b'{"enabled": false, "status": "cleared"}', "not cleared"),
++    (b"not json", "not cleared"),
++    (OSError("connection refused"), "transport"),
++])
++def test_the_pool_reset_must_answer_cleared_and_a_transport_error_aborts(tmp_path, answer, frag):
++    o, _ = _apc_ops_with_log(tmp_path)
++    sent = []
++
++    def post(path, body, timeout):
++        sent.append(path)
++        if isinstance(answer, BaseException):
++            raise answer
++        return answer
++    o.worker_post = post
++    if frag is None:
++        r = o.apc_reset(PICK1)
++        assert (r["enabled"], r["status"], sent) == (True, "cleared", ["/v1/cache/reset"])
++    else:
++        with pytest.raises(co.ChainAbort, match=frag):
++            o.apc_reset(PICK1)
++    shipped = _ops(tmp_path / "s", "shipped")
++    with pytest.raises(co.ChainAbort, match="shipped"):
++        shipped.apc_reset(PICK1)
++
++
++@pytest.mark.parametrize("cache,fact,frag", [
++    ("apc", dict(apc_enabled="1", fp={"apc": {"router": "1", "worker": "1"}, "entry": KEYS,
++                                      "flags": {"--apc-max-hot": "2", "--apc-memory-limit-gb": "45"}}), None),
++    ("apc", dict(apc_enabled="0", fp={"apc": {"router": "1", "worker": "0"}, "entry": KEYS,
++                                      "flags": {"--apc-max-hot": "2", "--apc-memory-limit-gb": "45"}}), "APC off"),
++    ("apc", dict(apc_enabled="1", fp={"apc": {"router": "1", "worker": "1"}, "entry": {}, "flags": {}}), "apc_max_hot"),
++    ("shipped", dict(apc_enabled="1", fp={"apc": {"router": "1", "worker": "1"}}), "ran with APC"),
++    ("shipped", dict(apc_enabled=None, fp={}), None),                     # lenient: no recorded fact says APC is on
++])
++def test_the_recorded_cache_facts_of_a_manifest(cache, fact, frag):
++    got = co.cache_fact_problems(cache, fact["apc_enabled"], fact["fp"], strict=False)
++    assert (got == []) if frag is None else any(frag in p for p in got)
++    if cache == "shipped" and frag is None:
++        assert co.cache_fact_problems(cache, None, {}, strict=True)        # strict (compare / check): a missing fact refuses
++
++
++def test_the_cli_keeps_the_caches_in_their_own_out_roots_and_refuses_apc_with_p426(tmp_path, capsys):
++    from bench.tests.test_c147_chain_runner import R
++    wd = tmp_path / "wd"
++    base = ["chain", "s1", "--probe-code-sha", "9" * 64, "--models", PICK1, "--predictor", "mtp"]
++    assert R.resolve_out_root(R.parse_args(base + ["--cache", "apc"]), wd) == wd / "m63-apc"
++    assert R.resolve_out_root(R.parse_args(base + ["--cache", "apc", "--smoke"]), wd) == wd / "m63-apc-smoke"
++    assert R.resolve_out_root(R.parse_args(base), wd) == wd / "m63"                     # shipped: as before
++    with pytest.raises(R.Refused, match="cache apc"):
++        R.resolve_out_root(R.parse_args(base + ["--cache", "apc", "--out-root", str(wd / "m63" / "x")]), wd)
++    with pytest.raises(R.Refused, match="cache shipped"):
++        R.resolve_out_root(R.parse_args(base + ["--out-root", str(wd / "m63-apc")]), wd)
++    apc, shipped = R.tg1_config(R.parse_args(base + ["--cache", "apc"])), R.tg1_config(R.parse_args(base))
++    assert (apc.schedule["params"]["cache"], apc.out_root_family) == ("apc", "m63-apc")
++    assert "cache" not in shipped.schedule["params"] and apc.sha256() != shipped.sha256()
++    with pytest.raises(SystemExit):
++        R.parse_args(base + ["--cache", "apc", "--p426"])
++    assert "--cache apc is for the plain tg1 chain" in capsys.readouterr().err
++
++
++def test_the_pool_is_emptied_only_after_the_worker_reports_nothing_in_flight(tmp_path):
++    """F3: a request of the previous item still queued would store into the emptied pool. Bounded wait, then abort."""
++    o, _ = _apc_ops_with_log(tmp_path)
++    sent, seen = [], iter([None, _metrics(in_flight=1), _metrics(in_flight=0), _metrics(hits=3, restored=500)])
++    o.worker_post = lambda path, body, timeout: sent.append(path) or b'{"enabled": true, "status": "cleared"}'
++    o.worker_metrics = lambda: next(seen)
++    r = o.apc_reset(PICK1)
++    assert sent == ["/v1/cache/reset"] and r["in_flight_polls"] == 3
++    assert r["counters_after_reset"] == {"exact_hits": 3, "restored_tokens": 500}
++    o.worker_metrics = lambda: _metrics(in_flight=1)                 # never idle: no reset is sent
++    sent.clear()
++    with pytest.raises(co.ChainAbort, match="in_flight=1"):
++        o.apc_reset(PICK1)
++    assert sent == []
++    o.worker_metrics = iter([_metrics()] + [None] * co.APC_METRICS_TRIES).__next__    # idle, then no counters
++    with pytest.raises(co.ChainAbort, match="exact_hits"):
++        o.apc_reset(PICK1)
++
++
++def test_the_item_bracket_reads_the_counters_and_only_the_route_lines_after_the_reset(tmp_path):
++    """F2 / Sol 13: the A4 gate's route line lies before the bracket; `live` moves no counter, so its line is the evidence."""
++    o, log = _apc_ops_with_log(tmp_path)
++    o.worker_post = lambda path, body, timeout: b'{"enabled": true, "status": "cleared"}'
++    o.worker_metrics = lambda: _metrics(hits=3, restored=500)
++    reset = o.apc_reset(PICK1)
++    with open(log, "ab") as f:
++        f.write(b"SABLE_APC request=r1 route=cold restored_tokens=0 prefill_tokens=4000\n"
++                b"INFO unrelated\nSABLE_APC request=r2 route=live restored_tokens=4100 prefill_tokens=300\n")
++    got = o.apc_after_item(PICK1, reset)
++    assert got["routes"] == {"cold": 1, "live": 1} and got["route_restored_tokens"] == 4100
++    assert got["delta"] == {"exact_hits": 0, "restored_tokens": 0} and got["log_window"]["start"] == reset["log_offset"]
++    log.write_bytes(b"")                                               # the log shrank (a new worker): never a short window
++    with pytest.raises(co.ChainAbort, match="unreadable"):
++        o.apc_after_item(PICK1, reset)
++    log.unlink()
++    with pytest.raises(co.ChainAbort, match="worker log"):
++        o.apc_reset(PICK1)
++
++
++def test_the_shipped_arm_can_run_in_the_apc_arms_shape_and_is_unchanged_without_the_option(tmp_path, capsys):
++    from bench.tests.test_c147_chain_runner import R
++    base = ["chain", "s1", "--probe-code-sha", "9" * 64, "--models", PICK1, "--predictor", "mtp"]
++    plain, one = R.parse_args(base), R.parse_args(base + ["--one-item-per-invocation"])
++    assert not hasattr(plain, "one_item_per_invocation")
++    assert "one_item_per_invocation" not in R.tg1_config(plain).schedule["params"]
++    assert R.tg1_config(one).schedule["params"]["one_item_per_invocation"] is True
++    assert R.tg1_config(R.parse_args(base + ["--cache", "apc"])).schedule["params"]["one_item_per_invocation"] is True
++    with pytest.raises(SystemExit):
++        R.parse_args(base + ["--one-item-per-invocation", "--p426"])
++    assert "--one-item-per-invocation is for the plain tg1 chain" in capsys.readouterr().err
+diff --git a/benchmark/bench/tests/test_m87_s3_tg1_compare.py b/benchmark/bench/tests/test_m87_s3_tg1_compare.py
+new file mode 100644
+index 000000000..a5a146d67
+--- /dev/null
++++ b/benchmark/bench/tests/test_m87_s3_tg1_compare.py
+@@ -0,0 +1,285 @@
++"""M87 stage 3 D 3, end to end on the fake probe: a shipped and an APC tg1 smoke chain (`--cache`), then `bench.m87_s3_tg1`
++`check` and `compare` on their out-roots; plus the message comparison and the identity refusal on synthetic inputs."""
++import hashlib
++import json
++import shutil
++import sys
++import time
++from pathlib import Path
++import types
++
++import pytest
++import yaml
++
++from bench import m87_s3_tg1 as M
++from bench.tests import test_c147_chain_runner as H
++
++PICK1 = H.PICK1
++KEYS = {"apc_max_hot": 2, "apc_memory_limit_gb": 45}
++FLAGS = {"--apc-max-hot": "2", "--apc-memory-limit-gb": "45"}
++# the opencode v2 export shape the tg1 probe writes (tests/fixtures/p586/export.json): two requests, the first cold
++EXPORT = json.dumps({"messages": [
++    {"type": "user", "id": "u1", "text": "task"},
++    {"type": "assistant", "id": "m1", "finish": "tool-calls", "tokens": {"input": 7, "cache": {"read": 0}},
++     "content": [{"type": "reasoning", "text": "read it first"},
++                 {"type": "tool", "id": "c1", "name": "read", "state": {"status": "completed", "input": {"path": "a.py"},
++                                                                         "content": [{"type": "text", "text": "x = 1"}]}}]},
++    {"type": "assistant", "id": "m2", "finish": "stop", "tokens": {"input": 3, "cache": {"read": 7}},
++     "content": [{"type": "text", "text": "done."}]}]})
++LIVE = {"routes": {"cold": 1, "live": 1}, "delta": {"exact_hits": 0, "restored_tokens": 0}, "route_restored_tokens": 7}
++
++
++class ApcFakeOps(H.FakeOps):
++    served = LIVE
++
++    def apc_reset(self, model):
++        self._c("apc_reset", model)
++        return {"enabled": True, "status": "cleared", "at": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
++                "in_flight_polls": 1, "counters_after_reset": {"exact_hits": 0, "restored_tokens": 0}, "log_offset": 0}
++
++    def apc_after_item(self, model, reset):
++        self._c("apc_after_item", model)
++        return dict(self.served, counters_after_item={"exact_hits": 0, "restored_tokens": 0})
++
++
++def _facts(cache, stack):
++    on = cache == "apc"
++    fp = {"fake": True, "model": PICK1, "apc": {"router": "1" if on else "0", "worker": "1" if on else "0"},
++          "entry": dict(KEYS) if on else {}, "flags": dict(FLAGS) if on else {}}
++    return {"runtime.apc_enabled": "1" if on else "0", "runtime.arm_identity": fp, "git.stack_head": stack}
++
++
++def _arm(tmp_path, cache, out, *, facts=True, stack="a" * 40, one_item=True):
++    ops = (ApcFakeOps if cache == "apc" else H.FakeOps)(tmp_path)
++    reg = tmp_path / f"registry-{cache}.yaml"
++    doc = yaml.safe_load(H.pinned_off_registry().read_text())
++    if cache == "apc":
++        next(m for m in doc["models"] if m["name"] == PICK1).update(KEYS)
++    reg.write_text(yaml.safe_dump(doc, sort_keys=False))
++    ops.overlay = str(reg)
++    env = dict(wd=tmp_path, ops=ops, uni=tmp_path / "universe.json", lines=[], out=tmp_path / out)
++    extra = {"FAKE_EXPORT_DOC": EXPORT, "FAKE_MANIFEST_OVERRIDE": json.dumps(_facts(cache, stack) if facts else {})}
++    argv = ["chain", "s1", "reload", "--smoke", "--probe-code-sha", "9" * 64, "--models", PICK1, "--cache", cache]
++    if one_item and cache == "shipped":
++        argv.append("--one-item-per-invocation")
++    rc = H.run(env, argv, extra_env=extra, registry=reg, timeout=50)
++    return rc, env
++
++
++def _edited_copy(src, dst, edit):
++    shutil.copytree(src, dst)
++    doc = json.loads((dst / "chain.json").read_text())
++    edit(doc)
++    (dst / "chain.json").write_text(json.dumps(doc))
++    return dst
++
++
++def test_two_smoke_arms_check_and_compare_and_the_tool_says_no(tmp_path, monkeypatch, capsys):
++    monkeypatch.setenv("STACK_WORKDIR", str(tmp_path))
++    (tmp_path / "universe.json").write_text(json.dumps({"items": {**{f"python/p{i}": {} for i in range(1, 4)},
++                                                                  **{f"go/g{i}": {} for i in range(1, 4)}}}))
++    rc, ship = _arm(tmp_path, "shipped", "tg1-shipped")
++    assert rc == 0, ship["lines"][-5:]
++    rc, apc = _arm(tmp_path, "apc", "tg1-apc", stack="b" * 40)
++    assert rc == 0, apc["lines"][-5:]
++    chain = json.loads((apc["out"] / "chain.json").read_text())
++    assert chain["chain_config"]["schedule"]["params"]["cache"] == "apc"
++    sdoc = json.loads((ship["out"] / "chain.json").read_text())
++    assert "cache" not in sdoc["chain_config"]["schedule"]["params"]
++    invs = chain["progress"]["invocations"]
++    # one item per invocation, the pool emptied before each (and so after the A4 gate), the bracket closed after each
++    assert len(invs) == 5 and all(len(r["expected_slots"]) == 1 and r["apc_pool_reset"]["status"] == "cleared"
++                                  and r["apc_served"]["routes"] == LIVE["routes"] for r in invs)
++    calls = [c[0] for c in apc["ops"].calls if c[0] in ("a4_gate", "apc_reset", "apc_after_item")]
++    assert calls.count("apc_reset") == calls.count("apc_after_item") == 5 and calls.index("a4_gate") < calls.index("apc_reset")
++    assert calls[calls.index("apc_reset"):][:2] == ["apc_reset", "apc_after_item"]
++    assert not [c for c in ship["ops"].calls if c[0] in ("apc_reset", "apc_after_item")]
++    # the shipped arm in the same shape: one item per invocation, nothing of APC recorded
++    assert len(sdoc["progress"]["invocations"]) == 5 and all(
++        len(r["expected_slots"]) == 1 and "apc_pool_reset" not in r and "apc_served" not in r
++        for r in sdoc["progress"]["invocations"])
++
++    assert M.main(["check", "--root", str(ship["out"]), "--cache", "shipped", "--workdir", str(tmp_path)]) == 0
++    assert M.main(["check", "--root", str(apc["out"]), "--cache", "apc", "--workdir", str(tmp_path)]) == 0
++    assert M.main(["check", "--root", str(ship["out"]), "--cache", "apc", "--workdir", str(tmp_path)]) == 2
++
++    out = tmp_path / "cmp.json"
++    with pytest.raises(M.Refused, match="stack_head"):          # an unnamed commit difference refuses
++        M.compare(ship["out"], apc["out"], workdir=tmp_path)
++    assert M.main(["compare", "--shipped", str(ship["out"]), "--apc", str(apc["out"]), "--out", str(out),
++                   "--stack-commit", "aaaaaaa:bbbbbbb", "--workdir", str(tmp_path)]) == 0
++    text = out.read_text()
++    doc = json.loads(text)
++    assert str(tmp_path) not in text and "certified" not in text.lower()
++    assert doc["shipped"]["out_root"] == "$STACK_WORKDIR/tg1-shipped" and doc["shape"] == "one_item"
++    v = doc["verdict"]
++    assert v["result"] == "diagnostic" and "a smoke" in v["why"] and "['s2']" in v["why"]      # never PASS on a smoke
++    assert v["certifying_sessions"] == ["s1"] and v["paired"]["delta"] == 0
++    assert doc["certification"]["state"] == "pending" and doc["certification"]["open"][-1]["kind"] == "two_judge_panel"
++    assert set(doc["identity"]["registry_sha256"]) == {"shipped", "apc"}
++    assert doc["identity"]["registry_diff"].startswith("not checked by this tool")
++    assert doc["sessions"]["reload"]["role"] == "control" and doc["reload_control"]["apc"]["n_items"] == 1
++    assert doc["sessions"]["s1"]["shipped"]["strict_rate"] == doc["sessions"]["s1"]["apc"]["strict_rate"] == 1.0
++    msgs = doc["sessions"]["s1"]["messages"]
++    assert (msgs["messages"], msgs["equal_input"], msgs["identical"], msgs["share_equal_input"]) == (8, 8, 8, 1.0)
++    assert M.main(["compare", "--shipped", str(ship["out"]), "--apc", str(apc["out"]), "--out", str(out),
++                   "--stack-commit", "aaaaaaa:bbbbbbb"]) == 2                 # never overwritten
++
++    # Sol 12: arms of different shape are refused (a shipped chain as today: many items per invocation)
++    many = _edited_copy(ship["out"], tmp_path / "tg1-shipped-many",
++                        lambda d: d["chain_config"]["schedule"]["params"].pop("one_item_per_invocation"))
++    with pytest.raises(M.Refused, match="different shapes"):
++        M.compare(many, apc["out"], stack=("aaaaaaa", "bbbbbbb"), workdir=tmp_path)
++
++    # F2 / Sol 13: an APC item of two requests that restored nothing from the pool is not an APC item; both tools name it
++    def cold(d):
++        rec = d["progress"]["invocations"][0]
++        rec["apc_served"].update(routes={"cold": 2}, route_restored_tokens=0)
++        return rec
++    bypass = _edited_copy(apc["out"], tmp_path / "tg1-apc-cold", cold)
++    slot = json.loads((bypass / "chain.json").read_text())["progress"]["invocations"][0]["expected_slots"][0]
++    capsys.readouterr()
++    assert M.main(["check", "--root", str(bypass), "--cache", "apc", "--workdir", str(tmp_path)]) == 2
++    assert f"PROBLEM {slot}: not an APC item: 2 requests" in capsys.readouterr().out
++    with pytest.raises(M.Refused, match=f"{slot}: not an APC item"):
++        M.compare(ship["out"], bypass, stack=("aaaaaaa", "bbbbbbb"), workdir=tmp_path)
++
++    # two caches never share an out-root: the APC chain refuses the shipped arm's record
++    rc, _ = _arm(tmp_path, "apc", "tg1-shipped", stack="b" * 40)
++    assert rc == 2
++
++
++def test_an_apc_arm_whose_manifest_shows_no_apc_is_aborted_at_the_barrier(tmp_path, monkeypatch):
++    monkeypatch.setenv("STACK_WORKDIR", str(tmp_path))
++    (tmp_path / "universe.json").write_text(json.dumps({"items": {**{f"python/p{i}": {} for i in range(1, 4)},
++                                                                  **{f"go/g{i}": {} for i in range(1, 4)}}}))
++    rc, apc = _arm(tmp_path, "apc", "tg1-apc", facts=False)
++    assert rc == 2 and H.log_has(apc, "APC")
++
++
++def _events(*msgs):
++    lines = []
++    for mid, parts in msgs:
++        for p in parts:
++            if p[0] == "text":
++                lines.append({"type": "text", "part": {"messageID": mid, "text": p[1]}})
++            else:
++                lines.append({"type": "tool_use", "part": {"messageID": mid, "tool": p[1], "state": {
++                    "status": "completed", "input": p[2], "output": p[3]}}})
++    return ("\n".join(json.dumps(x) for x in lines) + "\n").encode()
++
++
++def test_messages_with_equal_visible_input_are_compared_byte_by_byte():
++    a = M.ordered_messages(_events(("m1", [("tool", "read", {"p": "x"}, "X")]), ("m2", [("text", "done.")])), "a")
++    b = M.ordered_messages(_events(("n1", [("tool", "read", {"p": "x"}, "X")]), ("n2", [("text", "done!")])), "b")
++    assert M.compare_item(a, a, {}, {}) == (2, 2, {"k": None, "kind": "identical"})
++    eq, ident, first = M.compare_item(a, b, {}, {})
++    assert (eq, ident, first["kind"], first["k"], first["byte"]) == (2, 1, "generation", 1, 14)
++    c = M.ordered_messages(_events(("n1", [("tool", "read", {"p": "x"}, "Y")]), ("n2", [("text", "done.")])), "c")
++    assert M.compare_item(a, c, {}, {})[:2] == (1, 1) and M.compare_item(a, c, {}, {})[2]["kind"] == "environment"
++    # the rendered prompt token count is part of the visible input: unequal counts end the equal-input run
++    assert M.compare_item(a, a, {"m1": 100, "m2": 140}, {"m1": 100, "m2": 141})[:2] == (1, 1)
++
++
++def test_the_paired_difference_is_apc_minus_shipped_under_the_c173_rule():
++    items = [f"m::python/p{i}" for i in range(40)]
++    shipped = {s: {i: 1 for i in items} for s in ("s1", "s2")}
++    worse = {s: {i: int(n >= 10) for n, i in enumerate(items)} for s in ("s1", "s2")}        # APC loses 10 of 40
++    got = M.paired(shipped, worse, ["s1", "s2"])
++    assert got["delta"] == -0.25 and got["verdict"]["verdict"] == "LOSS"
++    same = M.paired(shipped, shipped, ["s1", "s2"])
++    assert same["delta"] == 0 and same["verdict"]["verdict"] == "PASS"                  # 40 concordant items: bound < 10 pp
++
++
++def test_the_verdict_is_pass_only_on_a_full_run_without_a_losing_session():
++    """F1 / GLM T6 / Sol 15: joint C173 with each session beside it; a joint PASS beside a LOSS session is UNDECIDED; a
++    smoke, a missing certifying session or reload control is diagnostic."""
++    items = [f"m::python/p{i}" for i in range(80)]
++    ship = {"s1": {i: 1 for i in items}, "s2": {i: int(n >= 8) for n, i in enumerate(items)}, "reload": {i: 1 for i in items}}
++    apc = {"s1": {i: int(n >= 8) for n, i in enumerate(items)}, "s2": {i: 1 for i in items}, "reload": {i: 1 for i in items}}
++    full = ["reload", "s1", "s2"]
++    v = M.decide(ship, apc, smoke=False, sessions=full)
++    assert v["paired"]["c173"]["verdict"] == "PASS" and v["paired"]["per_session"]["s1"]["verdict"] == "LOSS"
++    assert v["result"] == "UNDECIDED" and "['s1']" in v["why"]
++    assert M.decide(ship, ship, smoke=False, sessions=full)["result"] == "PASS"
++    for kw, why in ((dict(smoke=True, sessions=full), "a smoke"), (dict(smoke=False, sessions=["reload", "s1"]), "['s2']"),
++                    (dict(smoke=False, sessions=["s1", "s2"]), "reload control")):
++        got = M.decide(ship, ship, **kw)
++        assert got["result"] == "diagnostic" and why in got["why"]
++    differs = {"messages": {"items": [{"id": "m::python/p1", "first_difference": {"kind": "generation", "k": 3, "byte": 9}},
++                                      {"id": "m::python/p2", "first_difference": {"kind": "identical", "k": None}}]}}
++    c = M.certification({"s1": differs})
++    assert c["state"] == "pending" and [o["kind"] for o in c["open"]] == ["message_differs_on_equal_input", "two_judge_panel"]
++    assert c["open"][0]["item"] == "m::python/p1" and c["open"][0]["k"] == 3
++
++
++def _slot(tmp_path, name, export, usage=None, source="row"):
++    data = json.dumps(export).encode()
++    f = tmp_path / f"{name}.json"
++    f.write_bytes(data)
++    row = {"transcript_path": str(f), "evidence_sha256": {"export": hashlib.sha256(data).hexdigest()},
++           "request_usage": usage or []}
++    return types.SimpleNamespace(source=source, row=row, strict_fail=False)
++
++
++def _asst(mid, *content, finish="tool-calls"):
++    return {"type": "assistant", "id": mid, "finish": finish, "tokens": {"cache": {"read": 0}}, "content": list(content)}
++
++
++def _tool(error=None, output="ok"):
++    state = {"status": "error", "input": {"cmd": "go test"}, "error": error} if error else {
++        "status": "completed", "input": {"cmd": "go test"}, "content": [{"type": "text", "text": output}]}
++    return {"type": "tool", "id": "x", "name": "bash", "state": state}
++
++
++def test_messages_hold_reasoning_and_tool_errors_and_every_request_stands_in_the_denominator(tmp_path):
++    """Sol 14 / F5: the real export (P586 fixture, a tg1 item) holds reasoning; a failed tool's error text is compared;
++    a request with no visible output and the requests of an item missing in one arm stay in the denominator, listed."""
++    real = (Path(H.__file__).parent / "fixtures/p586/export.json").read_bytes()
++    reqs = M.ordered_messages(real, "p586")
++    assert len(reqs) == 3 and reqs[0][1][0][0] == "reasoning" and reqs[0][1][0][1].startswith("Let's start")
++    assert M.first_request_reuse(_slot(tmp_path, "real", json.loads(real)).row, None, "p586") == 0
++    # two equal-length error texts used to compare equal (both `None`)
++    e1 = {"messages": [_asst("m1", _tool(error="exit 1: FAIL a")), _asst("m2", {"type": "text", "text": "fix"})]}
++    e2 = {"messages": [_asst("n1", _tool(error="exit 1: FAIL b")), _asst("n2", {"type": "text", "text": "fix"})]}
++    eq, ident, first = M.compare_item(M.export_messages(e1, "a"), M.export_messages(e2, "b"), {}, {})
++    assert (eq, ident, first["kind"], first["k"]) == (1, 1, "environment", 0)
++    ev = [M.ordered_messages(_error_events(err), "e") for err in ("exit 1: FAIL a", "exit 1: FAIL b")]
++    assert M.compare_item(ev[0], ev[1], {}, {})[2]["kind"] == "environment"
++    # the export lacks a recorded request (killed before it was exported); an item is a DNF in the APC arm
++    silent = {"messages": [_asst("m1", _tool()), _asst("m2", finish="error")]}
++    ship = {"m::go/a": _slot(tmp_path, "sa", silent, usage=[["m1", 5, 100, 1], ["m2", 0, 120, 1], ["m3", 0, 130, 1]]),
++            "m::go/b": _slot(tmp_path, "sb", silent)}
++    apc = {"m::go/a": _slot(tmp_path, "aa", silent, usage=[["m1", 5, 100, 1], ["m2", 0, 120, 1], ["m3", 0, 130, 1]]),
++           "m::go/b": types.SimpleNamespace(source="dnf", row=None, strict_fail=True)}
++    out = M.compare_messages(ship, apc, None, "s1")
++    a, b = out["items"]
++    assert (out["messages"], out["equal_input"], out["not_equal_input"]) == (5, 3, 2)
++    assert {"k_from": 1, "k_to": 1, "why": "no visible output in either arm"} in a["listed"]
++    assert a["recorded_not_in_export"] == {"shipped": 1, "apc": 1}
++    assert b["kind"] == "not_compared" and b["requests"] == 2 and "apc arm" in b["listed"][0]["why"]
++
++
++def _error_events(error):
++    line = {"type": "tool_use", "part": {"messageID": "m1", "tool": "bash", "state": {
++        "status": "error", "input": {"cmd": "go test"}, "error": error}}}
++    return (json.dumps(line) + "\n").encode()
++
++
++def test_identity_refuses_any_difference_but_the_cache_and_named_commits():
++    base = dict(chain_config={"x": 1}, predictor="mtp", mode="chain", smoke=False, lifecycle={}, campaign_core=None,
++                frozen_prompt_date="Mon Jan 05 2026", policy_sha256="c" * 64, pinned={}, runtime={"g": 1},
++                sampling_profile="deployed", fingerprint={PICK1: {"flags": {"--kv-bits": "4"}}}, stack_head="a" * 40,
++                submodules={"src/mlx-vlm": "1" * 40}, serving_path={"src/mlx-vlm": "5" * 64})
++    assert M.identity_problems(base, dict(base)) == ([], {})
++    other = dict(base, fingerprint={PICK1: {"flags": {"--kv-bits": "8"}}})
++    assert M.identity_problems(base, other)[0] == ["fingerprint differs"]
++    fork = dict(base, submodules={"src/mlx-vlm": "2" * 40}, serving_path={"src/mlx-vlm": "6" * 64})
++    assert "not named" in M.identity_problems(base, fork)[0][0]
++    assert M.identity_problems(base, fork, forks={"src/mlx-vlm": ("1111111", "2222222")}) == (
++        [], {"src/mlx-vlm": ["1" * 40, "2" * 40]})
++    assert M._fp_core({"apc": {"router": "1"}, "entry": dict(KEYS, a=1), "flags": dict(FLAGS)}) == {"entry": {"a": 1}, "flags": {}}
++
++
++if __name__ == "__main__":
++    sys.exit(pytest.main([__file__, "-q"]))
+diff --git a/benchmark/chains/c147/run_tg1_chain.py b/benchmark/chains/c147/run_tg1_chain.py
+index 1486e04c1..78845bafa 100644
+--- a/benchmark/chains/c147/run_tg1_chain.py
++++ b/benchmark/chains/c147/run_tg1_chain.py
+@@ -7,6 +7,11 @@
+   run_tg1_chain.py chain ... --predictor mtp  M63 ON arm (spec docs/specs/m63-mtp-on-tg1-arm.md): out-root m63/
+   run_tg1_chain.py chain ... --campaign-core <tag>   C179: refuse unless the core closures equal the closures at <tag>
+   run_tg1_chain.py {pilot|chain <session>} --p426 ...   B2 (docs/specs/p426-b2-tg1-wave2.md): one model, one leg, a fresh out-root
++  run_tg1_chain.py chain ... --cache apc      M87 stage 3 D 3: the router runs with exactly the APC environment, the served
++                                             entries carry `apc_max_hot` / `apc_memory_limit_gb`, one item per invocation
++                                             with the worker's APC pool emptied before it; own out-root family `<base>-apc`
++                                             (default `--cache shipped`: as before; refuses the APC environment and keys)
++  run_tg1_chain.py chain ... --one-item-per-invocation   M87 stage 3 D 3: a shipped arm in the APC arm's shape
+ 
+ C221 (every mode): `--models` is REQUIRED (each a `models:` entry of the served registry; s1 runs them in the given order, s2
+ reversed, reload the first); the worktree's committed `main_models.yaml` is served verbatim (no overlay is generated; a
+@@ -95,12 +100,17 @@ def tg1_config(a):
+         params["p426"] = True
+     if m76:
+         params["m76_s3"] = True
++    apc = cache_of(a) == "apc"
++    if apc:
++        params["cache"] = "apc"            # M87 stage 3: recorded only on an APC chain (a shipped config's bytes are unchanged)
++    if apc or getattr(a, "one_item_per_invocation", False):
++        params["one_item_per_invocation"] = True     # M87 stage 3: the comparison's shape (always on APC; shipped by option)
+     return rc.ChainConfig(
+         config_id=rc.P426_CONFIG_ID if p426 else "tg1",
+         arms=(rc.ArmBinding(arm="oc", probe=probe_entry(a), label=SCAFFOLD, arm_spec="oc",
+                             probe_data=CORE_SPECS["probe_data"]),),
+         schedule={"builder": "tg1", "params": params},
+-        out_root_family="m63" if predictor == "mtp" else "c147", predictor=predictor, arm_switch_ops=(),
++        out_root_family=out_family(predictor == "mtp", apc), predictor=predictor, arm_switch_ops=(),
+         transport_policy="p426_continue" if p426 else "abort_restart", resume_policy="restart_load", snapshot_complete_required=False,
+         contract_artifacts=())
+ 
+@@ -329,7 +339,18 @@ def parse_args(argv):
+     ap.add_argument("--lever", default="mtp", choices=["mtp", "kv"],
+                     help="M76 B3 (--p426 only): kv = an M76 KV arm (--kv-arm), MTP ON, a lever-kv frozen record, the KV pair gate")
+     ap.add_argument("--kv-arm", default=None, choices=["n16", "x", "v"], help="--lever kv: the leg's KV arm")
++    ap.add_argument("--cache", default=argparse.SUPPRESS, choices=list(co.CACHES),
++                    help="M87 stage 3 D 3: apc = the APC environment on router and worker, both APC keys on the served entries, "
++                         "one item per invocation after an APC pool reset, out-root family <base>-apc; shipped (the default) = "
++                         "as before. Absent from the parsed arguments unless given, so a shipped chain's facts are unchanged")
++    ap.add_argument("--one-item-per-invocation", action="store_true", default=argparse.SUPPRESS,
++                    help="M87 stage 3 D 3: the shipped arm runs one item per probe invocation, the shape --cache apc always "
++                         "has (recorded in the chain's parameters); absent from the parsed arguments unless given")
+     a = ap.parse_args(argv)
++    if cache_of(a) == "apc" and a.p426:
++        ap.error("--cache apc is for the plain tg1 chain (the P426 receipts and pair gates assume the shipped cache)")
++    if getattr(a, "one_item_per_invocation", False) and a.p426:
++        ap.error("--one-item-per-invocation is for the plain tg1 chain (P426 has its own invocation shapes)")
+     if (a.lever == "kv") != (a.kv_arm is not None):
+         ap.error("--lever kv and --kv-arm go together")
+     if a.kv_arm is not None and not (a.p426 and a.predictor == "mtp"):
+@@ -372,40 +393,58 @@ def parse_args(argv):
+     return a
+ 
+ 
++def cache_of(a):
++    """`--cache` of parsed arguments (`shipped` when not given: the option is suppressed from the namespace by default)."""
++    return getattr(a, "cache", "shipped")
++
++
++def out_family(on, apc=False):
++    """The default out-root family of an arm: `c147` (predictor off) / `m63` (mtp), `-apc` appended for `--cache apc`."""
++    return ("m63" if on else "c147") + ("-apc" if apc else "")
++
++
+ def resolve_out_root(a, wd):
+     """`$STACK_WORKDIR/c147` for the real chain, `$STACK_WORKDIR/c147-smoke` for a smoke rehearsal; a smoke run is
+     refused inside the real chain directory. M63 `--predictor mtp`: `m63` / `m63-smoke`; ON and OFF never share
+-    a directory."""
+-    on = getattr(a, "predictor", "off") == "mtp"
+-    base = "m63" if on else "c147"
++    a directory. M87 stage 3 `--cache apc`: `c147-apc` / `m63-apc` (+ `-smoke`); shipped and APC never share one either (a
++    custom `--out-root` is kept apart by the chain record: its chain_config names the cache)."""
++    on, apc = getattr(a, "predictor", "off") == "mtp", cache_of(a) == "apc"
++    base = out_family(on, apc)
+     root = Path(a.out_root) if a.out_root else Path(wd) / (base + "-smoke" if a.smoke else base)
+     root = root.expanduser().absolute()       # P340 review: subprocesses run with cwd=REPO; never a relative root
+     if a.smoke and root.resolve() == (Path(wd) / base).resolve():
+         raise Refused("REFUSED: --smoke must not write into the real chain directory")
+-    if inside_other_arm(root, wd, on):
+-        raise Refused(f"REFUSED: predictor {'mtp' if on else 'off'} must not write into {root}")
++    if inside_other_arm(root, wd, on, apc):
++        raise Refused(f"REFUSED: predictor {'mtp' if on else 'off'} cache {'apc' if apc else 'shipped'} must not write into {root}")
+     return root
+ 
+ 
+-def inside_other_arm(path, wd, on):
+-    """M63: True when `path` (symlinks resolved) is, or lies under, a directory of the other predictor arm."""
++def inside_other_arm(path, wd, on, apc=False):
++    """M63: True when `path` (symlinks resolved) is, or lies under, a directory of another arm (the other predictor, M63;
++    the other cache, M87 stage 3)."""
+     p = Path(path).resolve()
+-    for d in (("c147", "c147-smoke") if on else ("m63", "m63-smoke")):
+-        other = (Path(wd) / d).resolve()
+-        if p == other or other in p.parents:
+-            return True
++    own = out_family(on, apc)
++    for base in (out_family(o, c) for o in (False, True) for c in (False, True)):
++        if base == own:
++            continue
++        for d in (base, base + "-smoke"):
++            other = (Path(wd) / d).resolve()
++            if p == other or other in p.parents:
++                return True
+     return False
+ 
+ 
+-def make_ops(predictor, wd, out_root, served, log):
++def make_ops(predictor, wd, out_root, served, log, cache="shipped"):
+     """M63: the ON arm keeps its router TMPDIR and A4 logs under its out-root. P340: so does an OFF arm whose out-root
+     is not the default `$STACK_WORKDIR/c147` (it used to write into P223's c147/ dir); the default OFF chain is unchanged.
+-    C221: `served` is the committed registry the router serves verbatim (`MLX_SERVE_CONFIG`); nothing is generated."""
++    C221: `served` is the committed registry the router serves verbatim (`MLX_SERVE_CONFIG`); nothing is generated.
++    M87 stage 3: `cache="apc"` is passed through (its out-root is never the default c147/)."""
+     wd, out_root = Path(wd), Path(out_root)
++    kw = {"cache": "apc"} if cache == "apc" else {}
+     if predictor == "mtp":
+-        return co.ChainOps(REPO, wd, served, log, predictor="mtp", out_root=out_root, registry=served)
++        return co.ChainOps(REPO, wd, served, log, predictor="mtp", out_root=out_root, registry=served, **kw)
+     if out_root.resolve() != (wd / "c147").resolve():
+-        return co.ChainOps(REPO, wd, served, log, out_root=out_root, registry=served)
++        return co.ChainOps(REPO, wd, served, log, out_root=out_root, registry=served, **kw)
+     return co.ChainOps(REPO, wd, served, log, registry=served)
+ 
+ 
+@@ -447,7 +486,7 @@ def main(argv=None, ops=None, timers=None, log_out=None, lifecycle_files=None, c
+         check_pair_receipt(a.pair_receipt)
+     served = served_registry(registry, ops)
+     try:
+-        co.require_served_entries(served, a.models, a.predictor)
++        co.require_served_entries(served, a.models, a.predictor, cache=cache_of(a))
+     except co.ChainAbort as e:
+         raise Refused(f"REFUSED: {e}") from None
+     lock = take_leg_lock(wd) if a.p426 else None                   # B2 spec 9: `p426/LEG.lock`, held for the leg's lifetime
+@@ -455,7 +494,7 @@ def main(argv=None, ops=None, timers=None, log_out=None, lifecycle_files=None, c
+         out_root.mkdir(parents=True, exist_ok=not a.p426)
+         log = co.RunLog(out_root / "RUNLOG.md", out=log_out)
+         if ops is None:
+-            ops = make_ops(a.predictor, wd, out_root, served, log)
++            ops = make_ops(a.predictor, wd, out_root, served, log, cache=cache_of(a))
+         chain = Chain(a, ops, timers or Timers(), log, load_universe(a.universe), out_root, lifecycle_files, campaign)
+         if a.p426:
+             try:

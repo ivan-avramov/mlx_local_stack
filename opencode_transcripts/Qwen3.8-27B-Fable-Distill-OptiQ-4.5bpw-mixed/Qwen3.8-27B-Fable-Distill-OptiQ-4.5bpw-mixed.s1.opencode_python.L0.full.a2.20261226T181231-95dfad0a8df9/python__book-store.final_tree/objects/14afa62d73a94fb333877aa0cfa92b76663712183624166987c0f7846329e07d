@@ -1,0 +1,27 @@
+def total(basket):
+    """Return the cheapest possible price (in cents) for the given basket.
+
+    Books are priced at 800 cents each, with a discount applied per group of
+    distinct titles: 5% off a pair, 10% off a triple, 20% off a group of four,
+    and 25% off a group of five. The basket is grouped to minimise the total.
+    """
+    # Per-book price (in cents) for a group of size 1..5.
+    prices = [800, 760, 720, 640, 600]
+
+    # How many copies of each of the five titles, sorted most to least.
+    counts = sorted((basket.count(i) for i in range(1, 6)), reverse=True)
+
+    total = 0
+    while any(counts):
+        size = sum(1 for c in counts if c > 0)
+        # A group of five plus a later group of three costs more than two
+        # groups of four, so when the fifth title is running out ahead of the
+        # third, form a group of four instead of a group of five.
+        if size == 5 and counts[4] < counts[2]:
+            size = 4
+        total += size * prices[size - 1]
+        for i in range(size):
+            counts[i] -= 1
+        counts.sort(reverse=True)
+
+    return total

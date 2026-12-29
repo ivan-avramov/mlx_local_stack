@@ -1,0 +1,41 @@
+package bookstore
+
+import "sort"
+
+// prices[k] is the total price of a group of k books, with the
+// group discount applied.
+var prices = [6]int{0, 800, 1520, 2160, 2560, 3000}
+
+// Cost calculates the price of a basket of books, giving as big a
+// discount as possible.
+func Cost(books []int) int {
+	counts := [7]int{} // counts[k] = number of copies of book k (1-based)
+	for _, book := range books {
+		if book >= 1 && book <= 5 {
+			counts[book]++
+		}
+	}
+
+	// Sort the per-title counts in descending order.
+	sort.Sort(sort.Reverse(sort.IntSlice(counts[1:6])))
+
+	// Group the books into the "staircase" arrangement:
+	// counts[k]-counts[k+1] groups of size k. This is optimal except
+	// that a group of five plus a group of three costs more than two
+	// groups of four, so convert as many such pairs as possible.
+	groups := [6]int{}
+	for k := 1; k <= 5; k++ {
+		groups[k] = counts[k] - counts[k+1]
+	}
+	for groups[5] > 0 && groups[3] > 0 {
+		groups[5]--
+		groups[3]--
+		groups[4] += 2
+	}
+
+	total := 0
+	for k := 1; k <= 5; k++ {
+		total += groups[k] * prices[k]
+	}
+	return total
+}

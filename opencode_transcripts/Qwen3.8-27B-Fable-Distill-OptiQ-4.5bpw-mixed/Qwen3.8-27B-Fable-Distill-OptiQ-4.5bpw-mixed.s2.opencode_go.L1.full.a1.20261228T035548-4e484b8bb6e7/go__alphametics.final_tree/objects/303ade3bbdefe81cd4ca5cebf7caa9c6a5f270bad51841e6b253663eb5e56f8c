@@ -1,0 +1,143 @@
+package alphametics
+
+import (
+	"errors"
+	"strings"
+)
+
+// Solve finds the digit substitution that makes the alphametic puzzle true.
+// The puzzle has the form "WORD + WORD + ... == WORD".
+//
+// Each letter must map to a distinct digit, and the leading letter of a
+// multi-letter word may not map to zero.
+func Solve(puzzle string) (map[string]int, error) {
+	eq := strings.Split(puzzle, "==")
+	if len(eq) != 2 {
+		return nil, errors.New("invalid puzzle: expected exactly one '=='")
+	}
+	addends := strings.Split(eq[0], "+")
+	for i := range addends {
+		addends[i] = strings.TrimSpace(addends[i])
+	}
+	result := strings.TrimSpace(eq[1])
+	words := append(addends, result)
+
+	// Collect the distinct letters and the letters that may not be zero.
+	seen := make(map[rune]bool)
+	leading := make(map[rune]bool)
+	var letters []rune
+	for _, w := range words {
+		if len(w) > 1 {
+			leading[rune(w[0])] = true
+		}
+		for _, ch := range w {
+			if !seen[ch] {
+				seen[ch] = true
+				letters = append(letters, ch)
+			}
+		}
+	}
+	if len(letters) > 10 {
+		return nil, errors.New("puzzle has more than ten distinct letters")
+	}
+
+	// Group the letters of every word into columns, rightmost first.
+	type term struct {
+		ch   rune
+		sign int // +1 for addends, -1 for the result
+	}
+	var columns [][]term
+	for _, w := range words {
+		sign := 1
+		if w == result {
+			sign = -1
+		}
+		for i := 0; i < len(w); i++ {
+			c := len(w) - 1 - i
+			for len(columns) <= c {
+				columns = append(columns, nil)
+			}
+			columns[c] = append(columns[c], term{rune(w[i]), sign})
+		}
+	}
+
+	assigned := make(map[rune]int)
+	digitUsed := make([]bool, 10)
+
+	// solveColumn assigns digits to the unassigned addend letters of column
+	// col so that the column sum matches the result letter, then recurses
+	// with the carry into the next column.
+	var solveColumn func(col, carry int) bool
+	solveColumn = func(col, carry int) bool {
+		if col == len(columns) {
+			return carry == 0
+		}
+
+		var addTerms []term
+		var resultCh rune
+		hasResult := false
+		for _, t := range columns[col] {
+			if t.sign > 0 {
+				addTerms = append(addTerms, t)
+			} else {
+				resultCh = t.ch
+				hasResult = true
+			}
+		}
+
+		var assign func(idx, sum int) bool
+		assign = func(idx, sum int) bool {
+			if idx == len(addTerms) {
+				if !hasResult {
+					// No result letter in this column: the sum must vanish
+					// entirely, otherwise the result would have a digit here.
+					return sum == 0
+				}
+				d := sum % 10
+				if v, ok := assigned[resultCh]; ok {
+					return v == d && solveColumn(col+1, sum/10)
+				}
+				if digitUsed[d] || (leading[resultCh] && d == 0) {
+					return false
+				}
+				assigned[resultCh] = d
+				digitUsed[d] = true
+				if solveColumn(col+1, sum/10) {
+					return true
+				}
+				delete(assigned, resultCh)
+				digitUsed[d] = false
+				return false
+			}
+
+			t := addTerms[idx]
+			if d, ok := assigned[t.ch]; ok {
+				return assign(idx+1, sum+d)
+			}
+			for d := 0; d < 10; d++ {
+				if digitUsed[d] || (leading[t.ch] && d == 0) {
+					continue
+				}
+				assigned[t.ch] = d
+				digitUsed[d] = true
+				if assign(idx+1, sum+d) {
+					return true
+				}
+				delete(assigned, t.ch)
+				digitUsed[d] = false
+			}
+			return false
+		}
+		return assign(0, carry)
+	}
+
+	if !solveColumn(0, 0) {
+		return nil, errors.New("puzzle has no solution")
+	}
+
+	solution := make(map[string]int, len(letters))
+	for _, ch := range letters {
+		solution[string(ch)] = assigned[ch]
+	}
+	return solution, nil
+}

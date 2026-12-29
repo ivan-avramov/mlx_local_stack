@@ -1,0 +1,105 @@
+package alphametics
+
+import (
+	"errors"
+	"sort"
+	"strings"
+)
+
+// Solve finds an assignment of distinct digits to the letters in the puzzle
+// such that the equation holds. The puzzle has the form
+// "ADDEND + ADDEND ... == RESULT". It returns a map from each letter to its
+// digit, or an error if no valid assignment exists.
+func Solve(puzzle string) (map[string]int, error) {
+	eq := strings.Split(puzzle, " == ")
+	if len(eq) != 2 {
+		return nil, errors.New("invalid puzzle: expected exactly one '=='")
+	}
+	addends := strings.Split(eq[0], " + ")
+	result := eq[1]
+
+	coeff := make(map[rune]int64)
+	for _, w := range addends {
+		addCoefficients(coeff, w, 1)
+	}
+	addCoefficients(coeff, result, -1)
+
+	leading := make(map[rune]bool)
+	for _, w := range append(append([]string{}, addends...), result) {
+		if len(w) > 1 {
+			leading[rune(w[0])] = true
+		}
+	}
+
+	letters := make([]rune, 0, len(coeff))
+	for c := range coeff {
+		letters = append(letters, c)
+	}
+	// Try leading letters first (their zero restriction prunes early), then
+	// letters with large coefficients (they prune the partial-sum bound).
+	sort.Slice(letters, func(i, j int) bool {
+		li, lj := leading[letters[i]], leading[letters[j]]
+		if li != lj {
+			return li
+		}
+		return abs(coeff[letters[i]]) > abs(coeff[letters[j]])
+	})
+
+	assign := make(map[rune]int, len(letters))
+	used := make([]bool, 10)
+
+	var solve func(i int, partial int64) bool
+	solve = func(i int, partial int64) bool {
+		if i == len(letters) {
+			return partial == 0
+		}
+		c := letters[i]
+		// Maximum magnitude the unassigned letters can still contribute.
+		remaining := int64(0)
+		for k := i + 1; k < len(letters); k++ {
+			remaining += 9 * abs(coeff[letters[k]])
+		}
+		for d := 0; d <= 9; d++ {
+			if used[d] || (d == 0 && leading[c]) {
+				continue
+			}
+			p := partial + coeff[c]*int64(d)
+			if abs(p) > remaining {
+				continue
+			}
+			assign[c] = d
+			used[d] = true
+			if solve(i+1, p) {
+				return true
+			}
+			used[d] = false
+		}
+		return false
+	}
+
+	if !solve(0, 0) {
+		return nil, errors.New("no solution")
+	}
+
+	out := make(map[string]int, len(assign))
+	for c, d := range assign {
+		out[string(c)] = d
+	}
+	return out, nil
+}
+
+// addCoefficients adds sign * 10^position for each letter in word.
+func addCoefficients(coeff map[rune]int64, word string, sign int64) {
+	place := int64(1)
+	for i := len(word) - 1; i >= 0; i-- {
+		coeff[rune(word[i])] += sign * place
+		place *= 10
+	}
+}
+
+func abs(v int64) int64 {
+	if v < 0 {
+		return -v
+	}
+	return v
+}

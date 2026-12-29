@@ -1,0 +1,216 @@
+package forth
+
+import (
+	"errors"
+	"strconv"
+	"strings"
+)
+
+var (
+	errEmptyStack        = errors.New("empty stack")
+	errOneValue          = errors.New("only one value on the stack")
+	errDivideByZero      = errors.New("divide by zero")
+	errUndefinedWord     = errors.New("undefined operation")
+	errIllegalDefinition = errors.New("illegal operation")
+)
+
+type op func(m *machine) error
+
+type machine struct {
+	stack []int
+	dict  map[string][]op
+}
+
+func newMachine() *machine {
+	m := &machine{
+		stack: []int{},
+		dict:  map[string][]op{},
+	}
+	m.dict["+"] = []op{binaryOp(func(a, b int) (int, error) { return a + b, nil })}
+	m.dict["-"] = []op{binaryOp(func(a, b int) (int, error) { return a - b, nil })}
+	m.dict["*"] = []op{binaryOp(func(a, b int) (int, error) { return a * b, nil })}
+	m.dict["/"] = []op{binaryOp(func(a, b int) (int, error) {
+		if b == 0 {
+			return 0, errDivideByZero
+		}
+		return a / b, nil
+	})}
+	m.dict["dup"] = []op{func(m *machine) error {
+		v, err := m.pop()
+		if err != nil {
+			return err
+		}
+		m.stack = append(m.stack, v, v)
+		return nil
+	}}
+	m.dict["drop"] = []op{func(m *machine) error {
+		_, err := m.pop()
+		return err
+	}}
+	m.dict["swap"] = []op{func(m *machine) error {
+		b, err := m.pop()
+		if err != nil {
+			return err
+		}
+		a, err := m.pop()
+		if err != nil {
+			return err
+		}
+		m.stack = append(m.stack, b, a)
+		return nil
+	}}
+	m.dict["over"] = []op{func(m *machine) error {
+		if len(m.stack) < 2 {
+			if len(m.stack) == 0 {
+				return errEmptyStack
+			}
+			return errOneValue
+		}
+		m.stack = append(m.stack, m.stack[len(m.stack)-2])
+		return nil
+	}}
+	return m
+}
+
+func binaryOp(f func(a, b int) (int, error)) op {
+	return func(m *machine) error {
+		if len(m.stack) < 2 {
+			if len(m.stack) == 0 {
+				return errEmptyStack
+			}
+			return errOneValue
+		}
+		b := m.stack[len(m.stack)-1]
+		a := m.stack[len(m.stack)-2]
+		r, err := f(a, b)
+		if err != nil {
+			return err
+		}
+		m.stack = append(m.stack[:len(m.stack)-2], r)
+		return nil
+	}
+}
+
+func (m *machine) pop() (int, error) {
+	if len(m.stack) == 0 {
+		return 0, errEmptyStack
+	}
+	v := m.stack[len(m.stack)-1]
+	m.stack = m.stack[:len(m.stack)-1]
+	return v, nil
+}
+
+func (m *machine) exec(ops []op) error {
+	for _, o := range ops {
+		if err := o(m); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func (m *machine) eval(tokens []string) error {
+	for _, tok := range tokens {
+		if isNumber(tok) {
+			n, _ := strconv.Atoi(tok)
+			m.stack = append(m.stack, n)
+			continue
+		}
+		name := strings.ToLower(tok)
+		ops, ok := m.dict[name]
+		if !ok {
+			return errUndefinedWord
+		}
+		if err := m.exec(ops); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// define parses a ": name definition ;" line and stores the definition.
+// Tokens that are already known words capture a reference to their current
+// definition; unknown words are resolved when the definition is executed.
+func (m *machine) define(tokens []string) error {
+	if len(tokens) < 3 {
+		return errors.New("invalid definition")
+	}
+	name := strings.ToLower(tokens[1])
+	if isNumber(tokens[1]) {
+		return errIllegalDefinition
+	}
+	end := -1
+	for i := 2; i < len(tokens); i++ {
+		if tokens[i] == ";" {
+			end = i
+			break
+		}
+	}
+	if end == -1 {
+		return errors.New("unterminated definition")
+	}
+	def := make([]op, 0, end-2)
+	for _, tok := range tokens[2:end] {
+		if isNumber(tok) {
+			n, _ := strconv.Atoi(tok)
+			def = append(def, func(m *machine) error {
+				m.stack = append(m.stack, n)
+				return nil
+			})
+		} else {
+			name := strings.ToLower(tok)
+			if ops, ok := m.dict[name]; ok {
+				def = append(def, func(m *machine) error { return m.exec(ops) })
+			} else {
+				def = append(def, func(m *machine) error {
+					ops, ok := m.dict[name]
+					if !ok {
+						return errUndefinedWord
+					}
+					return m.exec(ops)
+				})
+			}
+		}
+	}
+	m.dict[name] = def
+	return nil
+}
+
+// isNumber reports whether s is a number: an optional leading '-'
+// followed by one or more ASCII digits.
+func isNumber(s string) bool {
+	t := s
+	if strings.HasPrefix(t, "-") {
+		t = t[1:]
+	}
+	if t == "" {
+		return false
+	}
+	for _, c := range t {
+		if c < '0' || c > '9' {
+			return false
+		}
+	}
+	return true
+}
+
+// Forth evaluates a sequence of Forth lines and returns the final stack.
+func Forth(input []string) ([]int, error) {
+	m := newMachine()
+	for _, line := range input {
+		tokens := strings.Fields(line)
+		if len(tokens) == 0 {
+			continue
+		}
+		if tokens[0] == ":" {
+			if err := m.define(tokens); err != nil {
+				return nil, err
+			}
+			continue
+		}
+		if err := m.eval(tokens); err != nil {
+			return nil, err
+		}
+	}
+	return m.stack, nil
+}

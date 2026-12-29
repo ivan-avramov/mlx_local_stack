@@ -1,0 +1,63 @@
+package bookstore
+
+import "sort"
+
+// Cost returns the cheapest total price, in cents, for the given basket of
+// books. Each book is identified by an integer from 1 to 5, one of the five
+// titles in the series.
+//
+// A single book costs 800. Buying a group of n distinct titles earns a
+// discount: 5% for 2, 10% for 3, 20% for 4 and 25% for 5. Books of the same
+// title cannot share a group, so a group of n costs n * 800 * (1 - discount).
+func Cost(books []int) int {
+	// Count how many copies of each title are in the basket.
+	counts := make([]int, 5)
+	for _, book := range books {
+		counts[book-1]++
+	}
+
+	// Sort the per-title counts in descending order so the titles with the
+	// most copies are considered first when forming groups.
+	sort.Sort(sort.Reverse(sort.IntSlice(counts)))
+
+	// groupCost[n] is the total cost of a group of n distinct titles.
+	groupCost := []int{0, 800, 1520, 2160, 2560, 3000}
+
+	// groups[n] is how many groups of size n we formed.
+	groups := make([]int, 6)
+
+	// Greedily form the largest possible group from the most-available
+	// titles. Because the counts stay sorted in descending order, the
+	// positive counts are always the leading entries.
+	for {
+		size := 0
+		for _, c := range counts {
+			if c > 0 {
+				size++
+			}
+		}
+		if size == 0 {
+			break
+		}
+		for i := 0; i < size; i++ {
+			counts[i]--
+		}
+		groups[size]++
+	}
+
+	// A group of five together with a group of three costs 5160, while two
+	// groups of four cost 5120. Convert as many such pairs as possible.
+	pairs := groups[5]
+	if groups[3] < pairs {
+		pairs = groups[3]
+	}
+	groups[5] -= pairs
+	groups[3] -= pairs
+	groups[4] += 2 * pairs
+
+	total := 0
+	for size, n := range groups {
+		total += n * groupCost[size]
+	}
+	return total
+}

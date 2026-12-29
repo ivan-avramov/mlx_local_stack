@@ -1,0 +1,79 @@
+package matrix
+
+import (
+	"errors"
+	"strconv"
+	"strings"
+)
+
+// Matrix is a rectangular grid of integers.
+type Matrix interface {
+	Rows() [][]int
+	Cols() [][]int
+	Set(row, col, val int) bool
+}
+
+type matrix struct {
+	rows [][]int
+}
+
+// New parses a string of whitespace-separated numbers, one row per line,
+// into a Matrix. It returns an error if a row is empty, rows have unequal
+// lengths, or a field is not a valid integer.
+func New(s string) (Matrix, error) {
+	lines := strings.Split(s, "\n")
+	rows := make([][]int, len(lines))
+	for i, line := range lines {
+		fields := strings.Fields(line)
+		if len(fields) == 0 {
+			return nil, errors.New("matrix: row is empty")
+		}
+		row := make([]int, len(fields))
+		for j, f := range fields {
+			v, err := strconv.Atoi(f)
+			if err != nil {
+				return nil, err
+			}
+			row[j] = v
+		}
+		rows[i] = row
+	}
+	for i := 1; i < len(rows); i++ {
+		if len(rows[i]) != len(rows[0]) {
+			return nil, errors.New("matrix: uneven rows")
+		}
+	}
+	return &matrix{rows: rows}, nil
+}
+
+// Rows returns the rows of the matrix, each as an independent copy.
+func (m *matrix) Rows() [][]int {
+	rows := make([][]int, len(m.rows))
+	for i, row := range m.rows {
+		rows[i] = make([]int, len(row))
+		copy(rows[i], row)
+	}
+	return rows
+}
+
+// Cols returns the columns of the matrix, each as an independent copy.
+func (m *matrix) Cols() [][]int {
+	cols := make([][]int, len(m.rows[0]))
+	for c := range cols {
+		cols[c] = make([]int, len(m.rows))
+		for r := range m.rows {
+			cols[c][r] = m.rows[r][c]
+		}
+	}
+	return cols
+}
+
+// Set sets the element at row, col to val, returning true on success and
+// false if the coordinates are out of bounds.
+func (m *matrix) Set(row, col, val int) bool {
+	if row < 0 || row >= len(m.rows) || col < 0 || col >= len(m.rows[row]) {
+		return false
+	}
+	m.rows[row][col] = val
+	return true
+}

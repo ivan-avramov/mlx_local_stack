@@ -1,0 +1,61 @@
+package bookstore
+
+import (
+	"sort"
+	"strconv"
+	"strings"
+)
+
+// discounts[i] is the total price, in cents, of a group of i distinct books.
+var discounts = []int{0, 800, 1520, 2160, 2560, 3000}
+
+// memo caches the minimum cost for a sorted count vector.
+var memo = map[string]int{}
+
+// Cost returns the minimum total price, in cents, for the given basket of books.
+func Cost(books []int) int {
+	counts := make([]int, 5)
+	for _, book := range books {
+		counts[book-1]++
+	}
+	sort.Sort(sort.Reverse(sort.IntSlice(counts)))
+	return minCost(counts)
+}
+
+// minCost returns the minimum cost for a count vector sorted in descending
+// order. It tries every possible group size k (1 to 5) taken from the k
+// most-represented titles and keeps the cheapest option.
+func minCost(counts []int) int {
+	if counts[0] == 0 {
+		return 0
+	}
+	key := keyOf(counts)
+	if cost, ok := memo[key]; ok {
+		return cost
+	}
+	best := 1 << 30
+	for k := 1; k <= 5; k++ {
+		if counts[k-1] == 0 {
+			break
+		}
+		next := make([]int, 5)
+		copy(next, counts)
+		for i := 0; i < k; i++ {
+			next[i]--
+		}
+		sort.Sort(sort.Reverse(sort.IntSlice(next)))
+		if cost := discounts[k] + minCost(next); cost < best {
+			best = cost
+		}
+	}
+	memo[key] = best
+	return best
+}
+
+func keyOf(counts []int) string {
+	parts := make([]string, len(counts))
+	for i, c := range counts {
+		parts[i] = strconv.Itoa(c)
+	}
+	return strings.Join(parts, ",")
+}

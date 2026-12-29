@@ -1,0 +1,70 @@
+class BowlingGame:
+    def __init__(self):
+        self.rolls = []
+        self._frame_starts = []
+        self._current_frame = []
+
+    def roll(self, pins):
+        if pins < 0:
+            raise Exception("Negative pins are not allowed")
+        if pins > 10:
+            raise Exception("More than 10 pins in a single roll is not allowed")
+        if self._game_over():
+            raise Exception("Cannot roll after the game is over")
+
+        frame_number = len(self._frame_starts) + 1
+        self._check_frame_limit(frame_number, pins)
+
+        self.rolls.append(pins)
+        self._current_frame.append(pins)
+
+        if self._frame_complete(frame_number):
+            self._frame_starts.append(len(self.rolls) - len(self._current_frame))
+            self._current_frame = []
+
+    def score(self):
+        if not self._game_over():
+            raise Exception("Cannot score an incomplete game")
+
+        total = 0
+        for frame in range(10):
+            start = self._frame_starts[frame]
+            if frame < 9:
+                if self.rolls[start] == 10:
+                    total += 10 + self.rolls[start + 1] + self.rolls[start + 2]
+                elif self.rolls[start] + self.rolls[start + 1] == 10:
+                    total += 10 + self.rolls[start + 2]
+                else:
+                    total += self.rolls[start] + self.rolls[start + 1]
+            else:
+                total += sum(self.rolls[start:])
+
+        return total
+
+    def _check_frame_limit(self, frame_number, pins):
+        if not self._current_frame:
+            return
+        frame_sum = sum(self._current_frame)
+        if self._current_frame[0] < 10 and frame_sum < 10:
+            if frame_sum + pins > 10:
+                raise Exception("Frame cannot score more than 10 points")
+        elif (
+            frame_number == 10
+            and self._current_frame[0] == 10
+            and len(self._current_frame) == 2
+            and self._current_frame[1] < 10
+        ):
+            if self._current_frame[1] + pins > 10:
+                raise Exception("Frame cannot score more than 10 points")
+
+    def _frame_complete(self, frame_number):
+        if frame_number < 10:
+            return self._current_frame[0] == 10 or len(self._current_frame) == 2
+        if len(self._current_frame) == 3:
+            return True
+        if len(self._current_frame) == 2:
+            return self._current_frame[0] != 10 and sum(self._current_frame) < 10
+        return False
+
+    def _game_over(self):
+        return len(self._frame_starts) == 10 and not self._current_frame

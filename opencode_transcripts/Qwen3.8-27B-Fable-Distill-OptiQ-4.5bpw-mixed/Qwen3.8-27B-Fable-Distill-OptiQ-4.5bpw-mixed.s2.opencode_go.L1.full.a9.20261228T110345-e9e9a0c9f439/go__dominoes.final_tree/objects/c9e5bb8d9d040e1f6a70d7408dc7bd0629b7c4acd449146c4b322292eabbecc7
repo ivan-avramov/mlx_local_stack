@@ -1,0 +1,67 @@
+package dominoes
+
+// Domino represents a domino with two halves.
+type Domino [2]int
+
+// MakeChain returns a chain of dominoes in which the dots on adjacent halves
+// match each other and the two exposed ends (first and last stone) match.
+// It reports whether such a chain exists.
+func MakeChain(input []Domino) ([]Domino, bool) {
+	if len(input) == 0 {
+		return []Domino{}, true
+	}
+	if len(input) == 1 {
+		if input[0][0] == input[0][1] {
+			return []Domino{input[0]}, true
+		}
+		return nil, false
+	}
+
+	used := make([]bool, len(input))
+	chain := make([]Domino, 0, len(input))
+
+	// backtrack extends the chain from the current end value, using each
+	// input domino exactly once, and succeeds when the chain is complete
+	// and its ends match.
+	var backtrack func(current int) bool
+	backtrack = func(current int) bool {
+		if len(chain) == len(input) {
+			return chain[0][0] == current
+		}
+		for i, d := range input {
+			if used[i] {
+				continue
+			}
+			if d[0] == current {
+				used[i] = true
+				chain = append(chain, d)
+				if backtrack(d[1]) {
+					return true
+				}
+				chain = chain[:len(chain)-1]
+				used[i] = false
+			}
+			if d[1] == current && d[0] != d[1] {
+				used[i] = true
+				chain = append(chain, Domino{d[1], d[0]})
+				if backtrack(d[0]) {
+					return true
+				}
+				chain = chain[:len(chain)-1]
+				used[i] = false
+			}
+		}
+		return false
+	}
+
+	for i, d := range input {
+		used[i] = true
+		chain = append(chain, d)
+		if backtrack(d[1]) {
+			return chain, true
+		}
+		chain = chain[:0]
+		used[i] = false
+	}
+	return nil, false
+}

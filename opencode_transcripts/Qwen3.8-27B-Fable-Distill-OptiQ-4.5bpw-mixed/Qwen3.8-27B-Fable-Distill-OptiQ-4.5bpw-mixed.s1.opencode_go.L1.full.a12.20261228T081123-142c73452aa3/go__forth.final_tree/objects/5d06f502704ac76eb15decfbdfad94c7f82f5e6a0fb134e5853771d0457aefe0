@@ -1,0 +1,184 @@
+package forth
+
+import (
+	"errors"
+	"strconv"
+	"strings"
+)
+
+// Forth evaluates a small subset of the Forth language. Each element of
+// input is a line of source code; tokens are whitespace-separated.
+// It returns the resulting stack, or an error if the program is invalid.
+func Forth(input []string) ([]int, error) {
+	f := &vm{
+		stack: []int{},
+		defs:  map[string]func(*vm) error{},
+	}
+	var tokens []string
+	for _, line := range input {
+		tokens = append(tokens, strings.Fields(line)...)
+	}
+	return f.stack, f.exec(tokens)
+}
+
+type vm struct {
+	stack []int
+	defs  map[string]func(*vm) error
+}
+
+var (
+	errStack  = errors.New("stack underflow")
+	errZero   = errors.New("division by zero")
+	errUndef  = errors.New("undefined operation")
+	errNumber = errors.New("cannot redefine a number")
+)
+
+func isNumber(tok string) bool {
+	_, err := strconv.Atoi(tok)
+	return err == nil
+}
+
+func (f *vm) exec(tokens []string) error {
+	for i := 0; i < len(tokens); i++ {
+		tok := tokens[i]
+		if tok == ":" {
+			if i+1 >= len(tokens) {
+				return errors.New("missing word name")
+			}
+			name := strings.ToLower(tokens[i+1])
+			if isNumber(name) {
+				return errNumber
+			}
+			word, next, err := f.compile(tokens, i+2)
+			if err != nil {
+				return err
+			}
+			f.defs[name] = word
+			i = next
+			continue
+		}
+		if err := f.execToken(tok); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// compile turns the body of a definition into a word. tokens[i] is the
+// first body token; the body ends at ";". Words in the body are resolved
+// against the definitions as they currently stand, matching Forth's
+// compile-time semantics. It returns the compiled word and the index of
+// the terminating ";".
+func (f *vm) compile(tokens []string, i int) (func(*vm) error, int, error) {
+	body := []func(*vm) error{}
+	for ; i < len(tokens) && tokens[i] != ";"; i++ {
+		tok := tokens[i]
+		if n, err := strconv.Atoi(tok); err == nil {
+			n := n
+			body = append(body, func(f *vm) error {
+				f.stack = append(f.stack, n)
+				return nil
+			})
+			continue
+		}
+		key := strings.ToLower(tok)
+		if w, ok := f.defs[key]; ok {
+			body = append(body, w)
+		} else if b, ok := builtins[key]; ok {
+			body = append(body, b)
+		} else {
+			return nil, i, errUndef
+		}
+	}
+	if i >= len(tokens) {
+		return nil, i, errors.New("unterminated definition")
+	}
+	word := func(f *vm) error {
+		for _, op := range body {
+			if err := op(f); err != nil {
+				return err
+			}
+		}
+		return nil
+	}
+	return word, i, nil
+}
+
+func (f *vm) execToken(tok string) error {
+	if n, err := strconv.Atoi(tok); err == nil {
+		f.stack = append(f.stack, n)
+		return nil
+	}
+	if w, ok := f.defs[strings.ToLower(tok)]; ok {
+		return w(f)
+	}
+	if b, ok := builtins[strings.ToLower(tok)]; ok {
+		return b(f)
+	}
+	return errUndef
+}
+
+func binop(fn func(a, b int) int) func(*vm) error {
+	return func(f *vm) error {
+		s := &f.stack
+		if len(*s) < 2 {
+			return errStack
+		}
+		b := (*s)[len(*s)-1]
+		a := (*s)[len(*s)-2]
+		*s = append((*s)[:len(*s)-2], fn(a, b))
+		return nil
+	}
+}
+
+var builtins = map[string]func(*vm) error{
+	"+": binop(func(a, b int) int { return a + b }),
+	"-": binop(func(a, b int) int { return a - b }),
+	"*": binop(func(a, b int) int { return a * b }),
+	"/": func(f *vm) error {
+		s := &f.stack
+		if len(*s) < 2 {
+			return errStack
+		}
+		b := (*s)[len(*s)-1]
+		if b == 0 {
+			return errZero
+		}
+		a := (*s)[len(*s)-2]
+		*s = append((*s)[:len(*s)-2], a/b)
+		return nil
+	},
+	"dup": func(f *vm) error {
+		s := &f.stack
+		if len(*s) < 1 {
+			return errStack
+		}
+		*s = append(*s, (*s)[len(*s)-1])
+		return nil
+	},
+	"drop": func(f *vm) error {
+		s := &f.stack
+		if len(*s) < 1 {
+			return errStack
+		}
+		*s = (*s)[:len(*s)-1]
+		return nil
+	},
+	"swap": func(f *vm) error {
+		s := &f.stack
+		if len(*s) < 2 {
+			return errStack
+		}
+		l := len(*s)
+		(*s)[l-1], (*s)[l-2] = (*s)[l-2], (*s)[l-1]
+		return nil
+	},
+	"over": func(f *vm) error {
+		s := &f.stack
+		if len(*s) < 2 {
+			return errStack
+		}
+		*s = append(*s, (*s)[len(*s)-2])
+		return nil
+	},
+}

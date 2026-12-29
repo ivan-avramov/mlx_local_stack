@@ -1,0 +1,112 @@
+import re
+
+
+class StackUnderflowError(Exception):
+    pass
+
+
+_NUMBER_RE = re.compile(r"^-?\d+$")
+
+
+def _pop(stack, n):
+    if len(stack) < n:
+        raise StackUnderflowError("Insufficient number of items in stack")
+    return [stack.pop() for _ in range(n)]
+
+
+def _add(stack):
+    x, y = _pop(stack, 2)
+    stack.append(y + x)
+
+
+def _subtract(stack):
+    x, y = _pop(stack, 2)
+    stack.append(y - x)
+
+
+def _multiply(stack):
+    x, y = _pop(stack, 2)
+    stack.append(y * x)
+
+
+def _divide(stack):
+    x, y = _pop(stack, 2)
+    if x == 0:
+        raise ZeroDivisionError("divide by zero")
+    q = abs(y) // abs(x)
+    stack.append(q if (y < 0) == (x < 0) else -q)
+
+
+def _dup(stack):
+    if not stack:
+        raise StackUnderflowError("Insufficient number of items in stack")
+    stack.append(stack[-1])
+
+
+def _drop(stack):
+    _pop(stack, 1)
+
+
+def _swap(stack):
+    x, y = _pop(stack, 2)
+    stack.extend([x, y])
+
+
+def _over(stack):
+    if len(stack) < 2:
+        raise StackUnderflowError("Insufficient number of items in stack")
+    stack.append(stack[-2])
+
+
+_BUILTINS = {
+    "+": _add,
+    "-": _subtract,
+    "*": _multiply,
+    "/": _divide,
+    "dup": _dup,
+    "drop": _drop,
+    "swap": _swap,
+    "over": _over,
+}
+
+
+def evaluate(input_data):
+    stack = []
+    words = {}
+
+    def run(tokens):
+        while tokens:
+            token = tokens.pop(0)
+            if _NUMBER_RE.match(token):
+                stack.append(int(token))
+            elif token == ":":
+                name = tokens.pop(0).lower()
+                if _NUMBER_RE.match(name):
+                    raise ValueError("illegal operation")
+                body = []
+                while tokens and tokens[0] != ";":
+                    t = tokens.pop(0)
+                    if _NUMBER_RE.match(t):
+                        body.append(t)
+                    elif t.lower() in words:
+                        body.extend(words[t.lower()])  # compile-time expansion
+                    else:
+                        body.append(t)
+                if tokens:
+                    tokens.pop(0)  # consume the terminating ';'
+                words[name] = body
+            elif token == ";":
+                raise ValueError("illegal operation")
+            else:
+                name = token.lower()
+                if name in words:
+                    tokens = words[name] + tokens
+                elif name in _BUILTINS:
+                    _BUILTINS[name](stack)
+                else:
+                    raise ValueError("undefined operation")
+
+    for line in input_data:
+        run(line.split())
+
+    return stack

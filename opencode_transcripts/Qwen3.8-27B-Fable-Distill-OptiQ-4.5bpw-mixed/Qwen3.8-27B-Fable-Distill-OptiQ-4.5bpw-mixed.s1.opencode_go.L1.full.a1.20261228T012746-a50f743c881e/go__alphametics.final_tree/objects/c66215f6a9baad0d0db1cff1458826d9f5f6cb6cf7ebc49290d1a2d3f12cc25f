@@ -1,0 +1,129 @@
+package alphametics
+
+import (
+	"errors"
+	"fmt"
+	"sort"
+	"strings"
+)
+
+// Solve solves an alphametics puzzle of the form "WORD1 + WORD2 + ... == RESULT".
+// It returns a mapping of each letter to a distinct digit such that the
+// equation holds, or an error if no solution exists.
+func Solve(puzzle string) (map[string]int, error) {
+	parts := strings.Split(puzzle, "==")
+	if len(parts) != 2 {
+		return nil, errors.New("invalid puzzle: expected exactly one '=='")
+	}
+	addends := strings.FieldsFunc(parts[0], isSeparator)
+	sums := strings.FieldsFunc(parts[1], isSeparator)
+	if len(addends) == 0 || len(sums) != 1 {
+		return nil, errors.New("invalid puzzle: expected addends on the left and one sum on the right")
+	}
+
+	// coeff[r] is the signed place-value coefficient of letter r across the
+	// whole equation: the sum of 10^position for each occurrence in the
+	// addends minus the same for the result. A valid assignment satisfies
+	// sum(coeff[r] * digit[r]) == 0.
+	coeff := make(map[rune]int64)
+	for _, w := range addends {
+		addWord(w, 1, coeff)
+	}
+	addWord(sums[0], -1, coeff)
+
+	// Letters that may not map to zero (leading letter of a multi-digit word).
+	leading := make(map[rune]bool)
+	seen := make(map[rune]bool)
+	for _, w := range append(addends, sums[0]) {
+		for i := 0; i < len(w); i++ {
+			seen[rune(w[i])] = true
+		}
+		if len(w) > 1 {
+			leading[rune(w[0])] = true
+		}
+	}
+
+	// Assign letters with the largest coefficients first so the search
+	// prunes early.
+	letters := make([]rune, 0, len(seen))
+	for r := range seen {
+		letters = append(letters, r)
+	}
+	sort.Slice(letters, func(i, j int) bool {
+		return abs64(coeff[letters[i]]) > abs64(coeff[letters[j]])
+	})
+
+	n := len(letters)
+	digits := make([]int, n)
+	for i := range digits {
+		digits[i] = -1
+	}
+	used := make([]bool, 10)
+
+	// rem[i] is the sum of |coeff| over letters[i:], an upper bound (times 9)
+	// on what the unassigned letters can still contribute.
+	rem := make([]int64, n+1)
+	for i := n - 1; i >= 0; i-- {
+		rem[i] = rem[i+1] + abs64(coeff[letters[i]])
+	}
+
+	var search func(i int, partial int64) bool
+	search = func(i int, partial int64) bool {
+		if i == n {
+			return partial == 0
+		}
+		l := letters[i]
+		c := coeff[l]
+		for d := 0; d <= 9; d++ {
+			if used[d] {
+				continue
+			}
+			if d == 0 && leading[l] {
+				continue
+			}
+			next := partial + c*int64(d)
+			// Prune: even assigning 9 to every remaining letter cannot
+			// bring the running total back to zero.
+			if next > 9*rem[i+1] || next < -9*rem[i+1] {
+				continue
+			}
+			used[d] = true
+			digits[i] = d
+			if search(i+1, next) {
+				return true
+			}
+			used[d] = false
+			digits[i] = -1
+		}
+		return false
+	}
+
+	if !search(0, 0) {
+		return nil, fmt.Errorf("no solution for puzzle %q", puzzle)
+	}
+
+	result := make(map[string]int, n)
+	for i, l := range letters {
+		result[string(l)] = digits[i]
+	}
+	return result, nil
+}
+
+func addWord(w string, sign int64, coeff map[rune]int64) {
+	pow := int64(1)
+	for i := len(w) - 1; i >= 0; i-- {
+		coeff[rune(w[i])] += sign * pow
+		pow *= 10
+	}
+}
+
+func isSeparator(r rune) bool {
+	return r == ' ' || r == '+'
+}
+
+func abs64(v int64) int64 {
+	if v < 0 {
+		return -v
+	}
+	return v
+}

@@ -1,0 +1,93 @@
+class Cell:
+    """Base class for reactive cells.
+
+    Keeps track of the compute cells that directly depend on this cell so
+    that a change can be propagated through the dependency graph.
+    """
+
+    def __init__(self):
+        self._dependents = []
+
+    def _add_dependent(self, cell):
+        self._dependents.append(cell)
+
+
+class InputCell(Cell):
+    """A cell whose value is set directly by the user."""
+
+    def __init__(self, initial_value):
+        super().__init__()
+        self._value = initial_value
+
+    @property
+    def value(self):
+        return self._value
+
+    @value.setter
+    def value(self, new_value):
+        self._value = new_value
+        self._recompute_dependents()
+
+    def _recompute_dependents(self):
+        # Collect every compute cell that transitively depends on this input.
+        affected = []
+        affected_set = set()
+        stack = list(self._dependents)
+        while stack:
+            cell = stack.pop()
+            if cell in affected_set:
+                continue
+            affected_set.add(cell)
+            affected.append(cell)
+            stack.extend(cell._dependents)
+
+        # Recompute each affected cell exactly once, and only after all of its
+        # affected compute-cell dependencies have been recomputed. This keeps
+        # the system in a stable state and ensures callbacks fire at most once
+        # per change, reporting the final value.
+        done = set()
+
+        def visit(cell):
+            if cell in done:
+                return
+            done.add(cell)
+            for dependency in cell._inputs:
+                if isinstance(dependency, ComputeCell) and dependency in affected_set:
+                    visit(dependency)
+            cell._recompute()
+
+        for cell in affected:
+            visit(cell)
+
+
+class ComputeCell(Cell):
+    """A cell whose value is computed from its input cells."""
+
+    def __init__(self, inputs, compute_function):
+        super().__init__()
+        self._inputs = inputs
+        self._compute_function = compute_function
+        self._callbacks = []
+        for input_cell in inputs:
+            input_cell._add_dependent(self)
+        self._value = self._compute_function([cell.value for cell in inputs])
+
+    @property
+    def value(self):
+        return self._value
+
+    def _recompute(self):
+        new_value = self._compute_function([cell.value for cell in self._inputs])
+        if new_value != self._value:
+            self._value = new_value
+            for callback in self._callbacks:
+                callback(new_value)
+
+    def add_callback(self, callback):
+        self._callbacks.append(callback)
+
+    def remove_callback(self, callback):
+        try:
+            self._callbacks.remove(callback)
+        except ValueError:
+            pass

@@ -1,0 +1,104 @@
+package markdown
+
+import (
+	"fmt"
+	"strings"
+)
+
+// Render translates a markdown document to HTML.
+//
+// Refactoring notes:
+//
+// The original implementation scanned the document one character at a time
+// while juggling several pieces of state (a header level that doubled as a
+// counter, a "have we seen a non-# character" flag, and a list-opened flag
+// that was only reset on newlines). It is hard to tell what the parser is
+// doing at any point.
+//
+// The rewrite processes the document one line at a time. Each line is
+// unambiguously one of three things:
+//
+//   - a header: a run of 1-6 '#' characters at the start of the line,
+//     rendered as a complete <hN>...</hN> element;
+//   - a list item: a line starting with "* ", rendered inside <ul>;
+//   - plain text: rendered as paragraph content.
+//
+// Emphasis (__bold__ and _italic_) is still translated up front with a
+// simple text replacement, exactly as before.
+func Render(markdown string) string {
+	markdown = renderEmphasis(markdown)
+
+	var html strings.Builder
+	inList := false
+	paraOpen := false
+
+	for _, line := range strings.Split(markdown, "\n") {
+		if strings.HasPrefix(line, "* ") {
+			if !inList {
+				html.WriteString("<ul>")
+				inList = true
+			} else {
+				html.WriteString("</li>") // close the previous item
+			}
+			html.WriteString("<li>" + line[2:])
+			continue
+		}
+
+		if inList {
+			html.WriteString("</li></ul>")
+			inList = false
+		}
+
+		if level, isHeader := headerLevel(line); isHeader {
+			if level > 6 {
+				// More than six hashes is not a header; keep the hashes
+				// as plain paragraph text.
+				html.WriteString("<p>" + line)
+				paraOpen = true
+				continue
+			}
+			text := line[level:]
+			if strings.HasPrefix(text, " ") {
+				text = text[1:] // drop the space after the hashes
+			}
+			html.WriteString(fmt.Sprintf("<h%d>%s</h%d>", level, text, level))
+			continue
+		}
+
+		if !paraOpen {
+			html.WriteString("<p>")
+			paraOpen = true
+		}
+		html.WriteString(line)
+	}
+
+	if inList {
+		html.WriteString("</li></ul>")
+	}
+	if paraOpen {
+		html.WriteString("</p>")
+	}
+
+	return html.String()
+}
+
+// renderEmphasis translates the first "__bold__" pair and the first
+// "_italic_" pair in the text. The double underscores must be replaced
+// before the single ones so that bold markers are not mistaken for
+// italic markers.
+func renderEmphasis(markdown string) string {
+	markdown = strings.Replace(markdown, "__", "<strong>", 1)
+	markdown = strings.Replace(markdown, "__", "</strong>", 1)
+	markdown = strings.Replace(markdown, "_", "<em>", 1)
+	markdown = strings.Replace(markdown, "_", "</em>", 1)
+	return markdown
+}
+
+// headerLevel reports how many '#' characters start the line and whether
+// the line starts with a header at all.
+func headerLevel(line string) (level int, ok bool) {
+	for level < len(line) && line[level] == '#' {
+		level++
+	}
+	return level, level > 0
+}

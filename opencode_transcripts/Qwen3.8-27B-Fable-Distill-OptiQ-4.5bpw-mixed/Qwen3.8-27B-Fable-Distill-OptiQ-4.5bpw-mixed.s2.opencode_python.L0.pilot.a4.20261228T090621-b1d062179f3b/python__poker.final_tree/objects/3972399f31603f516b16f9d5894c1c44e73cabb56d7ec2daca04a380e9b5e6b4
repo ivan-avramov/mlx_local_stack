@@ -1,0 +1,50 @@
+"""Pick the best hand(s) from a list of poker hands."""
+
+RANKS = {
+    "2": 2, "3": 3, "4": 4, "5": 5, "6": 6, "7": 7, "8": 8, "9": 9,
+    "10": 10, "J": 11, "Q": 12, "K": 13, "A": 14,
+}
+
+
+def _score(hand):
+    """Return a tuple that orders poker hands by strength."""
+    cards = hand.split()
+    ranks = sorted((RANKS[card[:-1]] for card in cards), reverse=True)
+    is_flush = len({card[-1] for card in cards}) == 1
+
+    if len(set(ranks)) == 5:
+        # Straight: ace can be high (10-J-Q-K-A) or low (A-2-3-4-5),
+        # but never in the middle (Q-K-A-2-3 is not a straight).
+        if ranks == [14, 5, 4, 3, 2]:
+            return (8 if is_flush else 4, 5)
+        if ranks[0] - ranks[-1] == 4:
+            return (8 if is_flush else 4, ranks[0])
+
+    counts = {}
+    for rank in ranks:
+        counts[rank] = counts.get(rank, 0) + 1
+
+    # Group ranks by count, highest rank first within each group.
+    groups = sorted(counts.items(), key=lambda item: (-item[1], -item[0]))
+    shape = tuple(count for _, count in groups)
+    ordered = tuple(rank for rank, _ in groups)
+
+    if shape == (4, 1):
+        return (7, *ordered)  # four of a kind
+    if shape == (3, 2):
+        return (6, *ordered)  # full house
+    if is_flush:
+        return (5, *ranks)  # flush
+    if shape == (3, 1, 1):
+        return (3, *ordered)  # three of a kind
+    if shape == (2, 2, 1):
+        return (2, *ordered)  # two pair
+    if shape == (2, 1, 1, 1):
+        return (1, *ordered)  # one pair
+    return (0, *ranks)  # high card
+
+
+def best_hands(hands):
+    scored = [(_score(hand), hand) for hand in hands]
+    best = max(score for score, _ in scored)
+    return [hand for score, hand in scored if score == best]

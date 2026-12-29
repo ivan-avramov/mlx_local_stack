@@ -1,0 +1,813 @@
+........................................................................ [ 11%]
+........................................................................ [ 22%]
+...............................FFFFF.F.....F............................ [ 34%]
+........................................................................ [ 45%]
+...........F............................................................ [ 57%]
+........................................................................ [ 68%]
+........................................................................ [ 79%]
+........................................................................ [ 91%]
+..........x............................................                  [100%]
+=================================== FAILURES ===================================
+___ test_the_new_price_holds_wherever_joined_requests_decode_plainly[plain] ____
+
+env = <_pytest.monkeypatch.MonkeyPatch object at 0x129425550>, fake_floor = None
+kind = None, prealloc = 512, plain = True
+
+    @pytest.mark.parametrize(
+        "kind, prealloc, plain",
+        [
+            (None, 512, True),
+            ("mtp", 512, True),
+            ("suffix", 512, True),
+            ("dflash", 512, False),
+            (None, 256, False),  # a floor short of the context: stage 2's price
+        ],
+        ids=["plain", "mtp", "suffix", "dflash", "short floor"],
+    )
+    def test_the_new_price_holds_wherever_joined_requests_decode_plainly(
+        env, fake_floor, kind, prealloc, plain
+    ):
+        """A served MTP predictor never speculates in a batch (``mtp_batched``) and a
+        suffix one never reaches the batch engine: their joins are the repaired
+        ones, so they are priced as such.  DFlash batches, and a floor short of
+        the context, keep stage 2's price."""
+        manager = s1_config.apc.from_env()
+        s1_config._serving(env)
+        env.setenv("KV_PREALLOC_TOKENS", str(prealloc))
+        env.setenv("MAX_KV_SIZE", "512")
+        env.setattr(s1_config.serial, "measure_pinned_floor_bytes", lambda *a, **k: 100)
+        env.setattr(s1_config.serial, "measure_layer_floor_bytes", lambda *a, **k: (7, 64))
+        host = s1_config._host(manager)
+        host.kv_bits, host.kv_quant_scheme = 4, "turboquant"
+        host.draft_kind = kind
+        if kind is not None:
+            host.draft_model = s1_config._drafter(
+                **s1_config.TEXT_DIMS, num_key_value_heads=2, head_dim=16
+            )
+>       pool = generation.ResponseGenerator._build_serial_pool(host)
+               ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+mlx_vlm/tests/test_m87s3_join.py:464: 
+_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ 
+mlx_vlm/server/generation.py:2326: in _build_serial_pool
+    workspace = _apc_serial.serial_step_workspace(
+_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ 
+
+model = namespace(config=namespace(text_config=namespace(hidden_size=64, num_hidden_layers=2, num_attention_heads=4)))
+capacity = 512, prefill_step = 2048, kv_bits = 4, kv_key_bits = None
+kv_value_bits = None, kv_quant_scheme = 'turboquant', tq4_mode = None
+attention_policy = None, host_kernels = False, packed_tile = 3221225472
+
+    def serial_step_workspace(
+        model: Any,
+        capacity: int,
+        prefill_step: int,
+        *,
+        kv_bits: Any = None,
+        kv_key_bits: Any = None,
+        kv_value_bits: Any = None,
+        kv_quant_scheme: Any = None,
+        tq4_mode: Any = None,
+        attention_policy: Any = None,
+        host_kernels: bool = False,
+        packed_tile: tuple = (0, 0),
+    ) -> Optional[SerialStepWorkspace]:
+        """The step workspace bound of the served model, or None when its config
+        lacks a ``WORKSPACE_TEXT_DIMENSIONS`` entry (the served path refuses that
+        at load; a pool built directly with ``workspace=None`` charges none).
+    
+        ``host_kernels``: TurboQuant's Metal kernels do not run (the engine says
+        so), so a packed layout's decode attention takes the host fallback.
+        ``packed_tile``: ``measure_packed_tile`` of the served layout."""
+        config, text = _text_config(model)
+        if missing_text_dimensions(model):
+            return None
+        hidden = _config_int(text, "hidden_size")
+        layers = _config_int(text, "num_hidden_layers")
+        heads = _config_int(text, "num_attention_heads")
+        vocab = _config_int(text, "vocab_size") or _config_int(config, "vocab_size")
+        intermediate = _config_int(text, "intermediate_size")
+        routed = _config_int(text, "moe_intermediate_size")
+        routed *= _config_int(text, "num_experts_per_tok")
+        shared = _config_int(text, "shared_expert_intermediate_size")
+        intermediate = max(intermediate, routed + shared) or 8 * hidden
+        kv_heads = max(
+            _config_int(text, "num_key_value_heads") or heads,
+            _config_int(text, "num_global_key_value_heads"),
+        )
+        head_dim = max(
+            _config_int(text, "head_dim") or -(-hidden // heads),
+            _config_int(text, "global_head_dim"),
+        )
+        lk_heads = _config_int(text, "linear_num_key_heads")
+        lv_heads = _config_int(text, "linear_num_value_heads")
+        lk_dim = _config_int(text, "linear_key_head_dim")
+        lv_dim = _config_int(text, "linear_value_head_dim")
+        conv = _config_int(text, "linear_conv_kernel_dim")
+        projection = max(
+            (2 * heads + 2 * kv_heads) * head_dim,
+            2 * lk_heads * lk_dim + 2 * lv_heads * lv_dim + 2 * lv_heads,
+        )
+        recurrent = delta = conv_state = conv_row = 0
+        if lv_heads and lk_dim and lv_dim:
+            # The fp32 delta state plus the conv window over the q / k / v inputs.
+            conv_width = 2 * lk_heads * lk_dim + lv_heads * lv_dim
+            delta = lv_heads * lk_dim * lv_dim * 4
+            conv_row = conv_width * 4
+            conv_state = max(0, conv - 1) * conv_row
+            recurrent = delta + conv_state
+        recurrent_layers = recurrent_layer_count(text) or 0
+        bits = kv_bits or kv_key_bits or kv_value_bits
+        packed = bool(bits) and str(kv_quant_scheme or "").lower() == "turboquant"
+        policy = getattr(attention_policy, "name", attention_policy)
+        host = packed and bool(host_kernels)
+        # Native layers compute their scores in the activations' dtype; a packed
+        # route that is not known, affine KV and the host codec may not.
+>       known = all(packed_tile) if packed and tq4_mode is None else packed or not bits
+                ^^^^^^^^^^^^^^^^
+E       TypeError: 'int' object is not iterable
+
+mlx_vlm/apc_serial.py:1261: TypeError
+____ test_the_new_price_holds_wherever_joined_requests_decode_plainly[mtp] _____
+
+env = <_pytest.monkeypatch.MonkeyPatch object at 0x129426090>, fake_floor = None
+kind = 'mtp', prealloc = 512, plain = True
+
+    @pytest.mark.parametrize(
+        "kind, prealloc, plain",
+        [
+            (None, 512, True),
+            ("mtp", 512, True),
+            ("suffix", 512, True),
+            ("dflash", 512, False),
+            (None, 256, False),  # a floor short of the context: stage 2's price
+        ],
+        ids=["plain", "mtp", "suffix", "dflash", "short floor"],
+    )
+    def test_the_new_price_holds_wherever_joined_requests_decode_plainly(
+        env, fake_floor, kind, prealloc, plain
+    ):
+        """A served MTP predictor never speculates in a batch (``mtp_batched``) and a
+        suffix one never reaches the batch engine: their joins are the repaired
+        ones, so they are priced as such.  DFlash batches, and a floor short of
+        the context, keep stage 2's price."""
+        manager = s1_config.apc.from_env()
+        s1_config._serving(env)
+        env.setenv("KV_PREALLOC_TOKENS", str(prealloc))
+        env.setenv("MAX_KV_SIZE", "512")
+        env.setattr(s1_config.serial, "measure_pinned_floor_bytes", lambda *a, **k: 100)
+        env.setattr(s1_config.serial, "measure_layer_floor_bytes", lambda *a, **k: (7, 64))
+        host = s1_config._host(manager)
+        host.kv_bits, host.kv_quant_scheme = 4, "turboquant"
+        host.draft_kind = kind
+        if kind is not None:
+            host.draft_model = s1_config._drafter(
+                **s1_config.TEXT_DIMS, num_key_value_heads=2, head_dim=16
+            )
+>       pool = generation.ResponseGenerator._build_serial_pool(host)
+               ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+mlx_vlm/tests/test_m87s3_join.py:464: 
+_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ 
+mlx_vlm/server/generation.py:2326: in _build_serial_pool
+    workspace = _apc_serial.serial_step_workspace(
+_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ 
+
+model = namespace(config=namespace(text_config=namespace(hidden_size=64, num_hidden_layers=2, num_attention_heads=4)))
+capacity = 512, prefill_step = 2048, kv_bits = 4, kv_key_bits = None
+kv_value_bits = None, kv_quant_scheme = 'turboquant', tq4_mode = None
+attention_policy = None, host_kernels = False, packed_tile = 3221225472
+
+    def serial_step_workspace(
+        model: Any,
+        capacity: int,
+        prefill_step: int,
+        *,
+        kv_bits: Any = None,
+        kv_key_bits: Any = None,
+        kv_value_bits: Any = None,
+        kv_quant_scheme: Any = None,
+        tq4_mode: Any = None,
+        attention_policy: Any = None,
+        host_kernels: bool = False,
+        packed_tile: tuple = (0, 0),
+    ) -> Optional[SerialStepWorkspace]:
+        """The step workspace bound of the served model, or None when its config
+        lacks a ``WORKSPACE_TEXT_DIMENSIONS`` entry (the served path refuses that
+        at load; a pool built directly with ``workspace=None`` charges none).
+    
+        ``host_kernels``: TurboQuant's Metal kernels do not run (the engine says
+        so), so a packed layout's decode attention takes the host fallback.
+        ``packed_tile``: ``measure_packed_tile`` of the served layout."""
+        config, text = _text_config(model)
+        if missing_text_dimensions(model):
+            return None
+        hidden = _config_int(text, "hidden_size")
+        layers = _config_int(text, "num_hidden_layers")
+        heads = _config_int(text, "num_attention_heads")
+        vocab = _config_int(text, "vocab_size") or _config_int(config, "vocab_size")
+        intermediate = _config_int(text, "intermediate_size")
+        routed = _config_int(text, "moe_intermediate_size")
+        routed *= _config_int(text, "num_experts_per_tok")
+        shared = _config_int(text, "shared_expert_intermediate_size")
+        intermediate = max(intermediate, routed + shared) or 8 * hidden
+        kv_heads = max(
+            _config_int(text, "num_key_value_heads") or heads,
+            _config_int(text, "num_global_key_value_heads"),
+        )
+        head_dim = max(
+            _config_int(text, "head_dim") or -(-hidden // heads),
+            _config_int(text, "global_head_dim"),
+        )
+        lk_heads = _config_int(text, "linear_num_key_heads")
+        lv_heads = _config_int(text, "linear_num_value_heads")
+        lk_dim = _config_int(text, "linear_key_head_dim")
+        lv_dim = _config_int(text, "linear_value_head_dim")
+        conv = _config_int(text, "linear_conv_kernel_dim")
+        projection = max(
+            (2 * heads + 2 * kv_heads) * head_dim,
+            2 * lk_heads * lk_dim + 2 * lv_heads * lv_dim + 2 * lv_heads,
+        )
+        recurrent = delta = conv_state = conv_row = 0
+        if lv_heads and lk_dim and lv_dim:
+            # The fp32 delta state plus the conv window over the q / k / v inputs.
+            conv_width = 2 * lk_heads * lk_dim + lv_heads * lv_dim
+            delta = lv_heads * lk_dim * lv_dim * 4
+            conv_row = conv_width * 4
+            conv_state = max(0, conv - 1) * conv_row
+            recurrent = delta + conv_state
+        recurrent_layers = recurrent_layer_count(text) or 0
+        bits = kv_bits or kv_key_bits or kv_value_bits
+        packed = bool(bits) and str(kv_quant_scheme or "").lower() == "turboquant"
+        policy = getattr(attention_policy, "name", attention_policy)
+        host = packed and bool(host_kernels)
+        # Native layers compute their scores in the activations' dtype; a packed
+        # route that is not known, affine KV and the host codec may not.
+>       known = all(packed_tile) if packed and tq4_mode is None else packed or not bits
+                ^^^^^^^^^^^^^^^^
+E       TypeError: 'int' object is not iterable
+
+mlx_vlm/apc_serial.py:1261: TypeError
+___ test_the_new_price_holds_wherever_joined_requests_decode_plainly[suffix] ___
+
+env = <_pytest.monkeypatch.MonkeyPatch object at 0x12d5aab40>, fake_floor = None
+kind = 'suffix', prealloc = 512, plain = True
+
+    @pytest.mark.parametrize(
+        "kind, prealloc, plain",
+        [
+            (None, 512, True),
+            ("mtp", 512, True),
+            ("suffix", 512, True),
+            ("dflash", 512, False),
+            (None, 256, False),  # a floor short of the context: stage 2's price
+        ],
+        ids=["plain", "mtp", "suffix", "dflash", "short floor"],
+    )
+    def test_the_new_price_holds_wherever_joined_requests_decode_plainly(
+        env, fake_floor, kind, prealloc, plain
+    ):
+        """A served MTP predictor never speculates in a batch (``mtp_batched``) and a
+        suffix one never reaches the batch engine: their joins are the repaired
+        ones, so they are priced as such.  DFlash batches, and a floor short of
+        the context, keep stage 2's price."""
+        manager = s1_config.apc.from_env()
+        s1_config._serving(env)
+        env.setenv("KV_PREALLOC_TOKENS", str(prealloc))
+        env.setenv("MAX_KV_SIZE", "512")
+        env.setattr(s1_config.serial, "measure_pinned_floor_bytes", lambda *a, **k: 100)
+        env.setattr(s1_config.serial, "measure_layer_floor_bytes", lambda *a, **k: (7, 64))
+        host = s1_config._host(manager)
+        host.kv_bits, host.kv_quant_scheme = 4, "turboquant"
+        host.draft_kind = kind
+        if kind is not None:
+            host.draft_model = s1_config._drafter(
+                **s1_config.TEXT_DIMS, num_key_value_heads=2, head_dim=16
+            )
+>       pool = generation.ResponseGenerator._build_serial_pool(host)
+               ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+mlx_vlm/tests/test_m87s3_join.py:464: 
+_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ 
+mlx_vlm/server/generation.py:2326: in _build_serial_pool
+    workspace = _apc_serial.serial_step_workspace(
+_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ 
+
+model = namespace(config=namespace(text_config=namespace(hidden_size=64, num_hidden_layers=2, num_attention_heads=4)))
+capacity = 512, prefill_step = 2048, kv_bits = 4, kv_key_bits = None
+kv_value_bits = None, kv_quant_scheme = 'turboquant', tq4_mode = None
+attention_policy = None, host_kernels = False, packed_tile = 3221225472
+
+    def serial_step_workspace(
+        model: Any,
+        capacity: int,
+        prefill_step: int,
+        *,
+        kv_bits: Any = None,
+        kv_key_bits: Any = None,
+        kv_value_bits: Any = None,
+        kv_quant_scheme: Any = None,
+        tq4_mode: Any = None,
+        attention_policy: Any = None,
+        host_kernels: bool = False,
+        packed_tile: tuple = (0, 0),
+    ) -> Optional[SerialStepWorkspace]:
+        """The step workspace bound of the served model, or None when its config
+        lacks a ``WORKSPACE_TEXT_DIMENSIONS`` entry (the served path refuses that
+        at load; a pool built directly with ``workspace=None`` charges none).
+    
+        ``host_kernels``: TurboQuant's Metal kernels do not run (the engine says
+        so), so a packed layout's decode attention takes the host fallback.
+        ``packed_tile``: ``measure_packed_tile`` of the served layout."""
+        config, text = _text_config(model)
+        if missing_text_dimensions(model):
+            return None
+        hidden = _config_int(text, "hidden_size")
+        layers = _config_int(text, "num_hidden_layers")
+        heads = _config_int(text, "num_attention_heads")
+        vocab = _config_int(text, "vocab_size") or _config_int(config, "vocab_size")
+        intermediate = _config_int(text, "intermediate_size")
+        routed = _config_int(text, "moe_intermediate_size")
+        routed *= _config_int(text, "num_experts_per_tok")
+        shared = _config_int(text, "shared_expert_intermediate_size")
+        intermediate = max(intermediate, routed + shared) or 8 * hidden
+        kv_heads = max(
+            _config_int(text, "num_key_value_heads") or heads,
+            _config_int(text, "num_global_key_value_heads"),
+        )
+        head_dim = max(
+            _config_int(text, "head_dim") or -(-hidden // heads),
+            _config_int(text, "global_head_dim"),
+        )
+        lk_heads = _config_int(text, "linear_num_key_heads")
+        lv_heads = _config_int(text, "linear_num_value_heads")
+        lk_dim = _config_int(text, "linear_key_head_dim")
+        lv_dim = _config_int(text, "linear_value_head_dim")
+        conv = _config_int(text, "linear_conv_kernel_dim")
+        projection = max(
+            (2 * heads + 2 * kv_heads) * head_dim,
+            2 * lk_heads * lk_dim + 2 * lv_heads * lv_dim + 2 * lv_heads,
+        )
+        recurrent = delta = conv_state = conv_row = 0
+        if lv_heads and lk_dim and lv_dim:
+            # The fp32 delta state plus the conv window over the q / k / v inputs.
+            conv_width = 2 * lk_heads * lk_dim + lv_heads * lv_dim
+            delta = lv_heads * lk_dim * lv_dim * 4
+            conv_row = conv_width * 4
+            conv_state = max(0, conv - 1) * conv_row
+            recurrent = delta + conv_state
+        recurrent_layers = recurrent_layer_count(text) or 0
+        bits = kv_bits or kv_key_bits or kv_value_bits
+        packed = bool(bits) and str(kv_quant_scheme or "").lower() == "turboquant"
+        policy = getattr(attention_policy, "name", attention_policy)
+        host = packed and bool(host_kernels)
+        # Native layers compute their scores in the activations' dtype; a packed
+        # route that is not known, affine KV and the host codec may not.
+>       known = all(packed_tile) if packed and tq4_mode is None else packed or not bits
+                ^^^^^^^^^^^^^^^^
+E       TypeError: 'int' object is not iterable
+
+mlx_vlm/apc_serial.py:1261: TypeError
+___ test_the_new_price_holds_wherever_joined_requests_decode_plainly[dflash] ___
+
+env = <_pytest.monkeypatch.MonkeyPatch object at 0x12d5ab1a0>, fake_floor = None
+kind = 'dflash', prealloc = 512, plain = False
+
+    @pytest.mark.parametrize(
+        "kind, prealloc, plain",
+        [
+            (None, 512, True),
+            ("mtp", 512, True),
+            ("suffix", 512, True),
+            ("dflash", 512, False),
+            (None, 256, False),  # a floor short of the context: stage 2's price
+        ],
+        ids=["plain", "mtp", "suffix", "dflash", "short floor"],
+    )
+    def test_the_new_price_holds_wherever_joined_requests_decode_plainly(
+        env, fake_floor, kind, prealloc, plain
+    ):
+        """A served MTP predictor never speculates in a batch (``mtp_batched``) and a
+        suffix one never reaches the batch engine: their joins are the repaired
+        ones, so they are priced as such.  DFlash batches, and a floor short of
+        the context, keep stage 2's price."""
+        manager = s1_config.apc.from_env()
+        s1_config._serving(env)
+        env.setenv("KV_PREALLOC_TOKENS", str(prealloc))
+        env.setenv("MAX_KV_SIZE", "512")
+        env.setattr(s1_config.serial, "measure_pinned_floor_bytes", lambda *a, **k: 100)
+        env.setattr(s1_config.serial, "measure_layer_floor_bytes", lambda *a, **k: (7, 64))
+        host = s1_config._host(manager)
+        host.kv_bits, host.kv_quant_scheme = 4, "turboquant"
+        host.draft_kind = kind
+        if kind is not None:
+            host.draft_model = s1_config._drafter(
+                **s1_config.TEXT_DIMS, num_key_value_heads=2, head_dim=16
+            )
+>       pool = generation.ResponseGenerator._build_serial_pool(host)
+               ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+mlx_vlm/tests/test_m87s3_join.py:464: 
+_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ 
+mlx_vlm/server/generation.py:2326: in _build_serial_pool
+    workspace = _apc_serial.serial_step_workspace(
+_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ 
+
+model = namespace(config=namespace(text_config=namespace(hidden_size=64, num_hidden_layers=2, num_attention_heads=4)))
+capacity = 512, prefill_step = 2048, kv_bits = 4, kv_key_bits = None
+kv_value_bits = None, kv_quant_scheme = 'turboquant', tq4_mode = None
+attention_policy = None, host_kernels = False, packed_tile = 3221225472
+
+    def serial_step_workspace(
+        model: Any,
+        capacity: int,
+        prefill_step: int,
+        *,
+        kv_bits: Any = None,
+        kv_key_bits: Any = None,
+        kv_value_bits: Any = None,
+        kv_quant_scheme: Any = None,
+        tq4_mode: Any = None,
+        attention_policy: Any = None,
+        host_kernels: bool = False,
+        packed_tile: tuple = (0, 0),
+    ) -> Optional[SerialStepWorkspace]:
+        """The step workspace bound of the served model, or None when its config
+        lacks a ``WORKSPACE_TEXT_DIMENSIONS`` entry (the served path refuses that
+        at load; a pool built directly with ``workspace=None`` charges none).
+    
+        ``host_kernels``: TurboQuant's Metal kernels do not run (the engine says
+        so), so a packed layout's decode attention takes the host fallback.
+        ``packed_tile``: ``measure_packed_tile`` of the served layout."""
+        config, text = _text_config(model)
+        if missing_text_dimensions(model):
+            return None
+        hidden = _config_int(text, "hidden_size")
+        layers = _config_int(text, "num_hidden_layers")
+        heads = _config_int(text, "num_attention_heads")
+        vocab = _config_int(text, "vocab_size") or _config_int(config, "vocab_size")
+        intermediate = _config_int(text, "intermediate_size")
+        routed = _config_int(text, "moe_intermediate_size")
+        routed *= _config_int(text, "num_experts_per_tok")
+        shared = _config_int(text, "shared_expert_intermediate_size")
+        intermediate = max(intermediate, routed + shared) or 8 * hidden
+        kv_heads = max(
+            _config_int(text, "num_key_value_heads") or heads,
+            _config_int(text, "num_global_key_value_heads"),
+        )
+        head_dim = max(
+            _config_int(text, "head_dim") or -(-hidden // heads),
+            _config_int(text, "global_head_dim"),
+        )
+        lk_heads = _config_int(text, "linear_num_key_heads")
+        lv_heads = _config_int(text, "linear_num_value_heads")
+        lk_dim = _config_int(text, "linear_key_head_dim")
+        lv_dim = _config_int(text, "linear_value_head_dim")
+        conv = _config_int(text, "linear_conv_kernel_dim")
+        projection = max(
+            (2 * heads + 2 * kv_heads) * head_dim,
+            2 * lk_heads * lk_dim + 2 * lv_heads * lv_dim + 2 * lv_heads,
+        )
+        recurrent = delta = conv_state = conv_row = 0
+        if lv_heads and lk_dim and lv_dim:
+            # The fp32 delta state plus the conv window over the q / k / v inputs.
+            conv_width = 2 * lk_heads * lk_dim + lv_heads * lv_dim
+            delta = lv_heads * lk_dim * lv_dim * 4
+            conv_row = conv_width * 4
+            conv_state = max(0, conv - 1) * conv_row
+            recurrent = delta + conv_state
+        recurrent_layers = recurrent_layer_count(text) or 0
+        bits = kv_bits or kv_key_bits or kv_value_bits
+        packed = bool(bits) and str(kv_quant_scheme or "").lower() == "turboquant"
+        policy = getattr(attention_policy, "name", attention_policy)
+        host = packed and bool(host_kernels)
+        # Native layers compute their scores in the activations' dtype; a packed
+        # route that is not known, affine KV and the host codec may not.
+>       known = all(packed_tile) if packed and tq4_mode is None else packed or not bits
+                ^^^^^^^^^^^^^^^^
+E       TypeError: 'int' object is not iterable
+
+mlx_vlm/apc_serial.py:1261: TypeError
+_ test_the_new_price_holds_wherever_joined_requests_decode_plainly[short floor] _
+
+env = <_pytest.monkeypatch.MonkeyPatch object at 0x12d875ca0>, fake_floor = None
+kind = None, prealloc = 256, plain = False
+
+    @pytest.mark.parametrize(
+        "kind, prealloc, plain",
+        [
+            (None, 512, True),
+            ("mtp", 512, True),
+            ("suffix", 512, True),
+            ("dflash", 512, False),
+            (None, 256, False),  # a floor short of the context: stage 2's price
+        ],
+        ids=["plain", "mtp", "suffix", "dflash", "short floor"],
+    )
+    def test_the_new_price_holds_wherever_joined_requests_decode_plainly(
+        env, fake_floor, kind, prealloc, plain
+    ):
+        """A served MTP predictor never speculates in a batch (``mtp_batched``) and a
+        suffix one never reaches the batch engine: their joins are the repaired
+        ones, so they are priced as such.  DFlash batches, and a floor short of
+        the context, keep stage 2's price."""
+        manager = s1_config.apc.from_env()
+        s1_config._serving(env)
+        env.setenv("KV_PREALLOC_TOKENS", str(prealloc))
+        env.setenv("MAX_KV_SIZE", "512")
+        env.setattr(s1_config.serial, "measure_pinned_floor_bytes", lambda *a, **k: 100)
+        env.setattr(s1_config.serial, "measure_layer_floor_bytes", lambda *a, **k: (7, 64))
+        host = s1_config._host(manager)
+        host.kv_bits, host.kv_quant_scheme = 4, "turboquant"
+        host.draft_kind = kind
+        if kind is not None:
+            host.draft_model = s1_config._drafter(
+                **s1_config.TEXT_DIMS, num_key_value_heads=2, head_dim=16
+            )
+>       pool = generation.ResponseGenerator._build_serial_pool(host)
+               ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+mlx_vlm/tests/test_m87s3_join.py:464: 
+_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ 
+mlx_vlm/server/generation.py:2326: in _build_serial_pool
+    workspace = _apc_serial.serial_step_workspace(
+_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ 
+
+model = namespace(config=namespace(text_config=namespace(hidden_size=64, num_hidden_layers=2, num_attention_heads=4)))
+capacity = 512, prefill_step = 2048, kv_bits = 4, kv_key_bits = None
+kv_value_bits = None, kv_quant_scheme = 'turboquant', tq4_mode = None
+attention_policy = None, host_kernels = False, packed_tile = 3221225472
+
+    def serial_step_workspace(
+        model: Any,
+        capacity: int,
+        prefill_step: int,
+        *,
+        kv_bits: Any = None,
+        kv_key_bits: Any = None,
+        kv_value_bits: Any = None,
+        kv_quant_scheme: Any = None,
+        tq4_mode: Any = None,
+        attention_policy: Any = None,
+        host_kernels: bool = False,
+        packed_tile: tuple = (0, 0),
+    ) -> Optional[SerialStepWorkspace]:
+        """The step workspace bound of the served model, or None when its config
+        lacks a ``WORKSPACE_TEXT_DIMENSIONS`` entry (the served path refuses that
+        at load; a pool built directly with ``workspace=None`` charges none).
+    
+        ``host_kernels``: TurboQuant's Metal kernels do not run (the engine says
+        so), so a packed layout's decode attention takes the host fallback.
+        ``packed_tile``: ``measure_packed_tile`` of the served layout."""
+        config, text = _text_config(model)
+        if missing_text_dimensions(model):
+            return None
+        hidden = _config_int(text, "hidden_size")
+        layers = _config_int(text, "num_hidden_layers")
+        heads = _config_int(text, "num_attention_heads")
+        vocab = _config_int(text, "vocab_size") or _config_int(config, "vocab_size")
+        intermediate = _config_int(text, "intermediate_size")
+        routed = _config_int(text, "moe_intermediate_size")
+        routed *= _config_int(text, "num_experts_per_tok")
+        shared = _config_int(text, "shared_expert_intermediate_size")
+        intermediate = max(intermediate, routed + shared) or 8 * hidden
+        kv_heads = max(
+            _config_int(text, "num_key_value_heads") or heads,
+            _config_int(text, "num_global_key_value_heads"),
+        )
+        head_dim = max(
+            _config_int(text, "head_dim") or -(-hidden // heads),
+            _config_int(text, "global_head_dim"),
+        )
+        lk_heads = _config_int(text, "linear_num_key_heads")
+        lv_heads = _config_int(text, "linear_num_value_heads")
+        lk_dim = _config_int(text, "linear_key_head_dim")
+        lv_dim = _config_int(text, "linear_value_head_dim")
+        conv = _config_int(text, "linear_conv_kernel_dim")
+        projection = max(
+            (2 * heads + 2 * kv_heads) * head_dim,
+            2 * lk_heads * lk_dim + 2 * lv_heads * lv_dim + 2 * lv_heads,
+        )
+        recurrent = delta = conv_state = conv_row = 0
+        if lv_heads and lk_dim and lv_dim:
+            # The fp32 delta state plus the conv window over the q / k / v inputs.
+            conv_width = 2 * lk_heads * lk_dim + lv_heads * lv_dim
+            delta = lv_heads * lk_dim * lv_dim * 4
+            conv_row = conv_width * 4
+            conv_state = max(0, conv - 1) * conv_row
+            recurrent = delta + conv_state
+        recurrent_layers = recurrent_layer_count(text) or 0
+        bits = kv_bits or kv_key_bits or kv_value_bits
+        packed = bool(bits) and str(kv_quant_scheme or "").lower() == "turboquant"
+        policy = getattr(attention_policy, "name", attention_policy)
+        host = packed and bool(host_kernels)
+        # Native layers compute their scores in the activations' dtype; a packed
+        # route that is not known, affine KV and the host codec may not.
+>       known = all(packed_tile) if packed and tq4_mode is None else packed or not bits
+                ^^^^^^^^^^^^^^^^
+E       TypeError: 'int' object is not iterable
+
+mlx_vlm/apc_serial.py:1261: TypeError
+_____ test_the_price_covers_the_true_peak_of_short_rows_beside_a_wide_one ______
+
+monkeypatch = <_pytest.monkeypatch.MonkeyPatch object at 0x12d8aa1b0>
+device = None
+
+    @_gpu
+    def test_the_price_covers_the_true_peak_of_short_rows_beside_a_wide_one(
+        monkeypatch, device
+    ):
+        """A4 on the real worker and allocator: two short requests join a wide
+        one (7000 of 8192 tokens) and leave before it.  In every interval of the
+        ledger the true peak is within the charges in force; and the price
+        without the decode share (the floor and the larger of one layer and the
+        step workspace) falls short of it at the wide group: the known positive."""
+        deadline = time.monotonic() + _SECONDS
+        finished, short = [], []
+        with _gpu_worker(monkeypatch, 8192, layers=8, head_dim=128, kv_heads=8) as (
+            worker,
+            patch,
+        ):
+            led, pool = worker.worker_admission, worker.worker_admission.pool
+            meter = s2._Meter(worker, patch, _ACTIVE)
+            close, decide = meter.close, led.decide
+            layered = []
+    
+            def closing(edge):
+                if meter.base is not None:  # what the share adds to the charges
+                    plain = [
+                        pool.floor_bytes
+                        + max(pool.layer_floor_bytes, pool.step_workspace(1, c.width))
+                        for c in led.charges
+                    ]
+                    short.append(sum(max(0, c.kv - p) for c, p in zip(led.charges, plain)))
+                close(edge)
+    
+            def deciding(charge, windows=None):
+                layered.append(charge.layered)
+                return decide(charge, windows)
+    
+            meter.close, led.decide = closing, deciding
+            wide = _Row(worker, "W", 7000, 60, finished)
+            s2._until(lambda: wide.tokens >= 3, deadline)
+            rows = [_Row(worker, "S1", 100, 30, finished)]
+            rows.append(_Row(worker, "S2", 150, 20, finished))
+            _ended([wide, *rows], deadline)
+        assert finished[-1] == "W" and layered == [True] * 3
+        assert [d[0] for d in meter.decisions] == ["admit"] * 3
+>       meter.check(pool.floor_bytes, tight=float("inf"))
+
+mlx_vlm/tests/test_m87s3_join.py:633: 
+_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ 
+
+self = <mlx_vlm.tests.test_m87s2_admission._Meter object at 0x12d8767b0>
+floor = 59525376, tight = inf
+
+    def check(self, floor, *, tight):
+        """Every interval's peak within its bound, and one interval within
+        ``tight`` of it (so a bound smaller by that much would fail)."""
+        rows = [r for r in self.rows if r[2] > 0]
+        over = [r for r in rows if r[1] > r[2]]
+>       assert not over, (over[:3], floor)
+E       AssertionError: ([('settle', 82911762, 78276864, 1), ('settle', 82915032, 78276864, 1), ('settle', 82915032, 78276864, 1)], 59525376)
+E       assert not [('settle', 82911762, 78276864, 1), ('settle', 82915032, 78276864, 1), ('settle', 82915032, 78276864, 1)]
+
+mlx_vlm/tests/test_m87s2_admission.py:1084: AssertionError
+----------------------------- Captured stderr call -----------------------------
+SABLE_APC serial_pool max_hot=3 limit_bytes=17179869184 baseline_bytes=1073741824 floor_bytes=59525376 step_workspace_bytes=104278272 drafter_token_bytes=0 warm_budget_bytes=13899118336
+SABLE_APC serial_before_user=0
+SABLE_APC request=12d8a1940 memory {"duplicate_bytes":0,"hot_bytes":0,"hot_count":0,"kv_backings":0,"limit_bytes":1099511627776,"losses":[],"record_count":0,"records":[],"warm_interior_bytes":0,"warm_parked_bytes":0,"window_count":4,"windows":[{"cache_limit":2147483648,"elapsed_s":0.00043487499351613224,"end_active":122570240,"end_cache":0,"fence_failed":false,"kind":"admission","largest_allocated":0,"largest_released":0,"ordinal":0,"outcome":"done","peak":122570240,"reason":null,"resident_bound":2270053888,"start_active":122570240,"start_cache":3749882},{"cache_limit":2147483648,"elapsed_s":0.10034874999837484,"end_active":182080420,"end_cache":822035208,"fence_failed":false,"kind":"prefill","largest_allocated":0,"largest_released":0,"ordinal":1,"outcome":"done","peak":182080420,"reason":null,"resident_bound":2329564068,"start_active":122570240,"start_cache":0},{"cache_limit":2147483648,"elapsed_s":0.4998867079993943,"end_active":122570200,"end_cache":2167177560,"fence_failed":false,"kind":"decode","largest_allocated":0,"largest_released":0,"ordinal":2,"outcome":"done","peak":182080420,"reason":null,"resident_bound":2349257980,"start_active":182080420,"start_cache":822035208},{"cache_limit":2147483648,"elapsed_s":6.316701183095574e-05,"end_active":122570200,"end_cache":2167177560,"fence_failed":false,"kind":"retire","largest_allocated":0,"largest_released":0,"ordinal":3,"outcome":"done","peak":122570200,"reason":null,"resident_bound":2289747760,"start_active":122570200,"start_cache":2167177560}]}
+SABLE_APC request=12d8a11f0 memory {"duplicate_bytes":0,"hot_bytes":0,"hot_count":0,"kv_backings":0,"limit_bytes":1099511627776,"losses":[],"record_count":0,"records":[],"warm_interior_bytes":0,"warm_parked_bytes":0,"window_count":4,"windows":[{"cache_limit":2147483648,"elapsed_s":0.0005147080082679167,"end_active":63027600,"end_cache":0,"fence_failed":false,"kind":"admission","largest_allocated":0,"largest_released":0,"ordinal":0,"outcome":"done","peak":63027600,"reason":null,"resident_bound":2210511248,"start_active":63027600,"start_cache":24452304},{"cache_limit":2147483648,"elapsed_s":0.04743079199397471,"end_active":182122384,"end_cache":5632546,"fence_failed":false,"kind":"prefill","largest_allocated":0,"largest_released":0,"ordinal":1,"outcome":"done","peak":182122384,"reason":null,"resident_bound":2329606032,"start_active":63027600,"start_cache":0},{"cache_limit":2147483648,"elapsed_s":0.6892507500015199,"end_active":63028924,"end_cache":2158595027,"fence_failed":false,"kind":"decode","largest_allocated":0,"largest_released":0,"ordinal":2,"outcome":"done","peak":182122384,"reason":null,"resident_bound":2340717411,"start_active":182122384,"start_cache":5632546},{"cache_limit":2147483648,"elapsed_s":6.545799260493368e-05,"end_active":63028924,"end_cache":2158595027,"fence_failed":false,"kind":"retire","largest_allocated":0,"largest_released":0,"ordinal":3,"outcome":"done","peak":63028924,"reason":null,"resident_bound":2221623951,"start_active":63028924,"start_cache":2158595027}]}
+SABLE_APC request=11174bb90 memory {"duplicate_bytes":0,"hot_bytes":0,"hot_count":0,"kv_backings":0,"limit_bytes":1099511627776,"losses":[],"record_count":0,"records":[],"warm_interior_bytes":0,"warm_parked_bytes":0,"window_count":4,"windows":[{"cache_limit":2147483648,"elapsed_s":0.031764166997163557,"end_active":3565436,"end_cache":0,"fence_failed":false,"kind":"admission","largest_allocated":0,"largest_released":0,"ordinal":0,"outcome":"done","peak":4045100,"reason":null,"resident_bound":2151528748,"start_active":4045100,"start_cache":0},{"cache_limit":2147483648,"elapsed_s":0.39545112500491086,"end_active":63092064,"end_cache":16595064,"fence_failed":false,"kind":"prefill","largest_allocated":0,"largest_released":0,"ordinal":1,"outcome":"done","peak":63092064,"reason":null,"resident_bound":2210575712,"start_active":3565436,"start_cache":0},{"cache_limit":2147483648,"elapsed_s":0.7910426249873126,"end_active":3501272,"end_cache":75333642,"fence_failed":false,"kind":"decode","largest_allocated":0,"largest_released":0,"ordinal":2,"outcome":"done","peak":63092064,"reason":null,"resident_bound":2210575712,"start_active":63092064,"start_cache":16595064},{"cache_limit":2147483648,"elapsed_s":6.600000779144466e-05,"end_active":3501272,"end_cache":75333642,"fence_failed":false,"kind":"retire","largest_allocated":0,"largest_released":0,"ordinal":3,"outcome":"done","peak":3501272,"reason":null,"resident_bound":2150984920,"start_active":3501272,"start_cache":75333642}]}
+SABLE_APC reset=teardown {"losses":[],"status":"cleared"}
+________ test_a_continuation_paused_and_resumed_stays_within_its_charge ________
+
+monkeypatch = <_pytest.monkeypatch.MonkeyPatch object at 0x1294159a0>
+device = None
+
+    @_gpu
+    def test_a_continuation_paused_and_resumed_stays_within_its_charge(monkeypatch, device):
+        """G2: on this layout through the worker, a continuation pauses (its
+        leave goes layer by layer), and resumes into a row running beside it (a
+        join); at every interval of the ledger the true peak is within the
+        charges and the checkpoints held (continuations keep stage 2's price)."""
+        finished = []
+        deadline = time.monotonic() + _SECONDS
+        with _gpu_worker(monkeypatch, 4096, layers=8, head_dim=128, kv_heads=8) as (
+            worker,
+            patch,
+        ):
+            meter = s2._Meter(worker, patch, _ACTIVE)
+            session = sessions.InferenceSession()
+            session.owner = worker
+            paused = s2._Client(worker, "A", 600, finished, session=session, pause_at=40)
+            other = s2._Client(worker, "B", 1500, finished)
+            s2._until(paused.paused.is_set, deadline)
+            s2._until(lambda: worker.worker_admission.paused, deadline)
+            s2._until(lambda: other.tokens >= 400, deadline)
+            paused.resume(finished)
+            _ended([paused, other], deadline)
+            floor = worker.worker_admission.pool.floor_bytes
+        assert [d[0] for d in meter.decisions] == ["admit"] * 3
+        assert {e for e, *_ in meter.rows} >= {"suspend", "resume"}
+>       meter.check(floor, tight=float("inf"))
+
+mlx_vlm/tests/test_m87s3_join.py:868: 
+_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ 
+
+self = <mlx_vlm.tests.test_m87s2_admission._Meter object at 0x129415b20>
+floor = 29772032, tight = inf
+
+    def check(self, floor, *, tight):
+        """Every interval's peak within its bound, and one interval within
+        ``tight`` of it (so a bound smaller by that much would fail)."""
+        rows = [r for r in self.rows if r[2] > 0]
+        over = [r for r in rows if r[1] > r[2]]
+>       assert not over, (over[:3], floor)
+E       AssertionError: ([('settle', 37597208, 37153024, 1)], 29772032)
+E       assert not [('settle', 37597208, 37153024, 1)]
+
+mlx_vlm/tests/test_m87s2_admission.py:1084: AssertionError
+----------------------------- Captured stderr call -----------------------------
+SABLE_APC serial_pool max_hot=3 limit_bytes=17179869184 baseline_bytes=1073741824 floor_bytes=29772032 step_workspace_bytes=104278272 drafter_token_bytes=0 warm_budget_bytes=13928871680
+SABLE_APC serial_before_user=0
+SABLE_APC request=129402810 memory {"duplicate_bytes":0,"hot_bytes":0,"hot_count":0,"kv_backings":0,"limit_bytes":1099511627776,"losses":[],"record_count":0,"records":[],"warm_interior_bytes":0,"warm_parked_bytes":0,"window_count":6,"windows":[{"cache_limit":2147483648,"elapsed_s":0.050498625001637265,"end_active":3513276,"end_cache":0,"fence_failed":false,"kind":"admission","largest_allocated":0,"largest_released":0,"ordinal":0,"outcome":"done","peak":3513276,"reason":null,"resident_bound":2150996924,"start_active":3513276,"start_cache":0},{"cache_limit":2147483648,"elapsed_s":0.02851929099415429,"end_active":63060884,"end_cache":152756,"fence_failed":false,"kind":"prefill","largest_allocated":0,"largest_released":0,"ordinal":1,"outcome":"done","peak":63060884,"reason":null,"resident_bound":2210544532,"start_active":3513276,"start_cache":0},{"cache_limit":2147483648,"elapsed_s":0.1684574170067208,"end_active":46512568,"end_cache":44928830,"fence_failed":false,"kind":"decode","largest_allocated":0,"largest_released":0,"ordinal":2,"outcome":"done","peak":63060884,"reason":null,"resident_bound":2210544532,"start_active":63060884,"start_cache":152756},{"cache_limit":2147483648,"elapsed_s":0.8588063329953002,"end_active":46511320,"end_cache":486094,"fence_failed":false,"kind":"admission","largest_allocated":0,"largest_released":0,"ordinal":3,"outcome":"done","peak":46512568,"reason":null,"resident_bound":2193996216,"start_active":46512568,"start_cache":44928830},{"cache_limit":2147483648,"elapsed_s":2.6798518750001676,"end_active":33286936,"end_cache":16370744,"fence_failed":false,"kind":"decode","largest_allocated":0,"largest_released":0,"ordinal":4,"outcome":"done","peak":46511320,"reason":null,"resident_bound":2193994968,"start_active":46511320,"start_cache":486094},{"cache_limit":2147483648,"elapsed_s":0.00010791700333356857,"end_active":33286936,"end_cache":16370744,"fence_failed":false,"kind":"retire","largest_allocated":0,"largest_released":0,"ordinal":5,"outcome":"done","peak":33286936,"reason":null,"resident_bound":2180770584,"start_active":33286936,"start_cache":16370744}]}
+SABLE_APC request=129401280 memory {"duplicate_bytes":0,"hot_bytes":0,"hot_count":0,"kv_backings":0,"limit_bytes":1099511627776,"losses":[],"record_count":0,"records":[],"warm_interior_bytes":0,"warm_parked_bytes":0,"window_count":4,"windows":[{"cache_limit":2147483648,"elapsed_s":0.00045016699004918337,"end_active":33297560,"end_cache":0,"fence_failed":false,"kind":"admission","largest_allocated":0,"largest_released":0,"ordinal":0,"outcome":"done","peak":33297560,"reason":null,"resident_bound":2180781208,"start_active":33297560,"start_cache":263730},{"cache_limit":2147483648,"elapsed_s":0.02334500000870321,"end_active":63060920,"end_cache":217196,"fence_failed":false,"kind":"prefill","largest_allocated":0,"largest_released":0,"ordinal":1,"outcome":"done","peak":63060920,"reason":null,"resident_bound":2210544568,"start_active":33297560,"start_cache":0},{"cache_limit":2147483648,"elapsed_s":5.102591874994687,"end_active":3513280,"end_cache":0,"fence_failed":false,"kind":"decode","largest_allocated":0,"largest_released":0,"ordinal":2,"outcome":"done","peak":63060920,"reason":null,"resident_bound":2210544568,"start_active":63060920,"start_cache":217196},{"cache_limit":2147483648,"elapsed_s":0.00011637499846983701,"end_active":3513280,"end_cache":0,"fence_failed":false,"kind":"retire","largest_allocated":0,"largest_released":0,"ordinal":3,"outcome":"done","peak":3513280,"reason":null,"resident_bound":2150996928,"start_active":3513280,"start_cache":0}]}
+SABLE_APC reset=teardown {"losses":[],"status":"cleared"}
+___ test_a_limit_between_the_nominal_and_the_actual_floor_refuses_after_load ___
+
+env = <_pytest.monkeypatch.MonkeyPatch object at 0x12d9610a0>
+tiny = Model(
+  (vision_tower): VisionModel(
+    (patch_embed): PatchEmbed(
+      (proj): Conv3d(3, 32, kernel_size=(2, 14, 1...   )
+      (norm): RMSNorm(32, eps=1e-06)
+    )
+    (lm_head): Linear(input_dims=32, output_dims=256, bias=False)
+  )
+)
+
+    def test_a_limit_between_the_nominal_and_the_actual_floor_refuses_after_load(env, tiny):
+        """Sol 7: weights + nominal floor + reserve fits the limit, weights + one
+        actual floor + reserve does not: the after-load check must refuse."""
+        env.setenv("KV_PREALLOC_TOKENS", str(CAPACITY_TOKENS))
+        env.setenv("MAX_KV_SIZE", str(CAPACITY_TOKENS))
+        baseline = 2 << 30
+        nominal = _nominal_floor(tiny, CAPACITY_TOKENS, 4)
+        actual = _actual_floor(tiny, CAPACITY_TOKENS, **TQ4)
+        assert actual > nominal
+        reserve = serial.SERIAL_WORKING_SET_RESERVE_BYTES
+        limit = baseline + reserve + (nominal + actual) // 2
+        env.setenv(serial.MEMORY_LIMIT_ENV, repr(limit / (1 << 30)))
+        env.setattr(mx, "get_active_memory", lambda: baseline)
+        env.setattr(mx, "get_cache_memory", lambda: 0)
+        manager = apc.from_env()
+        host = _host(manager, model=tiny)
+        host.__dict__.update(TQ4, kv_group_size=64)
+        with pytest.raises(serial.APCSerialFeasibilityError) as error:
+            generation.ResponseGenerator._build_serial_pool(host)
+        assert "apc_memory_limit_gb" in str(error.value)
+        assert manager.serial_pool is None
+        # One floor and one prefill chunk's workspace (C462) of headroom more and
+        # the same layout loads.
+        workspace = serial.serial_step_workspace(
+            tiny,
+            CAPACITY_TOKENS,
+            generation.get_prefill_step_size(),
+            kv_bits=4,
+            kv_quant_scheme="turboquant",
+        ).load_bytes()
+        assert workspace > 0
+        raised = limit + actual + workspace
+        env.setenv(serial.MEMORY_LIMIT_ENV, repr(raised / (1 << 30)))
+        pool = generation.ResponseGenerator._build_serial_pool(host)
+        assert pool.floor_bytes >= actual
+>       assert pool.load_workspace_bytes == workspace
+E       assert 3902592 == 4426880
+E        +  where 3902592 = <mlx_vlm.apc_serial.SerialSlotPool object at 0x12d56c9b0>.load_workspace_bytes
+
+mlx_vlm/tests/test_m87s1_config.py:475: AssertionError
+----------------------------- Captured stderr call -----------------------------
+SABLE_APC serial_pool max_hot=2 limit_bytes=4299431984 baseline_bytes=2147483648 floor_bytes=19744 step_workspace_bytes=3902592 drafter_token_bytes=0 warm_budget_bytes=4444944
+------------------------------ Captured log call -------------------------------
+INFO     mlx_vlm.apc:apc.py:5591 Serial APC: batched-only inputs left alone: APC_NUM_BLOCKS, APC_MAX_POOL_TENSORS, APC_LAYER_MAJOR_MEMORY_MIN_TOKENS, apc_num_blocks
+INFO     mlx_vlm.apc:apc.py:5640 APC enabled (block_size=16, num_blocks=2048, hash=fast, disk=False)
+=============================== warnings summary ===============================
+<frozen importlib._bootstrap>:488
+  <frozen importlib._bootstrap>:488: DeprecationWarning: builtin type SwigPyPacked has no __module__ attribute
+
+<frozen importlib._bootstrap>:488
+  <frozen importlib._bootstrap>:488: DeprecationWarning: builtin type SwigPyObject has no __module__ attribute
+
+-- Docs: https://docs.pytest.org/en/stable/how-to/capture-warnings.html
+=========================== short test summary info ============================
+FAILED mlx_vlm/tests/test_m87s3_join.py::test_the_new_price_holds_wherever_joined_requests_decode_plainly[plain]
+FAILED mlx_vlm/tests/test_m87s3_join.py::test_the_new_price_holds_wherever_joined_requests_decode_plainly[mtp]
+FAILED mlx_vlm/tests/test_m87s3_join.py::test_the_new_price_holds_wherever_joined_requests_decode_plainly[suffix]
+FAILED mlx_vlm/tests/test_m87s3_join.py::test_the_new_price_holds_wherever_joined_requests_decode_plainly[dflash]
+FAILED mlx_vlm/tests/test_m87s3_join.py::test_the_new_price_holds_wherever_joined_requests_decode_plainly[short floor]
+FAILED mlx_vlm/tests/test_m87s3_join.py::test_the_price_covers_the_true_peak_of_short_rows_beside_a_wide_one
+FAILED mlx_vlm/tests/test_m87s3_join.py::test_a_continuation_paused_and_resumed_stays_within_its_charge
+FAILED mlx_vlm/tests/test_m87s1_config.py::test_a_limit_between_the_nominal_and_the_actual_floor_refuses_after_load
+8 failed, 622 passed, 9 deselected, 1 xfailed, 2 warnings in 36.64s
+sys:1: DeprecationWarning: builtin type swigvarlink has no __module__ attribute

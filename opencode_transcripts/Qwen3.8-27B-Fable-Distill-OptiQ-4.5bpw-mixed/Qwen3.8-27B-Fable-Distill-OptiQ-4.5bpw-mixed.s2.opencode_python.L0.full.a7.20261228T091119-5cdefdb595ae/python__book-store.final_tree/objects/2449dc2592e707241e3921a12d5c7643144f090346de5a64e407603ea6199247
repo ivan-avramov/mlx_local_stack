@@ -1,0 +1,21 @@
+# Price (in cents) of a group of k books, all different titles.
+GROUP_PRICES = {1: 800, 2: 1520, 3: 2160, 4: 2560, 5: 3000}
+
+
+def total(basket):
+    counts = sorted((basket.count(title) for title in range(1, 6)), reverse=True)
+    counts.append(0)
+
+    # groups[k] = number of groups of k books (k = 1..5).
+    # Taking one copy of each title that still has stock, repeatedly,
+    # yields this group-size breakdown.
+    groups = [counts[i] - counts[i + 1] for i in range(5)]
+
+    # Two groups of four (20% off each) beat one group of five plus one
+    # group of three, so trade them whenever possible.
+    swap = min(groups[2], groups[4])
+    groups[2] -= swap
+    groups[4] -= swap
+    groups[3] += 2 * swap
+
+    return sum(groups[k - 1] * GROUP_PRICES[k] for k in range(1, 6))

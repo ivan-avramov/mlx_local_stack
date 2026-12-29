@@ -1,0 +1,132 @@
+package bowling
+
+import "errors"
+
+var (
+	errNegativeRoll    = errors.New("Negative roll is invalid")
+	errPinCountExceeds = errors.New("Pin count exceeds pins on the lane")
+	errGameOver        = errors.New("Cannot roll after game is over")
+	errIncompleteGame  = errors.New("Score cannot be taken until the end of the game")
+)
+
+// Game keeps track of the rolls of a bowling game.
+type Game struct {
+	rolls []int
+
+	frame        int // current frame, 0-9; 10 means the game is over
+	pinsDown     int // pins knocked down in the current frame (frames 0-8)
+	rollsInFrame int // rolls made in the current frame (frames 0-8)
+
+	// tenthRolls holds the rolls made in the 10th frame (up to three,
+	// including any bonus rolls).
+	tenthRolls []int
+}
+
+func NewGame() *Game {
+	return &Game{}
+}
+
+// complete reports whether the game has finished, including any
+// bonus rolls required by the 10th frame.
+func (g *Game) complete() bool {
+	if g.frame < 10 {
+		return false
+	}
+	n := len(g.tenthRolls)
+	if n == 3 {
+		return true
+	}
+	return n == 2 && !g.tenthFrameEarnedBonus()
+}
+
+// tenthFrameEarnedBonus reports whether the 10th frame earned a bonus
+// roll, i.e. the first roll was a strike or the first two rolls made a
+// spare. Requires at least two tenth-frame rolls.
+func (g *Game) tenthFrameEarnedBonus() bool {
+	r := g.tenthRolls
+	return r[0] == 10 || r[0]+r[1] == 10
+}
+
+func (g *Game) Roll(pins int) error {
+	if pins < 0 {
+		return errNegativeRoll
+	}
+	if pins > 10 {
+		return errPinCountExceeds
+	}
+
+	if g.frame < 9 {
+		if g.pinsDown+pins > 10 {
+			return errPinCountExceeds
+		}
+		g.rolls = append(g.rolls, pins)
+		g.pinsDown += pins
+		g.rollsInFrame++
+		if g.pinsDown == 10 || g.rollsInFrame == 2 {
+			g.frame++
+			g.pinsDown = 0
+			g.rollsInFrame = 0
+		}
+		return nil
+	}
+
+	// 10th frame.
+	n := len(g.tenthRolls)
+	switch n {
+	case 0:
+		// First roll of the 10th frame.
+	case 1:
+		// Second roll: if the first roll was not a strike, the two
+		// rolls together cannot exceed 10 pins.
+		if g.tenthRolls[0] != 10 && g.tenthRolls[0]+pins > 10 {
+			return errPinCountExceeds
+		}
+	case 2:
+		// Third roll: only allowed if the 10th frame earned a bonus
+		// roll. If the first roll was a strike but the second was not,
+		// the last two rolls together cannot exceed 10 pins.
+		if !g.tenthFrameEarnedBonus() {
+			return errGameOver
+		}
+		if g.tenthRolls[0] == 10 && g.tenthRolls[1] != 10 && g.tenthRolls[1]+pins > 10 {
+			return errPinCountExceeds
+		}
+	default:
+		return errGameOver
+	}
+
+	g.tenthRolls = append(g.tenthRolls, pins)
+	g.rolls = append(g.rolls, pins)
+
+	// The 10th frame completes after a strike or after two rolls.
+	if n >= 1 || pins == 10 {
+		g.frame = 10
+	}
+	return nil
+}
+
+func (g *Game) Score() (int, error) {
+	if !g.complete() {
+		return 0, errIncompleteGame
+	}
+
+	score := 0
+	i := 0
+	for frame := 0; frame < 10; frame++ {
+		switch {
+		case g.rolls[i] == 10:
+			// Strike: 10 plus the next two rolls.
+			score += 10 + g.rolls[i+1] + g.rolls[i+2]
+			i++
+		case g.rolls[i]+g.rolls[i+1] == 10:
+			// Spare: 10 plus the next roll.
+			score += 10 + g.rolls[i+2]
+			i += 2
+		default:
+			// Open frame.
+			score += g.rolls[i] + g.rolls[i+1]
+			i += 2
+		}
+	}
+	return score, nil
+}

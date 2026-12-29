@@ -1,0 +1,34 @@
+def can_chain(dominoes):
+    """Return a closed chain using every domino exactly once, or None.
+
+    A chain is valid when the right half of each stone matches the left
+    half of the next stone, and the ends of the first and last stone
+    match each other.
+    """
+    if not dominoes:
+        return []
+
+    def search(remaining, current_end, start, chain):
+        if not remaining:
+            return chain if current_end == start else None
+        for i, (a, b) in enumerate(remaining):
+            rest = remaining[:i] + remaining[i + 1:]
+            if a == current_end:
+                result = search(rest, b, start, chain + [(a, b)])
+                if result is not None:
+                    return result
+            if b == current_end:
+                result = search(rest, a, start, chain + [(b, a)])
+                if result is not None:
+                    return result
+        return None
+
+    for i, (a, b) in enumerate(dominoes):
+        rest = dominoes[:i] + dominoes[i + 1:]
+        result = search(rest, b, a, [(a, b)])
+        if result is not None:
+            return result
+        result = search(rest, a, b, [(b, a)])
+        if result is not None:
+            return result
+    return None

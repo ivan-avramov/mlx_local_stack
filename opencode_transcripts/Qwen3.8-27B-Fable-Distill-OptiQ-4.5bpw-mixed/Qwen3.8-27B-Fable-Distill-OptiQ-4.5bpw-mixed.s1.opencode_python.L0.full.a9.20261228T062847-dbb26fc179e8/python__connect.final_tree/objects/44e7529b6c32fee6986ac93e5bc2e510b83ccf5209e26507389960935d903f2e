@@ -1,0 +1,45 @@
+class ConnectGame:
+    def __init__(self, board):
+        self._rows = [line.strip().split() for line in board.strip().splitlines()]
+
+    def get_winner(self):
+        rows = self._rows
+        if not rows:
+            return ""
+        height = len(rows)
+        width = len(rows[0])
+
+        # Player X connects the left side (column 0) to the right side.
+        # Player O connects the top side (row 0) to the bottom side.
+        for player, start, goal in (("X", 0, width - 1), ("O", 0, height - 1)):
+            if player == "X":
+                seeds = [(r, 0) for r in range(height) if rows[r][0] == "X"]
+                reached = lambda r, c: c == width - 1
+            else:
+                seeds = [(0, c) for c in range(width) if rows[0][c] == "O"]
+                reached = lambda r, c: r == height - 1
+            if self._reaches(rows, player, seeds, reached, height, width):
+                return player
+        return ""
+
+    def _reaches(self, rows, player, seeds, reached, height, width):
+        seen = set(seeds)
+        stack = list(seeds)
+        while stack:
+            r, c = stack.pop()
+            if reached(r, c):
+                return True
+            # Hexagonal adjacency in the skewed representation: each row is
+            # shifted one cell to the right, so the row above contributes
+            # (r-1, c) and (r-1, c+1), the row below (r+1, c-1) and (r+1, c).
+            for dr, dc in ((-1, 0), (-1, 1), (0, -1), (0, 1), (1, -1), (1, 0)):
+                nr, nc = r + dr, c + dc
+                if (
+                    0 <= nr < height
+                    and 0 <= nc < width
+                    and (nr, nc) not in seen
+                    and rows[nr][nc] == player
+                ):
+                    seen.add((nr, nc))
+                    stack.append((nr, nc))
+        return False

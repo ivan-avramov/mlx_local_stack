@@ -1,0 +1,83 @@
+package connect
+
+// ResultOf computes the winner of a Hex / Polygon game.
+//
+// The board is given as a slice of strings. Each character is one hexagonal
+// field: 'X', 'O' or '.' (empty). The visual representation is a parallelogram
+// that is slanted for readability; the spaces used to draw that slant are
+// stripped by the caller, so the board arrives as a rectangular grid.
+//
+// Player 'O' connects the top edge to the bottom edge.
+// Player 'X' connects the left edge to the right edge.
+func ResultOf(lines []string) (string, error) {
+	if len(lines) == 0 {
+		return "", nil
+	}
+
+	rows := len(lines)
+	cols := len(lines[0])
+
+	// A hexagonal field at (r, c) touches six neighbours. Because every row is
+	// slanted by half a field to the right, the fields above sit at columns
+	// c and c+1 while the fields below sit at columns c-1 and c.
+	neighbors := [][2]int{
+		{0, -1}, {0, 1},
+		{-1, 0}, {-1, 1},
+		{1, -1}, {1, 0},
+	}
+
+	// connected reports whether player p has a chain of fields joining
+	// startEdge to endEdge. startEdge/endEdge are booleans selecting which
+	// pair of opposite sides of the parallelogram count as the two goals.
+	connected := func(p rune, startTop, startLeft bool) bool {
+		visited := make([][]bool, rows)
+		for i := range visited {
+			visited[i] = make([]bool, cols)
+		}
+
+		queue := make([][2]int, 0, rows*cols)
+		for r := 0; r < rows; r++ {
+			for c := 0; c < cols; c++ {
+				if rune(lines[r][c]) != p {
+					continue
+				}
+				if (startTop && r == 0) || (startLeft && c == 0) {
+					queue = append(queue, [2]int{r, c})
+					visited[r][c] = true
+				}
+			}
+		}
+
+		for len(queue) > 0 {
+			cur := queue[0]
+			queue = queue[1:]
+			r, c := cur[0], cur[1]
+
+			// The goal is the opposite side of the starting side.
+			if (startTop && r == rows-1) || (startLeft && c == cols-1) {
+				return true
+			}
+
+			for _, d := range neighbors {
+				nr, nc := r+d[0], c+d[1]
+				if nr < 0 || nr >= rows || nc < 0 || nc >= cols {
+					continue
+				}
+				if visited[nr][nc] || rune(lines[nr][nc]) != p {
+					continue
+				}
+				visited[nr][nc] = true
+				queue = append(queue, [2]int{nr, nc})
+			}
+		}
+		return false
+	}
+
+	if connected('O', true, false) {
+		return "O", nil
+	}
+	if connected('X', false, true) {
+		return "X", nil
+	}
+	return "", nil
+}

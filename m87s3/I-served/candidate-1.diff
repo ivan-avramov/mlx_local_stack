@@ -1,0 +1,2690 @@
+diff --git a/benchmark/bench/m87_s2_served.py b/benchmark/bench/m87_s2_served.py
+index b3eb44d15..e3df096c6 100644
+--- a/benchmark/bench/m87_s2_served.py
++++ b/benchmark/bench/m87_s2_served.py
+@@ -23,6 +23,14 @@ record helpers unchanged.
+ Exit codes. freeze / freeze-capacity: 0 written, 2 refused. run: 0 recorded; 2 refused before launch; 1 aborted after
+ launch (transport, ownership, a changed worker): <out>.aborted.json, never graded. compare / witness-verdict / capacity: 0 PASS, 3 FAIL,
+ 4 VOID, 2 refused (records inconsistent); capacity: 1 aborted on an ownership fault, 3 on a transport error (a check).
++
++M87 stage 3 (part D 2 of `docs/specs/s46-m87-s3-certify.md`): all five served chat models. A text-only model
++(`TEXT_ONLY_MODELS`) freezes a schedule without the media cases; what does not apply (those kinds and the `old`
++swapped-picture control, shown on the vision models) is written into the schedule (`not_applicable`) and named in the
++verdict. The other models' schedules are byte-identical to stage 2's. `compare` counts apart compared warm, compared cold
++only and listed, and a listed answer must still pass its own check (planted code, picture, the tool called with its
++arguments). `witness-verdict` counts how the reused rows had been written (`rows_below_written_by`: prefill, replay,
++decode = generated) and names every request that reused a generated row.
+ """
+ from __future__ import annotations
+ 
+@@ -51,8 +59,12 @@ from bench.s34_carry_over import Refused, Transport, canon, portable, scrub, sha
+ 
+ SCRIPT_SHA256 = sha256_bytes(Path(__file__).read_bytes())
+ Abort = W.Abort
+-MODELS = ("Qwen3.8-27B-Fable-Distill-OptiQ-4.5bpw-mixed", "Ornith-1.0-35B-mlx-uniform-4bit")
++MODELS = ("Qwen3.8-27B-Fable-Distill-OptiQ-4.5bpw-mixed", "Ornith-1.0-35B-mlx-uniform-4bit",
++          "NVIDIA-Nemotron-3.5-Lightning-30B-A3B-4bit", "Qwen3.8-27B-mlx-uniform-4bit", "Qwen3.6-27B-Opus-Distill-OptiQ-4bit")
+ CAP_MODEL = MODELS[0]
++TEXT_ONLY_MODELS = ("NVIDIA-Nemotron-3.5-Lightning-30B-A3B-4bit",)       # reads text only (no vision capability)
++MEDIA_KINDS = ("image_think", "image_nothink", "image_swap", "video")
++TEXT_ONLY_CONTROLS = ("old: the swapped-picture known positive (image_swap); shown on the vision models",)
+ ARMS = ("legacy", "apc", "apc-cold", "old")
+ APC_ARMS = ("apc", "apc-cold")
+ DEFAULT_PINS = {"legacy": {"vlm": "c522fa28", "serve": "370edb4"}, "old": {"vlm": "24232dcb", "serve": "370edb4"}}
+@@ -230,10 +242,13 @@ def R(case, chat, turn, msgs, expect=(), *, cid=True, tools=None, think=True, ca
+                            and marker(case, chat) in msgs[-1]["content"]}
+ 
+ 
+-def build_cases(cross_words: tuple = (0, 0)) -> list:
++def build_cases(cross_words: tuple = (0, 0), text_only: bool = False) -> list:
+     """The case table, in send order (each case runs on a fresh cache). `expect_from`: the candidate boundaries the
+     request may continue from -- (`kept_end`, rid), (`prompt_end`, rid), (`anchor`, rid, k = before rid's k-th user
+-    turn); none: cold. Freeze resolves the largest usable one into a position."""
++    turn); none: cold. Freeze resolves the largest usable one into a position. `text_only` (stage 3): without the
++    MEDIA_KINDS cases, the rest unchanged."""
++    if text_only:
++        return [r for r in build_cases(cross_words) if r["kind"] not in MEDIA_KINDS]
+     rq = []
+     # two chats alternating (served replies carried)
+     a1, b1 = [sys_msg(1, 300), passage("alt", "A", 11, 1800)], [sys_msg(2, 300), passage("alt", "B", 12, 1800)]
+@@ -560,11 +575,13 @@ def size_crossing(render, media_sha) -> tuple:
+ 
+ 
+ def build_schedule(model: str, render, sampling: dict, tokenizer_facts: dict) -> tuple[dict, dict]:
+-    files = {n: media_bytes(n) for n in MEDIA}
++    text_only = model in TEXT_ONLY_MODELS
++    files = {} if text_only else {n: media_bytes(n) for n in MEDIA}
+     msha = {n: sha256_bytes(b) for n, b in files.items()}
+-    rq = build_cases(size_crossing(render, msha))
++    cw = size_crossing(render, msha)
++    rq = build_cases(cw, True) if text_only else build_cases(cw)
+     by = {r["rid"]: r for r in rq}
+-    if len(by) != len(rq) or [k for k in CASE_KINDS if k not in {r["kind"] for r in rq}]:
++    if len(by) != len(rq) or [k for k in applicable_kinds(text_only) if k not in {r["kind"] for r in rq}]:
+         raise Refused("case table: duplicate request ids or a missing case kind")
+     for r in rq:
+         r["expect"] = resolve(r, by, render, msha)
+@@ -576,17 +593,27 @@ def build_schedule(model: str, render, sampling: dict, tokenizer_facts: dict) ->
+     doc = {"schema": SCHEMA_SCHEDULE, "model": model, "instrument": "bench.m87_s2_served", "tol": TOL,
+            "cold_slack": COLD_SLACK, "gate_t": GATE_T, "max_tokens": MAX_TOKENS, "sampling": sampling, "min_read": 1,
+            "tokenizer": tokenizer_facts, "media": {n: {"sha256": msha[n], "kind": MEDIA[n][0], "colour": MEDIA[n][1],
+-                                                       "shape": MEDIA[n][2], "bytes": len(files[n])} for n in MEDIA},
++                                                       "shape": MEDIA[n][2], "bytes": len(files[n])} for n in files},
+            "rule": "expected start = the largest of the options' positions (none: cold), at most prompt_tokens - "
+                    "min_read (a request always reads at least one token); a window [position - tol, position]. A "
+                    "kept_end option holds two positions: `at` when the arm's recorded answer of the source is, byte "
+                    "for byte, `carries` (null: the arm's own answer, carried) and no tool call, else `prompt_end`. "
+                    "Modes: `abs` a token position; `from_end` the served prompt_tokens - k (media or a carried reply "
+                    "before it: the worker's own counts); `src_end` the source's served prompt_tokens - k",
++           **({"not_applicable": not_applicable(model)} if text_only else {}),
+            "requests": rq}
+     return doc, files
+ 
+ 
++def applicable_kinds(text_only: bool) -> list:
++    return [k for k in CASE_KINDS if not (text_only and k in MEDIA_KINDS)]
++
++
++def not_applicable(model: str) -> dict:
++    """Stage 3: what does not apply to a text-only model, written into its schedule before the run."""
++    return {"why": f"{model} reads text only", "kinds": list(MEDIA_KINDS), "controls": list(TEXT_ONLY_CONTROLS)}
++
++
+ def table_markdown(doc: dict) -> str:
+     lines = [f"# M87 stage 2 parity schedule: {doc['model']}", "",
+              f"Expected start of every `apc` request (tolerance {doc['tol']} tokens below the position).", "",
+@@ -616,6 +643,10 @@ def cmd_freeze(a, render=None, sampling=None) -> int:
+         if render is None:
+             reg = Path(a.registry or paths.repo_root() / W.REGISTRY)
+             _, entry = registry_model(reg, a.model)
++            vision = "vision" in ((entry.get("presentation") or {}).get("capabilities") or [])
++            if vision == (a.model in TEXT_ONLY_MODELS):       # stage 3: the schedule's media follow the registry
++                raise Refused(f"{a.model}: registry capabilities {'carry' if vision else 'lack'} vision, the instrument "
++                              f"freezes it {'text-only' if vision else 'with media'}: they must agree")
+             tok = s34.load_tokenizer(entry["hf_path"], getattr(a, "tokenizer_factory", None))
+             facts = s34.tokenizer_facts(tok, entry["hf_path"])
+             facts.pop("name_or_path", None)
+@@ -1183,6 +1214,26 @@ def strip_ids(calls: list) -> list:
+             for c in calls or []]
+ 
+ 
++TOOL_ASKED = {"name": "get_weather", "arguments": {"city": "Paris"}}     # what TOOL_USER asks for
++
++
++def asks_tool(r: dict) -> bool:
++    """The request whose user turn asks for the call (the tool case's first turn)."""
++    return r["kind"] == "tool" and r["turn"] == "1"
++
++
++def called_as_asked(reply: dict) -> bool:
++    for c in strip_ids((reply or {}).get("tool_calls")):
++        try:
++            args = json.loads(c["arguments"]) if isinstance(c["arguments"], str) else c["arguments"]
++        except ValueError:
++            continue
++        if c["name"] == TOOL_ASKED["name"] and isinstance(args, dict) and \
++                TOOL_ASKED["arguments"]["city"].lower() in str(args.get("city", "")).lower():    # "Paris, France" too
++            return True
++    return False
++
++
+ def record_problems(rec: dict, arm: str, sdoc: dict, ssha: str, witnessed: bool = False) -> list:
+     p = []
+     if rec.get("schema") != SCHEMA_ARM or rec.get("arm") != arm:
+@@ -1229,6 +1280,7 @@ def compare(recs: dict, sdoc: dict, ssha: str) -> dict:
+         if skipped:
+             out("VOID", f"{rid}: not sent on {skipped} ({by[skipped[0]][rid]['skipped']}): kind {r['kind']} is not "
+                         f"measured", "skipped", line)
++            line["class"] = "skipped"
+             continue
+         if r["cancel"]:
+             bad = [a for a in ("legacy",) + APC_ARMS if a in by and   # a true mid-stream close, never an early end
+@@ -1237,6 +1289,7 @@ def compare(recs: dict, sdoc: dict, ssha: str) -> dict:
+                 out("VOID", f"{rid}: the stream was not cut mid-stream on {bad}: the cancel kind is not measured",
+                     "cancel VOID", line)
+             line["results"].append("cancelled: listed")
++            line["class"] = "listed"
+             continue
+         p, c = ar["prompt_tokens"], ar["cached_tokens"]
+         lo, hi, o, spec = start_window(r, A, p)
+@@ -1272,13 +1325,17 @@ def compare(recs: dict, sdoc: dict, ssha: str) -> dict:
+                 compared[r["kind"]] += 1
+                 warm[r["kind"]] += c > 0
+                 line["results"].append("compared equal")
++                line["class"] = "compared_warm" if c > 0 else "compared_cold_only"
+             elif cuts:
+                 line["results"].append(f"listed: answers differ, other prefill partition (extra cuts {cuts})")
++                line["class"] = "listed"
+             else:
+                 out("FAIL", f"{rid}: equal start {c} and history, different answers "
+                             f"({[k for k in li if li[k] != ai.get(k)]})", "equality FAIL", line)
++                line["class"] = "differs"
+         else:
+             line["results"].append("listed")
++            line["class"] = "listed"
+         # 4. answers: media, own codes, another chat's codes; the cold control
+         for arm in ("legacy",) + APC_ARMS:
+             x = (by.get(arm) or {}).get(rid)
+@@ -1304,6 +1361,11 @@ def compare(recs: dict, sdoc: dict, ssha: str) -> dict:
+             has = cold is not None and r["fact"] in (cold["reply"].get("content") or "")
+             out("FAIL" if has else "VOID", f"{rid} apc: the answer lacks its own planted code {r['fact']}"
+                 + (" which apc-cold gives" if has else " (apc-cold lacks it too)"), "planted code", line)
++        if asks_tool(r) and not called_as_asked(ar["reply"]):     # stage 3: listed or compared, its own check
++            has = called_as_asked(lr["reply"])                    # the reference arm makes it: APC changed it
++            out("FAIL" if has else "VOID", f"{rid} apc: no {TOOL_ASKED['name']} call with {TOOL_ASKED['arguments']} "
++                f"(calls {strip_ids(ar['reply'].get('tool_calls'))})"
++                + (" which legacy makes" if has else " (legacy does not make it either)"), "tool call", line)
+         if cold is not None:
+             if cold["input_sha256"] == ar["input_sha256"]:
+                 line["first_diff_vs_cold"] = first_diff(ar["reply"], cold["reply"])
+@@ -1321,12 +1383,15 @@ def compare(recs: dict, sdoc: dict, ssha: str) -> dict:
+                          f"positive did not fire, or no `old` record: the media check proves nothing)")
+     if C is None:
+         voids.append("no `apc-cold` record: the cold control is missing")
+-    missing = [k for k, n in compared.items() if n == 0 and k not in forgot]
++    na = sdoc.get("not_applicable")              # stage 3: a text-only schedule names what does not apply
++    missing = [k for k, n in compared.items() if n == 0 and k not in forgot and not (na and k in na["kinds"])]
+     if missing:
+         voids.append(f"case kinds without a compared pair: {missing}")
+     verdict = "FAIL" if fails else "VOID" if voids else "PASS"
++    counts = {k: sum(1 for ln in table if ln.get("class") == k)
++              for k in ("compared_warm", "compared_cold_only", "listed", "differs", "skipped")}
+     return {"schema": SCHEMA_VERDICT, "verdict": verdict, "schedule_sha256": ssha, "model": sdoc["model"],
+-            "fails": fails, "voids": voids, "compared_per_kind": compared,
++            "fails": fails, "voids": voids, "counts": counts, "not_applicable": na, "compared_per_kind": compared,
+             "no_pair_kinds": [k for k in CASE_KINDS if k in forgot and not compared[k]],
+             "cold_only_kinds": [k for k in CASE_KINDS if compared[k] and not warm[k]], "reuse_coverage": reuse,
+             "table": table, "records": {arm: {k: rec.get(k) for k in ("schedule_sha256", "registry_sha256", "instrument_sha256",
+@@ -1371,6 +1436,9 @@ def cmd_compare(a) -> int:
+     for ln in v["table"]:
+         print(f"| {ln['rid']} | {ln['kind']} | {ln.get('expected', '-')} | {ln.get('got', '-')} | {ln.get('window', '-')} | "
+               f"{'; '.join(ln['results'])} |")
++    print(f"counts: {v['counts']}" + (f"; not applicable ({v['not_applicable']['why']}): kinds "
++                                      f"{v['not_applicable']['kinds']}, controls {v['not_applicable']['controls']}"
++                                      if v.get("not_applicable") else ""))
+     print(f"{v['verdict']}: {len(v['fails'])} FAIL, {len(v['voids'])} VOID")
+     return VERDICT_RC[v["verdict"]]
+ 
+@@ -1395,6 +1463,7 @@ def witness_verdict(pairs: list, sdoc: dict, ssha: str) -> dict:
+     not occur, or another start / answer without a differing row: VOID, named."""
+     by = {r["rid"]: r for r in sdoc["requests"]}
+     fails, voids, table, ways, fired, costs = [], [], [], set(), set(), []
++    written, generated = {"prefill": 0, "replay": 0, "decode": 0}, []
+     for wrec, twin in pairs:
+         tag, twins = f"max_hot {wrec['args'].get('apc_max_hot')}", {x["rid"]: x for x in twin["rows"]}
+         bad_cases = set()
+@@ -1428,8 +1497,14 @@ def witness_verdict(pairs: list, sdoc: dict, ssha: str) -> dict:
+                 ways |= set(c.get("ways") or [])
+                 fired |= {k for k, v in (c.get("positives") or {}).items() if v is True}
+                 costs.append((c.get("boundary"), c.get("witness_s"), e.get("held_bytes")))
++                below = c.get("rows_below_written_by")       # stage 3 (D 4): how the reused rows had been written
++                for how in below if isinstance(below, list) else ["unknown"]:
++                    written[how] = written.get(how, 0) + 1
++                if isinstance(below, list) and "decode" in below:
++                    generated.append(f"{tag} {rid} at {c.get('boundary')} ({c.get('route')})")
+                 line["restores"].append({k: c.get(k) for k in ("route", "boundary", "retained_before", "kinds",
+-                                                                "rows_after_written_by", "equal", "witness_s")})
++                                                                "rows_below_written_by", "rows_after_written_by",
++                                                                "equal", "witness_s")})
+                 if not c.get("equal"):
+                     why = (f"no witness copy ({c.get('reason')}; {c.get('other_media_copies')} of other media)"
+                            if c.get("missing") else f"state {c.get('state_diffs')}, continuation "
+@@ -1464,6 +1539,8 @@ def witness_verdict(pairs: list, sdoc: dict, ssha: str) -> dict:
+     secs = [s for _, s, _ in costs if isinstance(s, (int, float))]
+     return {"schema": SCHEMA_WITNESS_VERDICT, "verdict": verdict, "schedule_sha256": ssha, "model": sdoc["model"],
+             "fails": fails, "voids": voids, "ways": sorted(ways), "positives": sorted(fired), "table": table,
++            # restores counted once per way their reused rows had been written (one restore may count under two)
++            "rows_below_written_by": written, "reused_generated_rows": generated,
+             "costs": {"restores": len(costs), "witness_s_max": max(secs, default=None),
+                       "witness_s_mean": round(sum(secs) / len(secs), 3) if secs else None,
+                       "largest_boundary": max((b for b, _, _ in costs if isinstance(b, int)), default=None),
+@@ -1496,6 +1573,8 @@ def cmd_witness_verdict(a) -> int:
+         rs = "; ".join(f"{r['route']} {r['boundary']} <{r['retained_before']} {r['kinds']} {r['rows_after_written_by']} "
+                        f"{r['equal']} {r['witness_s']}" for r in ln["restores"]) or "-"
+         print(f"| {ln['rid']} | {ln['run']} | {rs} | {'; '.join(ln['results']) or '-'} |")
++    print(f"reused rows written by: {v['rows_below_written_by']}; requests reusing a generated row: "
++          f"{v['reused_generated_rows'] or 'none'}")
+     print(f"{v['verdict']}: {len(v['fails'])} FAIL, {len(v['voids'])} VOID")
+     return VERDICT_RC[v["verdict"]]
+ 
+diff --git a/benchmark/bench/m87_s3_speed.py b/benchmark/bench/m87_s3_speed.py
+new file mode 100644
+index 000000000..661841b75
+--- /dev/null
++++ b/benchmark/bench/m87_s3_speed.py
+@@ -0,0 +1,852 @@
++"""M87 stage 3 timing driver: parts B (speed), C 1 (switch cost) and C 4 (subagents) of `docs/specs/s46-m87-s3-certify.md`
++v0.2, on `Qwen3.8-27B-Fable-Distill-OptiQ-4.5bpw-mixed`. It reuses the stage 2 instrument (`bench.m87_s2_served`) for the arm,
++the launch, the ownership (M50) and exit checks, the worker log, the route and memory lines; it adds the frozen inputs, a
++streamed request timed at the client, the box gate and sampler, and the paired report.
++
++  freeze  --out <inputs.json> [--registry <main_models.yaml>] [--tokenizer-factory m:c] [--repo <stack>]
++          prompts of exact token lengths (the model's tokenizer through the served chat template) cut from the repository's
++          own text (`benchmark/` at the repository's HEAD, `m86_w4_served.git_corpus`), seeds and fixed decode lengths; the
++          same inputs give the same bytes; every record carries the file's sha256
++  run     --part speed|switch|agents --arm shipped|apc --arm-worktree <dir> --inputs <inputs.json> --out <run.json>
++          --vlm-pin P --serve-pin P [--block N (speed)] [--reps R] [--apc-max-hot N --apc-memory-limit-gb G (apc)]
++          [--pause-s S (switch)] [--timeout S] [--ready-timeout S] [--worker-log P]
++          speed: part B's cells for one arm and one block; switch (apc only): part C 1's schedule; agents: part C 4 (the
++          shipped arm with MLX_VLM_CACHE_SESSION_MAX=2, the daily setting; every other run with 1)
++  report  --run <run.json> [--run ...] --out <report.json>
++          part B: blocks paired, per cell the median of the paired ratios apc / shipped with a bootstrap interval over
++          blocks, and the rule: PASS, SLOWER, MORE RUNS (or TO OPERATOR after ten blocks); parts C 1 and C 4: tables
++
++Exit codes. freeze: 0 written, 2 refused. run: 0 recorded; 2 refused (before launch, or the box gate before the first
++request: power, battery, a busy GPU; the launch is stopped); 1 aborted after launch (transport, ownership, a changed
++worker, a harness fault twice on one item): <out>.aborted.json, never reported. report: 0 PASS (or parts C only), 3 SLOWER,
++4 MORE RUNS / TO OPERATOR, 2 refused (records inconsistent).
++
++What is a row. A timed request becomes a row only when it is what it claims: its served prompt has the frozen length, it
++decoded exactly the fixed number of tokens (finish `length`), and it started where the cell says -- cold: 0 tokens reused;
++warm / a later turn: the intended boundary (the common prefix with the request it continues, tolerance `tol` below it);
++on APC the worker's route line agrees with the usage. Anything else is kept under `rejected` with its reason, never timed.
++"""
++from __future__ import annotations
++
++import argparse
++import calendar
++import json
++import random
++import re
++import statistics
++import subprocess
++import sys
++import threading
++import time
++from pathlib import Path
++from types import SimpleNamespace
++
++if __package__ in (None, ""):
++    sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
++
++from bench import m86_w4_served as W  # noqa: E402
++from bench import m87_s1_served as S1  # noqa: E402
++from bench import m87_s2_served as S2  # noqa: E402
++from bench import paths  # noqa: E402
++from bench import rowschema  # noqa: E402
++from bench import s34_carry_over as s34  # noqa: E402
++from bench.s34_carry_over import Refused, Transport, canon, portable, scrub, sha256_bytes  # noqa: E402
++
++SCRIPT_SHA256 = sha256_bytes(Path(__file__).read_bytes())
++Abort = W.Abort
++MODEL = S2.CAP_MODEL
++ARMS = ("shipped", "apc")
++S2_ARM = {"shipped": "legacy", "apc": "apc"}       # stage 2's names for the same two caches
++PARTS = ("speed", "switch", "agents")
++SCHEMA_INPUTS, SCHEMA_RUN, SCHEMA_REPORT = "m87-s3-inputs/1", "m87-s3-run/1", "m87-s3-report/1"
++EXIT_OK, EXIT_ABORT, EXIT_REFUSED, EXIT_SLOWER, EXIT_MORE = 0, 1, 2, 3, 4
++SEED_BASE = 8730
++TOL = S2.TOL
++DECODE_TIMED = 256           # tokens decoded after every timed prefill (part B, C 1)
++DECODE_WRITE = 16            # an untimed write (the warm turn's history)
++DECODE_AGENT = 64            # part C 4
++COLD = {"cold16k": 16384, "cold240k": 245760}
++WARM_HISTORY, WARM_NEW = 102400, 2048
++SWITCH_CHATS = (("S32", 32768), ("S128", 131072), ("S255", 255000))
++SWITCH_NEW = 1024
++SWITCH_ORDER = (("S32", 1), ("S128", 1), ("S255", 1), ("S32", 2), ("S255", 2), ("S128", 2), ("S32", 3), ("S128", 3),
++                ("S255", 3))
++AGENT_PARENT, AGENT_PARENT_STEP = 102400, 1024
++AGENT_SHARED, AGENT_FROM, AGENT_TO, AGENT_TURNS, AGENT_SUBS = 12288, 16384, 40960, 8, 3
++CORPUS_CHARS = 8_000_000     # the part of the corpus that is tokenized (about 2M tokens; the inputs need about 1.3M)
++WINDOW_GAP = 1000
++GPU_IDLE_MAX_PCT, GPU_IDLE_S, GPU_STEP_S = 5, 20, 1.0
++POWER_W, BATTERY_MIN_PCT = 140, 20
++SAMPLE_EVERY_S, POWER_EVERY_S = 2.0, 30.0
++IDLE_BETWEEN_ARMS_S = 600
++SLOWER_BOUND, MIN_BLOCKS, MORE_BLOCKS = 1.05, 5, 10
++BOOT_N, BOOT_SEED = 2000, 8731
++CELLS = ("cold16k", "cold240k", "warm")
++METRICS = (("prefill", "ttft_s"), ("decode", "decode_s"))
++PREFIX, SUFFIX = W.PREFIX, W.SUFFIX
++MORE, ASK = "More code from the same project:\n\n", "\n\nIn one sentence: what does this part add?"
++ANSWER = s34.CAP_ECHO
++SESSION_HEADER = S2.SESSION_HEADER
++ALLOCATOR_NOTE = (
++    "R6: during a request APC holds MLX's allocator cache at 1 GiB; the shipped cache leaves it at the worker's own setting. "
++    "No option of this driver sets the limit equal in both arms (that needs a fork change, so none is built). The closest "
++    "existing setting is the registry key `cache_limit_gb` (worker flag `--cache-limit-gb`): `cache_limit_gb: 1` on the "
++    "shipped arm's entry caps the allocator cache at 1 GiB for the whole process, not only during a request as APC does; it "
++    "is a registry change, so it is its own arm (a stack commit), and it does not reproduce APC's limit outside a request.")
++
++
++# ================================================================================================================ freeze
++def user(text: str) -> dict:
++    return {"role": "user", "content": text}
++
++
++def asst(text: str = ANSWER) -> dict:
++    return {"role": "assistant", "content": text}
++
++
++class Cutter:
++    """Cuts windows of the corpus into messages of an exact rendered length; windows never overlap (a cursor)."""
++
++    def __init__(self, tok, render, corpus: str, spellings=()):
++        self.tok, self.render, self.ids, self.cursor = tok, render, W.encode(tok, corpus), 0
++        self.spellings = [s for s in spellings if s]
++
++    def tokens(self, msgs: list, tools=None) -> list:
++        return self.render(msgs, tools, True, True)
++
++    def sized(self, head: list, wrap, target: int, tools=None) -> tuple:
++        """head + [wrap(text)] rendering to exactly `target` tokens (generation prompt included)."""
++        need = target - len(self.tokens(head + [wrap("")], tools))
++        if need <= 0:
++            raise Refused(f"no room for a window: the head alone renders to {target - need} >= {target} tokens")
++        for _ in range(40):
++            o, n_ids = self.cursor, need
++            for _ in range(12):
++                if n_ids <= 0 or o + n_ids > len(self.ids):
++                    raise Refused(f"the corpus ({len(self.ids)} tokens) has no window of {need} tokens at {o}")
++                text = self.tok.decode(self.ids[o: o + n_ids])
++                if any(s in text for s in self.spellings):       # a quoted special token stays text on the server
++                    break
++                msgs = head + [wrap(text)]
++                got = len(self.tokens(msgs, tools))
++                if got == target:
++                    self.cursor = o + n_ids + WINDOW_GAP
++                    return msgs, {"offset": o, "tokens": n_ids}
++                n_ids += target - got
++            self.cursor = o + 997
++        raise Refused(f"no window renders to exactly {target} tokens")
++
++
++def body_of(msgs: list, rid: str, sampling: dict, max_tokens: int, tools=None) -> dict:
++    b = {"model": MODEL, "messages": msgs, "max_tokens": max_tokens, "stream": True,
++         "seed": rowschema.sample_seed(rid, 0, SEED_BASE), "enable_thinking": True,
++         **{k: sampling[k] for k in W.SAMPLING_KEYS}}
++    if tools:
++        b["tools"] = tools
++    return b
++
++
++class Book:
++    """The frozen requests; messages are kept once in a pool (later turns repeat the earlier ones)."""
++
++    def __init__(self, cut: Cutter, sampling: dict):
++        self.cut, self.sampling, self.pool = cut, sampling, {}
++
++    def req(self, rid: str, chat: str, turn: int, msgs: list, max_tokens: int, tools=None, prev: list | None = None,
++            window=None) -> dict:
++        ids = self.cut.tokens(msgs, tools)
++        shas = []
++        for m in msgs:
++            h = sha256_bytes(canon(m))
++            self.pool[h] = m
++            shas.append(h)
++        body = body_of(msgs, rid, self.sampling, max_tokens, tools)
++        reuse = S1.lcp(ids, self.cut.tokens(prev, tools)) if prev else 0
++        return {"rid": rid, "chat": chat, "turn": turn, "session": f"m87s3-{chat}", "messages": shas,
++                "body": {k: v for k, v in body.items() if k != "messages"}, "body_sha256": sha256_bytes(canon(body)),
++                "tokens": len(ids), "expect_reuse": reuse, "window": window}
++
++
++def intended_ways(order: list, max_hot: int) -> dict:
++    """cold (a chat's first turn), hot (still in one of the `max_hot` most recently used slots) or parked."""
++    out, hot = {}, []
++    for chat, turn in order:
++        rid = f"switch/{chat}/t{turn}"
++        out[rid] = "cold" if turn == 1 else "hot" if chat in hot else "parked"
++        hot = ([c for c in hot if c != chat] + [chat])[-max_hot:]
++    return out
++
++
++def build_inputs(cut: Cutter, sampling: dict) -> dict:
++    book = Book(cut, sampling)
++    speed = {}
++    for cell, n in COLD.items():
++        msgs, win = cut.sized([], lambda t: user(PREFIX + t + SUFFIX), n)
++        speed[cell] = book.req(f"speed/{cell}", cell, 1, msgs, DECODE_TIMED, window=win)
++    hist, win = cut.sized([], lambda t: user(PREFIX + t + SUFFIX), WARM_HISTORY)
++    speed["warm_history"] = book.req("speed/warm_history", "warm", 1, hist, DECODE_WRITE, window=win)
++    probe = hist + [asst(), user(MORE + "x" + ASK)]
++    at = S1.lcp(cut.tokens(hist), cut.tokens(probe))
++    msgs, win = cut.sized(hist + [asst()], lambda t: user(MORE + t + ASK), at + WARM_NEW)
++    speed["warm"] = book.req("speed/warm", "warm", 2, msgs, DECODE_TIMED, prev=hist, window=win)
++    switch, last = [], {}
++    for chat, turn in SWITCH_ORDER:
++        rid = f"switch/{chat}/t{turn}"
++        if turn == 1:
++            msgs, win = cut.sized([], lambda t: user(PREFIX + t + SUFFIX), dict(SWITCH_CHATS)[chat])
++            switch.append(book.req(rid, chat, turn, msgs, DECODE_TIMED, window=win))
++        else:
++            prev = last[chat]
++            msgs, win = cut.sized(prev + [asst()], lambda t: user(MORE + t + ASK), len(cut.tokens(prev)) + SWITCH_NEW)
++            switch.append(book.req(rid, chat, turn, msgs, DECODE_TIMED, prev=prev, window=win))
++        last[chat] = msgs
++    tools = s34.TOOLS
++    shared, win = cut.sized([], lambda t: {"role": "system", "content": "You are a coding subagent. Project notes:\n\n" + t},
++                            AGENT_SHARED, tools)
++    chats = {"parent": ([{"role": "system", "content": "You are the lead agent."}], None,
++                        [AGENT_PARENT + i * AGENT_PARENT_STEP for i in range(AGENT_TURNS)])}
++    for j in range(AGENT_SUBS):
++        chats[f"sub{j + 1}"] = (shared, tools, [AGENT_FROM + round(i * (AGENT_TO - AGENT_FROM) / (AGENT_TURNS - 1))
++                                               for i in range(AGENT_TURNS)])
++    turns, hist = [], {}
++    for i in range(AGENT_TURNS):
++        row = []
++        for chat, (head, tl, sizes) in chats.items():
++            rid = f"agents/{chat}/t{i + 1}"
++            if i == 0:
++                task = f"Task for {chat}: review this code.\n\n" if chat != "parent" else PREFIX
++                msgs, win = cut.sized(list(head), lambda t, task=task: user(task + t + SUFFIX), sizes[0], tl)
++                row.append(book.req(rid, chat, 1, msgs, DECODE_AGENT, tl, window=win))
++            else:
++                msgs, win = cut.sized(hist[chat] + [asst()], lambda t: user(MORE + t + ASK), sizes[i], tl)
++                row.append(book.req(rid, chat, i + 1, msgs, DECODE_AGENT, tl, prev=hist[chat], window=win))
++            hist[chat] = msgs
++        turns.append(row)
++    sub = [cut.tokens(hist_t1(book, t), tools) for t in turns[0][1:3]]
++    return {"speed": speed, "switch": {"requests": switch, "ways": {str(h): intended_ways(SWITCH_ORDER, h) for h in (1, 2)},
++                                       "way_rule": "hot: route `live` and no restore window; parked: a restore window "
++                                                   "(this chat expanded); cold: 0 reused; each from the intended boundary"},
++            "agents": {"turns": turns, "shared_prefix_tokens": S1.lcp(*sub)}, "pool": book.pool}
++
++
++def hist_t1(book: Book, req: dict) -> list:
++    return [book.pool[h] for h in req["messages"]]
++
++
++def cmd_freeze(a, tokenizer=None, render=None, corpus=None, sampling=None) -> int:
++    out = Path(a.out)
++    try:
++        if out.exists():
++            raise Refused(f"{out} exists (frozen inputs are never overwritten)")
++        facts, cmeta, tkw = {"name": MODEL}, {"source": "in-process"}, None
++        if render is None:
++            reg = Path(getattr(a, "registry", None) or paths.repo_root() / W.REGISTRY)
++            _, entry = S2.registry_model(reg, MODEL)
++            tokenizer = s34.load_tokenizer(entry["hf_path"], getattr(a, "tokenizer_factory", None))
++            facts = s34.tokenizer_facts(tokenizer, entry["hf_path"])
++            facts.pop("name_or_path", None)
++            render, sampling, tkw = S2.default_render(tokenizer, entry), S2.deployed_sampling(reg, MODEL), \
++                S1.served_template_kwargs(entry)
++        if corpus is None:
++            repo = Path(getattr(a, "repo", None) or paths.repo_root()).resolve()
++            corpus, cmeta = W.git_corpus([(repo, W.full_sha(repo, "HEAD"), "benchmark")])
++        added = sorted((getattr(tokenizer, "get_added_vocab", lambda: {})() or {}).keys())
++        cut = Cutter(tokenizer, render, corpus[:CORPUS_CHARS], added)
++        doc = {"schema": SCHEMA_INPUTS, "model": MODEL, "instrument": "bench.m87_s3_speed", "tokenizer": facts,
++               "template_kwargs": tkw, "corpus": {**cmeta, "chars_used": min(len(corpus), CORPUS_CHARS)},
++               "sampling": sampling, "tol": TOL,
++               "decode": {"timed": DECODE_TIMED, "write": DECODE_WRITE, "agents": DECODE_AGENT},
++               **build_inputs(cut, sampling)}
++    except (Refused, OSError, ValueError, KeyError, ImportError) as e:
++        print(f"REFUSED: {e}", file=sys.stderr)
++        return EXIT_REFUSED
++    W.write_new(out, doc)
++    print(json.dumps({"out": str(out), "speed": {k: v["tokens"] for k, v in doc["speed"].items()},
++                      "shared_prefix_tokens": doc["agents"]["shared_prefix_tokens"]}))
++    return EXIT_OK
++
++
++def load_inputs(path) -> tuple[dict, str]:
++    doc, sha = W.load_json_sha(path)
++    if doc.get("schema") != SCHEMA_INPUTS or doc.get("model") != MODEL:
++        raise Refused(f"{path}: not a {SCHEMA_INPUTS} file for {MODEL}")
++    for r in all_requests(doc):
++        if sha256_bytes(canon(body(doc, r))) != r["body_sha256"]:
++            raise Refused(f"{r['rid']}: body does not hash to body_sha256")
++    return doc, sha
++
++
++def all_requests(doc: dict) -> list:
++    return list(doc["speed"].values()) + doc["switch"]["requests"] + [r for t in doc["agents"]["turns"] for r in t]
++
++
++def body(doc: dict, r: dict) -> dict:
++    return {**r["body"], "messages": [doc["pool"][h] for h in r["messages"]]}
++
++
++# =================================================================================================================== box
++def _run(args) -> str:
++    try:
++        return subprocess.run(args, capture_output=True, text=True, timeout=20).stdout
++    except (OSError, subprocess.SubprocessError):
++        return ""
++
++
++def gpu_busy_pct():
++    sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "spikes"))
++    import m72_gates  # noqa: E402  the M72 idle-GPU reader (ioreg "Device Utilization %")
++    return m72_gates.gpu_utilization()
++
++
++def pressure_level():
++    v = _run(["sysctl", "-n", "kern.memorystatus_vm_pressure_level"]).strip()
++    return {"1": "normal", "2": "warn", "4": "critical"}.get(v, v or None)
++
++
++def swap_used_mb():
++    m = re.search(r"used\s*=\s*([0-9.]+)([MG])", _run(["sysctl", "vm.swapusage"]))
++    return None if not m else round(float(m.group(1)) * (1024.0 if m.group(2) == "G" else 1.0), 1)
++
++
++def host_facts() -> dict:
++    m = re.search(r"sec\s*=\s*(\d+)", _run(["sysctl", "-n", "kern.boottime"]))
++    return {"macos": _run(["sw_vers", "-productVersion"]).strip() or None,
++            "build": _run(["sw_vers", "-buildVersion"]).strip() or None,
++            "boot_time": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(int(m.group(1)))) if m else None}
++
++
++class Box:
++    """The box during the run: GPU busy percent, memory pressure and swap every SAMPLE_EVERY_S, power every
++    POWER_EVERY_S (a thread), plus one sample at each request's start and end."""
++
++    def __init__(self, gpu=gpu_busy_pct, pressure=pressure_level, swap=swap_used_mb, power=s34.power_state,
++                 facts=host_facts, clock=time.monotonic, sleep=time.sleep, every=SAMPLE_EVERY_S):
++        self.gpu, self.pressure, self.swap, self.power, self.facts = gpu, pressure, swap, power, facts
++        self.clock, self.sleep, self.every = clock, sleep, every
++        self.samples, self.lock, self.halt, self.thread, self.last_power = [], threading.Lock(), threading.Event(), None, None
++
++    def sample(self, with_power=False) -> dict:
++        s = {"t": self.clock(), "gpu_busy_pct": self.gpu(), "pressure": self.pressure(), "swap_used_mb": self.swap()}
++        if with_power or self.last_power is None or s["t"] - self.last_power >= POWER_EVERY_S:
++            p = self.power()
++            s["power"] = {k: p.get(k) for k in ("wattage_w", "voltage_mv", "battery_pct", "on_ac")}
++            self.last_power = s["t"]
++        with self.lock:
++            self.samples.append(s)
++        return s
++
++    def idle(self) -> list:
++        """GPU busy percent over GPU_IDLE_S (every GPU_STEP_S), before the first request."""
++        out = []
++        for _ in range(max(1, int(GPU_IDLE_S / GPU_STEP_S))):
++            out.append(self.gpu())
++            self.sleep(GPU_STEP_S)
++        return out
++
++    def start(self):
++        def loop():
++            while not self.halt.wait(self.every):
++                self.sample()
++        self.thread = threading.Thread(target=loop, daemon=True)
++        self.thread.start()
++
++    def stop(self):
++        self.halt.set()
++        if self.thread is not None:
++            self.thread.join(timeout=30)
++
++    def between(self, t0: float, t1: float) -> dict:
++        with self.lock:
++            ss = [s for s in self.samples if t0 <= s["t"] <= t1]
++        gpu = [s["gpu_busy_pct"] for s in ss if isinstance(s["gpu_busy_pct"], (int, float))]
++        swap = [s["swap_used_mb"] for s in ss if isinstance(s["swap_used_mb"], (int, float))]
++        pw = [s["power"] for s in ss if s.get("power")]
++        return {"samples": len(ss), "gpu_busy_pct": [min(gpu), max(gpu)] if gpu else None,
++                "pressure": sorted({str(s["pressure"]) for s in ss}), "swap_used_mb": [swap[0], swap[-1]] if swap else None,
++                "power_w": sorted({p.get("wattage_w") for p in pw}, key=str),
++                "battery_pct": [min(p.get("battery_pct") or 0 for p in pw), max(p.get("battery_pct") or 0 for p in pw)]
++                if pw else None}
++
++
++def gate(live, box: Box, rec: dict) -> None:
++    """Before the first request: 140 W, battery above 20 %, the GPU idle (at most 5 % over 20 s); the host recorded."""
++    pw = live.power()
++    rec["host"] = box.facts()
++    util = box.idle()
++    rec["gate"] = {"power": pw, "gpu_busy_pct": util, "gpu_idle_max_pct": GPU_IDLE_MAX_PCT, "gpu_idle_s": GPU_IDLE_S}
++    bad = []
++    if pw.get("wattage_w") != POWER_W:
++        bad.append(f"power {pw.get('wattage_w')!r} W, not {POWER_W} W")
++    if not (isinstance(pw.get("battery_pct"), int) and pw["battery_pct"] > BATTERY_MIN_PCT):
++        bad.append(f"battery {pw.get('battery_pct')!r} %, not above {BATTERY_MIN_PCT} %")
++    if not util or any(u is None or u > GPU_IDLE_MAX_PCT for u in util):
++        bad.append(f"GPU busy {util} % over {GPU_IDLE_S} s (at most {GPU_IDLE_MAX_PCT} %, all readable)")
++    if bad:
++        rec["refused"] = bad
++        raise Abort("box gate: " + "; ".join(bad))
++
++
++# ===================================================================================================================== live
++def stream_timed(rid: str, headers: dict, b: dict, timeout: float, clock=time.perf_counter) -> dict:
++    """One streamed chat completion timed at the client: send, first generated token (the first chunk with reasoning,
++    content or a tool call), last token. Any HTTP / transport / stream fault is a Transport (the run aborts)."""
++    t0 = clock()
++    resp = s34.post_raw("/v1/chat/completions", {**b, "stream": True}, headers, timeout)
++    first = last = None
++    chunks, finish, usage, timings, ids, done = 0, None, {}, {}, [], False
++    try:
++        for raw in resp:
++            line = raw.decode("utf-8").strip()
++            if not line.startswith("data:"):
++                continue
++            data = line[5:].strip()
++            if data == "[DONE]":
++                done = True
++                break
++            ch = json.loads(data)
++            if ch.get("error"):
++                raise Transport(f"{rid}: stream error {str(ch['error'])[:300]}")
++            if isinstance(ch.get("id"), str) and ch["id"] not in ids:
++                ids.append(ch["id"])
++            usage, timings = ch.get("usage") or usage, ch.get("timings") or timings
++            for c in ch.get("choices") or []:
++                d = c.get("delta") or {}
++                if d.get("reasoning") or d.get("reasoning_content") or d.get("content") or d.get("tool_calls"):
++                    last = clock()
++                    first = last if first is None else first
++                    chunks += 1
++                finish = c.get("finish_reason") or finish
++    except (ValueError, OSError) as e:
++        raise Transport(f"{rid}: malformed / interrupted stream: {type(e).__name__}: {e}") from e
++    finally:
++        resp.close()
++    if not done or first is None or not isinstance(usage.get("completion_tokens"), int):
++        raise Transport(f"{rid}: the stream ended without [DONE], a generated token or its final usage")
++    return {"response_id": ids[0] if len(ids) == 1 else None, "ttft_s": round(first - t0, 4),
++            "decode_s": round(last - first, 4), "wall_s": round(clock() - t0, 4), "chunks": chunks, "finish_reason": finish,
++            "prompt_tokens": usage.get("prompt_tokens"), "cached_tokens": S2.cached_of(usage),
++            "completion_tokens": usage.get("completion_tokens"), "timings": timings}
++
++
++class Live(S2.Live):
++    """Stage 2's `Live` (stage 1's beneath, W4's under it, unchanged) plus the timed stream."""
++
++    def stream(self, rid: str, headers: dict, b: dict, timeout: float) -> dict:
++        return stream_timed(rid, headers, b, timeout)
++
++
++def route_counts(live):
++    try:
++        return W.route_counts_of(live.worker_health())
++    except (Abort, Transport):
++        return None
++
++
++def send(live, box: Box, doc: dict, r: dict, timeout: float, session: str) -> dict:
++    """Send one request (no log reading: a concurrent caller brackets the log itself)."""
++    hdr = {SESSION_HEADER: session}
++    m0 = box.clock()
++    box.sample()
++    res = live.stream(r["rid"], hdr, body(doc, r), timeout)
++    box.sample()
++    m1 = box.clock()
++    return {"rid": r["rid"], "chat": r["chat"], "turn": r["turn"], "session": session, "frozen_tokens": r["tokens"],
++            "expect_reuse": r["expect_reuse"], **{k: res.get(k) for k in ("response_id", "ttft_s", "decode_s", "wall_s",
++                                                                           "chunks", "finish_reason", "prompt_tokens",
++                                                                           "cached_tokens", "completion_tokens", "timings")},
++            "_mono": (m0, m1)}
++
++
++def annotate(row: dict, text: str, box: Box) -> dict:
++    """The worker's lines for this request: its route, its prefill cuts, its memory report (allocator limit, conversion
++    windows, losses); the box during the request."""
++    rid = row.get("response_id")
++    row["routes"] = [x for x in S1.parse_routes(text) if x["request_id"] == rid]
++    row["cuts"] = sorted(int(m.group(3)) for m in map(S1.STORE_RE.search, text.splitlines())
++                         if m and m.group(1) == rid and m.group(2) == "1" and m.group(5) == "prefill")
++    mem = S1.parse_memory(text).get(rid)
++    ws = [w for w in (mem or {}).get("windows") or [] if isinstance(w, dict)]
++    row["allocator_limit"] = sorted({w["cache_limit"] for w in ws if isinstance(w.get("cache_limit"), int)}) or None
++    row["memory"] = None if mem is None else {
++        "start": {k: ws[0].get(k) for k in ("kind", "start_active", "start_cache", "cache_limit")} if ws else None,
++        "peak": max((w.get("peak") for w in ws if isinstance(w.get("peak"), int)), default=None),
++        "compact": [conv(w) for w in ws if w.get("kind") == "compact"],
++        "restore": [conv(w) for w in ws if w.get("kind") == "restore"],
++        "losses": [x for x in mem.get("losses") or [] if isinstance(x, dict)]}
++    row["box"] = box.between(*row.pop("_mono"))
++    return row
++
++
++def conv(w: dict) -> dict:
++    return {"duration_s": S1.window_duration(w), "peak": w.get("peak"), "bound": S1.window_bound(w)}
++
++
++def problems(row: dict, max_tokens: int, apc: bool, start: str) -> list:
++    """Why a timed request is not a row (empty: it is one). `start`: cold, or the intended boundary."""
++    p = []
++    if row["prompt_tokens"] != row["frozen_tokens"]:
++        p.append(f"served prompt {row['prompt_tokens']} tokens, frozen {row['frozen_tokens']}")
++    if row["completion_tokens"] != max_tokens or row["finish_reason"] != "length":
++        p.append(f"decoded {row['completion_tokens']} ({row['finish_reason']}), not the fixed {max_tokens}")
++    c = row["cached_tokens"]
++    if not isinstance(c, int):
++        p.append("usage lacks cached_tokens")
++    elif start == "cold" and c != 0:
++        p.append(f"not cold: {c} tokens reused")
++    elif start == "boundary" and not row["expect_reuse"] - TOL <= c <= row["expect_reuse"]:
++        p.append(f"reused {c}, not the intended boundary [{row['expect_reuse'] - TOL}, {row['expect_reuse']}]")
++    if apc:
++        rt = (row["routes"] or [{}])[-1]
++        if rt.get("restored_tokens") != c:
++            p.append(f"route line {rt.get('route')} restored {rt.get('restored_tokens')}, usage {c}")
++        if rt.get("route") == "bypass":
++            p.append("APC passed the request by (route bypass)")
++    return p
++
++
++def timed(live, box, doc, r, a, wlog, apc, session, start) -> tuple[dict, list]:
++    """One timed request with its log bracket; a missing route line (APC) is a harness fault (S2.log_text)."""
++    off0 = live.log_size(wlog)
++    c0 = route_counts(live)
++    row = send(live, box, doc, r, a.timeout, session)
++    c1 = route_counts(live)
++    row["kernel_routes"] = W.delta(c0, c1) if c0 is not None and c1 is not None else None
++    row["predictor"] = {k: (row.get("timings") or {}).get(k) for k in ("draft_kind", "draft_n", "draft_n_accepted")}
++    annotate(row, S2.log_text(live, wlog, off0, row["response_id"], apc), box)
++    return row, problems(row, r["body"]["max_tokens"], apc, start)
++
++
++def item(fn, what: str):
++    """A harness fault reruns that one item, never the leg."""
++    for attempt in (1, 2):
++        try:
++            return fn()
++        except S1.InstrumentFault as e:
++            if attempt == 2:
++                raise Abort(f"harness fault twice on {what}: {e}") from e
++            s34.say(f"harness fault on {what} (rerun once): {e}")
++
++
++def keep(rec: dict, row: dict, bad: list, save) -> None:
++    if bad:
++        rec["rejected"].append({**row, "reasons": bad})
++        s34.say(f"{row['rid']}: NO ROW ({'; '.join(bad)})")
++    else:
++        rec["rows"].append(row)
++        s34.say(f"{row['rid']}: ttft {row['ttft_s']} s decode {row['decode_s']} s cached {row['cached_tokens']}")
++    save()
++
++
++def run_speed(live, doc, rec, a, wlog, box, save, apc) -> None:
++    sp = doc["speed"]
++    for cell in CELLS:
++        for rep in range(a.reps):
++            def one(cell=cell, rep=rep):
++                live.cache_reset()
++                session = f"m87s3-speed-{cell}-r{rep}"
++                if cell != "warm":
++                    return timed(live, box, doc, sp[cell], a, wlog, apc, session, "cold")
++                h, hbad = timed(live, box, doc, sp["warm_history"], a, wlog, apc, session, "cold")
++                rec["writes"].append({**h, "reasons": hbad})
++                if hbad:
++                    return {**h, "rid": sp["warm"]["rid"]}, [f"the history write is not as frozen: {hbad}"]
++                return timed(live, box, doc, sp["warm"], a, wlog, apc, session, "boundary")
++            row, bad = item(one, f"{cell} rep {rep}")
++            row.update(cell=cell, rep=rep)
++            keep(rec, row, bad, save)
++
++
++def run_switch(live, doc, rec, a, wlog, box, save, apc) -> None:
++    ways = doc["switch"]["ways"][str(a.apc_max_hot)]
++    live.cache_reset()
++    for i, r in enumerate(doc["switch"]["requests"]):
++        if i:
++            live.sleep(a.pause_s)
++        pool = (S1.apc_block_of(live.worker_metrics()).get("serial") or {})
++        row, bad = item(lambda r=r: timed(live, box, doc, r, a, wlog, apc, r["session"],
++                                          "cold" if r["turn"] == 1 else "boundary"), r["rid"])
++        mem = row.get("memory") or {}
++        got = "cold" if row["cached_tokens"] == 0 and r["turn"] == 1 else "parked" if mem.get("restore") else \
++            "hot" if (row["routes"] or [{}])[-1].get("route") == "live" else "other"
++        if got != ways[r["rid"]]:
++            bad = bad + [f"took the way {got}, intended {ways[r['rid']]}"]
++        row.update(way={"intended": ways[r["rid"]], "got": got}, pool_before={k: pool.get(k) for k in
++                                                                              ("hot_count", "hot_bytes", "max_hot")})
++        keep(rec, row, bad, save)
++
++
++def run_agents(live, doc, rec, a, wlog, box, save, apc) -> None:
++    """Four threads (the parent and three subagents) send each turn at the same time; the next turn waits for all."""
++    live.cache_reset()
++    t_all = time.perf_counter()
++    for k, turn in enumerate(doc["agents"]["turns"], 1):
++        off0 = live.log_size(wlog)
++        got, errs = [None] * len(turn), []
++
++        def go(j, r):
++            try:
++                got[j] = send(live, box, doc, r, a.timeout, r["session"])
++            except BaseException as e:  # noqa: BLE001 — re-raised below, after every thread ended
++                errs.append(e)
++        th = [threading.Thread(target=go, args=(j, r), daemon=True) for j, r in enumerate(turn)]
++        for t in th:
++            t.start()
++        for t in th:
++            t.join(timeout=a.timeout + 60)
++        if any(t.is_alive() for t in th):
++            raise Abort(f"agents turn {k}: a request thread is still running after {a.timeout + 60} s")
++        if errs:
++            raise errs[0]
++        text = S2.log_text(live, wlog, off0, got[-1]["response_id"], apc)
++        for row in got:
++            annotate(row, text, box)
++            bad = problems(row, DECODE_AGENT, apc, "any")
++            row.update(read_again=max(0, row["expect_reuse"] - row["cached_tokens"])
++                       if isinstance(row["cached_tokens"], int) else None)
++            keep(rec, row, bad, save)
++    rec["total_s"] = round(time.perf_counter() - t_all, 3)
++
++
++RUNNERS = {"speed": run_speed, "switch": run_switch, "agents": run_agents}
++
++
++def s2_args(a) -> SimpleNamespace:
++    arm = S2_ARM[a.arm]
++    return SimpleNamespace(arm=arm, model=MODEL, out=a.out, arm_worktree=a.arm_worktree, vlm_pin=a.vlm_pin,
++                           serve_pin=a.serve_pin, apc_max_hot=a.apc_max_hot, apc_memory_limit_gb=a.apc_memory_limit_gb,
++                           session_max=2 if (a.part == "agents" and a.arm == "shipped") else 1, witness=False,
++                           swap_model=None, timeout=a.timeout, ready_timeout=a.ready_timeout, worker_log=a.worker_log)
++
++
++def cmd_run(a, live_factory=None, box=None) -> int:
++    try:
++        if a.part not in PARTS or a.arm not in ARMS:
++            raise Refused(f"--part {a.part!r} / --arm {a.arm!r}")
++        if a.part == "switch" and (a.arm != "apc" or a.apc_max_hot not in (1, 2)):
++            raise Refused("part C 1 (switch) runs on the apc arm with --apc-max-hot 1 or 2")
++        if a.part == "speed" and (a.block is None or a.block < 1):
++            raise Refused("part B (speed) needs --block N (N >= 1)")
++        if not (a.vlm_pin and a.serve_pin):
++            raise Refused("--vlm-pin and --serve-pin are required (both arms serve one library)")
++        doc, isha = load_inputs(a.inputs)
++        ns = s2_args(a)
++        pre = S2.preflight(ns)
++        live = (live_factory or Live)(pre["wt"], pre["registry"], pre["doc"], pre["wt"] / "logs" / "main_model.log",
++                                      S2.arm_env(ns.arm, ns))
++        if live.ports_busy():
++            raise Refused(f"ports busy before launch: {live.ports_busy()} (stop the stack: scripts/stack_stop.sh)")
++    except (Refused, OSError, ValueError, KeyError) as e:
++        print(f"REFUSED: {e}", file=sys.stderr)
++        return EXIT_REFUSED
++    out, apc = pre["out"], a.arm == "apc"
++    rec = {"schema": SCHEMA_RUN, "part": a.part, "arm": a.arm, "block": a.block, "reps": a.reps, "model": MODEL,
++           "inputs_sha256": isha, "registry_sha256": pre["registry_sha256"], "instrument_sha256": SCRIPT_SHA256,
++           "stage2_instrument_sha256": S2.SCRIPT_SHA256, "args": {**S2.arm_args(ns.arm, ns), "pause_s": a.pause_s},
++           "pins": pre["pins"], "worktree": portable(pre["wt"]), "rows": [], "rejected": [], "writes": [],
++           "status": "running", "started": s34.now()}
++    box = box or Box()
++    total = {"speed": len(CELLS) * a.reps, "switch": len(doc["switch"]["requests"]),
++             "agents": sum(len(t) for t in doc["agents"]["turns"])}[a.part]
++    watch = s34.Watch(total, f"m87s3/{a.part}/{a.arm}")
++
++    def save():
++        s34.atomic_write(out, scrub(rec))
++
++    def work(wlog):
++        gate(live, box, rec)
++        box.start()
++        try:
++            RUNNERS[a.part](live, doc, rec, a, wlog, box, save, apc)
++        finally:
++            box.stop()
++    rc = S2.session(live, pre, ns, rec, rec, watch, work)
++    rec["finished"] = s34.now()
++    if rc != EXIT_OK:
++        rec["status"] = "refused" if rec.get("refused") else "aborted"
++        W.write_new(S2.aborted_path(out), scrub(rec))
++        save()
++        st = rec.get("stop") or {}
++        stopped = st.get("launch_pids_alive") == [] and bool(st.get("router_port_free"))
++        return EXIT_REFUSED if rec.get("refused") and stopped else rc
++    rec["status"] = "complete"
++    save()
++    return EXIT_OK
++
++
++# ================================================================================================================== report
++def ts(s: str) -> float:
++    return float(calendar.timegm(time.strptime(s, "%Y-%m-%dT%H:%M:%SZ")))
++
++
++def bootstrap(xs: list, n=BOOT_N, seed=BOOT_SEED) -> list:
++    rng = random.Random(seed)
++    meds = sorted(statistics.median(rng.choice(xs) for _ in xs) for _ in range(n))
++    return [round(meds[int(0.025 * n)], 4), round(meds[int(0.975 * n) - 1], 4)]
++
++
++def rule(ratios: list) -> tuple:
++    if len(ratios) < MIN_BLOCKS:
++        return "MORE RUNS", None
++    ci = bootstrap(ratios)
++    if ci[1] <= SLOWER_BOUND:
++        return "PASS", ci
++    if ci[0] > SLOWER_BOUND:
++        return "SLOWER", ci
++    return ("MORE RUNS" if len(ratios) < MORE_BLOCKS else "TO OPERATOR"), ci
++
++
++def box_problems(rec: dict) -> list:
++    p = []
++    for x in rec["rows"]:
++        pw = (x.get("box") or {}).get("power_w") or []
++        if any(w != POWER_W for w in pw):
++            p.append(f"{x['rid']} rep {x.get('rep')}: power {pw} W during the request")
++    return p
++
++
++def speed_report(recs: list) -> dict:
++    blocks, excluded = {}, {}
++    for r in recs:
++        if r["arm"] in blocks.setdefault(r["block"], {}):
++            raise Refused(f"block {r['block']} arm {r['arm']}: two records")
++        blocks[r["block"]][r["arm"]] = r
++    order = sorted(recs, key=lambda r: ts(r["started"]))
++    for prev, cur in zip(order, order[1:]):
++        gap = ts(cur["started"]) - ts(prev["finished"])
++        if prev["arm"] != cur["arm"] and gap < IDLE_BETWEEN_ARMS_S:
++            excluded.setdefault(cur["block"], []).append(f"started {gap:.0f} s after the other arm ended "
++                                                         f"(< {IDLE_BETWEEN_ARMS_S} s idle)")
++    for r in recs:
++        for x in box_problems(r):
++            excluded.setdefault(r["block"], []).append(f"{r['arm']}: {x}")
++    cells, paired = {}, []
++    for b, arms in sorted(blocks.items()):
++        if set(arms) != set(ARMS):
++            excluded.setdefault(b, []).append(f"unpaired (arms {sorted(arms)})")
++        if b in excluded:
++            continue
++        paired.append(b)
++        for cell in CELLS:
++            for name, key in METRICS:
++                v = {arm: [x[key] for x in arms[arm]["rows"] if x["cell"] == cell] for arm in ARMS}
++                if all(v.values()):
++                    cells.setdefault(f"{cell}.{name}", []).append(
++                        (b, statistics.median(v["apc"]) / statistics.median(v["shipped"]),
++                         statistics.median(v["shipped"]), statistics.median(v["apc"])))
++    out = {}
++    for cell in CELLS:
++        for name, _ in METRICS:
++            xs = cells.get(f"{cell}.{name}", [])
++            verdict, ci = rule([x[1] for x in xs])
++            out[f"{cell}.{name}"] = {"verdict": verdict, "blocks": [x[0] for x in xs], "n": len(xs),
++                                     "median_ratio": round(statistics.median(x[1] for x in xs), 4) if xs else None,
++                                     "interval": ci, "ratios": [round(x[1], 4) for x in xs],
++                                     "shipped_s": [round(x[2], 4) for x in xs], "apc_s": [round(x[3], 4) for x in xs]}
++    vs = [c["verdict"] for c in out.values()]
++    overall = "SLOWER" if "SLOWER" in vs else "TO OPERATOR" if "TO OPERATOR" in vs else "MORE RUNS" if "MORE RUNS" in vs \
++        else "PASS"
++    return {"verdict": overall, "rule": f"apc / shipped per block (median of its reps); PASS when the {BOOT_N}-resample "
++                                        f"bootstrap interval of the median ratio lies at or below {SLOWER_BOUND}, SLOWER "
++                                        f"when it lies above, else MORE RUNS (TO OPERATOR from {MORE_BLOCKS} blocks); at "
++                                        f"least {MIN_BLOCKS} paired blocks",
++            "cells": out, "paired_blocks": paired, "excluded_blocks": excluded,
++            "rejected": {f"{r['arm']} b{r['block']}": [f"{x['rid']}: {x['reasons']}" for x in r["rejected"]] for r in recs
++                         if r["rejected"]}}
++
++
++def switch_table(r: dict) -> dict:
++    rows = [{"rid": x["rid"], "way": x.get("way"), "counts": True, "cached": x["cached_tokens"],
++             "expect": x["expect_reuse"], "ttft_s": x["ttft_s"], "decode_s": x["decode_s"],
++             "compact": (x.get("memory") or {}).get("compact"), "restore": (x.get("memory") or {}).get("restore"),
++             "losses": (x.get("memory") or {}).get("losses"), "start": (x.get("memory") or {}).get("start"),
++             "peak": (x.get("memory") or {}).get("peak")} for x in r["rows"]]
++    rows += [{"rid": x["rid"], "way": x.get("way"), "counts": False, "reasons": x["reasons"]} for x in r["rejected"]]
++    return {"apc_max_hot": r["args"].get("apc_max_hot"), "rows": rows}
++
++
++def agents_table(r: dict) -> dict:
++    rows = r["rows"] + r["rejected"]
++    subs = [x for x in rows if x["chat"].startswith("sub") and x["turn"] == 1]
++    return {"arm": r["arm"], "session_max": r["args"].get("session_max"), "total_s": r.get("total_s"),
++            "read_again_tokens": sum(x.get("read_again") or 0 for x in rows),
++            "shared_prefix_taken": {x["chat"]: x["cached_tokens"] for x in subs},
++            "ttft_s": {"median": statistics.median(x["ttft_s"] for x in rows) if rows else None,
++                       "max": max((x["ttft_s"] for x in rows), default=None)},
++            "requests": [{k: x.get(k) for k in ("rid", "ttft_s", "cached_tokens", "expect_reuse", "read_again")}
++                         | ({"reasons": x["reasons"]} if x.get("reasons") else {}) for x in rows]}
++
++
++def report(recs: list) -> dict:
++    p = []
++    for r in recs:
++        if r.get("schema") != SCHEMA_RUN or r.get("status") != "complete":
++            p.append(f"a record that is not a complete {SCHEMA_RUN} ({r.get('status')!r})")
++    for key in ("inputs_sha256", "instrument_sha256", "model"):
++        if len({r.get(key) for r in recs}) > 1:
++            p.append(f"records differ in {key}")
++    pins = {json.dumps({k: v["gitlink"] for k, v in (r.get("pins") or {}).get("submodules", {}).items()}, sort_keys=True)
++            for r in recs}
++    if len(pins) > 1:
++        p.append("records of different libraries (pins): both arms serve one library")
++    if p:
++        raise Refused("; ".join(p[:6]))
++    speed = [r for r in recs if r["part"] == "speed"]
++    return {"schema": SCHEMA_REPORT, "model": MODEL, "inputs_sha256": recs[0]["inputs_sha256"] if recs else None,
++            "speed": speed_report(speed) if speed else None,
++            "switch": [switch_table(r) for r in recs if r["part"] == "switch"],
++            "agents": [agents_table(r) for r in recs if r["part"] == "agents"], "allocator_limit": ALLOCATOR_NOTE}
++
++
++def cmd_report(a) -> int:
++    try:
++        if Path(a.out).exists():
++            raise Refused(f"{a.out} exists")
++        v = report([json.loads(Path(f).read_text()) for f in a.run])
++    except (Refused, OSError, ValueError, KeyError) as e:
++        print(f"REFUSED: {e}", file=sys.stderr)
++        return EXIT_REFUSED
++    W.write_new(Path(a.out), v)
++    sp = v["speed"]
++    if sp:
++        print("| cell | n | median apc / shipped | interval | verdict |\n|---|---|---|---|---|")
++        for k, c in sp["cells"].items():
++            print(f"| {k} | {c['n']} | {c['median_ratio']} | {c['interval']} | {c['verdict']} |")
++        print(f"part B: {sp['verdict']}; excluded blocks {sp['excluded_blocks'] or 'none'}")
++    print(f"parts C: {len(v['switch'])} switch table(s), {len(v['agents'])} subagent table(s)\n{ALLOCATOR_NOTE}")
++    return {None: EXIT_OK, "PASS": EXIT_OK, "SLOWER": EXIT_SLOWER}.get(sp and sp["verdict"], EXIT_MORE)
++
++
++# ===================================================================================================================== main
++def main(argv=None) -> int:
++    ap = argparse.ArgumentParser(prog="m87_s3_speed", description=__doc__.split("\n\n")[0])
++    sub = ap.add_subparsers(dest="cmd", required=True)
++    f = sub.add_parser("freeze")
++    f.add_argument("--out", required=True)
++    f.add_argument("--registry")
++    f.add_argument("--tokenizer-factory")
++    f.add_argument("--repo")
++    r = sub.add_parser("run")
++    r.add_argument("--part", required=True, choices=PARTS)
++    r.add_argument("--arm", required=True, choices=ARMS)
++    r.add_argument("--arm-worktree", required=True)
++    r.add_argument("--inputs", required=True)
++    r.add_argument("--out", required=True)
++    r.add_argument("--vlm-pin")
++    r.add_argument("--serve-pin")
++    r.add_argument("--block", type=int)
++    r.add_argument("--reps", type=int, default=1)
++    r.add_argument("--apc-max-hot", type=int)
++    r.add_argument("--apc-memory-limit-gb", type=float)
++    r.add_argument("--pause-s", type=float, default=60.0)
++    r.add_argument("--timeout", type=float, default=S2.REQUEST_TIMEOUT_S)
++    r.add_argument("--ready-timeout", type=float, default=300)
++    r.add_argument("--worker-log")
++    p = sub.add_parser("report")
++    p.add_argument("--run", action="append", required=True)
++    p.add_argument("--out", required=True)
++    a = ap.parse_args(argv)
++    return {"freeze": cmd_freeze, "run": cmd_run, "report": cmd_report}[a.cmd](a)
++
++
++if __name__ == "__main__":
++    sys.exit(main())
+diff --git a/benchmark/bench/r1_identity.py b/benchmark/bench/r1_identity.py
+index 0679340e8..389b553d2 100644
+--- a/benchmark/bench/r1_identity.py
++++ b/benchmark/bench/r1_identity.py
+@@ -1,5 +1,15 @@
+ """R1 served identity instrument (spec `docs/specs/s42-r1-served-identity.md` v0.4.4; template `bench.m86_w4_served`).
+ 
++v0.5 (M87 stage 3, part D 1 of `docs/specs/s46-m87-s3-certify.md`): `--apc-candidate` (prove-arms, freeze, run) states a
++  candidate arm that differs from `today` in APC alone: the same gitlinks, the registry differing only by lines of the two
++  keys `apc_max_hot` / `apc_memory_limit_gb` on model entries (both on each), served with exactly the APC environment of
++  `bench.m87_s2_served` (`APC_ENV`). The proof records the keys; run checks the worker's APC pool against them, empties the
++  pool before every request (`/v1/cache/reset`) and records the worker's route line and prefill cuts per row; compare allows
++  in the served configuration exactly the APC flags with the proven values and the `apc` health keys, and gives per axis:
++  answers equal, served by APC, cuts equal (only before the last user turn and at the prompt end), longest prompt. freeze
++  under the option adds `long-128k` to the first pick (its long context is certified to 128K; `long` reaches 72K) and the
++  position of the last user turn of every fixture. Without the option nothing changes.
++
+ v0.4.4: a candidate may move one fork alone; the arms then differ in exactly that gitlink.
+ v0.4.3: the base of a later release (R1 and after) has recertify_request and serves its new ids; its quoted count is that.
+ 
+@@ -245,6 +255,22 @@ HEALTH_VOLATILE_KEYS = ("count", "progress", "preload", "status", "ready", "dist
+ TOOL_USER = "What's the weather in Paris right now? Use the tool."        # bench.stack_smoke.case_tool_continuation turn 1
+ EXIT_OK, EXIT_ABORT, EXIT_REFUSED, EXIT_DIFFERENT, EXIT_INCONCLUSIVE, EXIT_INVALID, EXIT_INCOMPLETE = 0, 1, 2, 3, 4, 5, 6
+ EXIT_SMOKE = 7                                 # v0.4 (Sol 4 / GLM 4): a smoke compare, never a certification verdict
++# v0.5 (M87 stage 3, D 1): a candidate that differs in APC alone (`--apc-candidate`)
++APC_KEYS = ("apc_max_hot", "apc_memory_limit_gb")
++APC_FLAGS = {"apc_max_hot": "--apc-max-hot", "apc_memory_limit_gb": "--apc-memory-limit-gb"}
++APC_KEY_LINE_RE = re.compile(r"^\s+(apc_max_hot|apc_memory_limit_gb):\s*[0-9.]+\s*(#.*)?$")
++LONG128_ID, LONG128_TARGET = "long-128k", 128 * 1024      # the first pick's certified long context
++LONG128_CTX = LONG128_TARGET + 1024                        # the slice's target: the served prompt lies above 128K
++AXES = {"math500": "reasoning", "humanevalplus": "code", "mbppplus": "code", "cjudge": "judging",
++        "long-context": "long context", "tool": "tools", "visionqa": "pictures"}
++CERTIFIED_LENGTH = {"long context": LONG128_TARGET}
++CUT_TOL = 8                                                # a cut within 8 tokens of a known boundary is that boundary
++SENTINELS = ("\u2400", "\u2401")
++
++
++def apc_env() -> dict:
++    from bench import m87_s2_served as S2  # noqa: E402  lazy: the stage 2 instrument's APC environment
++    return dict(S2.APC_ENV)
+ 
+ 
+ def say(msg: str) -> None:
+@@ -355,6 +381,8 @@ def arm_shas(repo: Path, base: str, a) -> tuple[dict, dict]:
+     want = W.fork_shas(repo, a.today_vlm_sha, a.today_serve_sha)
+     if today != want:
+         raise Refused(f"the base pins {today}, not the named today forks {want}")
++    if getattr(a, "apc_candidate", False):      # v0.5: the candidate differs in APC alone, never in a fork
++        return today, dict(today)
+     r1 = W.fork_shas(repo, a.r1_vlm_sha, a.r1_serve_sha)
+     if not moved_links(today, r1):
+         raise Refused("the r1 gitlinks equal today's (nothing to compare)")
+@@ -404,7 +432,7 @@ def cmd_make_arms(a) -> int:
+     return EXIT_OK
+ 
+ 
+-def arm_proof(wt: Path, arm: str, base: str, shas: dict, base_reg: bytes, moved: list) -> dict:
++def arm_proof(wt: Path, arm: str, base: str, shas: dict, base_reg: bytes, moved: list, apc: bool = False) -> dict:
+     """Git facts of one arm: clean, forks checked out as pinned, ONE parent = the base, the tree diff base -> arm exactly
+     nothing (today) or exactly the `moved` gitlinks to the named shas (r1), the registry blob byte-identical to the base's."""
+     pins = s34.arm_pins(wt)
+@@ -415,26 +443,63 @@ def arm_proof(wt: Path, arm: str, base: str, shas: dict, base_reg: bytes, moved:
+     if links != shas:
+         raise Refused(f"{arm}: gitlinks {links} != {shas}")
+     entries = W.diff_entries(wt, base, head)
+-    want = [] if arm == TODAY else moved
++    cand = apc and arm != TODAY
++    want = [] if arm == TODAY else [REGISTRY] if cand else moved
+     if sorted(e["path"] for e in entries) != want:
+         raise Refused(f"{arm}: the tree diff base -> arm is {sorted(e['path'] for e in entries)}, not exactly {want}")
+     for e in entries:
+-        if e["status"] != "M" or e["mode_old"] != "160000" or e["mode_new"] != "160000" or e["new"] != shas[e["path"]]:
++        if cand:
++            if e["status"] != "M" or e["mode_old"] != e["mode_new"] or e["mode_new"] == "160000":
++                raise Refused(f"{arm}: registry change {e} (need {REGISTRY} modified in place)")
++        elif e["status"] != "M" or e["mode_old"] != "160000" or e["mode_new"] != "160000" or e["new"] != shas[e["path"]]:
+             raise Refused(f"{arm}: gitlink change {e} (need a gitlink -> gitlink move to {shas[e['path']][:12]})")
+     blob = s34._blob(wt, head, REGISTRY)
+-    if blob != base_reg:
++    keys = None
++    if cand:
++        keys, bad = apc_registry_change(base_reg, blob)
++        if bad:
++            raise Refused(f"{arm}: {REGISTRY} does not differ from the base's in the APC keys alone: {bad[:4]}")
++    elif blob != base_reg:
+         raise Refused(f"{arm}: committed {REGISTRY} differs from the base's (the registry is byte-identical in every arm)")
+     if sha256_file(wt / REGISTRY) != sha256_bytes(blob):
+         raise Refused(f"{arm}: worktree {REGISTRY} differs from its committed blob")
+     return {"arm": arm, "worktree": portable(wt), "head": head, "parents": pins["parents"], "tree_diff": entries,
+-            "gitlinks": links, "registry_sha256": sha256_bytes(blob), "pins": pins}
+-
+-
+-def prove(repo: Path, arms_dir: Path, base: str, today: dict, r1: dict, label: str) -> dict:
++            "gitlinks": links, "registry_sha256": sha256_bytes(blob), "pins": pins, **({"apc_keys": keys} if cand else {})}
++
++
++def apc_registry_change(base_reg: bytes, arm_reg: bytes) -> tuple[dict, list]:
++    """v0.5: ({model: {apc_max_hot, apc_memory_limit_gb}}, problems). The candidate's registry is the base's plus lines of
++    the two keys alone (no line removed or changed), both keys on each entry that has one, at least one entry; apart from
++    the keys the two parse equal; the base carries neither key."""
++    import difflib  # noqa: E402
++    import yaml  # noqa: E402  lazy
++    a, b = base_reg.decode("utf-8").splitlines(), arm_reg.decode("utf-8").splitlines()
++    d = list(difflib.ndiff(a, b))
++    p = [f"line removed or changed: {x[2:][:80]!r}" for x in d if x.startswith("- ")]
++    p += [f"line added: {x[2:][:80]!r}" for x in d if x.startswith("+ ") and not APC_KEY_LINE_RE.match(x[2:])]
++    da, db = yaml.safe_load("\n".join(a)) or {}, yaml.safe_load("\n".join(b)) or {}
++    keys, models = {}, []
++    for e in db.get("models") or []:
++        got = {k: e[k] for k in APC_KEYS if isinstance(e, dict) and k in e}
++        if got:
++            if set(got) != set(APC_KEYS):
++                p.append(f"{e.get('name')} carries {sorted(got)} (an APC entry carries both keys)")
++            keys[e.get("name")] = got
++        models.append({k: v for k, v in e.items() if k not in APC_KEYS} if isinstance(e, dict) else e)
++    if any(isinstance(e, dict) and k in e for e in da.get("models") or [] for k in APC_KEYS):
++        p.append("the base registry carries an APC key already")
++    if {**db, "models": models} != da:
++        p.append("apart from the APC keys the registry parses differently")
++    if not keys:
++        p.append("no model entry carries the APC keys")
++    return keys, p
++
++
++def prove(repo: Path, arms_dir: Path, base: str, today: dict, r1: dict, label: str, apc: bool = False) -> dict:
+     base_reg = s34._blob(repo, base, REGISTRY)
+-    moved = moved_links(today, r1)
+-    arms = {TODAY: arm_proof((arms_dir / TODAY).resolve(), TODAY, base, today, base_reg, moved),
+-            label: arm_proof((arms_dir / label).resolve(), label, base, r1, base_reg, moved)}
++    moved = [REGISTRY] if apc else moved_links(today, r1)
++    arms = {TODAY: arm_proof((arms_dir / TODAY).resolve(), TODAY, base, today, base_reg, moved, apc),
++            label: arm_proof((arms_dir / label).resolve(), label, base, r1, base_reg, moved, apc)}
+     th, rh = arms[TODAY]["head"], arms[label]["head"]
+     if th == rh:
+         raise Refused(f"the two arms share a head {th[:12]}")
+@@ -443,7 +508,8 @@ def prove(repo: Path, arms_dir: Path, base: str, today: dict, r1: dict, label: s
+         raise Refused(f"today -> {label} differs in {sorted(e['path'] for e in cross)}, not exactly {moved}")
+     import yaml  # lazy
+     reg_models = [m["model"] for m in registry_models(yaml.safe_load(base_reg.decode("utf-8")))]
+-    return {"schema": SCHEMA_PROOF, "status": "ok", "at": s34.now(), "base": base, "r1_label": label,
++    extra = {"apc_candidate": {"label": label, "keys": arms[label]["apc_keys"], "env": apc_env()}} if apc else {}
++    return {**extra, "schema": SCHEMA_PROOF, "status": "ok", "at": s34.now(), "base": base, "r1_label": label,
+             "gitlinks": {TODAY: today, label: r1}, "registry_sha256": sha256_bytes(base_reg), "cross_diff": cross,
+             "registry_models": reg_models,             # v0.4 (Sol 4): completeness is judged against the proven registry
+             "instrument_defaults": instrument_defaults(), "arms": arms}
+@@ -458,7 +524,7 @@ def cmd_prove_arms(a) -> int:
+         repo = Path(a.repo).resolve()
+         base = W.full_sha(repo, a.base)
+         today, r1 = arm_shas(repo, base, a)
+-        proof = prove(repo, Path(a.arms_dir).resolve(), base, today, r1, label)
++        proof = prove(repo, Path(a.arms_dir).resolve(), base, today, r1, label, bool(getattr(a, "apc_candidate", False)))
+     except (Refused, OSError, ValueError, subprocess.SubprocessError) as e:
+         print(f"REFUSED: {e}", file=sys.stderr)
+         return EXIT_REFUSED
+@@ -506,8 +572,8 @@ def deployed_params(doc: dict, spec: dict, registry_path: Path) -> dict:
+     return p
+ 
+ 
+-def layout(vision: bool, sensitivity: bool) -> list:
+-    """[(fixture id, kind, bench)] in send order."""
++def layout(vision: bool, sensitivity: bool, long128: bool = False) -> list:
++    """[(fixture id, kind, bench)] in send order (v0.5: `long-128k` before `quoted`, under --apc-candidate only)."""
+     out = [(f"{b}-{i}", "capped", b) for b in CAPPED_BENCHES for i in range(1, ITEMS_PER_BENCH + 1)]
+     out.append(("tool", "tool", "tool"))
+     if vision:
+@@ -516,6 +582,8 @@ def layout(vision: bool, sensitivity: bool) -> list:
+             ("long", "long", "long-context")]
+     if sensitivity:
+         out.append(("sensitivity", "sensitivity", "math500"))
++    if long128:
++        out.append((LONG128_ID, "long", "long-context"))
+     out.append(("quoted", "quoted", "quoted"))     # v0.4.1: last, so every earlier fixture keeps its position
+     return out
+ 
+@@ -556,7 +624,11 @@ def estimate_for(prompt_tokens, max_tokens: int) -> float:
+ 
+ def chat_tokens(tok, messages: list, thinking: bool, tools=None):
+     """Input tokens of `messages` with the model's chat template, generation prompt added, thinking as deployed."""
+-    kw = {"tokenize": True, "add_generation_prompt": True, "enable_thinking": thinking}
++    return len(chat_ids(tok, messages, thinking, tools))
++
++
++def chat_ids(tok, messages: list, thinking: bool, tools=None, gen: bool = True) -> list:
++    kw = {"tokenize": True, "add_generation_prompt": gen, "enable_thinking": thinking}
+     if tools:
+         kw["tools"] = tools
+     ids = tok.apply_chat_template(messages, **kw)
+@@ -564,7 +636,18 @@ def chat_tokens(tok, messages: list, thinking: bool, tools=None):
+         ids = ids["input_ids"]
+     if ids and isinstance(ids[0], (list, tuple)):
+         ids = ids[0]
+-    return len(ids)
++    return list(ids)
++
++
++def last_user_at(tok, messages: list, thinking: bool, tools=None) -> int:
++    """v0.5: where the last user turn's content begins (its header included): the common prefix of two renderings that
++    differ only in that message's text. Only the messages before it are rendered, so a medium in it does not matter."""
++    lu = max(i for i, m in enumerate(messages) if m.get("role") == "user")
++    a, b = (chat_ids(tok, messages[:lu] + [{"role": "user", "content": s}], thinking, tools, gen=False) for s in SENTINELS)
++    n = 0
++    while n < min(len(a), len(b)) and a[n] == b[n]:
++        n += 1
++    return n
+ 
+ 
+ def plain_body(model: str, messages: list, params: dict, seed: int, tools=None) -> dict:
+@@ -731,12 +814,12 @@ def fixture(fid: str, kind: str, bench: str, body: dict, *, item_id=None, seed:
+ 
+ 
+ def build_model_fixtures(spec: dict, deployed: dict, chosen: dict, vitem: dict, tok, corpus_text: str,
+-                         sensitivity: bool, spellings=()) -> list:
++                         sensitivity: bool, spellings=(), apc: bool = False) -> list:
+     from bench import generate  # lazy: the harness's request builder
+     from bench import stack_smoke  # lazy: the C84 tool smoke's schema
+     model, cap = spec["model"], spec["cap"]
+     thinking = bool(deployed.get("enable_thinking"))
+-    lay = layout(spec["vision"], sensitivity)
++    lay = layout(spec["vision"], sensitivity, apc and model == V_MODEL)
+     rep = set(repeat_ids(lay))
+     capped = dict(deployed, max_tokens=CAP_MAX_TOKENS)
+     out = {}
+@@ -775,6 +858,17 @@ def build_model_fixtures(spec: dict, deployed: dict, chosen: dict, vitem: dict,
+                           cap=cap, params=lparams, repeat=True, ctx=ctx, offset=off,
+                           literal_filter={"dropped_files": dropped, "corpus_chars": len(ltext),
+                                           "corpus_sha256": sha256_bytes(ltext.encode("utf-8"))})
++    if apc and model == V_MODEL:            # v0.5: the first pick's certified long context (128K)
++        if cap < LONG128_CTX + LONG_MARGIN:
++            raise Refused(f"{model}: cap {cap} has no room for the {LONG128_ID} fixture ({LONG128_CTX} tokens)")
++        s128 = rowschema.sample_seed(LONG128_ID, 0, base=SEED_BASE)
++        try:
++            m128, off128 = W.code_messages(tok, W.encode(tok, ltext), LONG128_CTX, s128)
++        except Refused as e:
++            raise Refused(f"{model}: no literal-free {LONG128_ID} slice: {e}") from e
++        out[LONG128_ID] = fixture(LONG128_ID, "long", "long-context", plain_body(model, m128, lparams, s128), seed=s128,
++                                  P=chat_tokens(tok, m128, thinking), cap=cap, params=lparams, repeat=False,
++                                  ctx=LONG128_CTX, offset=off128, certified_length=LONG128_TARGET)
+     if sensitivity:
+         m1 = out["math500-1"]
+         out["sensitivity"] = bench_fx("sensitivity", "sensitivity", "math500", chosen["math500"][0], capped,
+@@ -790,6 +884,10 @@ def build_model_fixtures(spec: dict, deployed: dict, chosen: dict, vitem: dict,
+     qparams = dict(deployed, max_tokens=QUOTED_MAX_TOKENS)
+     out["quoted"] = fixture("quoted", "quoted", "quoted", plain_body(model, qmsgs, qparams, qseed), seed=qseed,
+                             P=chat_tokens(tok, qmsgs, thinking), cap=cap, params=qparams, repeat=False)
++    if apc:                                 # v0.5: the cut both routes make before the last user turn, per fixture
++        for f in out.values():
++            b = f["body"]
++            f["last_user_at"] = last_user_at(tok, b["messages"], thinking, b.get("tools"))
+     return [out[fid] for fid, _, _ in lay]
+ 
+ 
+@@ -820,12 +918,14 @@ def fixtures_problems(doc: dict) -> list:
+         p.append(f"sensitivity model {sens!r} is not a frozen model")
+     for m in models:
+         name = m.get("model")
+-        lay = layout(bool(m.get("vision")), name == sens)
++        lay = layout(bool(m.get("vision")), name == sens, bool(doc.get("apc_candidate")) and name == V_MODEL)
+         fx = m.get("fixtures") or []
+         if [(f.get("id"), f.get("kind"), f.get("bench")) for f in fx] != lay:
+             p.append(f"{name}: fixtures {[f.get('id') for f in fx]} != the layout {[x[0] for x in lay]}")
+             continue
+         rep = set(repeat_ids(lay))
++        if doc.get("apc_candidate") and not all(isinstance(f.get("last_user_at"), int) for f in fx):
++            p.append(f"{name}: a fixture without last_user_at (--apc-candidate fixtures carry it)")
+         deployed_mt = (m.get("sampling") or {}).get("max_tokens")
+         spellings = (m.get("literals") or {}).get("spellings")
+         if not (isinstance(spellings, list) and spellings and all(isinstance(s, str) and s for s in spellings)):
+@@ -1079,6 +1179,9 @@ def cmd_freeze(a, tokenizer_for=None, loader=None, recertify=None, processor_for
+         sens = a.sensitivity_model
+         if sens not in [s["model"] for s in specs]:
+             raise Refused(f"--sensitivity-model {sens!r} is not among the frozen models")
++        apc = bool(getattr(a, "apc_candidate", False))
++        if apc and V_MODEL not in [s["model"] for s in specs]:
++            raise Refused(f"--apc-candidate freezes the first pick's fixtures ({V_MODEL}): it is not among the models")
+         # v0.4 (Sol 5): any loader / tokenizer factory is recorded, and makes the fixtures non-certifying
+         factories = {"tokenizer": "in-process" if tokenizer_for is not None else getattr(a, "tokenizer_factory", None) or None,
+                      "loader": "in-process" if loader is not None else getattr(a, "loader_factory", None) or None,
+@@ -1134,7 +1237,7 @@ def cmd_freeze(a, tokenizer_for=None, loader=None, recertify=None, processor_for
+         for s in specs:
+             tok = toks[s["model"]]
+             fx = build_model_fixtures(s, deployed[s["model"]], chosen, vitem, tok, text, s["model"] == sens,
+-                                      spell[s["model"]])
++                                      spell[s["model"]], apc)
+             q = fx[-1]
+             q["expected_prompt_tokens"], q["expected_source"], q["recertify"] = quoted_expectations(
+                 arms, label, recertify, s["hf_path"], q["body"])
+@@ -1167,6 +1270,9 @@ def cmd_freeze(a, tokenizer_for=None, loader=None, recertify=None, processor_for
+             "sampling_source": f"params_for(model, profile='deployed') on {base[:12]}:{REGISTRY}; task model: "
+                                "task_model.generation_defaults",
+             "selection": sel, "corpus": corpus, "models": models}
++    if apc:                                 # v0.5: fixtures for an APC-alone candidate (long-128k, last_user_at)
++        fdoc["apc_candidate"] = True
++        fdoc["params"]["long128_ctx"] = LONG128_CTX
+     # v0.4.2 (Sol 3, Sol 4): a factory, a modified / uncommitted instrument or a control other than V's: diagnostic only
+     fdoc["non_certifying_reasons"] = certification_problems(fdoc)
+     fdoc["non_certifying"] = bool(fdoc["non_certifying_reasons"])
+@@ -1257,7 +1363,7 @@ def parse_completion(r: dict, rid: str, wall: float) -> dict:
+             "prompt_tokens": usage.get("prompt_tokens"),
+             "cached_tokens": (usage.get("prompt_tokens_details") or {}).get("cached_tokens"),
+             "draft": {k: timings.get(k) for k in ("draft_kind", "draft_rounds", "draft_n", "draft_n_accepted")},
+-            "wall_s": wall}
++            "wall_s": wall, "response_id": r.get("id") if isinstance(r.get("id"), str) else None}
+ 
+ 
+ def bracket_problems(res: dict, pids: list, worker_pid) -> list:
+@@ -1400,7 +1506,27 @@ def runtime_report(argv: list, health: dict) -> dict:
+     return {"draft_kind": flag_value(argv, "--draft-kind") or "off", "kv": kv_flags(argv), "health": scrub(health)}
+ 
+ 
+-def worker_problems(w: dict, spec: dict, st_pid) -> list:
++def apc_env_problems(who: str, env, want: dict) -> list:
++    """v0.5: the APC candidate's process carries exactly the APC environment (names and values)."""
++    got = {k: (env or {}).get(k) for k in s34.apc_vars(env)}
++    return [] if got == want else [f"{who} APC variables {sorted(got)} are not exactly {sorted(want)} with their values"]
++
++
++def apc_pool_problems(health, metrics, keys: dict) -> list:
++    """v0.5: the worker serves the serial APC pool at the proven keys."""
++    from bench import m87_s1_served as S1  # noqa: E402  lazy
++    serial = S1.apc_block_of(metrics).get("serial")
++    if not (isinstance(health, dict) and health.get("apc_enabled") is True and isinstance(serial, dict)):
++        return ["worker reports no serial APC pool (apc_enabled / apc.serial)"]
++    p = []
++    if serial.get("max_hot") != keys.get("apc_max_hot"):
++        p.append(f"serial max_hot {serial.get('max_hot')!r} != the proven {keys.get('apc_max_hot')!r}")
++    if serial.get("memory_limit_bytes") != int(float(keys.get("apc_memory_limit_gb") or 0) * (1 << 30)):
++        p.append(f"serial memory_limit_bytes {serial.get('memory_limit_bytes')!r} != {keys.get('apc_memory_limit_gb')} GiB")
++    return p
++
++
++def worker_problems(w: dict, spec: dict, st_pid, apc_env_want: dict | None = None) -> list:
+     argv = w.get("argv") or []
+     p = []
+     if flag_value(argv, "--model") != spec["hf_path"]:
+@@ -1410,7 +1536,10 @@ def worker_problems(w: dict, spec: dict, st_pid) -> list:
+     env = w.get("env") or {}
+     if env.get("MLX_VLM_CACHE_SESSION_MAX") != "1":
+         p.append(f"worker MLX_VLM_CACHE_SESSION_MAX={env.get('MLX_VLM_CACHE_SESSION_MAX')!r}")
+-    p += [f"worker environment carries {k}" for k in s34.apc_vars(env)]
++    if apc_env_want is None:
++        p += [f"worker environment carries {k}" for k in s34.apc_vars(env)]
++    else:
++        p += apc_env_problems("worker", env, apc_env_want)
+     if st_pid != w.get("pid"):
+         p.append(f"router worker status pid {st_pid!r} != the worker listening ({w.get('pid')})")
+     return p
+@@ -1506,6 +1635,28 @@ class RouterLive(_ServedCode, W.Live):
+     chat_base = s34.ROUTER
+ 
+ 
++class ApcRouterLive(RouterLive):
++    """v0.5: the APC candidate's router (launched with the APC environment) plus the worker's /metrics, the pool reset and
++    the worker log, as stage 1's `M87Live` reads them."""
++
++    def worker_metrics(self) -> dict:
++        from bench import m87_s1_served as S1  # noqa: E402  lazy
++        return S1.M87Live.worker_metrics(self)
++
++    def cache_reset(self) -> dict:
++        from bench import m87_s1_served as S1  # noqa: E402  lazy
++        return S1.M87Live.cache_reset(self)
++
++    def log_size(self, path):
++        return s34.log_size(path)
++
++    def log_window(self, path, start, end) -> str:
++        return s34.log_window(path, start, end)
++
++    def sleep(self, s: float) -> None:
++        time.sleep(s)
++
++
+ def _expand(tok: str, env: dict) -> str:
+     def sub(m):
+         k = m.group(1) or m.group(2)
+@@ -1679,8 +1830,15 @@ def preflight(a) -> dict:
+     bad = proof_pin_problems(pins, parm, arm)
+     if bad:
+         raise Refused("; ".join(bad))
++    apc = proof.get("apc_candidate")       # v0.5: an APC-alone candidate, stated in the proof and on the command line
++    cand = bool(apc) and arm == apc.get("label")
++    if bool(getattr(a, "apc_candidate", False)) != cand:
++        raise Refused(f"--apc-candidate states the proof's APC candidate arm ({(apc or {}).get('label')!r}) and only it")
++    if bool(fdoc.get("apc_candidate")) != bool(apc):
++        raise Refused("fixtures frozen with --apc-candidate go with an APC candidate proof, and only with it")
+     reg_sha = sha256_file(registry)
+-    if reg_sha != parm.get("registry_sha256") or reg_sha != (fdoc.get("registry") or {}).get("sha256"):
++    frozen_reg = proof.get("registry_sha256") if cand else reg_sha
++    if reg_sha != parm.get("registry_sha256") or frozen_reg != (fdoc.get("registry") or {}).get("sha256"):
+         raise Refused(f"{REGISTRY} of the arm worktree differs from the proven / frozen registry")
+     if fdoc.get("base") != proof.get("base"):
+         raise Refused(f"fixtures were frozen on {str(fdoc.get('base'))[:12]}, the arms branch from {str(proof.get('base'))[:12]}")
+@@ -1692,6 +1850,8 @@ def preflight(a) -> dict:
+     if len(set(names)) != len(names):
+         raise Refused(f"--models repeats a model: {names}")
+     kinds = {frozen[x]["kind"] for x in names}
++    if cand and [x for x in names if x not in (apc.get("keys") or {})]:
++        raise Refused(f"--models {[x for x in names if x not in apc['keys']]} carry no APC keys in the candidate registry")
+     if "task" in kinds and len(names) != 1:
+         raise Refused("the task model runs alone (its own server, not the router): one `run` with --models <task model>")
+     limit = getattr(a, "limit", None)
+@@ -1710,7 +1870,7 @@ def preflight(a) -> dict:
+                      "p1": sel, "p2": repeats(sel)})
+     pre = {"arm": arm, "out": out, "wt": wt, "registry": registry, "fixtures": fdoc, "fixtures_sha256": fsha,
+            "proof_sha256": proof_sha, "proof": proof, "pins": pins, "doc": doc, "plan": plan, "limit": limit,
+-           "kind": kinds.pop()}
++           "kind": kinds.pop(), "apc": dict(apc) if cand else None}
+     if pre["kind"] == "task":
+         ms = wt / "openwebui-init" / "model_settings.json"
+         tid = json.loads(ms.read_text()).get("task_model_id") if ms.is_file() else names[0]
+@@ -1744,7 +1904,26 @@ class Progress:
+                           "preconditions": row["preconditions"]})
+ 
+ 
+-def send_fixtures(live, arm, k, spec, fixtures, worker_pid, pid_fn, timeout_override, prog, prec, raw) -> None:
++def apc_seen(live, apc: dict, off0, res: dict, rid: str, attempt: int):
++    """v0.5: the worker's lines for one request of the APC candidate: its route lines and its prefill cuts. A missing route
++    line is a harness fault: None on the first attempt (the item is sent again), an abort on the second."""
++    from bench import m87_s1_served as S1  # noqa: E402  lazy
++    from bench import m87_s2_served as S2  # noqa: E402  lazy
++    rsp = res.get("response_id")
++    try:
++        text = S2.log_text(live, apc["wlog"], off0, rsp, True)
++    except S1.InstrumentFault as e:
++        if attempt == 2:
++            raise Abort(f"{rid}: harness fault twice: {e}") from e
++        say(f"{rid}: harness fault (the item is sent again): {e}")
++        return None
++    cuts = sorted(int(m.group(3)) for m in map(S1.STORE_RE.search, text.splitlines())
++                  if m and m.group(1) == rsp and m.group(2) == "1" and m.group(5) == "prefill")
++    return {"reset": True, "response_id": rsp, "routes": [x for x in S1.parse_routes(text) if x["request_id"] == rsp],
++            "cuts": cuts}
++
++
++def send_fixtures(live, arm, k, spec, fixtures, worker_pid, pid_fn, timeout_override, prog, prec, raw, apc=None) -> None:
+     for fx in fixtures:
+         session = f"r1id-{arm}-{spec['model']}-p{k}-{fx['id']}-{time.time_ns()}"
+         rid = f"{spec['model']}/{fx['id']}/p{k}"
+@@ -1752,16 +1931,25 @@ def send_fixtures(live, arm, k, spec, fixtures, worker_pid, pid_fn, timeout_over
+         wire = json.dumps(fx["body"]).encode()
+         if sha256_bytes(canon(json.loads(wire))) != fx["body_sha256"]:
+             raise Abort(f"{rid}: the body to be sent does not hash to the frozen body_sha256")
+-        live.worker_health()
+-        s0 = pid_fn()
+-        live.last_sent_sha256 = None
+-        res = live.chat(rid, {SESSION_HEADER: session}, fx["body"], timeout_override or fx["timeout_s"])
+-        sent = getattr(live, "last_sent_sha256", None)
+-        if sent != sha256_bytes(wire):
+-            raise Abort(f"{rid}: sent bytes sha256 {str(sent)[:12]} is not the frozen body's {sha256_bytes(wire)[:12]}")
+-        live.worker_health()
+-        s1 = pid_fn()
++        for attempt in (1, 2):
++            if apc is not None:             # v0.5: the pool emptied before every request of the APC candidate
++                live.cache_reset()
++                off0 = live.log_size(apc["wlog"])
++            live.worker_health()
++            s0 = pid_fn()
++            live.last_sent_sha256 = None
++            res = live.chat(rid, {SESSION_HEADER: session}, fx["body"], timeout_override or fx["timeout_s"])
++            sent = getattr(live, "last_sent_sha256", None)
++            if sent != sha256_bytes(wire):
++                raise Abort(f"{rid}: sent bytes sha256 {str(sent)[:12]} is not the frozen body's {sha256_bytes(wire)[:12]}")
++            live.worker_health()
++            s1 = pid_fn()
++            seen = None if apc is None else apc_seen(live, apc, off0, res, rid, attempt)
++            if apc is None or seen is not None:
++                break
+         row = _row(arm, k, spec, fx, res, s0, s1, session, sent)
++        if apc is not None:
++            row["apc"] = seen
+         prec["rows"].append(row)
+         raw[f"{spec['model']}|{k}|{fx['id']}"] = raw_fields(res)
+         probs = bracket_problems(res, [s0, s1], worker_pid)
+@@ -1771,12 +1959,16 @@ def send_fixtures(live, arm, k, spec, fixtures, worker_pid, pid_fn, timeout_over
+         prog.row(spec["model"], row, res)
+ 
+ 
+-def router_process(live, k, arm, spec, fixtures, timeout_override, prog, prior_pids, raw) -> dict:
++def router_process(live, k, arm, spec, fixtures, timeout_override, prog, prior_pids, raw, apc=None) -> dict:
+     live.post("/v1/models/load", {"model": spec["model"], "keep_alive": "240m"}, LOAD_TIMEOUT)
+     w = live.worker_facts()
+     health = live.worker_health()
+     st_pid = W.status_pid(live.router_status())
+-    bad = worker_problems(w, spec, st_pid)
++    bad = worker_problems(w, spec, st_pid, None if apc is None else apc["env"])
++    if apc is not None:                     # v0.5: the serial pool at the proven keys; the worker log of this model
++        from bench import m87_s2_served as S2  # noqa: E402  lazy
++        bad += apc_pool_problems(health, live.worker_metrics(), apc["keys"][spec["model"]])
++        apc = dict(apc, wlog=S2.worker_log(apc.get("router_env"), None, spec["model"]))
+     if w.get("pid") in prior_pids:
+         bad.append(f"worker pid {w.get('pid')} is the earlier process's (no fresh worker)")
+     if bad:
+@@ -1787,7 +1979,7 @@ def router_process(live, k, arm, spec, fixtures, timeout_override, prog, prior_p
+     say(f"{arm} {spec['model']} process {k}: worker pid {w['pid']} runtime {prec['runtime_report']['kv']}")
+     try:
+         send_fixtures(live, arm, k, spec, fixtures, w["pid"], lambda: W.status_pid(live.router_status()),
+-                      timeout_override, prog, prec, raw)
++                      timeout_override, prog, prec, raw, apc)
+     finally:
+         prog.last_process = prec
+     live.post("/v1/models/unload", {"model": spec["model"]}, 120)
+@@ -1842,6 +2034,12 @@ def execute(pre: dict, live, timeout_override, ready_timeout: float, estimate_s=
+            "smoke": pre["limit"] is not None, "limit": pre["limit"],
+            "started": s34.now(), "power_start": power_record(live), "estimate_s": round(est, 1), "total_requests": total,
+            "models": [], "status": "running"}
++    apc = pre.get("apc")
++    if apc:                                 # v0.5: the candidate states what it differs in, and what read its lines
++        from bench import m87_s1_served as S1  # noqa: E402  lazy
++        from bench import m87_s2_served as S2  # noqa: E402  lazy
++        rec["apc_candidate"] = {**apc, "stage2_instrument_sha256": S2.SCRIPT_SHA256,
++                                "stage1_instrument_sha256": sha256_file(S1.__file__)}
+     watch = watch or Watch(total, est, f"r1id/{arm}")
+     prog = Progress(arm, total, watch)
+     raw: dict = {}
+@@ -1858,6 +2056,10 @@ def execute(pre: dict, live, timeout_override, ready_timeout: float, estimate_s=
+                 raise Abort("M50: served config sha256 differs from the arm registry")
+             owner = live.router_owner()
+             bad = W.router_problems(owner, wt, live.descends(owner.get("pid")))
++            if apc:                         # v0.5: exactly the APC environment instead of none
++                bad = [x for x in bad if "APC variables must be absent" not in x]
++                bad += apc_env_problems("router", owner.get("env"), apc["env"])
++                apc = dict(apc, router_env=owner.get("env") or {})
+             if bad:
+                 raise Abort("; ".join(bad))
+             owned = True
+@@ -1880,7 +2082,7 @@ def execute(pre: dict, live, timeout_override, ready_timeout: float, estimate_s=
+                 prog.last_process = None
+                 try:
+                     if spec["kind"] == "router":
+-                        prec = router_process(live, k, arm, spec, fixtures, timeout_override, prog, pids, raw)
++                        prec = router_process(live, k, arm, spec, fixtures, timeout_override, prog, pids, raw, apc)
+                     else:
+                         prec = task_process(live, k, arm, spec, fixtures, timeout_override, ready_timeout, prog, pids, raw,
+                                             pre["task_argv"])
+@@ -1942,6 +2144,9 @@ def cmd_run(a, live_factory=None) -> int:
+         pre = preflight(a)
+         if live_factory is not None:
+             live = live_factory(pre)
++        elif pre.get("apc"):
++            live = ApcRouterLive(pre["wt"], pre["registry"], pre["doc"], pre["wt"] / "logs" / "main_model.log",
++                                 pre["apc"]["env"])
+         elif pre["kind"] == "router":
+             live = RouterLive(pre["wt"], pre["registry"], pre["doc"], pre["wt"] / "logs" / "main_model.log")
+         else:
+@@ -2031,6 +2236,27 @@ def record_problems(rec: dict, arm: str, fdoc: dict, fsha: str, proof: dict, psh
+     return p
+ 
+ 
++def apc_record_problems(apc: dict, label: str, today: list, cand: list) -> list:
++    """v0.5: the candidate's records ran with the proven APC statement and every row carries its route evidence; today's
++    records ran without one."""
++    p = []
++    if apc.get("label") != label:
++        p.append(f"the proof's APC candidate is {apc.get('label')!r}, the compared arm is {label!r}")
++    for rec, _ in today:
++        if rec.get("apc_candidate"):
++            p.append(f"{TODAY}: the record ran as an APC candidate")
++    for rec, _ in cand:
++        got = rec.get("apc_candidate") or {}
++        if {k: got.get(k) for k in ("label", "keys", "env")} != {k: apc.get(k) for k in ("label", "keys", "env")}:
++            p.append(f"{label}: the record's APC statement is not the proof's")
++        for m in rec.get("models") or []:
++            for x in m.get("processes") or []:
++                for r in x.get("rows") or []:
++                    if not isinstance(r.get("apc"), dict):
++                        p.append(f"{label} {m.get('model')} p{x.get('process')} {r.get('fixture')}: no APC route evidence")
++    return p
++
++
+ def raw_problems(rawdoc, rec: dict, arm: str) -> list:
+     """A raw sidecar must hash to its rows' identity digests."""
+     if rawdoc is None:
+@@ -2136,11 +2362,38 @@ def _flat(d, prefix=""):
+     return out
+ 
+ 
+-def configuration_differences(a: dict, b: dict, la: str, lb: str) -> list:
++def without_apc_flags(argv: list, keys: dict) -> list:
++    """v0.5: the argv without the APC flags that carry exactly the proven values (any other value stays: a difference)."""
++    want = {APC_FLAGS[k]: v for k, v in keys.items()}
++    out, i = [], 0
++    while i < len(argv):
++        t = argv[i]
++        name, eq, val = t.partition("=") if isinstance(t, str) else (t, "", "")
++        if name in want:
++            v = val if eq else (argv[i + 1] if i + 1 < len(argv) else None)
++            try:
++                same = v is not None and float(v) == float(want[name])
++            except (TypeError, ValueError):
++                same = False
++            if same:
++                i += 1 if eq else 2
++                continue
++        out.append(t)
++        i += 1
++    return out
++
++
++def configuration_differences(a: dict, b: dict, la: str, lb: str, apc_keys: dict | None = None) -> list:
++    """v0.5: with `apc_keys` (b is the APC candidate) exactly b's APC flags at the proven values and the `apc` health keys
++    are allowed to differ; nothing else."""
+     out = []
+     pa, pb = {x["process"]: x for x in a["m"]["processes"]}, {x["process"]: x for x in b["m"]["processes"]}
+     for k in sorted(set(pa) & set(pb)):
+         ca, cb = configuration(pa[k], a["worktree"]), configuration(pb[k], b["worktree"])
++        if apc_keys is not None:
++            cb["argv"] = without_apc_flags(cb["argv"], apc_keys)
++            ca["health"], cb["health"] = ({h: v for h, v in c["health"].items() if "apc" not in str(h).lower()}
++                                          for c in (ca, cb))
+         if ca["draft_kind"] != cb["draft_kind"]:
+             out.append(f"p{k} draft_kind: {la} {ca['draft_kind']!r} vs {lb} {cb['draft_kind']!r}")
+         kva, kvb = ca["kv"] or {}, cb["kv"] or {}
+@@ -2216,7 +2469,51 @@ def quoted_check(f, rows: dict, la: str, lb: str) -> dict:
+                            "note": "diagnostic only: never an axis, never part of IDENTICAL, never counted for determinism"}}
+ 
+ 
+-def model_verdict(name: str, fx: dict, a: dict, b: dict, la: str, lb: str) -> dict:
++def apc_served(r: dict) -> bool:
++    """v0.5: the pool was emptied, the worker's route line names the request, APC did not pass it by, nothing reused."""
++    s = r.get("apc") or {}
++    rt = (s.get("routes") or [None])[-1]
++    return bool(s.get("reset")) and isinstance(rt, dict) and rt.get("route") != "bypass" and rt.get("restored_tokens") == 0
++
++
++def extra_cuts(f: dict, r: dict) -> list:
++    """v0.5: the APC row's prefill cuts other than the two both routes make: before the last user turn, the prompt end."""
++    known = [x for x in (f.get("last_user_at"), r["identity"].get("prompt_tokens")) if isinstance(x, int)]
++    return [c for c in (r.get("apc") or {}).get("cuts") or [] if not any(abs(c - x) <= CUT_TOL for x in known)]
++
++
++def apc_axes(fx: dict, a: dict, b: dict, differing: list, config: list) -> dict:
++    """v0.5 (D 1), per axis of the first pick: answers equal (no differing fixture), served by APC (every candidate row),
++    cuts equal (no other cut), the longest prompt (and the certified length where one is known). An axis carries over only
++    when all hold, the served configuration differs in APC alone, and every fixture was observed in both arms."""
++    ra, rb = _rows(a["m"]), _rows(b["m"])
++    diff = {d["fixture"] for d in differing}
++    axes: dict = {}
++    for fid, f in fx.items():
++        if f["kind"] not in ("quoted", "sensitivity"):
++            axes.setdefault(AXES.get(f["bench"], f["bench"]), []).append(fid)
++    out = {}
++    for name, fids in axes.items():
++        rows_b = [r for byf in rb.values() for fid, r in byf.items() if fid in fids]
++        rows_all = rows_b + [r for byf in ra.values() for fid, r in byf.items() if fid in fids]
++        missing = [fid for fid in fids if fid not in ra.get(1, {}) or fid not in rb.get(1, {})]
++        unserved = sorted({r["fixture"] for r in rows_b if not apc_served(r)})
++        cut = {r["fixture"]: extra_cuts(fx[r["fixture"]], r) for r in rows_b if extra_cuts(fx[r["fixture"]], r)}
++        longest = max((r["identity"].get("prompt_tokens") or 0 for r in rows_all), default=None)
++        cert = CERTIFIED_LENGTH.get(name)
++        why = ([f"not observed in both arms: {missing}"] if missing else []) + \
++              ([f"answers differ: {sorted(diff & set(fids))}"] if diff & set(fids) else []) + \
++              ([f"not served by APC (no route line, passed by, or reused): {unserved}"] if unserved else []) + \
++              ([f"prefill cut elsewhere: {cut}"] if cut else []) + \
++              ([f"longest prompt {longest} below the certified {cert}"] if cert and (longest or 0) < cert else []) + \
++              ([f"the served configuration differs beyond APC: {config[:3]}"] if config else [])
++        out[name] = {"fixtures": fids, "answers_equal": not diff & set(fids), "served_by_apc": not unserved,
++                     "cuts_equal": not cut, "longest_prompt": longest, "certified_length": cert, "carries": not why,
++                     "why": why}
++    return out
++
++
++def model_verdict(name: str, fx: dict, a: dict, b: dict, la: str, lb: str, apc_keys: dict | None = None) -> dict:
+     if a["limit"] != b["limit"]:
+         raise Refused(f"{name}: limit {a['limit']!r} on {la} vs {b['limit']!r} on {lb}")
+     ra, rb = _rows(a["m"]), _rows(b["m"])
+@@ -2267,7 +2564,7 @@ def model_verdict(name: str, fx: dict, a: dict, b: dict, la: str, lb: str) -> di
+         differing.append({"fixture": fid, "bench": fx[fid]["bench"], "kind": fx[fid]["kind"], "attributed": attributed,
+                           "processes": sorted(int(k) for k in by_process), "by_process": by_process,
+                           "fields": first["fields"], "first_differing_offset": first["first_differing_offset"]})
+-    config = configuration_differences(a, b, la, lb)
++    config = configuration_differences(a, b, la, lb, apc_keys)
+     quoted = quoted_check(fx.get("quoted"), quoted_rows, la, lb)
+     reasons = ((["configuration"] if config else []) + (["input_change"] if input_changes else [])
+                + (["identity"] if any(d["attributed"] and d["fixture"] not in input_changes for d in differing) else [])
+@@ -2291,7 +2588,8 @@ def model_verdict(name: str, fx: dict, a: dict, b: dict, la: str, lb: str) -> di
+     axes = sorted({f["bench"] for f in fx.values() if f["kind"] != "quoted"})     # v0.4.1: quoted is never an axis
+     argv = {la: [x["worker"].get("argv") for x in a["m"]["processes"]],
+             lb: [x["worker"].get("argv") for x in b["m"]["processes"]]}
+-    return {"verdict": verdict, "reason": reason, "reasons": reasons, "differing": differing,
++    extra = {"apc_axes": apc_axes(fx, a, b, differing, config)} if apc_keys is not None else {}
++    return {**extra, "verdict": verdict, "reason": reason, "reasons": reasons, "differing": differing,
+             "input_changes": input_changes, "unstable": unstable, "preconditions": pre, "unclean_repeats": unclean,
+             "configuration_differences": config,
+             "recertify_axes": axes if config else sorted({d["bench"] for d in differing if d["attributed"]}),
+@@ -2362,6 +2660,9 @@ def compare(fdoc, fsha, proof, psha, today: list, r1: list, smoke: bool) -> dict
+         bad += record_problems(rec, TODAY, fdoc, fsha, proof, psha, smoke) or raw_problems(rawdoc, rec, TODAY)
+     for rec, rawdoc in r1:
+         bad += record_problems(rec, label, fdoc, fsha, proof, psha, smoke) or raw_problems(rawdoc, rec, label)
++    apc = proof.get("apc_candidate")        # v0.5: only under the option; otherwise nothing below changes
++    if apc:
++        bad += apc_record_problems(apc, label, today, r1)
+     versions = sorted({rec.get("instrument_sha256") for rec, _ in today + r1})
+     if len(versions) > 1:                                       # v0.4 (GLM 5)
+         bad.append(f"records made by different instrument versions: {[str(x)[:12] for x in versions]}")
+@@ -2370,7 +2671,9 @@ def compare(fdoc, fsha, proof, psha, today: list, r1: list, smoke: bool) -> dict
+     A, B = merge(today, TODAY), merge(r1, label)
+     frozen = {m["model"]: m for m in fdoc["models"]}
+     names = [n for n in frozen if n in A and n in B]
+-    models = {n: model_verdict(n, {f["id"]: f for f in frozen[n]["fixtures"]}, A[n], B[n], TODAY, label) for n in names}
++    keys = (lambda n: (apc["keys"].get(n) or {})) if apc else (lambda n: None)
++    models = {n: model_verdict(n, {f["id"]: f for f in frozen[n]["fixtures"]}, A[n], B[n], TODAY, label, keys(n))
++              for n in names}
+     sens_model = fdoc.get("sensitivity_model")
+     sens = (sensitivity_check(sens_model, {TODAY: A[sens_model], label: B[sens_model]}) if sens_model in names
+             else {"model": sens_model, "status": "NOT_RUN", "arms": {}})
+@@ -2465,8 +2768,11 @@ def main(argv=None) -> int:
+     shas(p)
+     p.add_argument("--arms-dir", required=True)
+     p.add_argument("--out", required=True)
++    apc_opt = "the r1-label arm is an APC candidate: today's forks, the registry plus apc_max_hot / apc_memory_limit_gb"
++    p.add_argument("--apc-candidate", action="store_true", help=apc_opt)
+     p = sub.add_parser("freeze")
+     common(p)
++    p.add_argument("--apc-candidate", action="store_true", help=apc_opt + " (adds the long-128k fixture)")
+     p.add_argument("--out", required=True)
+     p.add_argument("--models", default=None, help="comma list (default: every registry model)")
+     p.add_argument("--sensitivity-model", default=V_MODEL)
+@@ -2491,6 +2797,7 @@ def main(argv=None) -> int:
+     p.add_argument("--timeout", type=float, default=None, help="per request (default: the fixture's frozen timeout_s)")
+     p.add_argument("--ready-timeout", type=float, default=300.0)
+     p.add_argument("--estimate-h", type=float, default=None, help="the leg's estimate for the watcher's ETA comparison")
++    p.add_argument("--apc-candidate", action="store_true", help=apc_opt + " (must match the proof)")
+     p = sub.add_parser("compare")
+     p.add_argument("--fixtures", required=True)
+     p.add_argument("--proof", required=True)
+diff --git a/benchmark/bench/tests/test_m87_s2_five_models.py b/benchmark/bench/tests/test_m87_s2_five_models.py
+new file mode 100644
+index 000000000..e9a02d922
+--- /dev/null
++++ b/benchmark/bench/tests/test_m87_s2_five_models.py
+@@ -0,0 +1,185 @@
++"""`bench.m87_s2_served` on all five served chat models (M87 stage 3, part D 2 of `docs/specs/s46-m87-s3-certify.md`).
++
++A text-only schedule for `NVIDIA-Nemotron-3.5-Lightning-30B-A3B-4bit`, the other models' schedules byte-identical to
++stage 2's, compare's counts and the listed answers' own checks, and the witness's "how written". Fakes only (the stage-2
++test world): no weights, no ports.
++"""
++from __future__ import annotations
++
++import copy
++import hashlib
++import json
++from pathlib import Path
++from types import SimpleNamespace
++
++import pytest
++
++from bench import m87_s2_served as M
++from bench import s34_carry_over as s34
++from bench.tests import test_m87_s2_served as T
++
++NEMO = "NVIDIA-Nemotron-3.5-Lightning-30B-A3B-4bit"
++# the fake-render schedules of the two stage-2 models, computed with the stage-2 code (HEAD) before this change
++STAGE2_SHA = {"Qwen3.8-27B-Fable-Distill-OptiQ-4.5bpw-mixed":
++              ("002556db2e9fe9f69478bd14620c6671fbc49df3f10bbc547affdf9640b7cf49",
++               "70cc826161ced18e7ce35ff6df33a2d1b30e8fe431ecb269cdb10535b5698498"),
++              "Ornith-1.0-35B-mlx-uniform-4bit":
++              ("848b819b2851b42f724d4f5b8c36005bad5603d4a747ee03c15445dbcf11933a",
++               "94040e22fc51b47a2f8df5679067a32b8bc48b58e89b2a291bf3f65366a411b4")}
++
++
++def freeze(tmp: Path, model: str) -> Path:
++    out = tmp / f"{model}.json"
++    assert M.cmd_freeze(SimpleNamespace(model=model, out=str(out), registry=None), render=T.fake_render,
++                        sampling=T.SAMPLING) == 0
++    return out
++
++
++def sha(p) -> str:
++    return hashlib.sha256(Path(p).read_bytes()).hexdigest()
++
++
++@pytest.fixture(scope="module")
++def nemo(tmp_path_factory):
++    p = freeze(tmp_path_factory.mktemp("nemo"), NEMO)
++    doc, s = M.load_schedule(p)
++    return p, doc, s
++
++
++def run_arm(tmp, sched, arm, model, monkeypatch, fault=None):
++    path, doc, _ = sched
++    monkeypatch.setattr(s34, "arm_pins", lambda wt: T.pins(*T.PIN[arm]))
++    apc = {"apc_max_hot": 2, "apc_memory_limit_gb": 45} if arm in M.APC_ARMS else None
++    wt = T.worktree(tmp / arm, model, apc)
++    out = tmp / arm / "rec.json"
++    rc = M.cmd_run(T.run_args(path, arm, wt, out, model=model), live_factory=T.factory(T.World(doc, arm, fault)))
++    return rc, out
++
++
++@pytest.fixture(scope="module")
++def nemo_recs(nemo, tmp_path_factory):
++    mp = pytest.MonkeyPatch()
++    tmp = tmp_path_factory.mktemp("nemo_arms")
++    recs = {}
++    for arm in ("legacy", "apc", "apc-cold"):          # no `old`: its control does not apply to a text-only model
++        rc, out = run_arm(tmp, nemo, arm, NEMO, mp)
++        assert rc == 0, out
++        recs[arm] = json.loads(out.read_text())
++    mp.undo()
++    return recs
++
++
++# ------------------------------------------------------------------------------------------------------------ freeze
++@pytest.mark.parametrize("model", list(STAGE2_SHA))
++def test_the_stage2_models_schedules_are_unchanged(tmp_path, model):
++    p = freeze(tmp_path, model)
++    assert (sha(p), sha(f"{p}.table.md")) == STAGE2_SHA[model]
++
++
++def test_five_models_and_one_text_only_schedule(nemo, tmp_path):
++    assert len(M.MODELS) == 5 and M.TEXT_ONLY_MODELS == (NEMO,)
++    _, doc, _ = nemo
++    kinds = {r["kind"] for r in doc["requests"]}
++    assert not kinds & set(M.MEDIA_KINDS) and kinds == set(M.CASE_KINDS) - set(M.MEDIA_KINDS)
++    assert doc["media"] == {} and doc["not_applicable"]["kinds"] == list(M.MEDIA_KINDS)
++    assert any("old" in c for c in doc["not_applicable"]["controls"])
++    for model in ("Qwen3.8-27B-mlx-uniform-4bit", "Qwen3.6-27B-Opus-Distill-OptiQ-4bit"):     # the full schedule
++        d, _ = M.load_schedule(freeze(tmp_path, model))
++        assert {r["kind"] for r in d["requests"]} == set(M.CASE_KINDS) and "not_applicable" not in d
++
++
++@pytest.mark.parametrize("model,caps", [(NEMO, "[tools, vision, thinking]"),
++                                        ("Qwen3.8-27B-mlx-uniform-4bit", "[tools, thinking]")])
++def test_freeze_refuses_when_the_registry_disagrees_on_vision(tmp_path, model, caps, capsys):
++    reg = tmp_path / "main_models.yaml"
++    reg.write_text(f"models:\n  - name: {model}\n    hf_path: caslca/{model}\n    presentation:\n"
++                   f"      capabilities: {caps}\n")
++    rc = M.cmd_freeze(SimpleNamespace(model=model, out=str(tmp_path / "s.json"), registry=str(reg)))
++    assert rc == M.EXIT_REFUSED and "must agree" in capsys.readouterr().err
++
++
++# ----------------------------------------------------------------------------------------------------------- compare
++def test_text_only_compare_passes_and_names_what_does_not_apply(nemo, nemo_recs):
++    v = M.compare(nemo_recs, nemo[1], nemo[2])
++    assert v["verdict"] == "PASS", (v["fails"][:3], v["voids"][:3])
++    assert v["not_applicable"]["kinds"] == list(M.MEDIA_KINDS)
++    c = v["counts"]
++    assert sum(c.values()) == len(nemo[1]["requests"]) and c["compared_warm"] > 0 and c["compared_cold_only"] > 0
++    assert c["listed"] >= 1 and c["differs"] == 0                  # the cancelled turn is listed
++
++
++def test_without_the_written_down_exemption_the_missing_media_kinds_are_void(nemo, nemo_recs):
++    doc = {k: v for k, v in nemo[1].items() if k != "not_applicable"}
++    v = M.compare(nemo_recs, doc, nemo[2])
++    assert v["verdict"] == "VOID" and any("image_think" in s for s in v["voids"])
++
++
++def listed(recs, rid):
++    """Make `rid` a listed request: the apc arm's input differs from legacy's (its start is then not compared)."""
++    out = copy.deepcopy(recs)
++    for x in out["apc"]["rows"]:
++        if x["rid"] == rid:
++            x["input_sha256"] = "1" * 64
++    return out
++
++
++@pytest.mark.parametrize("rid,change,needle", [
++    ("same_id/Q/t2", {"content": "I do not know."}, "lacks its own planted code"),
++    ("tool/T/t1", {"tool_calls": [{"id": "c", "type": "function",
++                                    "function": {"name": "get_weather", "arguments": "{\"city\": \"Rome\"}"}}]},
++     "no get_weather call"),
++])
++def test_a_listed_answer_must_still_pass_its_own_check(nemo, nemo_recs, rid, change, needle):
++    recs = listed(nemo_recs, rid)
++    v = M.compare(recs, nemo[1], nemo[2])
++    line = next(ln for ln in v["table"] if ln["rid"] == rid)
++    assert line["class"] == "listed" and not v["fails"]      # (listing the tool turn may leave its kind unpaired: VOID)
++    for x in recs["apc"]["rows"]:
++        if x["rid"] == rid:
++            x["reply"].update(change)
++    v = M.compare(recs, nemo[1], nemo[2])
++    assert v["verdict"] == "FAIL" and any(needle in s for s in v["fails"]), v["fails"]
++
++
++def test_the_picture_check_holds_for_a_listed_answer(tmp_path, monkeypatch):
++    """On a vision model: a listed picture answer that names a wrong colour still fails."""
++    sched = T.freeze(tmp_path)
++    s = (sched, *M.load_schedule(sched))
++    recs = {}
++    for arm in M.ARMS:
++        rc, out = run_arm(tmp_path, s, arm, M.MODELS[1], monkeypatch)
++        assert rc == 0
++        recs[arm] = json.loads(out.read_text())
++    recs = listed(recs, "image_think/I/t2")
++    for x in recs["apc"]["rows"]:
++        if x["rid"] == "image_think/I/t2":
++            x["reply"]["content"] = "a blue square"
++    v = M.compare(recs, s[1], s[2])
++    assert next(ln for ln in v["table"] if ln["rid"] == "image_think/I/t2")["class"] == "listed"
++    assert v["verdict"] == "FAIL" and any("names ['blue'] instead" in f for f in v["fails"])
++
++
++# ----------------------------------------------------------------------------------------------------------- witness
++def witness_pair(below: dict):
++    """A witnessed apc record and its twin, one restore per request, its reused rows written as `below` says."""
++    sdoc = {"model": NEMO, "requests": [{"rid": rid, "cancel": False} for rid in below]}
++    rows, twin = [], []
++    for i, (rid, how) in enumerate(below.items()):
++        check = {"route": "apc", "boundary": 100 + i, "retained_before": 100 + i, "kinds": ["kv"], "equal": True,
++                 "rows_below_written_by": how, "rows_after_written_by": [], "witness_s": 0.1, "ways": [],
++                 "positives": {}}
++        rows.append({"rid": rid, "case": rid.split("/")[0], "cached_tokens": 100 + i, "identity": {"x": i},
++                     "witness": [{"event": "select", "boundary": 100 + i, "check": check}]})
++        twin.append({"rid": rid, "cached_tokens": 100 + i, "identity": {"x": i}})
++    return [({"args": {"apc_max_hot": 1}, "rows": rows}, {"rows": twin})], sdoc
++
++
++def test_witness_verdict_counts_how_the_reused_rows_were_written_and_names_generated_ones():
++    pairs, sdoc = witness_pair({"alt/A/t2": ["prefill"], "alt/A/t3": ["prefill", "replay"],
++                                "tool/T/t2": ["prefill", "decode"]})
++    v = M.witness_verdict(pairs, sdoc, "s")
++    assert v["rows_below_written_by"] == {"prefill": 3, "replay": 1, "decode": 1}
++    assert v["reused_generated_rows"] == ["max_hot 1 tool/T/t2 at 102 (apc)"]
++    assert v["table"][2]["restores"][0]["rows_below_written_by"] == ["prefill", "decode"]
++    pairs, sdoc = witness_pair({"alt/A/t2": ["prefill"]})
++    assert M.witness_verdict(pairs, sdoc, "s")["reused_generated_rows"] == []
+diff --git a/benchmark/bench/tests/test_m87_s3_speed.py b/benchmark/bench/tests/test_m87_s3_speed.py
+new file mode 100644
+index 000000000..40474b3fc
+--- /dev/null
++++ b/benchmark/bench/tests/test_m87_s3_speed.py
+@@ -0,0 +1,371 @@
++"""Hermetic tests of `bench.m87_s3_speed` (spec s46 parts B, C 1, C 4): a character-level fake tokenizer and template, a
++fake server with a prefix cache, no weights, no ports. One test per behaviour; every check has a seeded case it refuses."""
++from __future__ import annotations
++
++import copy
++import json
++import random
++import threading
++import time
++from pathlib import Path
++from types import SimpleNamespace
++
++import pytest
++
++from bench import m87_s1_served as S1
++from bench import m87_s2_served as S2
++from bench import m87_s3_speed as M
++from bench import s34_carry_over as s34
++
++GB = 1 << 30
++SAMPLING = {"temperature": 0.6, "top_p": 0.95, "top_k": 20, "min_p": 0.0, "presence_penalty": 0.0}
++ROLE = {"system": 11, "user": 12, "assistant": 13, "tool": 14}
++SPECIAL = "<|im_end|>"
++SMALL = dict(COLD={"cold16k": 300, "cold240k": 900}, WARM_HISTORY=600, WARM_NEW=150,
++             SWITCH_CHATS=(("S32", 200), ("S128", 400), ("S255", 700)), SWITCH_NEW=150, AGENT_PARENT=900,
++             AGENT_PARENT_STEP=200, AGENT_SHARED=600, AGENT_FROM=900, AGENT_TO=2300, DECODE_TIMED=16, DECODE_WRITE=4,
++             DECODE_AGENT=8, GPU_IDLE_S=0.05, GPU_STEP_S=0.01)
++
++
++class Tok:
++    def encode(self, text):
++        return [ord(c) for c in text]
++
++    def decode(self, ids):
++        return "".join(chr(i) for i in ids)
++
++    def get_added_vocab(self):
++        return {SPECIAL: 1}
++
++
++def render(msgs, tools, gen, think):
++    ids = [1] + ([2] + [ord(c) for c in json.dumps(tools)] if tools else [])
++    for m in msgs:
++        ids += [ROLE[m["role"]]] + [ord(c) for c in m["content"]] + [4]
++    return ids + ([13, 5] if gen else [])
++
++
++def corpus(planted=False) -> str:
++    rng = random.Random(5)
++    text = " ".join(rng.choice(S2.WORDS) for _ in range(60_000))
++    return (SPECIAL + " " + text) if planted else text
++
++
++@pytest.fixture(autouse=True)
++def small(monkeypatch):
++    for k, v in SMALL.items():
++        monkeypatch.setattr(M, k, v)
++    monkeypatch.setattr(S2, "ROUTE_WAIT_S", 0.05)
++
++
++def freeze(path: Path, planted=False) -> int:
++    return M.cmd_freeze(SimpleNamespace(out=str(path)), tokenizer=Tok(), render=render, corpus=corpus(planted),
++                        sampling=SAMPLING)
++
++
++@pytest.fixture
++def inputs(tmp_path):
++    p = tmp_path / "inputs.json"
++    assert freeze(p) == 0
++    return p
++
++
++# ------------------------------------------------------------------------------------------------------------- freeze
++def test_freeze_writes_exact_lengths_once_and_the_same_bytes(tmp_path, inputs):
++    assert freeze(tmp_path / "b.json") == 0 and (tmp_path / "b.json").read_bytes() == inputs.read_bytes()
++    assert freeze(inputs) == 2                                               # never overwritten
++    doc, _ = M.load_inputs(inputs)
++    sp = doc["speed"]
++    assert {c: sp[c]["tokens"] for c in M.COLD} == M.COLD and sp["warm_history"]["tokens"] == M.WARM_HISTORY
++    assert sp["warm"]["tokens"] - sp["warm"]["expect_reuse"] == M.WARM_NEW and sp["warm"]["expect_reuse"] > M.WARM_HISTORY - 8
++    sw = {r["rid"]: r for r in doc["switch"]["requests"]}
++    assert sw["switch/S255/t1"]["tokens"] == 700 and sw["switch/S255/t3"]["tokens"] == 1000
++    assert doc["switch"]["ways"]["2"]["switch/S255/t2"] == "hot" and doc["switch"]["ways"]["1"]["switch/S255/t2"] == "parked"
++    subs = [r for r in doc["agents"]["turns"][-1] if r["chat"] != "parent"]
++    assert [r["tokens"] for r in subs] == [M.AGENT_TO] * 3 and doc["agents"]["shared_prefix_tokens"] >= M.AGENT_SHARED - 4
++    assert all(r["body"]["stream"] and isinstance(r["body"]["seed"], int) for r in M.all_requests(doc))
++    planted = tmp_path / "p.json"                                            # a quoted special token is never cut in
++    assert freeze(planted, planted=True) == 0 and SPECIAL not in planted.read_text()
++    bad = json.loads(inputs.read_text())
++    bad["speed"]["cold16k"]["body"]["seed"] += 1
++    (tmp_path / "bad.json").write_text(json.dumps(bad))
++    with pytest.raises(s34.Refused):
++        M.load_inputs(tmp_path / "bad.json")
++
++
++# --------------------------------------------------------------------------------------------------------- fake server
++class World:
++    def __init__(self, arm, session_max=1, max_hot=2, **fault):
++        self.arm, self.apc, self.session_max, self.max_hot, self.f = arm, arm == "apc", session_max, max_hot, fault
++        self.log, self.pool, self.hot, self.sent, self.n = "worker started\n", {}, [], [], 0
++        self.inflight = self.peak_inflight = 0
++        self.lock = threading.Lock()
++
++
++def env_of(w):
++    return {"MLX_VLM_CACHE_SESSION_MAX": "1", **S2.APC_ENV} if w.apc else {"MLX_VLM_CACHE_SESSION_MAX": str(w.session_max)}
++
++
++def factory(w: World):
++    class FakeLive:
++        def __init__(self, wt, registry, doc, log_path, extra_env):
++            self.wt, self.registry = wt, registry
++            w.extra_env = extra_env
++
++        def ports_busy(self): return []
++        def launch(self): return {"argv": ["fake"], "pid": 100}
++        def router_listening(self, t): return True
++        def router_ready(self, t): return True
++        def descends(self, pid): return True
++        def m50(self, entry=None): return {"pid": 100, "config_sha256": s34.sha256_file(self.registry)}
++        def router_owner(self): return {"pid": 100, "cwd": str(self.wt), "env": env_of(w)}
++        def power(self): return {"wattage_w": w.f.get("watts", 140), "battery_pct": w.f.get("battery", 90)}
++        def sleep(self, s): pass
++        def stop(self): return {"launch_pids_alive": [], "router_port_free": True}
++        def stop_launch(self): return self.stop()
++        def log_size(self, p): return len(w.log)
++        def log_window(self, p, a, b): return w.log[a:b]
++        def post(self, path, body, timeout): return {}
++
++        def worker_facts(self):
++            apc = ["--apc-max-hot", str(w.max_hot), "--apc-memory-limit-gb", "45"] if w.apc else []
++            return {"pid": 200, "argv": ["python", "-m", "worker", "--model", f"caslca/{M.MODEL}", *apc], "env": env_of(w)}
++
++        def worker_health(self):
++            return {"apc_enabled": w.apc, "tq4_attention": {"route_counts": {"mma": w.n}}}
++
++        def worker_metrics(self):
++            m = {"summary": {"in_flight": 0}, "server": {}}
++            if w.apc:
++                m["server"]["apc"] = {"enabled": True, "serial": {"max_hot": w.max_hot, "memory_limit_bytes": 45 * GB,
++                                                                  "hot_count": len(w.hot)}}
++            return m
++
++        def cache_reset(self):
++            w.pool, w.hot = {}, []
++            return {}
++
++        def stream(self, rid, headers, body, timeout):
++            if rid in w.f.get("transport", ()):
++                raise s34.Transport("connection reset")
++            with w.lock:
++                w.inflight += 1
++                w.peak_inflight = max(w.peak_inflight, w.inflight)
++            time.sleep(0.01)
++            ids = render(body["messages"], body.get("tools"), True, True)
++            sid = headers[M.SESSION_HEADER]
++            with w.lock:
++                w.n += 1
++                cached = min(S1.lcp(w.pool.get(sid, []), ids), len(ids) - 1)
++                cached = w.f.get("cached", {}).get(rid, cached)
++                restore = w.apc and sid in w.pool and sid not in w.hot and not w.f.get("all_hot")
++                w.pool[sid] = ids
++                w.hot = ([s for s in w.hot if s != sid] + [sid])[-w.max_hot:]
++                w.sent.append(rid)
++                resp = f"chatcmpl-{w.n}"
++                if w.apc and not (rid in w.f.get("no_route", ()) and w.f.setdefault("misses", 0) < w.f.get("miss", 9)):
++                    route = "cold" if cached == 0 else "live" if not restore else "apc"
++                    w.log += f"SABLE_APC request={resp} route={route} restored_tokens={w.f.get('route', {}).get(rid, cached)}\n"
++                    ws = [{"kind": k, "start_active": 20 * GB, "start_cache": GB, "end_active": 20 * GB, "end_cache": GB,
++                           "peak": 22 * GB, "cache_limit": GB, "resident_bound": 23 * GB, "fence_failed": False}
++                          for k in (["admission"] + (["compact", "restore"] if restore else []) + ["prefill", "decode",
++                                                                                                    "retire"])]
++                    w.log += f"SABLE_APC request={resp} memory {json.dumps({'windows': ws, 'losses': []})}\n"
++                elif rid in w.f.get("no_route", ()):
++                    w.f["misses"] += 1
++                w.inflight -= 1
++            slow = w.f.get("slow", 1.0) if w.apc else 1.0
++            return {"response_id": resp, "ttft_s": round(0.001 * (len(ids) - cached) * slow, 4), "decode_s": 0.5 * slow,
++                    "wall_s": 1.0, "chunks": 9, "finish_reason": "length", "prompt_tokens": len(ids) + w.f.get("extra", 0),
++                    "cached_tokens": cached, "completion_tokens": w.f.get("decoded", {}).get(rid, body["max_tokens"]),
++                    "timings": {"prompt_per_second": 900.0, "predicted_per_second": 30.0, "draft_kind": "mtp"}}
++    return FakeLive
++
++
++def box(gpu=0):
++    return M.Box(gpu=lambda: gpu, pressure=lambda: "normal", swap=lambda: 10.0,
++                 power=lambda: {"wattage_w": 140, "battery_pct": 90}, facts=lambda: {"macos": "27.3", "build": "Z1",
++                                                                                     "boot_time": "2026-12-20T00:00:00Z"},
++                 sleep=lambda s: None, every=0.01)
++
++
++def worktree(tmp: Path, apc: bool) -> Path:
++    import yaml
++    wt = tmp / "wt"
++    (wt / "scripts").mkdir(parents=True, exist_ok=True)
++    for s in ("clean_agent_env.sh", "stack_stop.sh"):
++        (wt / "scripts" / s).write_text("#!/bin/sh\n")
++    entry = {"name": M.MODEL, "hf_path": f"caslca/{M.MODEL}",
++             **({"apc_max_hot": 2, "apc_memory_limit_gb": 45} if apc else {})}
++    (wt / "main_models.yaml").write_text(yaml.safe_dump({"mlx_port": 8091, "models": [entry]}))
++    return wt
++
++
++def pins():
++    return {"head": "f" * 40, "parents": ["e" * 40], "submodules": {
++        "src/mlx-vlm": {"gitlink": "abc12345" + "0" * 32, "checked_out": "abc12345" + "0" * 32},
++        "src/mlx-serve": {"gitlink": "def6789" + "0" * 33, "checked_out": "def6789" + "0" * 33}}}
++
++
++def run(tmp, inputs, monkeypatch, part, arm, block=1, gpu=0, max_hot=2, tag="", **fault):
++    monkeypatch.setattr(s34, "arm_pins", lambda wt: pins())
++    d = tmp / f"{part}-{arm}-{block}-{max_hot}{tag}"
++    w = World(arm, session_max=2 if (part == "agents" and arm == "shipped") else 1, max_hot=max_hot, **fault)
++    if arm == "apc" and max_hot != 2:
++        import yaml
++        wt = worktree(d, True)
++        doc = yaml.safe_load((wt / "main_models.yaml").read_text())
++        doc["models"][0]["apc_max_hot"] = max_hot
++        (wt / "main_models.yaml").write_text(yaml.safe_dump(doc))
++    else:
++        wt = worktree(d, arm == "apc")
++    a = SimpleNamespace(part=part, arm=arm, arm_worktree=str(wt), inputs=str(inputs), out=str(d / "run.json"),
++                        vlm_pin="abc12345", serve_pin="def6789", block=block, reps=1,
++                        apc_max_hot=max_hot if arm == "apc" else None, apc_memory_limit_gb=45.0 if arm == "apc" else None,
++                        pause_s=0, timeout=30, ready_timeout=5, worker_log=str(d / "w.log"))
++    rc = M.cmd_run(a, live_factory=factory(w), box=box(gpu))
++    return rc, Path(a.out), w
++
++
++def load(p: Path) -> dict:
++    return json.loads(p.read_text())
++
++
++# ----------------------------------------------------------------------------------------------------------- part B
++def test_a_block_records_every_cell_with_its_evidence(tmp_path, inputs, monkeypatch):
++    for arm in M.ARMS:
++        rc, out, w = run(tmp_path, inputs, monkeypatch, "speed", arm)
++        rec = load(out)
++        assert rc == 0 and rec["status"] == "complete" and not rec["rejected"], rec.get("abort")
++        assert [x["cell"] for x in rec["rows"]] == list(M.CELLS) and len(rec["writes"]) == 1
++        assert rec["inputs_sha256"] == s34.sha256_file(inputs) and rec["host"]["macos"] and rec["gate"]["gpu_busy_pct"]
++        x = rec["rows"][0]
++        assert x["box"]["samples"] >= 2 and x["box"]["pressure"] == ["normal"] and x["kernel_routes"] == {"mma": 1}
++        assert x["allocator_limit"] == ([GB] if arm == "apc" else None) and x["predictor"]["draft_kind"] == "mtp"
++        assert (x["routes"][-1]["route"] == "cold") if arm == "apc" else x["routes"] == []
++        assert w.extra_env == (S2.APC_ENV if arm == "apc" else {"MLX_VLM_CACHE_SESSION_MAX": "1"})
++
++
++@pytest.mark.parametrize("fault,cell,needle", [
++    ({"cached": {"speed/cold16k": 40}}, "cold16k", "not cold: 40"),
++    ({"cached": {"speed/warm": 10}}, "warm", "not the intended boundary"),
++    ({"route": {"speed/cold240k": 7}}, "cold240k", "route line cold restored 7"),
++    ({"decoded": {"speed/cold16k": 3}}, "cold16k", "not the fixed"),
++    ({"extra": 2}, "cold16k", "frozen 300"),
++], ids=["warm-cache", "wrong-boundary", "route-disagrees", "changed-decode", "changed-prompt"])
++def test_a_request_that_is_not_what_it_claims_is_no_row(tmp_path, inputs, monkeypatch, fault, cell, needle):
++    rc, out, _ = run(tmp_path, inputs, monkeypatch, "speed", "apc", **fault)
++    rec = load(out)
++    assert rc == 0 and cell not in [x["cell"] for x in rec["rows"]]
++    assert any(x["cell"] == cell and any(needle in r for r in x["reasons"]) for x in rec["rejected"]), rec["rejected"]
++
++
++@pytest.mark.parametrize("kw,needle", [({"gpu": 40}, "GPU busy"), ({"watts": 96}, "power 96"), ({"battery": 15}, "battery")])
++def test_a_busy_box_is_refused_before_the_first_request(tmp_path, inputs, monkeypatch, kw, needle):
++    rc, out, w = run(tmp_path, inputs, monkeypatch, "speed", "shipped", **kw)
++    ab = load(Path(f"{out}.aborted.json"))
++    assert rc == 2 and w.sent == [] and ab["status"] == "refused" and any(needle in x for x in ab["refused"])
++
++
++def test_a_transport_error_aborts_and_a_missing_route_line_reruns_its_item_once(tmp_path, inputs, monkeypatch):
++    rc, out, _ = run(tmp_path, inputs, monkeypatch, "speed", "shipped", transport=("speed/cold240k",))
++    assert rc == 1 and "connection reset" in load(Path(f"{out}.aborted.json"))["abort"]
++    rc, out, w = run(tmp_path, inputs, monkeypatch, "speed", "apc", no_route=("speed/cold16k",), miss=1)
++    assert rc == 0 and w.sent.count("speed/cold16k") == 2 and len(load(out)["rows"]) == 3
++    rc, out, _ = run(tmp_path, inputs, monkeypatch, "speed", "apc", tag="b", no_route=("speed/cold16k",), miss=9)
++    assert rc == 1 and "harness fault twice" in load(Path(f"{out}.aborted.json"))["abort"]
++
++
++@pytest.fixture
++def blocks(tmp_path, inputs, monkeypatch):
++    """One shipped and one apc block, cloned to `n` blocks with alternating, well spaced times."""
++    recs = {arm: load(run(tmp_path, inputs, monkeypatch, "speed", arm)[1]) for arm in M.ARMS}
++
++    def make(n, apc_factor=lambda b: 1.0, gap=900):
++        out, t = [], 1_800_000_000
++        for b in range(1, n + 1):
++            for arm in (M.ARMS if b % 2 else M.ARMS[::-1]):
++                r = copy.deepcopy(recs[arm])
++                r["block"] = b
++                r["started"], r["finished"] = (time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(x)) for x in (t, t + 300))
++                t += 300 + gap
++                if arm == "apc":
++                    for x in r["rows"]:
++                        x["ttft_s"], x["decode_s"] = x["ttft_s"] * apc_factor(b), x["decode_s"] * apc_factor(b)
++                out.append(r)
++        return out
++    return make
++
++
++def report(tmp, recs, name="r"):
++    files = []
++    for i, r in enumerate(recs):
++        (p := tmp / f"{name}{i}.json").write_text(json.dumps(r))
++        files.append(str(p))
++    rc = M.cmd_report(SimpleNamespace(run=files, out=str(tmp / f"{name}.json")))
++    return rc, load(tmp / f"{name}.json") if (tmp / f"{name}.json").exists() else None
++
++
++def test_the_rule_says_pass_slower_or_more_runs(tmp_path, blocks):
++    rc, v = report(tmp_path, blocks(5), "pass")
++    assert rc == 0 and v["speed"]["verdict"] == "PASS" and v["speed"]["cells"]["warm.prefill"]["median_ratio"] == 1.0
++    assert "cache_limit_gb" in v["allocator_limit"]
++    rc, v = report(tmp_path, blocks(5, lambda b: 1.2), "slow")
++    assert rc == 3 and v["speed"]["cells"]["cold240k.decode"]["verdict"] == "SLOWER"
++    rc, v = report(tmp_path, blocks(4), "few")
++    assert rc == 4 and v["speed"]["verdict"] == "MORE RUNS"
++    rc, v = report(tmp_path, blocks(6, lambda b: (1.0, 1.1)[b % 2]), "wide")
++    assert rc == 4 and v["speed"]["verdict"] == "MORE RUNS" and v["speed"]["cells"]["cold16k.prefill"]["interval"][1] > 1.05
++
++
++def test_the_report_excludes_a_block_without_idle_or_power_and_refuses_mixed_records(tmp_path, blocks):
++    recs = blocks(6, gap=900)
++    late = [r for r in recs if r["block"] == 3][1]                       # the second arm of block 3: 60 s after the first
++    late["started"] = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(
++        M.ts([r for r in recs if r["block"] == 3][0]["finished"]) + 60))
++    [r for r in recs if r["block"] == 5][0]["rows"][1]["box"]["power_w"] = [96]
++    rc, v = report(tmp_path, recs, "ex")
++    ex = v["speed"]["excluded_blocks"]
++    assert set(ex) == {"3", "5"} and "idle" in ex["3"][0] and "power [96]" in ex["5"][0] and v["speed"]["paired_blocks"] == [1, 2, 4, 6]
++    other = copy.deepcopy(recs)
++    other[0]["inputs_sha256"] = "0" * 64
++    assert report(tmp_path, other, "mixed")[0] == 2
++
++
++# --------------------------------------------------------------------------------------------------------- parts C
++def test_switch_rows_count_only_on_the_intended_way(tmp_path, inputs, monkeypatch):
++    rc, out, _ = run(tmp_path, inputs, monkeypatch, "switch", "apc", max_hot=2)
++    rec = load(out)
++    assert rc == 0 and not rec["rejected"], rec["rejected"]
++    ways = {x["rid"]: x["way"]["got"] for x in rec["rows"]}
++    assert ways["switch/S255/t2"] == "hot" and ways["switch/S32/t2"] == "parked"
++    parked = next(x for x in rec["rows"] if x["rid"] == "switch/S32/t2")
++    assert parked["memory"]["compact"] and parked["memory"]["restore"] and parked["memory"]["start"]["cache_limit"] == GB
++    rc, out, _ = run(tmp_path, inputs, monkeypatch, "switch", "apc", max_hot=1, all_hot=True)
++    rej = load(out)["rejected"]
++    assert rc == 0 and any("took the way hot, intended parked" in r for x in rej for r in x["reasons"])
++    assert run(tmp_path, inputs, monkeypatch, "switch", "shipped")[0] == 2                 # APC only
++    _, v = report(tmp_path, [rec], "sw")
++    assert v["speed"] is None and v["switch"][0]["apc_max_hot"] == 2 and len(v["switch"][0]["rows"]) == 9
++
++
++def test_subagents_are_sent_together_and_tabled(tmp_path, inputs, monkeypatch):
++    rc, out, w = run(tmp_path, inputs, monkeypatch, "agents", "shipped")
++    rec = load(out)
++    assert rc == 0 and w.extra_env == {"MLX_VLM_CACHE_SESSION_MAX": "2"} and w.peak_inflight == 4
++    assert len(rec["rows"]) == 4 * M.AGENT_TURNS and isinstance(rec["total_s"], float)
++    _, v = report(tmp_path, [rec], "ag")
++    t = v["agents"][0]
++    assert t["session_max"] == 2 and set(t["shared_prefix_taken"]) == {"sub1", "sub2", "sub3"}
++    assert t["read_again_tokens"] == 0 and len(t["requests"]) == 32
++
++
++def test_run_refusals(tmp_path, inputs, monkeypatch):
++    monkeypatch.setattr(s34, "arm_pins", lambda wt: pins())
++    wt = worktree(tmp_path, False)
++    base = dict(part="speed", arm="shipped", arm_worktree=str(wt), inputs=str(inputs), out=str(tmp_path / "o.json"),
++                vlm_pin="abc12345", serve_pin="def6789", block=1, reps=1, apc_max_hot=None, apc_memory_limit_gb=None,
++                pause_s=0, timeout=30, ready_timeout=5, worker_log=None)
++    for kw in ({"block": None}, {"vlm_pin": None}, {"arm": "apc"}, {"serve_pin": "1111111"}):
++        assert M.cmd_run(SimpleNamespace(**{**base, **kw}), live_factory=factory(World("shipped")), box=box()) == 2, kw
++    assert not (tmp_path / "o.json").exists()
+diff --git a/benchmark/bench/tests/test_r1_identity_apc_candidate.py b/benchmark/bench/tests/test_r1_identity_apc_candidate.py
+new file mode 100644
+index 000000000..7f2d4ee8e
+--- /dev/null
++++ b/benchmark/bench/tests/test_r1_identity_apc_candidate.py
+@@ -0,0 +1,284 @@
++"""R1 served identity v0.5: an APC candidate arm (M87 stage 3, part D 1 of `docs/specs/s46-m87-s3-certify.md`).
++
++The candidate keeps today's forks and differs from the base in the registry's APC keys alone; it runs with the APC
++environment, the pool is emptied before every request, and each row carries the worker's route line and prefill cuts.
++Fakes only: no router, no model, no GPU.
++"""
++from __future__ import annotations
++
++import argparse
++import json
++from pathlib import Path
++
++import pytest
++
++from bench import m86_w4_served as W
++from bench import m87_s2_served as S2
++from bench import r1_identity as R
++from bench.tests.r1_identity_frozen import support as S
++
++KEYS = "    apc_max_hot: 1\n    apc_memory_limit_gb: 8\n"
++
++
++def candidate_registry(extra: str = KEYS) -> str:
++    """The base registry plus `extra` lines on the first pick's entry (V_MODEL)."""
++    head = f"  - name: {S.VISION_B}\n    type: text\n    hf_path: example/{S.VISION_B}\n"
++    base = S.registry_yaml()
++    assert head in base
++    return base.replace(head, head + extra)
++
++
++def make_apc_arms(world: dict, arms: Path, extra: str = KEYS) -> None:
++    """today (the base's gitlinks, nothing else) and r1 (today's gitlinks, the registry plus `extra`), one commit each."""
++    today = {sub: world["old"][sub] for sub, _ in S.SUBMODULES}
++    W.make_arm(world["repo"], world["base"], arms / "today", "v", today, sync=False, message="arm today", allow_empty=True)
++    wt = arms / "r1"
++    W.make_arm(world["repo"], world["base"], wt, "v", today, sync=False, message="arm r1 apc", allow_empty=True)
++    (wt / "main_models.yaml").write_text(candidate_registry(extra))
++    S.sh(["git", "commit", "-q", "-a", "--amend", "--no-edit"], wt)
++
++
++def prove(world, arms, out, *extra) -> int:
++    return R.main(["prove-arms", *S.arm_flags(world), "--arms-dir", str(arms), "--out", str(out), *extra])
++
++
++@pytest.fixture(scope="module")
++def world(tmp_path_factory):
++    root = tmp_path_factory.mktemp("r1apc")
++    w = S.build_world(root)
++    w["arms_dir"] = root / "arms"
++    make_apc_arms(w, w["arms_dir"])
++    w["proof"] = root / "proof.json"
++    assert prove(w, w["arms_dir"], w["proof"], "--apc-candidate") == 0
++    w["fixtures"] = root / "fixtures.json"
++    assert S.freeze(w, w["fixtures"], "--apc-candidate", relabel=True) == 0
++    w["doc"] = S.load(w["fixtures"])
++    return w
++
++
++# ---------------------------------------------------------------------------------------------- fake APC router
++class ApcKnobs(S.Knobs):
++    def __init__(self, **kw):
++        self.route = {}               # {fixture: route name} (default "live")
++        self.restored = {}            # {fixture: restored tokens}
++        self.extra_cut = {}           # {fixture: an extra prefill cut}
++        self.no_route_times = {}      # {fixture: how many attempts write no route line}
++        self.worker_apc_env = True
++        self.max_hot = 1
++        self.apc_flag_value = "1"
++        self.long_reaches = True      # long-128k's served prompt reaches the certified length
++        super().__init__(**kw)
++
++
++class FakeApcLive(S.FakeLive):
++    """The support router, plus what an APC candidate reads: the APC environment, /metrics, the pool reset, the log."""
++
++    def __init__(self, arm, pre, knobs):
++        super().__init__(arm, pre, knobs)
++        self.cand = arm == "r1"
++        self.logs: dict = {}
++        self.resets = 0
++        self.n = 0
++        self.attempts: dict = {}
++        fx = self.models[S.VISION_B]["fixtures"]
++        f = next((x for x in fx if x["id"] == R.LONG128_ID), None)
++        if f is not None and knobs.long_reaches:
++            p = len(json.dumps(f["body"]["messages"])) // 4 + 1
++            knobs.prompt_shift[(S.VISION_B, R.LONG128_ID)] = f["prompt_tokens_frozen"] - p
++
++    def router_owner(self):
++        o = super().router_owner()
++        if self.cand:
++            o["env"] = {**o["env"], **S2.APC_ENV, "SABLE_MODEL_LOG_DIR": "/nonexistent/logs"}
++        return o
++
++    def worker_facts(self):
++        w = super().worker_facts()
++        if self.cand:
++            w["argv"] += ["--apc-max-hot", self.k.apc_flag_value, "--apc-memory-limit-gb", "8"]
++            if self.k.worker_apc_env:
++                w["env"] = {**w["env"], **S2.APC_ENV}
++        return w
++
++    def worker_health(self):
++        h = super().worker_health()
++        return {**h, "apc_enabled": True} if self.cand else h
++
++    def worker_metrics(self):
++        return {"server": {"apc": {"serial": {"max_hot": self.k.max_hot, "memory_limit_bytes": 8 << 30}}}}
++
++    def cache_reset(self):
++        self.resets += 1
++        return {"status": "ok"}
++
++    def log_size(self, path):
++        return len(self.logs.get(str(path), ""))
++
++    def log_window(self, path, start, end):
++        return self.logs.get(str(path), "")[start:end]
++
++    def sleep(self, s):
++        pass
++
++    def chat(self, rid, headers, body, timeout):
++        res = super().chat(rid, headers, body, timeout)
++        fid = rid[len(self.model) + 1:].rsplit("/p", 1)[0]
++        self.n += 1
++        res["response_id"] = rsp = f"chatcmpl-{self.arm}-{self.n}"
++        path = str(S2.worker_log({"SABLE_MODEL_LOG_DIR": "/nonexistent/logs"}, None, self.model))
++        k = self.k
++        self.attempts[fid] = self.attempts.get(fid, 0) + 1
++        lines = [f"SABLE_MODEL_ATTEMPT id={rsp}"]
++        if self.attempts[fid] > k.no_route_times.get(fid, 0):
++            lines.append(f"SABLE_APC request={rsp} route={k.route.get(fid, 'live')} "
++                         f"restored_tokens={k.restored.get(fid, 0)} prefill_tokens={res['prompt_tokens']}")
++        f = {x["id"]: x for x in self.models[self.model]["fixtures"]}[fid]
++        for cut in [f["last_user_at"], res["prompt_tokens"]] + ([k.extra_cut[fid]] if fid in k.extra_cut else []):
++            lines.append(f"SABLE_APC request={rsp} store=1 boundary={cut} layers=64 phase=prefill")
++        self.logs[path] = self.logs.get(path, "") + "\n".join(lines) + "\n"
++        return res
++
++
++def run(world, arm, out, knobs=None, flag=None, models=S.VISION_B):
++    k = knobs or ApcKnobs()
++    holder = {}
++
++    def factory(pre):
++        holder["fake"] = FakeApcLive(arm, pre, k)
++        return holder["fake"]
++    ns = argparse.Namespace(arm=arm, arm_worktree=str(world["arms_dir"] / arm), fixtures=str(world["fixtures"]),
++                            proof=str(world["proof"]), out=str(out), models=models, limit=None, timeout=None,
++                            ready_timeout=5.0, estimate_h=None, apc_candidate=(arm == "r1") if flag is None else flag)
++    return R.cmd_run(ns, live_factory=factory), holder.get("fake")
++
++
++def both(world, tmp_path, k_r1=None, k_today=None):
++    recs = {}
++    for arm, k in (("today", k_today), ("r1", k_r1)):
++        out = tmp_path / f"{arm}.json"
++        rc, _ = run(world, arm, out, k)
++        assert rc == 0, arm
++        recs[arm] = [out]
++    return recs
++
++
++def verdict(world, tmp_path, recs):
++    out = tmp_path / "verdict.json"
++    rc = S.compare(world, recs, out)
++    assert out.exists(), rc
++    return S.load(out)["models"][S.VISION_B]
++
++
++@pytest.fixture(autouse=True)
++def quick(monkeypatch):
++    monkeypatch.setattr(S2, "ROUTE_WAIT_S", 0.05)
++
++
++# --------------------------------------------------------------------------------------------------- proof
++def test_proof_states_the_candidate_and_its_keys(world):
++    p = S.load(world["proof"])
++    assert p["apc_candidate"] == {"label": "r1", "keys": {S.VISION_B: {"apc_max_hot": 1, "apc_memory_limit_gb": 8}},
++                                  "env": S2.APC_ENV}
++    assert p["gitlinks"]["today"] == p["gitlinks"]["r1"]
++    assert [e["path"] for e in p["cross_diff"]] == ["main_models.yaml"]
++
++
++@pytest.mark.parametrize("extra,why", [
++    (KEYS + "    max_tokens_note: 1\n", "line added"),
++    ("    apc_max_hot: 1\n", "an APC entry carries both keys"),
++])
++def test_proof_refuses_a_registry_that_differs_beyond_the_keys(tmp_path, extra, why, capsys):
++    w = S.build_world(tmp_path)
++    make_apc_arms(w, tmp_path / "arms", extra)
++    assert prove(w, tmp_path / "arms", tmp_path / "p.json", "--apc-candidate") == R.EXIT_REFUSED
++    assert why in capsys.readouterr().err
++    # without the option the same arms are refused as before (the registry must be byte-identical)
++    assert prove(w, tmp_path / "arms", tmp_path / "q.json") == R.EXIT_REFUSED
++
++
++# --------------------------------------------------------------------------------------------------- freeze
++def test_freeze_adds_long_128k_for_the_first_pick_only_under_the_option(world):
++    doc = world["doc"]
++    assert doc["apc_candidate"] is True
++    ids = {m["model"]: [f["id"] for f in m["fixtures"]] for m in doc["models"]}
++    assert R.LONG128_ID in ids[S.VISION_B] and all(R.LONG128_ID not in v for k, v in ids.items() if k != S.VISION_B)
++    f = S.fx(doc, S.VISION_B, R.LONG128_ID)
++    assert f["prompt_tokens_frozen"] >= R.LONG128_TARGET and f["certified_length"] == R.LONG128_TARGET
++    assert all(isinstance(x.get("last_user_at"), int) for m in doc["models"] for x in m["fixtures"])
++
++
++# ------------------------------------------------------------------------------------------------------ run
++def test_candidate_rows_carry_the_route_and_the_cuts_and_the_pool_is_emptied_each_time(world, tmp_path):
++    rc, fake = run(world, "r1", tmp_path / "r1.json")
++    assert rc == 0
++    rec = S.load(tmp_path / "r1.json")
++    rows = [r for p in rec["models"][0]["processes"] for r in p["rows"]]
++    assert fake.resets == len(rows) == len(fake.sent)
++    assert rec["apc_candidate"]["keys"] == S.load(world["proof"])["apc_candidate"]["keys"]
++    for r in rows:
++        assert r["apc"]["routes"][-1]["route"] == "live" and r["apc"]["reset"] is True
++        assert S.fx(world["doc"], S.VISION_B, r["fixture"])["last_user_at"] in r["apc"]["cuts"]
++    rc, fake = run(world, "today", tmp_path / "t.json")
++    assert rc == 0 and fake.resets == 0 and "apc_candidate" not in S.load(tmp_path / "t.json")
++
++
++@pytest.mark.parametrize("knobs,flag,rc", [
++    (dict(worker_apc_env=False), None, R.EXIT_ABORT),       # the worker lacks the APC environment
++    (dict(max_hot=2), None, R.EXIT_ABORT),                  # the pool is not at the proven keys
++    ({}, False, R.EXIT_REFUSED),                             # the candidate run without the option
++])
++def test_candidate_run_refuses_or_aborts(world, tmp_path, knobs, flag, rc):
++    got, fake = run(world, "r1", tmp_path / "r1.json", ApcKnobs(**knobs), flag=flag)
++    assert got == rc and (fake is None or not fake.sent)
++
++
++def test_missing_route_line_sends_again_once_then_aborts(world, tmp_path):
++    rc, fake = run(world, "r1", tmp_path / "a.json", ApcKnobs(no_route_times={"math500-1": 1}))
++    assert rc == 0 and fake.sent.count((S.VISION_B, "math500-1", 1)) == 2      # process 1 sent it again, once
++    rc, fake = run(world, "r1", tmp_path / "b.json", ApcKnobs(no_route_times={"math500-1": 2}))
++    assert rc == R.EXIT_ABORT
++
++
++# -------------------------------------------------------------------------------------------------- compare
++def test_compare_gives_the_axes_and_allows_exactly_the_apc_difference(world, tmp_path):
++    v = verdict(world, tmp_path, both(world, tmp_path))
++    assert v["verdict"] == "IDENTICAL" and v["configuration_differences"] == []
++    ax = v["apc_axes"]
++    assert ax["long context"]["longest_prompt"] >= R.LONG128_TARGET
++    assert all(a["answers_equal"] and a["served_by_apc"] and a["cuts_equal"] and a["carries"] for a in ax.values()), ax
++
++
++@pytest.mark.parametrize("knobs,axis,field", [
++    (dict(route={"math500-1": "bypass"}), "reasoning", "served_by_apc"),
++    (dict(restored={"math500-1": 64}), "reasoning", "served_by_apc"),
++    (dict(extra_cut={"tool": 7}), "tools", "cuts_equal"),
++    (dict(flip={(S.VISION_B, "humanevalplus-1")}), "code", "answers_equal"),
++    (dict(long_reaches=False), "long context", "carries"),
++])
++def test_compare_names_the_axis_that_does_not_carry(world, tmp_path, knobs, axis, field):
++    k = ApcKnobs(**knobs)
++    if not k.long_reaches:              # both arms answer the long prompt below 128K
++        recs = both(world, tmp_path, k, ApcKnobs(long_reaches=False))
++    else:
++        recs = both(world, tmp_path, k)
++    ax = verdict(world, tmp_path, recs)["apc_axes"]
++    assert ax[axis][field] is False and ax[axis]["carries"] is False and ax[axis]["why"]
++    assert all(a["carries"] for n, a in ax.items() if n != axis)
++
++
++@pytest.mark.parametrize("knobs", [dict(apc_flag_value="2"), dict(extra_argv=["--kv-bits", "8"])])
++def test_compare_counts_any_other_configuration_difference(world, tmp_path, knobs):
++    v = verdict(world, tmp_path, both(world, tmp_path, ApcKnobs(**knobs)))
++    assert v["configuration_differences"] and v["verdict"] != "IDENTICAL"
++    assert not any(a["carries"] for a in v["apc_axes"].values())
++
++
++def test_compare_refuses_a_candidate_record_without_route_evidence(world, tmp_path, capsys):
++    recs = both(world, tmp_path)
++    d = json.loads(recs["r1"][0].read_text())
++    del d["models"][0]["processes"][0]["rows"][0]["apc"]
++    d.pop("sha256", None)
++    recs["r1"][0].write_text(json.dumps(d))
++    out = tmp_path / "v.json"
++    assert S.compare(world, recs, out) == R.EXIT_REFUSED and not out.exists()
++    assert "no APC route evidence" in capsys.readouterr().err

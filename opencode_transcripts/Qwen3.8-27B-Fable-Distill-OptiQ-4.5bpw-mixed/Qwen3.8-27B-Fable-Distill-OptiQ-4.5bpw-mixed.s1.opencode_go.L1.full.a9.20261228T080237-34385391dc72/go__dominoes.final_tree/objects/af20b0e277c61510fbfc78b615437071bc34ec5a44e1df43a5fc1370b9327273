@@ -1,0 +1,69 @@
+package dominoes
+
+// Domino represents a single domino stone with two halves.
+type Domino [2]int
+
+// MakeChain computes a way to order the given dominoes so that they form a
+// correct domino chain: the dots on one half of a stone match the dots on the
+// neighboring half of an adjacent stone, and the two halves that have no
+// neighbor (first and last stone) match each other.
+//
+// It returns the chain and true if one exists, or nil and false otherwise.
+func MakeChain(input []Domino) ([]Domino, bool) {
+	if len(input) == 0 {
+		return []Domino{}, true
+	}
+
+	used := make([]bool, len(input))
+
+	for i := range input {
+		for _, d := range orientations(input[i]) {
+			used[i] = true
+			if chain, ok := search(input, used, []Domino{d}); ok {
+				return chain, true
+			}
+			used[i] = false
+		}
+	}
+
+	return nil, false
+}
+
+// orientations returns the possible orientations of a domino. Doubles have
+// only one orientation.
+func orientations(d Domino) []Domino {
+	if d[0] == d[1] {
+		return []Domino{d}
+	}
+	return []Domino{d, [2]int{d[1], d[0]}}
+}
+
+// search extends the chain with the remaining unused dominoes, backtracking
+// when a dead end is reached. It reports success when every domino is placed
+// and the chain's two open ends match.
+func search(input []Domino, used []bool, chain []Domino) ([]Domino, bool) {
+	if len(chain) == len(input) {
+		if chain[0][0] == chain[len(chain)-1][1] {
+			return chain, true
+		}
+		return nil, false
+	}
+
+	end := chain[len(chain)-1][1]
+	for i := range input {
+		if used[i] {
+			continue
+		}
+		for _, d := range orientations(input[i]) {
+			if d[0] != end {
+				continue
+			}
+			used[i] = true
+			if result, ok := search(input, used, append(chain, d)); ok {
+				return result, true
+			}
+			used[i] = false
+		}
+	}
+	return nil, false
+}

@@ -1,0 +1,348 @@
+diff --git a/mlx_vlm/apc_serial.py b/mlx_vlm/apc_serial.py
+index ca8408bd..22aa096a 100644
+--- a/mlx_vlm/apc_serial.py
++++ b/mlx_vlm/apc_serial.py
+@@ -860,6 +860,11 @@ _VERIFY_BLOCK_TOKENS = 512
+ #: ``attention_policy.FusedV1Policy.score_bytes_threshold``: under ``fused_v1``
+ #: a native attention call materialising a larger score matrix is forced fused.
+ _FUSED_V1_SCORE_BYTES = 1 << 28
++#: Held per K and V element while a TurboQuant layer is unpacked on the GPU:
++#: codes, fp32 values and the cast (measured: 10.0 to 10.1 at 8K to 128K keys).
++_UNPACK_BYTES = 11
++#: Two fp32 arrays, scores and probabilities, per attention score.
++_WIDE_SCORE_BYTES = 8
+ 
+ 
+ def _config_int(config: Any, *names: str) -> int:
+@@ -899,10 +904,9 @@ class SerialStepWorkspace:
+       — the largest of the matrix-unit, D2 multi-query (``query_heads * rows
+       * 1024 * (head_dim + 2) * 4``) and per-query single-pass routes (never
+       p2s).  Packed TQ4 without the m72 mode: one layer's K and V
+-      dequantised to fp32 at the context plus their fp16 casts.  Native
+-      layers: the output and two-pass partials, plus scores and
+-      probabilities (``rows * query_heads * context * 4`` each) capped at the
+-      ``fused_v1`` threshold when that policy forces larger ones fused.
++      unpacked at the context (``_UNPACK_BYTES`` per element) plus the scores;
++      a lone row's own kernels need less.  Native layers: the output and
++      two-pass partials, plus the attention scores (``score_charge``).
+     * ``recurrent``: one gated-delta layer's state twice (old and new).
+     * ``retained`` (a verify block of ``verify_rows > 1`` only): the
+       speculative cache transaction (``start_speculative_cache`` ->
+@@ -934,6 +938,9 @@ class SerialStepWorkspace:
+     #: Packed TQ4 with no Metal kernels (the CPU): the host fallback.
+     packed_host: bool = False
+     native_score_cap: Optional[int] = None
++    #: Bytes held per attention score (``_score_bytes``): scores and
++    #: probabilities as two fp32 arrays, unless the served dtype is known.
++    score_bytes: int = _WIDE_SCORE_BYTES
+     recurrent_state_bytes: int = 0
+     recurrent_layers: int = 0
+     delta_state_bytes: int = 0
+@@ -961,14 +968,26 @@ class SerialStepWorkspace:
+         )
+         return 4 * rows * width
+ 
++    def score_charge(self, rows: int, context: int) -> int:
++        """The attention scores of one layer (every query head, row and key).
++
++        Under ``fused_v1`` larger ones are forced through the fused kernel, so
++        each of the two arrays is capped at that policy's threshold.
++        """
++        cells = rows * max(context, rows)
++        if self.native_score_cap is not None:
++            return 2 * min(cells * self.query_heads * 4, int(self.native_score_cap))
++        held = cells * self.query_heads * self.score_bytes
++        if self.score_bytes < _WIDE_SCORE_BYTES:
++            held += cells * 4  # the causal mask, one for all heads
++        return held
++
+     def attention_bytes(self, rows: int, context: int, *, verify: bool = False) -> int:
+         heads, kv, dim = self.query_heads, self.kv_heads, self.head_dim
+         partials = heads * _MAX_PASS1_BLOCKS * (dim + 2) * 4
+         output = 2 * rows * heads * dim * 4
+-        scores = rows * heads * max(context, rows) * 4
+-        if self.native_score_cap is not None:
+-            scores = min(scores, int(self.native_score_cap))
+-        native = output + partials + 2 * scores
++        scores = self.score_charge(rows, context)
++        native = output + partials + scores
+         if not self.packed:
+             return native
+         single = 2 * kv * min(context, _SINGLE_PASS_MAX) * dim * 2 + partials
+@@ -979,10 +998,10 @@ class SerialStepWorkspace:
+             # per K and V element the unpacked codes (uint32), their int32
+             # cast, the fp32 codebook values and their product (measured
+             # 9.5-13.3 bytes per element on the CPU, fix round 2).
+-            packed = 2 * kv * max(context, rows) * dim * 16 + output + 2 * scores
++            packed = 2 * kv * max(context, rows) * dim * 16 + output + scores
+         elif not self.packed_kernel:
+-            # Dequantised fallback: fp32 K and V at the context, fp16 casts.
+-            packed = 2 * kv * max(context, rows) * dim * (4 + 2) + output + 2 * scores
++            # Dequantised fallback: K and V unpacked at the full context.
++            packed = 2 * kv * max(context, rows) * dim * _UNPACK_BYTES + output + scores
+         elif rows == 1:
+             packed = single  # single-pass slice or D2 in place
+         elif verify:
+@@ -1100,6 +1119,33 @@ def missing_text_dimensions(model: Any) -> List[str]:
+     return missing
+ 
+ 
++def _score_bytes(model: Any) -> int:
++    """Bytes one attention score holds while a step of ``model`` runs.
++
++    MLX computes the scores in the activations' dtype and the softmax takes
++    over their buffer, so a model that computes in fp16 / bf16 holds one array
++    of 2 bytes a score (measured).  The dtype is read from the text model's
++    tensors that set it: every normalisation weight and every quantised
++    layer's scales.  All of them must be 2 bytes wide; otherwise, or when none
++    can be read, both arrays count as fp32.
++    """
++    from mlx.utils import tree_flatten
++
++    text = getattr(model, "language_model", None) or model
++    parameters = getattr(text, "parameters", None)
++    if not callable(parameters):
++        return _WIDE_SCORE_BYTES
++    widths = set()
++    for name, leaf in tree_flatten(parameters()):
++        owner, _, leaf_name = name.rpartition(".")
++        sets_dtype = leaf_name == "scales" or (
++            leaf_name == "weight" and "norm" in owner.rpartition(".")[2]
++        )
++        if sets_dtype and mx.issubdtype(leaf.dtype, mx.floating):
++            widths.add(leaf.dtype.size)
++    return 2 if widths == {2} else _WIDE_SCORE_BYTES
++
++
+ def serial_step_workspace(
+     model: Any,
+     capacity: int,
+@@ -1160,6 +1206,10 @@ def serial_step_workspace(
+     bits = kv_bits or kv_key_bits or kv_value_bits
+     packed = bool(bits) and str(kv_quant_scheme or "").lower() == "turboquant"
+     policy = getattr(attention_policy, "name", attention_policy)
++    host = packed and bool(host_kernels)
++    # Measured on native layers and on TurboQuant ones read unpacked; affine KV
++    # and the host codec keep the wide charge.
++    narrow = not host and (packed or not bits) and policy != "fused_v1"
+     return SerialStepWorkspace(
+         vocab=vocab or (1 << 18),
+         hidden=hidden,
+@@ -1173,8 +1223,9 @@ def serial_step_workspace(
+         prefill_step=int(prefill_step or 0),
+         packed=packed,
+         packed_kernel=packed and tq4_mode is not None,
+-        packed_host=packed and bool(host_kernels),
++        packed_host=host,
+         native_score_cap=_FUSED_V1_SCORE_BYTES if policy == "fused_v1" else None,
++        score_bytes=_score_bytes(model) if narrow else _WIDE_SCORE_BYTES,
+         recurrent_state_bytes=recurrent,
+         recurrent_layers=recurrent_layers,
+         delta_state_bytes=delta,
+diff --git a/mlx_vlm/tests/test_m87s3_score_charge.py b/mlx_vlm/tests/test_m87s3_score_charge.py
+new file mode 100644
+index 00000000..f44662c5
+--- /dev/null
++++ b/mlx_vlm/tests/test_m87s3_score_charge.py
+@@ -0,0 +1,201 @@
++"""Fork (M87 s3, C510): the charge for attention scores follows the dtype the
++model computes in.
++
++It counted two fp32 arrays (8 bytes a score) and refused three served models
++that need a fraction of it.  It must stay an upper bound of the real peak, stay
++near it, and leave a ``fused_v1`` model's charges exactly as they were."""
++
++from types import SimpleNamespace
++
++import mlx.core as mx
++import mlx.nn as nn
++import pytest
++
++from mlx_vlm import apc_serial as serial
++
++GIB = 1 << 30
++CAPACITY = 262_144
++QWEN_27B = dict(
++    hidden_size=5120,
++    intermediate_size=17408,
++    num_hidden_layers=64,
++    num_attention_heads=24,
++    num_key_value_heads=4,
++    head_dim=256,
++    vocab_size=248320,
++    linear_num_key_heads=16,
++    linear_num_value_heads=48,
++    linear_key_head_dim=128,
++    linear_value_head_dim=128,
++    linear_conv_kernel_dim=4,
++    full_attention_interval=4,
++)
++NEMOTRON_30B = dict(
++    hidden_size=2688,
++    intermediate_size=1856,
++    num_hidden_layers=52,
++    num_attention_heads=32,
++    num_key_value_heads=2,
++    head_dim=128,
++    vocab_size=131072,
++)
++TQ4 = dict(kv_bits=4, kv_quant_scheme="turboquant")
++
++
++class _Text(nn.Module):
++    """The tensors that show the dtype a text model computes in."""
++
++    def __init__(self, dtype, norm_dtype=None):
++        super().__init__()
++        self.embed = nn.QuantizedEmbedding(64, 64, group_size=32, bits=4)
++        self.embed.scales = self.embed.scales.astype(dtype)
++        self.norm = nn.RMSNorm(64)
++        self.norm.weight = self.norm.weight.astype(norm_dtype or dtype)
++        # Kept in fp32 by design; it never widens the activations.
++        self.gate_bias = mx.zeros((4,), mx.float32)
++
++
++class _Model(nn.Module):
++    def __init__(self, text, dtype=mx.bfloat16, norm_dtype=None):
++        super().__init__()
++        self.language_model = _Text(dtype, norm_dtype)
++        self.vision_tower = nn.RMSNorm(8)  # fp32: not the text model's dtype
++        self.config = SimpleNamespace(text_config=SimpleNamespace(**text))
++
++
++def _workspace(text, *, dtype=mx.bfloat16, norm_dtype=None, **options):
++    return serial.serial_step_workspace(
++        _Model(text, dtype, norm_dtype), CAPACITY, 512, **options
++    )
++
++
++def _peak(build, *inputs):
++    mx.eval(*inputs)
++    mx.synchronize()
++    mx.clear_cache()
++    before = mx.get_active_memory()
++    mx.reset_peak_memory()
++    mx.eval(build())
++    return mx.get_peak_memory() - before
++
++
++@pytest.mark.parametrize("dtype", [mx.bfloat16, mx.float16])
++@pytest.mark.parametrize("mask", [None, "causal", "bool"])
++@pytest.mark.parametrize("text", [QWEN_27B, NEMOTRON_30B], ids=["qwen", "nemotron"])
++def test_the_charge_covers_a_native_layers_real_peak(text, mask, dtype):
++    rows, keys = 512, 16_384
++    heads, kv, dim = (
++        text[k] for k in ("num_attention_heads", "num_key_value_heads", "head_dim")
++    )
++    q = mx.random.normal((1, heads, rows, dim)).astype(dtype)
++    k = mx.random.normal((1, kv, keys, dim)).astype(dtype)
++    if mask == "bool":
++        mask = mx.tril(mx.ones((rows, keys), mx.bool_), keys - rows)
++        mx.eval(mask)
++    peak = _peak(
++        lambda: mx.fast.scaled_dot_product_attention(
++            q, k, k, scale=dim**-0.5, mask=mask
++        ),
++        q,
++        k,
++    )
++    assert peak <= _workspace(text, dtype=dtype).attention_bytes(rows, keys)
++
++
++def test_the_charge_is_near_the_real_peak():
++    """24 heads of width 256 with a causal mask hold every score at once."""
++    rows, keys, heads, dim = 512, 16_384, 24, 256
++    q = mx.random.normal((1, heads, rows, dim)).astype(mx.bfloat16)
++    k = mx.random.normal((1, 4, keys, dim)).astype(mx.bfloat16)
++    peak = _peak(
++        lambda: mx.fast.scaled_dot_product_attention(
++            q, k, k, scale=dim**-0.5, mask="causal"
++        ),
++        q,
++        k,
++    )
++    assert peak >= 2 * rows * heads * keys  # the fallback ran: the case is real
++    assert _workspace(QWEN_27B).attention_bytes(rows, keys) <= 1.5 * peak
++
++
++@pytest.mark.parametrize("rows", [1, 64, 512])
++@pytest.mark.parametrize("dtype", [mx.bfloat16, mx.float16])
++def test_the_charge_covers_a_packed_layer_that_is_dequantised(dtype, rows):
++    """TQ4 without the m72 mode, on the widest route it has: K and V unpacked
++    to the full context, then the scores (a padded row takes it)."""
++    from mlx_vlm.turboquant import TurboQuantKVCache
++
++    keys, heads, kv, dim = 8_192, 24, 4, 256
++    cache = TurboQuantKVCache(bits=4)
++    x = mx.random.normal((1, kv, keys, dim)).astype(dtype)
++    packed_k, packed_v = cache.update_and_fetch(x, x)
++    q = mx.random.normal((1, heads, rows, dim)).astype(dtype)
++
++    def build():
++        dk, dv = cache.dequantize(packed_k, packed_v)
++        return mx.fast.scaled_dot_product_attention(
++            q,
++            dk.astype(dtype),
++            dv.astype(dtype),
++            scale=dim**-0.5,
++            mask="causal" if rows > 1 else None,
++        )
++
++    mx.eval(cache.state)
++    peak = _peak(build, q)
++    assert peak <= _workspace(QWEN_27B, dtype=dtype, **TQ4).attention_bytes(rows, keys)
++
++
++@pytest.mark.parametrize(
++    "text,options,weights,floor",
++    [
++        (QWEN_27B, TQ4, 15.25, 4.95),
++        (QWEN_27B, TQ4, 18.16, 4.95),
++        (NEMOTRON_30B, {}, 16.56, 1.55),
++    ],
++    ids=["qwen3.8-uniform", "qwen3.6-optiq", "nemotron"],
++)
++def test_the_refused_models_load_under_the_default_limit(text, options, weights, floor):
++    """What ``check_feasible`` adds up at load, against 42 GiB (C511)."""
++    ws = _workspace(text, **options)
++    need = (weights + floor) * GIB + serial.SERIAL_WORKING_SET_RESERVE_BYTES
++    assert need + ws.load_bytes() <= 42 * GIB
++
++
++def test_a_fused_v1_model_is_charged_as_before():
++    options = dict(TQ4, tq4_mode=object(), attention_policy="fused_v1")
++    new = _workspace(QWEN_27B, **options)
++    text = SimpleNamespace(**QWEN_27B)
++    unread = SimpleNamespace(config=SimpleNamespace(text_config=text))
++    old = serial.serial_step_workspace(unread, CAPACITY, 512, **options)
++    assert old.score_bytes == 8
++    for context in (600, 2_049, 32_768, 255_006, CAPACITY):
++        for rows in (1, 3, 5, 32, 512):
++            for verify in (False, True):
++                assert new.step_bytes(rows, context, verify=verify) == old.step_bytes(
++                    rows, context, verify=verify
++                )
++    heads = 24
++    partials, output = heads * 1024 * 258 * 4, 2 * 32 * heads * 256 * 4
++    native = output + partials + 2 * (1 << 28)
++    assert new.attention_bytes(32, CAPACITY, verify=True) >= native
++
++
++@pytest.mark.parametrize(
++    "case",
++    [
++        dict(dtype=mx.float32),
++        dict(norm_dtype=mx.float32),
++        dict(kv_bits=4, kv_quant_scheme="uniform"),
++        dict(TQ4, host_kernels=True),
++    ],
++    ids=["fp32", "one-fp32-norm", "affine-kv", "host"],
++)
++def test_what_was_not_measured_keeps_the_wide_charge(case):
++    assert _workspace(QWEN_27B, **case).score_bytes == 8
++
++
++def test_a_model_whose_tensors_cannot_be_read_keeps_the_wide_charge():
++    text = SimpleNamespace(**QWEN_27B)
++    model = SimpleNamespace(config=SimpleNamespace(text_config=text))
++    assert serial.serial_step_workspace(model, CAPACITY, 512).score_bytes == 8

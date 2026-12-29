@@ -1,0 +1,173 @@
+// Package ledger formats ledger entries as a fixed-width table.
+package ledger
+
+import (
+	"fmt"
+	"sort"
+	"strconv"
+	"strings"
+	"time"
+	"unicode/utf8"
+)
+
+// Refactoring log:
+//
+//  1. Replaced the hand-rolled selection sort (with its m1/m2 encoding trick)
+//     with sort.Slice and an explicit date/description/change comparator.
+//  2. Replaced the goroutine-per-entry fan-out over a channel with a plain
+//     sequential loop appending to a strings.Builder.
+//  3. Extracted currency-symbol lookup, locale metadata, date parsing and
+//     amount formatting into small helpers.
+//  4. Removed the hack that validated currency/locale by formatting a
+//     throwaway entry; validation now happens up front.
+//  5. Column padding is now rune-aware so multi-byte symbols (€) align.
+//  6. The input slice is copied before sorting, so callers' data is never
+//     mutated.
+
+// Entry is a single ledger entry.
+type Entry struct {
+	Date        string // "YYYY-MM-DD"
+	Description string
+	Change      int // in cents
+}
+
+// FormatLedger formats entries as a fixed-width table for the given currency
+// ("USD" or "EUR") and locale ("en-US" or "nl-NL").
+func FormatLedger(currency string, locale string, entries []Entry) (string, error) {
+	symbol, err := currencySymbol(currency)
+	if err != nil {
+		return "", err
+	}
+	l, ok := locales[locale]
+	if !ok {
+		return "", fmt.Errorf("unsupported locale %q", locale)
+	}
+
+	sorted := make([]Entry, len(entries))
+	copy(sorted, entries)
+	sort.Slice(sorted, func(i, j int) bool {
+		if sorted[i].Date != sorted[j].Date {
+			return sorted[i].Date < sorted[j].Date
+		}
+		if sorted[i].Description != sorted[j].Description {
+			return sorted[i].Description < sorted[j].Description
+		}
+		return sorted[i].Change < sorted[j].Change
+	})
+
+	var b strings.Builder
+	b.WriteString(padRight(l.headers[0], 10))
+	b.WriteString(" | ")
+	b.WriteString(padRight(l.headers[1], 25))
+	b.WriteString(" | ")
+	b.WriteString(l.headers[2])
+	b.WriteByte('\n')
+	for _, entry := range sorted {
+		line, err := formatLine(symbol, l, entry)
+		if err != nil {
+			return "", err
+		}
+		b.WriteString(line)
+	}
+	return b.String(), nil
+}
+
+// localeFormat holds the locale-specific presentation rules.
+type localeFormat struct {
+	headers    [3]string
+	dateLayout string
+	amount     func(symbol string, change int) string
+}
+
+var locales = map[string]localeFormat{
+	"en-US": {
+		headers:    [3]string{"Date", "Description", "Change"},
+		dateLayout: "01/02/2006",
+		amount: func(symbol string, change int) string {
+			text := symbol + formatUnits(abs(change)/100, ",") + "." + formatCents(change)
+			if change < 0 {
+				return "(" + text + ")"
+			}
+			return text + " "
+		},
+	},
+	"nl-NL": {
+		headers:    [3]string{"Datum", "Omschrijving", "Verandering"},
+		dateLayout: "02-01-2006",
+		amount: func(symbol string, change int) string {
+			text := symbol + " " + formatUnits(abs(change)/100, ".") + "," + formatCents(change)
+			if change < 0 {
+				return text + "-"
+			}
+			return text + " "
+		},
+	},
+}
+
+func formatLine(symbol string, l localeFormat, entry Entry) (string, error) {
+	t, err := time.Parse("2006-01-02", entry.Date)
+	if err != nil {
+		return "", fmt.Errorf("invalid date %q: %w", entry.Date, err)
+	}
+	return padRight(t.Format(l.dateLayout), 10) +
+		" | " +
+		padRight(truncate(entry.Description, 25), 25) +
+		" | " +
+		padLeft(l.amount(symbol, entry.Change), 13) + "\n", nil
+}
+
+func currencySymbol(currency string) (string, error) {
+	switch currency {
+	case "USD":
+		return "$", nil
+	case "EUR":
+		return "€", nil
+	default:
+		return "", fmt.Errorf("unsupported currency %q", currency)
+	}
+}
+
+// formatUnits renders a non-negative whole-unit amount with the given
+// thousands separator.
+func formatUnits(units int, sep string) string {
+	s := strconv.Itoa(units)
+	var b strings.Builder
+	for i, r := range s {
+		if i > 0 && (len(s)-i)%3 == 0 {
+			b.WriteString(sep)
+		}
+		b.WriteRune(r)
+	}
+	return b.String()
+}
+
+// formatCents renders the two fractional digits of a change in cents.
+func formatCents(change int) string {
+	cents := abs(change) % 100
+	return fmt.Sprintf("%02d", cents)
+}
+
+// truncate shortens s to fit within max bytes, adding an ellipsis.
+func truncate(s string, max int) string {
+	if len(s) > max {
+		return s[:max-3] + "..."
+	}
+	return s
+}
+
+// padRight pads s with spaces on the right to reach width runes.
+func padRight(s string, width int) string {
+	return s + strings.Repeat(" ", width-utf8.RuneCountInString(s))
+}
+
+// padLeft pads s with spaces on the left to reach width runes.
+func padLeft(s string, width int) string {
+	return strings.Repeat(" ", width-utf8.RuneCountInString(s)) + s
+}
+
+func abs(n int) int {
+	if n < 0 {
+		return -n
+	}
+	return n
+}

@@ -1,0 +1,124 @@
+import re
+
+
+class StackUnderflowError(Exception):
+    pass
+
+
+_NUMBER_RE = re.compile(r"^-?\d+$")
+
+
+def _pop(stack):
+    if not stack:
+        raise StackUnderflowError("Insufficient number of items in stack")
+    return stack.pop()
+
+
+def _pop_two(stack):
+    if len(stack) < 2:
+        raise StackUnderflowError("Insufficient number of items in stack")
+    return _pop(stack), _pop(stack)
+
+
+def _add(stack):
+    b, a = _pop_two(stack)
+    stack.append(a + b)
+
+
+def _sub(stack):
+    b, a = _pop_two(stack)
+    stack.append(a - b)
+
+
+def _mul(stack):
+    b, a = _pop_two(stack)
+    stack.append(a * b)
+
+
+def _div(stack):
+    b, a = _pop_two(stack)
+    if b == 0:
+        raise ZeroDivisionError("divide by zero")
+    quotient = a // b
+    # Truncate toward zero (Forth semantics) rather than floor.
+    if a % b != 0 and (a < 0) != (b < 0):
+        quotient += 1
+    stack.append(quotient)
+
+
+def _dup(stack):
+    if not stack:
+        raise StackUnderflowError("Insufficient number of items in stack")
+    stack.append(stack[-1])
+
+
+def _drop(stack):
+    _pop(stack)
+
+
+def _swap(stack):
+    b, a = _pop_two(stack)
+    stack.append(b)
+    stack.append(a)
+
+
+def _over(stack):
+    if len(stack) < 2:
+        raise StackUnderflowError("Insufficient number of items in stack")
+    stack.append(stack[-2])
+
+
+_BUILTINS = {
+    "+": _add,
+    "-": _sub,
+    "*": _mul,
+    "/": _div,
+    "dup": _dup,
+    "drop": _drop,
+    "swap": _swap,
+    "over": _over,
+}
+
+
+def _expand(tokens, words):
+    expanded = []
+    for token in tokens:
+        name = token.lower()
+        if not _NUMBER_RE.match(token) and name in words:
+            expanded.extend(words[name])
+        else:
+            expanded.append(token)
+    return expanded
+
+
+def _execute(tokens, stack, words):
+    for token in tokens:
+        if _NUMBER_RE.match(token):
+            stack.append(int(token))
+            continue
+        name = token.lower()
+        if name in words:
+            _execute(words[name], stack, words)
+        elif name in _BUILTINS:
+            _BUILTINS[name](stack)
+        else:
+            raise ValueError("undefined operation")
+
+
+def evaluate(input_data):
+    stack = []
+    words = {}
+
+    for line in input_data:
+        tokens = line.split()
+        if tokens and tokens[0] == ":":
+            name = tokens[1].lower()
+            if _NUMBER_RE.match(name):
+                raise ValueError("illegal operation")
+            # Expand user-defined words at definition time so that a word
+            # captures the meaning of the words it uses at that moment.
+            words[name] = _expand(tokens[2:-1], words)
+        else:
+            _execute(tokens, stack, words)
+
+    return stack

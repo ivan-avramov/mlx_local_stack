@@ -1,0 +1,223 @@
+..........................................F............................. [ 21%]
+........................................................................ [ 43%]
+........................................................................ [ 64%]
+......................FFFFFFF........................................... [ 86%]
+.x............................................                           [100%]
+=================================== FAILURES ===================================
+________ test_feasible_threshold_builds_the_pool_and_replaces_capacity _________
+
+env = <_pytest.monkeypatch.MonkeyPatch object at 0x115dbf800>, fake_floor = None
+
+    def test_feasible_threshold_builds_the_pool_and_replaces_capacity(env, fake_floor):
+        manager = apc.from_env()
+        env.setenv(serial.MAX_HOT_ENV, "3")
+        env.setenv(serial.MEMORY_LIMIT_ENV, "45")
+        env.setattr(mx, "get_active_memory", lambda: 20 << 30)
+        env.setattr(mx, "get_cache_memory", lambda: 0)
+        pool = generation.ResponseGenerator._build_serial_pool(_host(manager))
+        assert manager.serial_pool is pool and pool.max_hot == 3
+        assert pool.limit_bytes == 45 << 30 and pool.baseline_bytes == 20 << 30
+        assert manager.memory_max_bytes == pool.warm_budget  # derived, not 8 GiB
+        assert pool.floor_bytes == FAKE_FLOOR
+        assert pool.load_workspace_bytes > 0  # derived from the text config (C462)
+        # C464: the warm budget reserves no step workspace (load feasibility does).
+>       assert pool.warm_budget == ((45 << 30) - (20 << 30) - pool.floor_bytes - (1 << 30))
+E       assert 21474836480 == ((((45 << 30) - (20 << 30)) - 3221225472) - (1 << 30))
+E        +  where 21474836480 = <mlx_vlm.apc_serial.SerialSlotPool object at 0x115df5a60>.warm_budget
+E        +  and   3221225472 = <mlx_vlm.apc_serial.SerialSlotPool object at 0x115df5a60>.floor_bytes
+
+mlx_vlm/tests/test_m87s1_config.py:250: AssertionError
+----------------------------- Captured stderr call -----------------------------
+SABLE_APC serial_pool max_hot=3 limit_bytes=48318382080 baseline_bytes=21474836480 floor_bytes=3221225472 step_workspace_bytes=1353760 drafter_token_bytes=0 warm_budget_bytes=21474836480
+------------------------------ Captured log call -------------------------------
+INFO     mlx_vlm.apc:apc.py:5591 Serial APC: batched-only inputs left alone: APC_NUM_BLOCKS, APC_MAX_POOL_TENSORS, APC_LAYER_MAJOR_MEMORY_MIN_TOKENS, apc_num_blocks
+INFO     mlx_vlm.apc:apc.py:5640 APC enabled (block_size=16, num_blocks=2048, hash=fast, disk=False)
+__________ test_help_lists_both_knobs_with_the_registry_flag_spelling __________
+
+    def test_help_lists_both_knobs_with_the_registry_flag_spelling():
+        """NEW: mlx-serve passes `--apc-max-hot` / `--apc-memory-limit-gb`; the worker accepts both."""
+        out = _run("--help")
+>       assert out.returncode == 0
+E       assert 1 == 0
+E        +  where 1 = CompletedProcess(args=['/private/tmp/claude-502/-Users-<user>-ws-mlx-local-stack/e5cec55a-4f4a-40de-a1b4-7de5203dc69c...hon: Error while finding module specification for 'mlx_vlm.server' (ModuleNotFoundError: No module named 'mlx_vlm')\n").returncode
+
+mlx_vlm/tests/m87s1_checker/test_checker_cli.py:40: AssertionError
+_ test_malformed_knob_refuses_naming_the_flag_when_the_serial_path_is_requested[--apc-max-hot-0] _
+
+flag = '--apc-max-hot', value = '0'
+
+    @pytest.mark.parametrize(
+        "flag,value",
+        [
+            ("--apc-max-hot", "0"),
+            ("--apc-max-hot", "1.5"),
+            ("--apc-max-hot", "two"),
+            ("--apc-memory-limit-gb", "0"),
+            ("--apc-memory-limit-gb", "nan"),
+            ("--apc-memory-limit-gb", "abc"),
+        ],
+    )
+    def test_malformed_knob_refuses_naming_the_flag_when_the_serial_path_is_requested(
+        flag, value
+    ):
+        """AMENDED (v0.3.2): with the serial path requested, a malformed knob exits non-zero and names the flag."""
+        out = _run(flag, value, serial=True)
+        assert out.returncode != 0
+>       assert flag in out.stderr
+E       assert '--apc-max-hot' in "/private/tmp/claude-502/-Users-<user>-ws-mlx-local-stack/e5cec55a-4f4a-40de-a1b4-7de5203dc69c/scratchpad/venv515/bin/python: Error while finding module specification for 'mlx_vlm.server' (ModuleNotFoundError: No module named 'mlx_vlm')\n"
+E        +  where "/private/tmp/claude-502/-Users-<user>-ws-mlx-local-stack/e5cec55a-4f4a-40de-a1b4-7de5203dc69c/scratchpad/venv515/bin/python: Error while finding module specification for 'mlx_vlm.server' (ModuleNotFoundError: No module named 'mlx_vlm')\n" = CompletedProcess(args=['/private/tmp/claude-502/-Users-<user>-ws-mlx-local-stack/e5cec55a-4f4a-40de-a1b4-7de5203dc69c...hon: Error while finding module specification for 'mlx_vlm.server' (ModuleNotFoundError: No module named 'mlx_vlm')\n").stderr
+
+mlx_vlm/tests/m87s1_checker/test_checker_cli.py:61: AssertionError
+_ test_malformed_knob_refuses_naming_the_flag_when_the_serial_path_is_requested[--apc-max-hot-1.5] _
+
+flag = '--apc-max-hot', value = '1.5'
+
+    @pytest.mark.parametrize(
+        "flag,value",
+        [
+            ("--apc-max-hot", "0"),
+            ("--apc-max-hot", "1.5"),
+            ("--apc-max-hot", "two"),
+            ("--apc-memory-limit-gb", "0"),
+            ("--apc-memory-limit-gb", "nan"),
+            ("--apc-memory-limit-gb", "abc"),
+        ],
+    )
+    def test_malformed_knob_refuses_naming_the_flag_when_the_serial_path_is_requested(
+        flag, value
+    ):
+        """AMENDED (v0.3.2): with the serial path requested, a malformed knob exits non-zero and names the flag."""
+        out = _run(flag, value, serial=True)
+        assert out.returncode != 0
+>       assert flag in out.stderr
+E       assert '--apc-max-hot' in "/private/tmp/claude-502/-Users-<user>-ws-mlx-local-stack/e5cec55a-4f4a-40de-a1b4-7de5203dc69c/scratchpad/venv515/bin/python: Error while finding module specification for 'mlx_vlm.server' (ModuleNotFoundError: No module named 'mlx_vlm')\n"
+E        +  where "/private/tmp/claude-502/-Users-<user>-ws-mlx-local-stack/e5cec55a-4f4a-40de-a1b4-7de5203dc69c/scratchpad/venv515/bin/python: Error while finding module specification for 'mlx_vlm.server' (ModuleNotFoundError: No module named 'mlx_vlm')\n" = CompletedProcess(args=['/private/tmp/claude-502/-Users-<user>-ws-mlx-local-stack/e5cec55a-4f4a-40de-a1b4-7de5203dc69c...hon: Error while finding module specification for 'mlx_vlm.server' (ModuleNotFoundError: No module named 'mlx_vlm')\n").stderr
+
+mlx_vlm/tests/m87s1_checker/test_checker_cli.py:61: AssertionError
+_ test_malformed_knob_refuses_naming_the_flag_when_the_serial_path_is_requested[--apc-max-hot-two] _
+
+flag = '--apc-max-hot', value = 'two'
+
+    @pytest.mark.parametrize(
+        "flag,value",
+        [
+            ("--apc-max-hot", "0"),
+            ("--apc-max-hot", "1.5"),
+            ("--apc-max-hot", "two"),
+            ("--apc-memory-limit-gb", "0"),
+            ("--apc-memory-limit-gb", "nan"),
+            ("--apc-memory-limit-gb", "abc"),
+        ],
+    )
+    def test_malformed_knob_refuses_naming_the_flag_when_the_serial_path_is_requested(
+        flag, value
+    ):
+        """AMENDED (v0.3.2): with the serial path requested, a malformed knob exits non-zero and names the flag."""
+        out = _run(flag, value, serial=True)
+        assert out.returncode != 0
+>       assert flag in out.stderr
+E       assert '--apc-max-hot' in "/private/tmp/claude-502/-Users-<user>-ws-mlx-local-stack/e5cec55a-4f4a-40de-a1b4-7de5203dc69c/scratchpad/venv515/bin/python: Error while finding module specification for 'mlx_vlm.server' (ModuleNotFoundError: No module named 'mlx_vlm')\n"
+E        +  where "/private/tmp/claude-502/-Users-<user>-ws-mlx-local-stack/e5cec55a-4f4a-40de-a1b4-7de5203dc69c/scratchpad/venv515/bin/python: Error while finding module specification for 'mlx_vlm.server' (ModuleNotFoundError: No module named 'mlx_vlm')\n" = CompletedProcess(args=['/private/tmp/claude-502/-Users-<user>-ws-mlx-local-stack/e5cec55a-4f4a-40de-a1b4-7de5203dc69c...hon: Error while finding module specification for 'mlx_vlm.server' (ModuleNotFoundError: No module named 'mlx_vlm')\n").stderr
+
+mlx_vlm/tests/m87s1_checker/test_checker_cli.py:61: AssertionError
+_ test_malformed_knob_refuses_naming_the_flag_when_the_serial_path_is_requested[--apc-memory-limit-gb-0] _
+
+flag = '--apc-memory-limit-gb', value = '0'
+
+    @pytest.mark.parametrize(
+        "flag,value",
+        [
+            ("--apc-max-hot", "0"),
+            ("--apc-max-hot", "1.5"),
+            ("--apc-max-hot", "two"),
+            ("--apc-memory-limit-gb", "0"),
+            ("--apc-memory-limit-gb", "nan"),
+            ("--apc-memory-limit-gb", "abc"),
+        ],
+    )
+    def test_malformed_knob_refuses_naming_the_flag_when_the_serial_path_is_requested(
+        flag, value
+    ):
+        """AMENDED (v0.3.2): with the serial path requested, a malformed knob exits non-zero and names the flag."""
+        out = _run(flag, value, serial=True)
+        assert out.returncode != 0
+>       assert flag in out.stderr
+E       assert '--apc-memory-limit-gb' in "/private/tmp/claude-502/-Users-<user>-ws-mlx-local-stack/e5cec55a-4f4a-40de-a1b4-7de5203dc69c/scratchpad/venv515/bin/python: Error while finding module specification for 'mlx_vlm.server' (ModuleNotFoundError: No module named 'mlx_vlm')\n"
+E        +  where "/private/tmp/claude-502/-Users-<user>-ws-mlx-local-stack/e5cec55a-4f4a-40de-a1b4-7de5203dc69c/scratchpad/venv515/bin/python: Error while finding module specification for 'mlx_vlm.server' (ModuleNotFoundError: No module named 'mlx_vlm')\n" = CompletedProcess(args=['/private/tmp/claude-502/-Users-<user>-ws-mlx-local-stack/e5cec55a-4f4a-40de-a1b4-7de5203dc69c...hon: Error while finding module specification for 'mlx_vlm.server' (ModuleNotFoundError: No module named 'mlx_vlm')\n").stderr
+
+mlx_vlm/tests/m87s1_checker/test_checker_cli.py:61: AssertionError
+_ test_malformed_knob_refuses_naming_the_flag_when_the_serial_path_is_requested[--apc-memory-limit-gb-nan] _
+
+flag = '--apc-memory-limit-gb', value = 'nan'
+
+    @pytest.mark.parametrize(
+        "flag,value",
+        [
+            ("--apc-max-hot", "0"),
+            ("--apc-max-hot", "1.5"),
+            ("--apc-max-hot", "two"),
+            ("--apc-memory-limit-gb", "0"),
+            ("--apc-memory-limit-gb", "nan"),
+            ("--apc-memory-limit-gb", "abc"),
+        ],
+    )
+    def test_malformed_knob_refuses_naming_the_flag_when_the_serial_path_is_requested(
+        flag, value
+    ):
+        """AMENDED (v0.3.2): with the serial path requested, a malformed knob exits non-zero and names the flag."""
+        out = _run(flag, value, serial=True)
+        assert out.returncode != 0
+>       assert flag in out.stderr
+E       assert '--apc-memory-limit-gb' in "/private/tmp/claude-502/-Users-<user>-ws-mlx-local-stack/e5cec55a-4f4a-40de-a1b4-7de5203dc69c/scratchpad/venv515/bin/python: Error while finding module specification for 'mlx_vlm.server' (ModuleNotFoundError: No module named 'mlx_vlm')\n"
+E        +  where "/private/tmp/claude-502/-Users-<user>-ws-mlx-local-stack/e5cec55a-4f4a-40de-a1b4-7de5203dc69c/scratchpad/venv515/bin/python: Error while finding module specification for 'mlx_vlm.server' (ModuleNotFoundError: No module named 'mlx_vlm')\n" = CompletedProcess(args=['/private/tmp/claude-502/-Users-<user>-ws-mlx-local-stack/e5cec55a-4f4a-40de-a1b4-7de5203dc69c...hon: Error while finding module specification for 'mlx_vlm.server' (ModuleNotFoundError: No module named 'mlx_vlm')\n").stderr
+
+mlx_vlm/tests/m87s1_checker/test_checker_cli.py:61: AssertionError
+_ test_malformed_knob_refuses_naming_the_flag_when_the_serial_path_is_requested[--apc-memory-limit-gb-abc] _
+
+flag = '--apc-memory-limit-gb', value = 'abc'
+
+    @pytest.mark.parametrize(
+        "flag,value",
+        [
+            ("--apc-max-hot", "0"),
+            ("--apc-max-hot", "1.5"),
+            ("--apc-max-hot", "two"),
+            ("--apc-memory-limit-gb", "0"),
+            ("--apc-memory-limit-gb", "nan"),
+            ("--apc-memory-limit-gb", "abc"),
+        ],
+    )
+    def test_malformed_knob_refuses_naming_the_flag_when_the_serial_path_is_requested(
+        flag, value
+    ):
+        """AMENDED (v0.3.2): with the serial path requested, a malformed knob exits non-zero and names the flag."""
+        out = _run(flag, value, serial=True)
+        assert out.returncode != 0
+>       assert flag in out.stderr
+E       assert '--apc-memory-limit-gb' in "/private/tmp/claude-502/-Users-<user>-ws-mlx-local-stack/e5cec55a-4f4a-40de-a1b4-7de5203dc69c/scratchpad/venv515/bin/python: Error while finding module specification for 'mlx_vlm.server' (ModuleNotFoundError: No module named 'mlx_vlm')\n"
+E        +  where "/private/tmp/claude-502/-Users-<user>-ws-mlx-local-stack/e5cec55a-4f4a-40de-a1b4-7de5203dc69c/scratchpad/venv515/bin/python: Error while finding module specification for 'mlx_vlm.server' (ModuleNotFoundError: No module named 'mlx_vlm')\n" = CompletedProcess(args=['/private/tmp/claude-502/-Users-<user>-ws-mlx-local-stack/e5cec55a-4f4a-40de-a1b4-7de5203dc69c...hon: Error while finding module specification for 'mlx_vlm.server' (ModuleNotFoundError: No module named 'mlx_vlm')\n").stderr
+
+mlx_vlm/tests/m87s1_checker/test_checker_cli.py:61: AssertionError
+=============================== warnings summary ===============================
+<frozen importlib._bootstrap>:488
+  <frozen importlib._bootstrap>:488: DeprecationWarning: builtin type SwigPyPacked has no __module__ attribute
+
+<frozen importlib._bootstrap>:488
+  <frozen importlib._bootstrap>:488: DeprecationWarning: builtin type SwigPyObject has no __module__ attribute
+
+-- Docs: https://docs.pytest.org/en/stable/how-to/capture-warnings.html
+============================= slowest 3 durations ==============================
+0.54s call     mlx_vlm/tests/m87s1_checker/test_checker_transient.py::test_expansion_bound_and_known_positive
+0.46s call     mlx_vlm/tests/m87s1_checker/test_checker_round5.py::test_every_admitted_request_leaves_room_for_its_first_chunk_and_the_allowance[_shape_two_A]
+0.39s call     mlx_vlm/tests/test_m87s1_decode.py::test_admission_runs_once_before_the_first_decode_or_verify_write[True]
+=========================== short test summary info ============================
+FAILED mlx_vlm/tests/test_m87s1_config.py::test_feasible_threshold_builds_the_pool_and_replaces_capacity
+FAILED mlx_vlm/tests/m87s1_checker/test_checker_cli.py::test_help_lists_both_knobs_with_the_registry_flag_spelling
+FAILED mlx_vlm/tests/m87s1_checker/test_checker_cli.py::test_malformed_knob_refuses_naming_the_flag_when_the_serial_path_is_requested[--apc-max-hot-0]
+FAILED mlx_vlm/tests/m87s1_checker/test_checker_cli.py::test_malformed_knob_refuses_naming_the_flag_when_the_serial_path_is_requested[--apc-max-hot-1.5]
+FAILED mlx_vlm/tests/m87s1_checker/test_checker_cli.py::test_malformed_knob_refuses_naming_the_flag_when_the_serial_path_is_requested[--apc-max-hot-two]
+FAILED mlx_vlm/tests/m87s1_checker/test_checker_cli.py::test_malformed_knob_refuses_naming_the_flag_when_the_serial_path_is_requested[--apc-memory-limit-gb-0]
+FAILED mlx_vlm/tests/m87s1_checker/test_checker_cli.py::test_malformed_knob_refuses_naming_the_flag_when_the_serial_path_is_requested[--apc-memory-limit-gb-nan]
+FAILED mlx_vlm/tests/m87s1_checker/test_checker_cli.py::test_malformed_knob_refuses_naming_the_flag_when_the_serial_path_is_requested[--apc-memory-limit-gb-abc]
+8 failed, 325 passed, 1 xfailed, 2 warnings in 8.72s
+sys:1: DeprecationWarning: builtin type swigvarlink has no __module__ attribute

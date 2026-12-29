@@ -1,0 +1,86 @@
+package markdown
+
+import (
+	"fmt"
+	"strings"
+)
+
+// Render translates markdown to HTML.
+//
+// Refactoring notes:
+//
+// The original implementation was a single character-by-character loop that
+// juggled several pieces of state (header level, a "header encountered" flag,
+// a list count, and a list-open flag) and special-cased the end of the input.
+// It has been rewritten as a line-oriented parser: emphasis is applied to the
+// whole document first, then each line is rendered as a header, a list item,
+// or a paragraph. The output for all supported inputs is unchanged.
+func Render(markdown string) string {
+	text := applyEmphasis(markdown)
+
+	var html strings.Builder
+	inList := false
+	for _, line := range strings.Split(text, "\n") {
+		item, isItem := listItem(line)
+		if inList && !isItem {
+			html.WriteString("</li></ul>")
+			inList = false
+		}
+
+		if level, body, ok := header(line); ok {
+			html.WriteString(fmt.Sprintf("<h%d>%s</h%d>", level, body, level))
+		} else if isItem {
+			if !inList {
+				html.WriteString("<ul>")
+				inList = true
+			} else {
+				html.WriteString("</li>")
+			}
+			html.WriteString("<li>" + item)
+		} else {
+			html.WriteString("<p>" + line + "</p>")
+		}
+	}
+	if inList {
+		html.WriteString("</li></ul>")
+	}
+	return html.String()
+}
+
+// applyEmphasis converts the first pair of "__" markers to <strong> and the
+// first pair of remaining "_" markers to <em>, matching the original
+// behavior of applying emphasis to the whole document.
+func applyEmphasis(text string) string {
+	text = replacePair(text, "__", "<strong>", "</strong>")
+	return replacePair(text, "_", "<em>", "</em>")
+}
+
+// replacePair replaces the first occurrence of marker with open and the
+// second occurrence with close.
+func replacePair(text, marker, open, close string) string {
+	text = strings.Replace(text, marker, open, 1)
+	return strings.Replace(text, marker, close, 1)
+}
+
+// header reports whether the line starts a header. A header is a run of one
+// to six '#' characters followed by a space; seven or more '#' characters
+// are treated as plain paragraph text.
+func header(line string) (level int, content string, ok bool) {
+	run := 0
+	for run < len(line) && line[run] == '#' {
+		run++
+	}
+	if run == 0 || run > 6 || run >= len(line) || line[run] != ' ' {
+		return 0, "", false
+	}
+	return run, line[run+1:], true
+}
+
+// listItem reports whether the line starts a list item, i.e. a '*' followed
+// by a space, and returns the item's content.
+func listItem(line string) (content string, ok bool) {
+	if !strings.HasPrefix(line, "* ") {
+		return "", false
+	}
+	return line[2:], true
+}

@@ -1,0 +1,12 @@
+part B: settings {"apc": {"allocator_not_reported": [], "apc_env": {"APC_DEFAULT_TENANT": "m87s2", "APC_DISK_ENABLED": "0", "APC_ENABLED": "1", "MLX_VLM_SERIAL_TEXT_APC": "1"}, "apc_max_hot": 1, "apc_memory_limit_gb": 45.0, "registry_sha256": "110dfd9e45bfffa97b4f95b648f92ab20126e5a25533942380f22067e7b0f56c", "session_max": null, "worker_cache_limit_gb_flag": ["None"]}, "shipped": {"allocator_not_reported": ["limit", "cache_bytes", "active_bytes"], "apc_env": {"MLX_VLM_CACHE_SESSION_MAX": "1"}, "apc_max_hot": null, "apc_memory_limit_gb": null, "registry_sha256": "5d94991e35919878a48563162b39684c20ffb85d69bb98b8eca7332482babd24", "session_max": 1, "worker_cache_limit_gb_flag": ["None"]}}
+| cell | n | median apc / shipped | interval | server clock | verdict |
+|---|---|---|---|---|---|
+| cold16k.prefill | 5 | 1.0032 | [0.9713, 1.0368] | 1.0032 | PASS |
+| cold16k.decode | 5 | 1.003 | [0.9885, 1.0211] | 1.0031 | PASS |
+| cold240k.prefill | 5 | 1.0039 | [0.9499, 1.0355] | 1.0038 | PASS |
+| cold240k.decode | 5 | 1.0046 | [0.9705, 1.0497] | 1.0053 | PASS |
+| warm.prefill | 5 | 0.969 | [0.8676, 0.9924] | 0.9716 | PASS |
+| warm.decode | 5 | 0.9871 | [0.9194, 1.0123] | 0.9874 | PASS |
+part B: PASS; excluded blocks none; unpaired repetitions 0; arm order not alternating at blocks none
+parts C: 0 switch table(s), 0 subagent table(s)
+R6: during a request APC holds MLX's allocator cache at 1 GiB; the shipped cache leaves it at the worker's own setting. The closest existing setting is the registry key `cache_limit_gb` (worker flag `--cache-limit-gb`): `cache_limit_gb: 1` on the shipped arm's entry caps the allocator cache at 1 GiB for the whole process, not only during a request as APC does; it is a registry change, so it is its own worktree (a stack commit). Such a run is a control: `run --control NAME` on both arms of that comparison, reported only under `report --control`, apart from the verdict. Each row holds the allocator's limit, cached and active bytes at the request's start as far as the worker reports them (APC's memory line); what the worker does not report is null and named per arm (`allocator_not_reported`).

@@ -1,0 +1,37 @@
+def _matches(pattern, line, flags):
+    text = line.rstrip("\n")
+    if "-i" in flags:
+        pattern = pattern.lower()
+        text = text.lower()
+    if "-x" in flags:
+        matched = pattern == text
+    else:
+        matched = pattern in text
+    if "-v" in flags:
+        matched = not matched
+    return matched
+
+
+def grep(pattern, flags, files):
+    flags = set(flags.split())
+    multiple_files = len(files) > 1
+    output = []
+
+    for filename in files:
+        with open(filename) as f:
+            lines = f.readlines()
+
+        if "-l" in flags:
+            if any(_matches(pattern, line, flags) for line in lines):
+                output.append(filename + "\n")
+        else:
+            for number, line in enumerate(lines, start=1):
+                if _matches(pattern, line, flags):
+                    prefix = ""
+                    if multiple_files:
+                        prefix += filename + ":"
+                    if "-n" in flags:
+                        prefix += str(number) + ":"
+                    output.append(prefix + line)
+
+    return "".join(output)

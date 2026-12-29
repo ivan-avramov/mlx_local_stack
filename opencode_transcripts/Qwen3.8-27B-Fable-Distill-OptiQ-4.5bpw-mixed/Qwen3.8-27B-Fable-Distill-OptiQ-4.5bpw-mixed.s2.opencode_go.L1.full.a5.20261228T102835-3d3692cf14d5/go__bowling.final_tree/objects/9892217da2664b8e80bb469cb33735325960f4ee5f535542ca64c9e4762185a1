@@ -1,0 +1,111 @@
+package bowling
+
+import "errors"
+
+var (
+	errNegativeRoll   = errors.New("Negative roll is invalid")
+	errTooManyPins    = errors.New("Pin count exceeds pins on the lane")
+	errGameOver       = errors.New("Cannot roll after game is over")
+	errIncompleteGame = errors.New("Score cannot be taken until the end of the game")
+)
+
+// Game keeps track of a bowling game in progress.
+type Game struct {
+	frame         int // 0-9
+	rollInFrame   int // rolls made in the current frame (0-3, 3 only in the 10th frame)
+	pinsRemaining int // pins still standing in the current frame
+	done          bool // true once all 10 frames are complete
+	rolls         []int
+}
+
+// NewGame returns a new, empty bowling game.
+func NewGame() *Game {
+	return &Game{pinsRemaining: 10}
+}
+
+// Roll records a throw of the given number of pins knocked down.
+func (g *Game) Roll(pins int) error {
+	if pins < 0 {
+		return errNegativeRoll
+	}
+	if pins > 10 {
+		return errTooManyPins
+	}
+	if g.done {
+		return errGameOver
+	}
+	if pins > g.pinsRemaining {
+		return errTooManyPins
+	}
+
+	g.rolls = append(g.rolls, pins)
+
+	// A roll that clears the lane resets it to a full set of 10 pins,
+	// which is how strikes and spares grant their fill balls.
+	if pins == g.pinsRemaining {
+		g.pinsRemaining = 10
+	} else {
+		g.pinsRemaining -= pins
+	}
+
+	if g.frame < 9 {
+		if g.rollInFrame == 0 && pins == 10 {
+			// Strike: advance the frame on a fresh lane.
+			g.advanceFrame()
+		} else if g.rollInFrame == 0 {
+			g.rollInFrame = 1
+		} else {
+			// Second roll of the frame: advance on a fresh lane.
+			g.advanceFrame()
+		}
+	} else {
+		// 10th frame: a strike earns two fill balls, a spare earns one.
+		g.rollInFrame++
+		if g.rollInFrame == 3 {
+			g.done = true
+		} else if g.rollInFrame == 2 {
+			// Two rolls are in. The game is over only if the frame is open
+			// (no strike, no spare); otherwise a fill ball is still owed.
+			first := g.rolls[len(g.rolls)-2]
+			second := g.rolls[len(g.rolls)-1]
+			if first != 10 && first+second != 10 {
+				g.done = true
+			}
+		}
+	}
+	return nil
+}
+
+// advanceFrame moves to the next frame on a fresh set of 10 pins.
+func (g *Game) advanceFrame() {
+	g.frame++
+	g.rollInFrame = 0
+	g.pinsRemaining = 10
+}
+
+// Score returns the total score for the game.
+// It is an error to call Score before the game is complete.
+func (g *Game) Score() (int, error) {
+	if !g.done {
+		return 0, errIncompleteGame
+	}
+
+	total := 0
+	i := 0
+	for frame := 0; frame < 9; frame++ {
+		if g.rolls[i] == 10 {
+			total += 10 + g.rolls[i+1] + g.rolls[i+2]
+			i++
+		} else {
+			total += g.rolls[i] + g.rolls[i+1]
+			if g.rolls[i]+g.rolls[i+1] == 10 {
+				total += g.rolls[i+2]
+			}
+			i += 2
+		}
+	}
+	for ; i < len(g.rolls); i++ {
+		total += g.rolls[i]
+	}
+	return total, nil
+}

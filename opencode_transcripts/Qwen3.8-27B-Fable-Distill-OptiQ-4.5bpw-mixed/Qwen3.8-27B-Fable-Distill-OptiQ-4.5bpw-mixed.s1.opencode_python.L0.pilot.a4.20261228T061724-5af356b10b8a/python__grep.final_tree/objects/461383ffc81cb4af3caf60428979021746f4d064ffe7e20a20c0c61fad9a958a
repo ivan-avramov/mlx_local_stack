@@ -1,0 +1,34 @@
+import io
+
+
+def grep(pattern, flags, files):
+    flags = flags.split()
+    output = ""
+    for filename in files:
+        with open(filename) as f:
+            content = io.StringIO(f.read())
+        for line_number, line in enumerate(content, start=1):
+            matched = _matches(pattern, line, flags)
+            if "-l" in flags:
+                if matched:
+                    output += filename + "\n"
+                    break
+            elif matched:
+                prefix = ""
+                if len(files) > 1:
+                    prefix += filename + ":"
+                if "-n" in flags:
+                    prefix += f"{line_number}:"
+                output += prefix + line
+    return output
+
+
+def _matches(pattern, line, flags):
+    line = line.rstrip("\n")
+    if "-i" in flags:
+        pattern = pattern.lower()
+        line = line.lower()
+    matched = pattern == line if "-x" in flags else pattern in line
+    if "-v" in flags:
+        return not matched
+    return matched

@@ -1,0 +1,39 @@
+import math
+
+M = 26
+GROUP_SIZE = 5
+
+
+def _check_coprime(a):
+    if math.gcd(a, M) != 1:
+        raise ValueError("a and m must be coprime.")
+
+
+def _encode_char(ch, a, b):
+    if ch.isalpha():
+        i = ord(ch.lower()) - ord("a")
+        return chr((a * i + b) % M + ord("a"))
+    if ch.isdigit():
+        return ch
+    return None
+
+
+def encode(plain_text, a, b):
+    _check_coprime(a)
+    chars = [c for c in (_encode_char(ch, a, b) for ch in plain_text) if c]
+    return " ".join(
+        "".join(chars[i : i + GROUP_SIZE]) for i in range(0, len(chars), GROUP_SIZE)
+    )
+
+
+def decode(ciphered_text, a, b):
+    _check_coprime(a)
+    a_inv = pow(a, -1, M)
+    chars = []
+    for ch in ciphered_text:
+        if ch.isalpha():
+            y = ord(ch.lower()) - ord("a")
+            chars.append(chr((a_inv * (y - b)) % M + ord("a")))
+        elif ch.isdigit():
+            chars.append(ch)
+    return "".join(chars)

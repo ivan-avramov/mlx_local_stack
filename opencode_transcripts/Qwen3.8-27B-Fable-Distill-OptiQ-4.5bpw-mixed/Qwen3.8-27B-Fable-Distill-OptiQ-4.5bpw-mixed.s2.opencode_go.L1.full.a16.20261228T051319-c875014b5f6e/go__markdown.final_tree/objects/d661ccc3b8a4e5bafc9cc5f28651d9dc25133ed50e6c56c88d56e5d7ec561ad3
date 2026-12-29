@@ -1,0 +1,104 @@
+package markdown
+
+import (
+	"fmt"
+	"strings"
+)
+
+// Render translates markdown to HTML.
+//
+// Refactoring notes:
+//
+// The original implementation scanned the document character by character,
+// tracking header level, list state, and whether a header had been seen with
+// a single shared set of flags, and it rewrote emphasis markers in the whole
+// document before parsing. That made the control flow hard to follow.
+//
+// This version processes the document line by line. Each line is classified
+// as one of three blocks:
+//
+//   - a header: 1-6 leading '#' characters (7 or more is ordinary text),
+//   - a list item: a line starting with "* ",
+//   - a paragraph: anything else.
+//
+// Emphasis markers are translated per line, and open blocks are closed
+// whenever the block type changes or the document ends.
+func Render(markdown string) string {
+	var html strings.Builder
+	inList := false
+
+	for _, line := range strings.Split(markdown, "\n") {
+		line = renderEmphasis(line)
+
+		if level, text, ok := parseHeader(line); ok {
+			closeListIfNeeded(&html, &inList)
+			html.WriteString(fmt.Sprintf("<h%d>%s</h%d>", level, text, level))
+			continue
+		}
+
+		if text, ok := parseListItem(line); ok {
+			if inList {
+				html.WriteString("</li><li>")
+			} else {
+				html.WriteString("<ul><li>")
+			}
+			inList = true
+			html.WriteString(text)
+			continue
+		}
+
+		closeListIfNeeded(&html, &inList)
+		html.WriteString("<p>" + line + "</p>")
+	}
+
+	closeListIfNeeded(&html, &inList)
+
+	return html.String()
+}
+
+// closeListIfNeeded closes an open list, if there is one.
+func closeListIfNeeded(html *strings.Builder, inList *bool) {
+	if *inList {
+		html.WriteString("</li></ul>")
+		*inList = false
+	}
+}
+
+// parseHeader reports whether line is a header, i.e. starts with 1-6 '#'
+// characters. It returns the header level and the text after the '#'
+// characters (a following space is dropped). Seven or more '#' characters
+// are not a header and are left as literal text.
+func parseHeader(line string) (level int, text string, ok bool) {
+	for level < len(line) && line[level] == '#' {
+		level++
+	}
+	if level < 1 || level > 6 {
+		return 0, "", false
+	}
+	text = line[level:]
+	if strings.HasPrefix(text, " ") {
+		text = text[1:]
+	}
+	return level, text, true
+}
+
+// parseListItem reports whether line is a list item, i.e. starts with "* ".
+// It returns the item text without the marker. Asterisks later in the line
+// are kept as literal text.
+func parseListItem(line string) (text string, ok bool) {
+	if !strings.HasPrefix(line, "* ") {
+		return "", false
+	}
+	return line[2:], true
+}
+
+// renderEmphasis translates the first pair of "__" markers to a <strong>
+// element and the first pair of "_" markers to an <em> element, matching the
+// behaviour of the original implementation.
+func renderEmphasis(line string) string {
+	line = strings.Replace(line, "__", "<strong>", 1)
+	line = strings.Replace(line, "__", "</strong>", 1)
+	line = strings.Replace(line, "_", "<em>", 1)
+	line = strings.Replace(line, "_", "</em>", 1)
+	return line
+}

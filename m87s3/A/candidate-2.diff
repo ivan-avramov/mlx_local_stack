@@ -1,0 +1,1888 @@
+diff --git a/dev/m87s3_join_check.py b/dev/m87s3_join_check.py
+new file mode 100644
+index 00000000..d9833af2
+--- /dev/null
++++ b/dev/m87s3_join_check.py
+@@ -0,0 +1,594 @@
++#!/usr/bin/env python3
++"""M87 stage 3, acceptance A2: rows joining and leaving a batch, measured.
++
++Loads a model and runs the batch engine in-process on one schedule fixed by
++step counts: rows of ordinary text (fixed seeds, greedy), each inserted at a
++fixed engine step and leaving after a fixed number of tokens.  Every join and
++leave of the decode batch (``GenerationBatch.extend`` / ``filter``) opens a
++window that ends with the next decode step; for each it writes the memory
++before, the peak of the change itself (the pending work drained inside it)
++and of the next decode step, the memory after, the cache bytes on both sides
++and the charge ``apc_admission.WorkerAdmission`` holds for the same rows.
++
++It uses only what the released commit has too (``PYTHONPATH`` decides which
++``mlx_vlm`` runs), so the same file measures the base and the repair::
++
++    python dev/m87s3_join_check.py --model <path> --out base.json [--limit-gb 45]
++    python dev/m87s3_join_check.py --compare base.json repair.json
++
++``--compare`` prints the verdict of A2: token ids equal; every window of the
++second file within twice one layer's rows of its larger group plus 64 MiB
++above that group; the charge covering the caches' peak; and the first file
++showing the old peak (else the comparison proves nothing).  Exit 0 only when
++all hold.  "Above the group" is read net of the decode step's own workspace:
++the window's next step less the plain decode step right after it (the step
++workspace is charged on its own, and it is as large with or without a change).
++
++A small model frees each consumed layer early, inside the step graph, so the
++released peak may not show there; ``MLX_MAX_OPS_PER_BUFFER`` and
++``MLX_MAX_MB_PER_BUFFER`` set high (in the environment, before ``mlx`` loads)
++keep a whole step in one command buffer as a large model's does.
++"""
++
++from __future__ import annotations
++
++import argparse
++import hashlib
++import json
++import os
++import platform
++import random
++import subprocess
++import sys
++import time
++from types import MethodType, SimpleNamespace
++
++#: A2: the slack beside twice one layer's rows of the larger group.
++SLACK_BYTES = 64 << 20
++
++#: Words of the generated prompts (any ordinary text would do; fixed).
++_WORDS = (
++    "the of and to in a is that for it as was with be by on not he this are or "
++    "his from at which but have an they you were her she there been one all we "
++    "their can has more when will would no if so what up out about into than "
++    "them only other new some could time these two may first then do any like "
++    "my now over such our man me even most made after also did many before must "
++    "through back years where much your way well down should because each just "
++    "those people how too little state good very make world still own see men "
++    "work long get here between both life being under never day same another "
++    "know while last might us great old year off come since against go came "
++    "right used take three river garden letter morning window market winter"
++).split()
++
++
++def _parse(argv):
++    p = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
++    p.add_argument("--model")
++    p.add_argument("--out")
++    p.add_argument("--compare", nargs=2, metavar=("BASE", "REPAIR"))
++    p.add_argument("--limit-gb", type=float, default=None, help="mx memory limit")
++    p.add_argument("--cache-limit-gb", type=float, default=1.0, help="R6's hold")
++    p.add_argument("--lengths", default="2048,8192,32768")
++    p.add_argument("--insert-steps", default="0,4,8")
++    p.add_argument("--max-tokens", default="320,200,16", help="tokens per row")
++    p.add_argument("--seed", type=int, default=87)
++    p.add_argument("--max-steps", type=int, default=5000)
++    p.add_argument("--state-digests", action="store_true")
++    # The worker's own option names (``mlx_vlm.server.cli``).
++    p.add_argument("--kv-bits", type=float, default=None)
++    p.add_argument("--kv-key-bits", type=float, default=None)
++    p.add_argument("--kv-value-bits", type=float, default=None)
++    p.add_argument("--kv-quant-scheme", default="turboquant")
++    p.add_argument("--kv-quant-mode", default="mse")
++    p.add_argument("--kv-group-size", type=int, default=64)
++    p.add_argument("--kv-prealloc-tokens", type=int, default=None)
++    p.add_argument("--max-kv-size", type=int, default=None)
++    p.add_argument("--quantized-kv-start", type=int, default=0)
++    p.add_argument("--prefill-step-size", type=int, default=2048)
++    p.add_argument("--attention-policy", default="auto")
++    p.add_argument("--tq4-attention", default="off")
++    return p.parse_args(argv)
++
++
++def _ints(text):
++    return [int(x) for x in str(text).split(",") if x.strip()]
++
++
++def _environment(args) -> None:
++    """The worker's environment for the options that it reads from there."""
++    os.environ["MLX_VLM_ATTENTION_POLICY"] = args.attention_policy
++    os.environ["MLX_VLM_TQ4_ATTENTION"] = args.tq4_attention
++    os.environ["TQ_KV_QUANT_MODE"] = args.kv_quant_mode
++    if args.max_kv_size is not None:
++        os.environ["MAX_KV_SIZE"] = str(args.max_kv_size)
++    if args.kv_prealloc_tokens is not None:
++        os.environ["KV_PREALLOC_TOKENS"] = str(args.kv_prealloc_tokens)
++
++
++def prompts_from_text(tokenizer, lengths, seed):
++    """Token ids of ordinary text, ``lengths[i]`` each, from fixed seeds."""
++    out = []
++    for i, n in enumerate(lengths):
++        rnd, ids = random.Random(seed + i), []
++        while len(ids) < n:
++            words = [rnd.choice(_WORDS) for _ in range(200)]
++            text = ". ".join(" ".join(words[j : j + 12]) for j in range(0, 200, 12))
++            ids += list(tokenizer.encode(text + ". "))
++        out.append(ids[:n])
++    return out
++
++
++# -- what the caches hold ---------------------------------------------------
++def _arrays(obj, seen, depth=0):
++    import mlx.core as mx
++
++    if id(obj) in seen or depth > 12:
++        return
++    seen.add(id(obj))
++    if isinstance(obj, mx.array):
++        yield obj
++    elif isinstance(obj, (list, tuple)):
++        for item in obj:
++            yield from _arrays(item, seen, depth + 1)
++    elif isinstance(obj, dict):
++        for item in obj.values():
++            yield from _arrays(item, seen, depth + 1)
++    elif hasattr(obj, "__dict__") and type(obj).__name__.endswith(
++        ("Cache", "CacheList")
++    ):
++        yield from _arrays(vars(obj), seen, depth + 1)
++
++
++def cache_bytes(prompt_cache) -> int:
++    """Bytes of every array a prompt-cache list holds, each buffer once."""
++    return sum(int(a.nbytes) for a in _arrays(list(prompt_cache or ()), set()))
++
++
++def layer_bytes(prompt_cache):
++    return [cache_bytes([entry]) for entry in prompt_cache or ()]
++
++
++def capacities(prompt_cache):
++    """(rows, tokens of storage) of every TurboQuant entry."""
++    from mlx_vlm import turboquant as tq
++
++    out = []
++    for entry in prompt_cache or ():
++        keys = getattr(entry, "keys", None)
++        if isinstance(entry, tq.BatchTurboQuantKVCache) and keys is not None:
++            out.append((entry.batch_size, tq._state_length(keys)))
++    return out
++
++
++def row_digests(batch):
++    """Per uid: a digest of the row's used state and its next token."""
++    import mlx.core as mx
++    import numpy as np
++
++    from mlx_vlm import turboquant as tq
++
++    def leaves(x):
++        if isinstance(x, mx.array):
++            return [x]
++        if isinstance(x, (list, tuple)):
++            return [y for z in x for y in leaves(z)]
++        return []
++
++    def digest(h, a):
++        a = mx.contiguous(a)
++        if a.dtype == mx.bfloat16:
++            a = a.astype(mx.float32)
++        mx.eval(a)
++        h.update(str(a.shape).encode())
++        h.update(np.array(a).tobytes())
++
++    out = {}
++    tokens = getattr(batch, "_next_tokens", None)
++    for b, uid in enumerate(batch.uids):
++        h = hashlib.sha256()
++        for entry in batch.prompt_cache:
++            if isinstance(entry, tq.BatchTurboQuantKVCache):
++                if entry.keys is None:
++                    continue
++                left = int(entry.left_padding[b].item())
++                for state in (entry.keys, entry.values):
++                    for a in leaves(tq._slice_state(state, entry._idx)):
++                        digest(h, a[b : b + 1, :, left:])
++                digest(h, entry.offset[b : b + 1])
++                h.update(str(entry._idx - left).encode())
++            else:
++                for a in leaves(getattr(entry, "cache", None) or ()):
++                    digest(h, a[b : b + 1])
++        if tokens is not None:
++            digest(h, tokens[b : b + 1])
++        out[str(uid)] = h.hexdigest()
++    return out
++
++
++# -- the ledger -------------------------------------------------------------
++class _Ledger:
++    """``WorkerAdmission`` over a stub pool sized from the served layout."""
++
++    def __init__(self, model, capacity, kv_options, prefill_step):
++        from mlx_vlm import apc_admission, apc_serial
++
++        floor = apc_serial.measure_floor_bytes(model, capacity, **kv_options)
++        pinned = apc_serial.measure_pinned_floor_bytes(model, capacity, **kv_options)
++        measure_layer = getattr(apc_serial, "measure_layer_floor_bytes", None)
++        layer = measure_layer(model, capacity, **kv_options) if measure_layer else 0
++        workspace = None
++        try:
++            from mlx_vlm.turboquant import _metal_available
++
++            workspace = apc_serial.serial_step_workspace(
++                model,
++                capacity,
++                prefill_step,
++                kv_bits=kv_options.get("kv_bits"),
++                kv_key_bits=kv_options.get("kv_key_bits"),
++                kv_value_bits=kv_options.get("kv_value_bits"),
++                kv_quant_scheme=kv_options.get("kv_quant_scheme"),
++                tq4_mode=os.environ.get("MLX_VLM_TQ4_ATTENTION"),
++                attention_policy=os.environ.get("MLX_VLM_ATTENTION_POLICY"),
++                host_kernels=not _metal_available(),
++            )
++        except Exception as error:  # recorded: the charge is KV only then
++            print(f"no step workspace bound: {error}", file=sys.stderr)
++        pool = SimpleNamespace(
++            floor_bytes=floor,
++            pinned_floor_bytes=pinned,
++            layer_floor_bytes=layer,
++            workspace=workspace,
++            limit_bytes=1 << 62,
++            reserve_bytes=0,
++            make_room=lambda nbytes: True,
++            hold_cache_limit=lambda: None,
++            release_cache_limit=lambda: None,
++            windows=None,
++        )
++        for name in ("step_workspace", "prefill_workspace"):
++            method = getattr(apc_serial.SerialSlotPool, name)
++            setattr(pool, name, MethodType(method, pool))
++        self.sizes = {"floor": floor, "pinned": pinned, "layer": layer}
++        self.sizes["workspace_bound"] = workspace is not None
++        self.ledger = apc_admission.WorkerAdmission(pool, model)
++        self.active = {}
++        self.ledger.groups = {"k": (None, self.active)}
++
++    def admit(self, uid, prompt_tokens, max_tokens):
++        charge = self.ledger.charge_for(
++            prompt_tokens=prompt_tokens, max_tokens=max_tokens, key="k"
++        )
++        assert self.ledger.decide(charge, None) == "admit"
++        self.active[uid] = {}
++        charge.bind(uid, self.active[uid])
++
++    def leave(self, uid):
++        self.active.pop(uid, None)
++
++    def held(self) -> int:
++        led = self.ledger
++        return sum(c.nbytes for c in led.charges) + sum(e[1] for e in led.lingering)
++
++
++# -- the run ----------------------------------------------------------------
++def run(model, processor, prompts, insert_steps, max_tokens, *, kv_options, floor,
++        prefill_step_size, max_steps=5000, digests=False, ledger=True):
++    """Run the schedule; returns the record (JSON-ready)."""
++    import mlx.core as mx
++
++    from mlx_vlm.generate import ar
++
++    lm = getattr(model, "language_model", model)
++    tokenizer = getattr(processor, "tokenizer", processor)
++
++    class _Never:  # rows end by their budget only
++        def __call__(self, token):
++            return False
++
++        def add_eos_token_ids(self, ids):
++            pass
++
++    saved_stop = getattr(tokenizer, "stopping_criteria", None)
++    tokenizer.stopping_criteria = _Never()
++    mx.synchronize()
++    base = int(mx.get_active_memory())
++    led = None
++    if ledger:
++        widest = max(len(p) + m for p, m in zip(prompts, max_tokens))
++        capacity = max(int(floor or 0), widest)
++        led = _Ledger(model, capacity, kv_options, prefill_step_size)
++        mx.synchronize()
++        base = int(mx.get_active_memory())
++    engine = ar.BatchGenerator(
++        lm,
++        processor,
++        stop_tokens=set(),
++        kv_prealloc_tokens=floor,
++        prefill_step_size=prefill_step_size,
++        greedy_sampling=True,
++        manage_wired_limit=False,
++        **kv_options,
++    )
++    record = {"base_active": base, "windows": [], "tokens": {}, "rows": [],
++              "row_bytes": None, "layer_bytes": None, "lone_capacity": None,
++              "sizes": None if led is None else led.sizes}
++    state = {"window": None, "decode": 0}
++    cls = ar.GenerationBatch
++    orig_extend, orig_filter = cls.extend, cls.filter
++
++    def opened(kind, batch, other=None):
++        w = state["window"]
++        if w is not None:  # a second change before the next decode step
++            w["kinds"].append(kind)
++            return None
++        # Work still in flight (the joiner's last prefill chunk, the pending
++        # decode tokens) completes first: its workspace is the prefill's or the
++        # step's, not the change's.  The arrays it leaves stay referenced (the
++        # tokens, the caches) and so stay inside the window.
++        mx.synchronize()
++        kv_before = cache_bytes(batch.prompt_cache)
++        rows_before = len(batch.uids)
++        if other is not None:
++            kv_before += cache_bytes(other.prompt_cache)
++            rows_before += len(other.uids)
++        w = {"kinds": [kind], "decode_step": state["decode"],
++             "active_before": int(mx.get_active_memory()), "kv_before": kv_before,
++             "rows_before": rows_before,
++             "charge_change": None if led is None else led.held()}
++        mx.reset_peak_memory()
++        state["window"] = w
++        return w
++
++    def changed(w, batch):
++        if w is None:
++            return
++        if digests:
++            w["digests_change"] = row_digests(batch)
++        mx.synchronize()
++        w["peak_change"] = int(mx.get_peak_memory())
++        w["active_change_end"] = int(mx.get_active_memory())
++        mx.reset_peak_memory()
++
++    def extend(self, other):
++        w = None
++        if len(self.uids) and len(other.uids):
++            w = opened("join", self, other)
++        out = orig_extend(self, other)
++        changed(w, self)
++        return out
++
++    def filter(self, keep):
++        w = None
++        if len(keep) < len(self.uids) and len(keep):
++            w = opened("leave", self)
++        out = orig_filter(self, keep)
++        changed(w, self)
++        return out
++
++    cls.extend, cls.filter = extend, filter
++    uids = {}
++    started = time.perf_counter()
++    try:
++        for step in range(max_steps):
++            for i, at in enumerate(insert_steps):
++                if at == step:
++                    # As the server's ``_gpu_embed``: the engine reads embeddings.
++                    embed = model.get_input_embeddings(mx.array([prompts[i]]), None)
++                    kwargs = {k: v for k, v in embed.to_dict().items() if v is not None}
++                    (uid,) = engine.insert(
++                        [prompts[i]], max_tokens=[max_tokens[i]], prompt_kwargs=[kwargs]
++                    )
++                    uids[uid] = i
++                    record["rows"].append(
++                        {
++                            "row": i,
++                            "uid": uid,
++                            "tokens": len(prompts[i]),
++                            "max_tokens": max_tokens[i],
++                            "insert_step": step,
++                        }
++                    )
++                    if led is not None:
++                        led.admit(uid, len(prompts[i]), max_tokens[i])
++            state["decode"] = step
++            w = state["window"]
++            in_force = None if led is None else led.held()  # during this step
++            plain = state.pop("plain", None)  # the step after a window, alone
++            if plain is not None:
++                plain["active_start"] = int(mx.get_active_memory())
++                mx.reset_peak_memory()
++            responses = engine.decode_step()
++            if plain is not None and state["window"] is None:
++                mx.synchronize()
++                plain["peak"] = int(mx.get_peak_memory())
++            for r in responses:
++                if getattr(r, "token", None) is not None:
++                    row = record["tokens"].setdefault(str(uids[r.uid]), [])
++                    row.append(int(r.token))
++                if r.finish_reason is not None and led is not None:
++                    led.leave(r.uid)
++            if w is not None and w is state["window"] and "peak_change" in w:
++                mx.synchronize()
++                batch = engine._generation_batch
++                w["peak_step"] = int(mx.get_peak_memory())
++                w["active_after"] = int(mx.get_active_memory())
++                w["kv_after"] = cache_bytes(batch.prompt_cache)
++                w["rows_after"] = len(batch.uids)
++                w["capacities"] = capacities(batch.prompt_cache)
++                w["charge_step"] = in_force
++                if digests:
++                    w["digests_step"] = row_digests(batch)
++                state["window"] = None
++                record["windows"].append(w)
++                mx.synchronize()
++                state["plain"] = w["plain_step"] = {}
++            engine.prefill_step()
++            if led is not None:  # the server's order after each step
++                led.ledger.stepped("k")
++                led.ledger.settle()
++            batch = engine._generation_batch
++            if record["row_bytes"] is None and len(batch.uids) == 1:
++                mx.synchronize()
++                record["row_bytes"] = cache_bytes(batch.prompt_cache)
++                record["layer_bytes"] = max(layer_bytes(batch.prompt_cache))
++                record["lone_capacity"] = capacities(batch.prompt_cache)
++            if not engine.has_work and step > max(insert_steps):
++                break
++        record["steps"] = step + 1
++    finally:
++        cls.extend, cls.filter = orig_extend, orig_filter
++        tokenizer.stopping_criteria = saved_stop
++        engine.close()
++    record["seconds"] = round(time.perf_counter() - started, 2)
++    record["floor"] = floor
++    return record
++
++
++def provenance():
++    import mlx.core as mx
++
++    import mlx_vlm
++
++    path = os.path.dirname(os.path.abspath(mlx_vlm.__file__))
++    commit = None
++    try:
++        commit = subprocess.run(
++            ["git", "-C", path, "rev-parse", "HEAD"],
++            capture_output=True, text=True, timeout=10,
++        ).stdout.strip() or None
++    except Exception:
++        pass
++    return {"mlx": getattr(mx, "__version__", None),
++            "mlx_vlm": getattr(mlx_vlm, "__version__", None),
++            "mlx_vlm_path": path, "mlx_vlm_commit": commit,
++            "python": platform.python_version(), "platform": platform.platform()}
++
++
++# -- the verdict ------------------------------------------------------------
++def window_above(w) -> int:
++    """The peak of a window above everything outside the caches and above the
++    larger of the group before (both sides of a join) and after."""
++    outside = w["active_before"] - w["kv_before"]
++    peak = max(w["peak_change"], w.get("peak_step", 0))
++    return peak - outside - max(w["kv_before"], w["kv_after"])
++
++
++def window_excess(w):
++    """``window_above`` less the step's own workspace: the change itself above
++    the larger group, or the next decode step above the memory the change left
++    less what the plain step after it took (None: no plain step measured)."""
++    plain = w.get("plain_step") or {}
++    if "peak" not in plain or "peak_step" not in w:
++        return None
++    outside = w["active_before"] - w["kv_before"]
++    change = w["peak_change"] - outside - max(w["kv_before"], w["kv_after"])
++    step = (w["peak_step"] - w["active_change_end"]) - (
++        plain["peak"] - plain["active_start"]
++    )
++    return max(change, step)
++
++
++def window_bound(record, w, slack=SLACK_BYTES) -> int:
++    rows = max(w["rows_before"], w["rows_after"])
++    return 2 * int(record["layer_bytes"]) * rows + slack
++
++
++def window_charge_short(record, w) -> int:
++    """How far the caches' peak in the window (the larger group plus the
++    change's excess; the decode step's own workspace, as large in the plain
++    step, is left out) is above the charges in force (<= 0: covered); None
++    without a ledger or a plain step."""
++    excess = window_excess(w)
++    if w.get("charge_change") is None or excess is None:
++        return None
++    held = min(w["charge_change"], w.get("charge_step", w["charge_change"]))
++    return max(w["kv_before"], w["kv_after"]) + max(excess, 0) - held
++
++
++def _excess(w) -> int:
++    """The measure the verdict reads: ``window_excess``, or ``window_above``
++    when no plain step followed the window (the last one)."""
++    excess = window_excess(w)
++    return window_above(w) if excess is None else excess
++
++
++def compare(base, repair, slack=SLACK_BYTES):
++    """(ok, lines): the verdict of A2."""
++    lines, ok = [], True
++    same = base["tokens"] == repair["tokens"]
++    lines.append(f"token ids equal: {same}")
++    ok &= same
++    for name, rec in (("base", base), ("repair", repair)):
++        for w in rec["windows"]:
++            excess, bound = _excess(w), window_bound(rec, w, slack)
++            short = window_charge_short(rec, w)
++            lines.append(
++                f"{name} step {w['decode_step']} {'+'.join(w['kinds'])} "
++                f"rows {w['rows_before']}->{w['rows_after']}: above "
++                f"{window_above(w) / 2**20:.1f} MiB, excess {excess / 2**20:.1f} MiB, "
++                f"bound {bound / 2**20:.1f} MiB, "
++                f"charge short {None if short is None else round(short / 2**20, 1)} MiB"
++            )
++    windows = repair["windows"]
++    within = all(_excess(w) <= window_bound(repair, w, slack) for w in windows)
++    covered = all((window_charge_short(repair, w) or 0) <= 0 for w in repair["windows"])
++    old = any(_excess(w) > window_bound(base, w, slack) for w in base["windows"])
++    lines.append(f"repair within the bound in every window: {within}")
++    lines.append(f"repair's charge covers the peak in every window: {covered}")
++    lines.append(f"base shows the old peak: {old}")
++    ok &= within and covered and old and bool(repair["windows"])
++    lines.append("A2: PASS" if ok else "A2: FAIL")
++    return ok, lines
++
++
++def main(argv=None):
++    args = _parse(argv)
++    if args.compare:
++        with open(args.compare[0]) as f:
++            base = json.load(f)
++        with open(args.compare[1]) as f:
++            repair = json.load(f)
++        ok, lines = compare(base, repair)
++        print("\n".join(lines))
++        return 0 if ok else 1
++    if not args.model or not args.out:
++        print("--model and --out are required (or --compare)", file=sys.stderr)
++        return 2
++    _environment(args)
++    import mlx.core as mx
++
++    from mlx_vlm import load
++
++    if args.limit_gb is not None:
++        mx.set_memory_limit(int(args.limit_gb * (1 << 30)))
++    mx.set_cache_limit(int(args.cache_limit_gb * (1 << 30)))
++    model, processor = load(args.model)
++    tokenizer = getattr(processor, "tokenizer", processor)
++    lengths = _ints(args.lengths)
++    prompts = prompts_from_text(tokenizer, lengths, args.seed)
++    kv_options = {
++        "kv_bits": args.kv_bits,
++        "kv_key_bits": args.kv_key_bits,
++        "kv_value_bits": args.kv_value_bits,
++        "kv_quant_scheme": args.kv_quant_scheme,
++        "kv_group_size": args.kv_group_size,
++        "quantized_kv_start": args.quantized_kv_start,
++    }
++    record = run(
++        model, processor, prompts, _ints(args.insert_steps), _ints(args.max_tokens),
++        kv_options=kv_options, floor=args.kv_prealloc_tokens,
++        prefill_step_size=args.prefill_step_size, max_steps=args.max_steps,
++        digests=args.state_digests,
++    )
++    record["options"] = vars(args)
++    record["provenance"] = provenance()
++    with open(args.out, "w") as f:
++        json.dump(record, f, indent=1)
++    windows, steps = len(record["windows"]), record["steps"]
++    print(f"wrote {args.out}: {windows} windows, {steps} steps")
++    return 0
++
++
++if __name__ == "__main__":
++    sys.exit(main())
+diff --git a/mlx_vlm/apc_admission.py b/mlx_vlm/apc_admission.py
+index 85eea550..aaf13cfe 100644
+--- a/mlx_vlm/apc_admission.py
++++ b/mlx_vlm/apc_admission.py
+@@ -41,8 +41,23 @@ ROW_COPIES = 1 + ROW_TRANSIENT
+ #: while the old group lives (3N - 2 floors: 4.0 at N = 2, 7.0 at N = 3); a
+ #: decode step writes in place.  So a group that reaches N rows is charged
+ #: ``(PINNED_COPIES * N - 2)`` floors on this part (``_pinned_need``).
++#: Since M87 stage 3 this prices only a pinned layout whose one-layer size is
++#: not known (``SerialSlotPool.layer_floor_bytes`` 0); see ``LAYER_COPIES``.
+ PINNED_COPIES = 3
+ 
++#: M87 stage 3: on the TurboQuant layout the engine joins and leaves one layer
++#: at a time (``generate.ar._settle_layer``) into exactly one floor per row,
++#: and every layer of that layout holds at most one floor per row (packed KV
++#: at the floor, recurrent state at its fixed size, the unquantized last layer
++#: padded to the positions).  So the whole floor is the
++#: pinned part, and beside a group of N rows a change holds at most this many
++#: copies of one layer of N rows: a join the new layer beside the old one and
++#: the incoming row's (1), a leave the gathered survivors and their new floor
++#: beside the old layer (2); a decode step writes in place, and a row that
++#: left is freed by its leave (nothing lingers).  A group that reaches N rows
++#: is charged ``N * (floor + LAYER_COPIES * layer)`` (``_pinned_need``).
++LAYER_COPIES = 2
++
+ #: The KV cache's allocation step (tokens).
+ _STEP = 256
+ 
+@@ -380,10 +395,22 @@ class WorkerAdmission:
+     # -- the charge ---------------------------------------------------------
+     def _pinned_floor(self) -> int:
+         """The part of the floor on pinned layers (read from the served
+-        layout at load, ``SerialSlotPool.pinned_floor_bytes``)."""
++        layout at load, ``SerialSlotPool.pinned_floor_bytes``); the whole
++        floor where the engine joins layer by layer (``LAYER_COPIES``)."""
+         floor = int(self.pool.floor_bytes)
++        if self._by_layer():
++            return floor
+         return max(0, min(floor, int(getattr(self.pool, "pinned_floor_bytes", 0))))
+ 
++    def _layer(self) -> int:
++        """One layer's floor where the engine joins and leaves layer by layer
++        (``SerialSlotPool.layer_floor_bytes``); 0: another layout."""
++        return max(0, int(getattr(self.pool, "layer_floor_bytes", 0) or 0))
++
++    def _by_layer(self) -> bool:
++        """The TurboQuant layout whose one-layer size was measured at load."""
++        return bool(self._layer()) and bool(getattr(self.pool, "pinned_floor_bytes", 0))
++
+     def _floor(self) -> int:
+         """The part of the floor the batch cache sizes to its tokens once rows
+         are merged (every layer that is not pinned)."""
+@@ -406,8 +433,12 @@ class WorkerAdmission:
+         to all of them together (``PINNED_COPIES``): one floor for a lone
+         row (it writes in place), ``3N - 2`` floors for N rows; a lone row
+         wider than the floor grows by a copy, and a lone resumed row copies
+-        its checkpoint (``holds``) into a new floor."""
++        its checkpoint (``holds``) into a new floor.  Joined layer by layer
++        (``LAYER_COPIES``): ``N * (floor + LAYER_COPIES * layer)``; a group
++        wider than the floor grows as before and is priced as before."""
+         floor = self._scaled(self._pinned_floor(), width)
++        if rows > 1 and self._by_layer() and not self._grows(width):
++            return rows * (floor + LAYER_COPIES * self._layer())
+         if rows > 1:
+             return (PINNED_COPIES * rows - 2) * floor
+         if holds or self._grows(width):
+@@ -509,6 +540,13 @@ class WorkerAdmission:
+             pinned = max(0, self._pinned_need(1, width, holds) - pinned_holds)
+         if not self._floor():
+             raises = []
++        if peers and self._by_layer() and not self._grows(width):
++            # Every row of a joined group carries the group's need per row, so
++            # any rows that stay behind hold what their smaller group needs:
++            # the peers are raised to it (``decide``), the joiner charged it.
++            unit = self._pinned_need(len(peers) + 1, width, 0) // (len(peers) + 1)
++            raises = [(c, unit - c.pinned) for c in peers if c.pinned < unit]
++            pinned = max(0, unit - pinned_holds)
+         lift = sum(amount for _, amount in raises)
+         return Charge(
+             nbytes=int(kv + pinned + extra + widen + lift),
+@@ -621,6 +659,8 @@ class WorkerAdmission:
+                     peer.kv += amount
+                     peer.nbytes += amount
+                     charge.nbytes -= amount
++                    if self._by_layer():  # Fork (M87 s3): a pinned raise
++                        peer.pinned += amount
+             charge.raises = []
+             self.charges.append(charge)
+             self.version += 1
+@@ -669,7 +709,8 @@ class WorkerAdmission:
+                 continue
+             ended.append(charge)
+             self.charges.remove(charge)
+-            if active and charge.uid is not None:
++            # A leave layer by layer has freed the row already (``LAYER_COPIES``).
++            if active and charge.uid is not None and not self._by_layer():
+                 self.lingering.append([charge.key, max(0, charge.kv), 0])
+         kept = [
+             entry
+diff --git a/mlx_vlm/apc_serial.py b/mlx_vlm/apc_serial.py
+index 2a61979c..be9f579a 100644
+--- a/mlx_vlm/apc_serial.py
++++ b/mlx_vlm/apc_serial.py
+@@ -738,6 +738,34 @@ def pinned_floor_bytes_from_cache(
+     )
+ 
+ 
++def layer_floor_bytes_from_cache(
++    prompt_cache: Any, token_count: int, capacity: int
++) -> int:
++    """The largest one layer's floor (a top-level cache entry, nested members
++    together) of a layout whose batch engine joins and leaves one layer at a
++    time (M87 stage 3: any layout with a TurboQuant layer; its other layers,
++    the unquantized last layer and recurrent state, hold at most their floor
++    per row there too); 0 for any other layout."""
++    from .turboquant import BatchTurboQuantKVCache, TurboQuantKVCache
++
++    packed = any(
++        isinstance(leaf, (TurboQuantKVCache, BatchTurboQuantKVCache))
++        for _, leaf in cache_leaves(prompt_cache)
++    )
++    if not packed:
++        return 0
++    return max(
++        floor_bytes_from_cache([entry], token_count, capacity) for entry in prompt_cache
++    )
++
++
++def measure_layer_floor_bytes(model: Any, capacity: int, **cache_options) -> int:
++    """``layer_floor_bytes_from_cache`` of the served layout (M87 stage 3)."""
++    return measure_floor_bytes(
++        model, capacity, _size=layer_floor_bytes_from_cache, **cache_options
++    )
++
++
+ def measure_pinned_floor_bytes(model: Any, capacity: int, **cache_options) -> int:
+     """``pinned_floor_bytes_from_cache`` of the served layout, from the same
+     one-token probe as ``measure_floor_bytes``."""
+@@ -1851,6 +1879,9 @@ class SerialSlotPool:
+         #: The part of ``floor_bytes`` on layers whose batch cache keeps the
+         #: full floor for every row (``pinned_floor_bytes``, stage 2 scope 7).
+         self.pinned_floor_bytes = int(pinned_floor_bytes or 0)
++        #: The largest one layer's floor where the batch engine joins and
++        #: leaves layer by layer (``layer_floor_bytes``, M87 stage 3); 0: not.
++        self.layer_floor_bytes = 0
+         # The MTP drafter's own cache bound (None: no MTP drafter served).
+         self.drafter = drafter
+         self.max_hot = parse_max_hot(max_hot)
+diff --git a/mlx_vlm/generate/ar.py b/mlx_vlm/generate/ar.py
+index 013b02a4..79b5402c 100644
+--- a/mlx_vlm/generate/ar.py
++++ b/mlx_vlm/generate/ar.py
+@@ -1501,12 +1501,16 @@ def _is_batch_cache_entry(entry) -> bool:
+ 
+ def _extend_cache(cache_a, cache_b):
+     """Extend cache_a with cache_b along the batch dimension."""
++    # Fork (M87 s3): on the TurboQuant layout each layer is evaluated and its
++    # donor released before the next one is copied (``_settle_layer``).
+     if not cache_a:
+         return cache_b
+     if not cache_b:
+         return cache_a
++    by_layer = _layer_by_layer(cache_a, cache_b)
+     extended = []
+-    for ca, cb in zip(cache_a, cache_b):
++    for i, (ca, cb) in enumerate(zip(cache_a, cache_b)):
++        donor = cb
+         if not _is_batch_cache_entry(ca) and hasattr(ca.__class__, "merge"):
+             ca = ca.__class__.merge([ca])
+         if not _is_batch_cache_entry(cb) and hasattr(cb.__class__, "merge"):
+@@ -1516,9 +1520,106 @@ def _extend_cache(cache_a, cache_b):
+                 raise ValueError(f"{type(entry)} does not yet support batching")
+         ca.extend(cb)
+         extended.append(ca)
++        if by_layer:
++            _settle_layer(ca)
++            cache_b[i] = None
++            _release_storage(donor, cb)
+     return extended
+ 
+ 
++# Fork (M87 s3): fork-only helpers. A join or a leave of a batch on the
++# TurboQuant layout copies one layer at a time: the layer is evaluated, so the
++# arrays it replaced (and, for a join, the incoming row's) are freed before the
++# next layer is copied.  The fp16 layout keeps its lazy join and leave.
++def _layer_by_layer(*caches) -> bool:
++    """Whether ``caches`` (prompt-cache lists) hold the TurboQuant layout."""
++    stack = [entry for entries in caches for entry in (entries or ())]
++    while stack:
++        entry = stack.pop()
++        if isinstance(entry, cache.CacheList):
++            stack.extend(entry.caches)
++        elif isinstance(entry, (BatchTurboQuantKVCache, TurboQuantKVCache)):
++            return True
++    return False
++
++
++def _layer_arrays(entry) -> List[mx.array]:
++    """Every array one cache layer holds (nested entries included)."""
++    found, stack = [], [entry]
++    while stack:
++        value = stack.pop()
++        if isinstance(value, mx.array):
++            found.append(value)
++        elif isinstance(value, (list, tuple)):
++            stack.extend(value)
++        elif isinstance(value, dict):
++            stack.extend(value.values())
++        elif isinstance(value, cache._BaseCache):
++            stack.extend(vars(value).values())
++    return found
++
++
++def _settle_layer(entry) -> None:
++    """Evaluate one layer after it was joined or filtered."""
++    mx.eval(_layer_arrays(entry))
++
++
++def _release_storage(*donors) -> None:
++    """A joined donor layer gives up its storage: whoever still names the
++    donor (its batch, a checkpoint) no longer holds the arrays."""
++    stack = list(donors)
++    while stack:
++        entry = stack.pop()
++        if isinstance(entry, cache.CacheList):
++            stack.extend(entry.caches)
++        elif isinstance(entry, cache.ArraysCache):
++            entry.cache = [None] * len(entry.cache)
++        elif hasattr(entry, "keys") and hasattr(entry, "values"):
++            entry.keys = entry.values = None
++
++
++def _check_extend(cache_a, cache_b) -> None:
++    """Refuse a join that a layer refuses (``check_extend``) before anything
++    changes."""
++    for ca, cb in zip(cache_a or (), cache_b or ()):
++        pairs = [(ca, cb)]
++        if isinstance(ca, cache.CacheList) and isinstance(cb, cache.CacheList):
++            pairs = list(zip(ca.caches, cb.caches))
++        for left, right in pairs:
++            check = getattr(left, "check_extend", None)
++            if callable(check):
++                check(right)
++
++
++def _ends_batch_on_failure(check=None):
++    """A join or a leave that fails part way leaves the batch unusable: its
++    row lists change before its caches.  Later joins, leaves and steps are
++    refused (``BatchGenerator.broken``), so nothing filters or evaluates it
++    again; the server drops its engine.  ``check`` refuses beforehand."""
++
++    def wrap(method):
++        @functools.wraps(method)
++        def change(self, *args, **kwargs):
++            _refuse_broken(self)
++            if check is not None:
++                check(self, *args, **kwargs)
++            try:
++                return method(self, *args, **kwargs)
++            except BaseException as error:
++                self._broken = f"{type(error).__name__}: {error}"
++                raise
++
++        return change
++
++    return wrap
++
++
++def _refuse_broken(batch) -> None:
++    broken = getattr(batch, "_broken", None)
++    if broken is not None:
++        raise RuntimeError(f"the batch was left half changed by {broken}")
++
++
+ def _make_cache(
+     model,
+     left_padding,
+@@ -2238,6 +2339,9 @@ class GenerationBatch:
+         self.filter([i for i in range(len(self.uids)) if i != index])
+         return row
+ 
++    @_ends_batch_on_failure(  # Fork (M87 s3, A 5)
++        check=lambda self, other: _check_extend(self.prompt_cache, other.prompt_cache)
++    )
+     def extend(self, other: "GenerationBatch"):
+         """Extend this batch with another generation batch."""
+         self_was_empty = len(self.uids) == 0
+@@ -2321,6 +2425,7 @@ class GenerationBatch:
+         elif self._rope_deltas is not None:
+             self._rope_deltas = mx.concatenate([self._rope_deltas, other._rope_deltas])
+ 
++    @_ends_batch_on_failure()  # Fork (M87 s3, A 5)
+     def filter(self, keep: List[int]):
+         """Filter the batch to keep only the specified indices."""
+         if len(keep) < len(self.uids):
+@@ -2356,8 +2461,11 @@ class GenerationBatch:
+             self.thinking_budget_criteria = []
+         else:
+             keep_arr = mx.array(keep, mx.int32)
++            by_layer = _layer_by_layer(self.prompt_cache)  # Fork (M87 s3)
+             for c in self.prompt_cache:
+                 c.filter(keep_arr)
++                if by_layer:
++                    _settle_layer(c)
+             if self._next_tokens is not None:
+                 self._next_tokens = self._next_tokens[keep_arr]
+             if self._current_tokens is not None:
+@@ -2387,6 +2495,7 @@ class GenerationBatch:
+ 
+     def next(self) -> List[Response]:
+         """Generate the next batch of tokens."""
++        _refuse_broken(self)  # Fork (M87 s3, A 5)
+         failed = self._end_failed_rows()  # Fork
+         if not self.uids:
+             return failed
+@@ -4523,6 +4632,12 @@ class BatchGenerator:
+         """True if there are prompts waiting or being processed."""
+         return len(self._unprocessed_sequences) > 0 or self._prompt_batch is not None
+ 
++    @property
++    def broken(self) -> Optional[str]:
++        """Fork (M87 s3, A 5): why the decode batch must never be used again
++        (a join or a leave failed part way); None while it is usable."""
++        return getattr(self._generation_batch, "_broken", None)
++
+     @property
+     def has_work(self):
+         """True if there is any remaining work."""
+diff --git a/mlx_vlm/server/generation.py b/mlx_vlm/server/generation.py
+index b5dc9f57..c4ccfb65 100644
+--- a/mlx_vlm/server/generation.py
++++ b/mlx_vlm/server/generation.py
+@@ -6,6 +6,7 @@ import os
+ import secrets  # Fork: independent default seed for each sampled serial request.
+ import sys  # Fork: M34 startup evidence must reach worker stderr.
+ import time
++import traceback  # Fork (M87 s3): a dropped batch's error frames are cleared.
+ from collections import deque
+ from contextlib import ExitStack, nullcontext
+ from contextvars import ContextVar  # Fork (C461): render for the budget scans
+@@ -559,6 +560,7 @@ def get_log_progress_interval():
+ # dropping request seeds (C26). One definition, imported here, keeps the two
+ # serving paths distributionally identical by construction. The names stay
+ # bound in this module for existing importers and the dropped-upstream guard.
++from ..generate.ar import _effective_prefill_draft  # Fork (M87 s3)
+ from ..generate.ar import (  # noqa: E402  Fork (C26): see de-duplication note above
+     _is_backend_error,
+     _position_keys,
+@@ -2297,11 +2299,20 @@ class ResponseGenerator:
+         # Fork (M87 s2, scope 7): the floor's part on layers whose batch cache
+         # keeps every row's full floor, read from the same layout (only a
+         # quantized KV layout can hold one).
+-        pinned = 0
++        pinned = layer = 0
+         if any(kv_options.get(k) for k in ("kv_bits", "kv_key_bits", "kv_value_bits")):
+             pinned = _apc_serial.measure_pinned_floor_bytes(
+                 self.model, capacity, **kv_options
+             )
++        # Fork (M87 s3): a join or a leave copies one layer at a time wherever a
++        # batch decodes plainly: no drafter, MTP (never batched) or suffix (kept
++        # off the batch engine).  A speculative batch keeps stage 2's charge.
++        kind = getattr(self, "draft_kind", None)
++        batch_draft = None if kind == "suffix" else getattr(self, "draft_model", None)
++        if pinned and _effective_prefill_draft(batch_draft, kind)[0] is None:
++            layer = _apc_serial.measure_layer_floor_bytes(
++                self.model, capacity, **kv_options
++            )
+         # Scope 5 (C462): each step's workspace bound, from the model config,
+         # the served prefill step and the resolved layout / attention kernels.
+         step = getattr(self, "prefill_step_size", None)
+@@ -2348,6 +2359,7 @@ class ResponseGenerator:
+             drafter=drafter,
+             pinned_floor_bytes=pinned,
+         )
++        pool.layer_floor_bytes = layer  # Fork (M87 s3): read by WorkerAdmission
+         try:
+             pool.check_feasible()
+         except _apc_serial.APCSerialFeasibilityError:
+@@ -4494,6 +4506,9 @@ class ResponseGenerator:
+         engine, active = groups[key]
+         logger.error("Error in generation batch", exc_info=error)
+         _notify_queues((info["rqueue"] for info in active.values()), error, None)
++        # Fork (M87 s3, A 5): a batch a join or leave left half changed is
++        # never filtered or evaluated again.
++        drop = drop or bool(getattr(engine, "broken", None))
+         if not drop:
+             try:
+                 for uid in list(active):
+@@ -4507,6 +4522,9 @@ class ResponseGenerator:
+         if drop:
+             _close_batch(engine)
+             groups[key] = (None, active)
++            # Fork (M87 s3): the clients keep the error; its finished frames
++            # must not keep the dropped engine's arrays.
++            traceback.clear_frames(error.__traceback__)
+             mx.clear_cache()
+         active.clear()
+ 
+@@ -5057,7 +5075,8 @@ class ResponseGenerator:
+             else:
+                 prompt_responses, responses = batch_gen.next(**(gen_kwargs or {}))
+         except _apc.APCAdmissionError as error:
+-            if error.uid not in active:
++            # Fork (M87 s3, A 5): a half-changed batch fails as a whole.
++            if error.uid not in active or getattr(batch_gen, "broken", None):
+                 raise
+             self._end_request(batch_gen, active, error.uid, error)
+             return
+diff --git a/mlx_vlm/tests/_m87s3_tiny.py b/mlx_vlm/tests/_m87s3_tiny.py
+new file mode 100644
+index 00000000..b08f2b6c
+--- /dev/null
++++ b/mlx_vlm/tests/_m87s3_tiny.py
+@@ -0,0 +1,192 @@
++"""Fixtures of the M87 stage 3 tests (fork-only): a tiny hybrid model with
++several TurboQuant layers, and the released commit's join and leave."""
++
++import importlib.util
++import os
++from contextlib import contextmanager
++
++import mlx.core as mx
++import pytest
++
++from mlx_vlm import turboquant as tq
++from mlx_vlm.generate import ar
++
++#: Tokens of the full-length floor in these tests.
++FLOOR = 2048
++
++
++def tiny_model(layers=8, head_dim=64, kv_heads=2):
++    """qwen3_5 with ``layers`` layers, every second one full attention (the
++    TurboQuant layers); the others are recurrent (fixed-size state)."""
++    from mlx_vlm.models.qwen3_5 import Model, ModelConfig
++    from mlx_vlm.models.qwen3_5.config import TextConfig, VisionConfig
++
++    mx.random.seed(404)
++    text = TextConfig(
++        model_type="qwen3_5_text",
++        hidden_size=64,
++        intermediate_size=64,
++        num_attention_heads=kv_heads,
++        num_key_value_heads=kv_heads,
++        head_dim=head_dim,
++        num_hidden_layers=layers,
++        full_attention_interval=2,
++        rms_norm_eps=1e-6,
++        linear_num_value_heads=1,
++        linear_num_key_heads=1,
++        linear_key_head_dim=32,  # the Metal gated-delta kernel's least
++        linear_value_head_dim=32,
++        linear_conv_kernel_dim=4,
++        vocab_size=256,
++        max_position_embeddings=8192,
++        rope_parameters={
++            "type": "default",
++            "rope_theta": 100000,
++            "mrope_section": [1, 1, 2],
++            "partial_rotary_factor": 0.25,
++        },
++    )
++    vision = VisionConfig(
++        depth=0,
++        hidden_size=32,
++        intermediate_size=64,
++        out_hidden_size=32,
++        num_heads=1,
++        num_position_embeddings=16,
++        deepstack_visual_indexes=[],
++    )
++    model = Model(
++        ModelConfig(
++            text_config=text, vision_config=vision, model_type="qwen3_5", vocab_size=256
++        )
++    )
++    model.set_dtype(mx.float16)
++    model.eval()
++    mx.eval(model.parameters())
++    return model
++
++
++def driver():
++    """``dev/m87s3_join_check.py`` as a module."""
++    root = os.path.dirname(os.path.dirname(os.path.dirname(__file__)))
++    path = os.path.join(root, "dev", "m87s3_join_check.py")
++    spec = importlib.util.spec_from_file_location("m87s3_join_check", path)
++    module = importlib.util.module_from_spec(spec)
++    spec.loader.exec_module(module)
++    return module
++
++
++@contextmanager
++def on_cpu():
++    """The CPU device and host TurboQuant paths, restored afterwards."""
++    device = mx.default_device()
++    with pytest.MonkeyPatch.context() as patch:
++        patch.setattr(mx.metal, "is_available", lambda: False)
++        _clear_kernels()
++        mx.set_default_device(mx.cpu)
++        try:
++            yield patch
++        finally:
++            mx.set_default_device(device)
++            _clear_kernels()
++
++
++def _clear_kernels():
++    for name, value in vars(tq).items():
++        if "_kernel" in name and hasattr(value, "cache_clear"):
++            value.cache_clear()
++
++
++# The released commit's (c978de9a) ``BatchTurboQuantKVCache.filter`` and
++# ``extend`` as they behave there: the known positive of the peak and the capacity.
++def released_filter(self, batch_indices):
++    capacity = tq._state_length(self.keys) if self.prealloc_tokens else 0
++    if self.keys is not None:
++        self.keys = tq._filter_state(self.keys, batch_indices)
++        self.values = tq._filter_state(self.values, batch_indices)
++    self.offset = self.offset[batch_indices]
++    self.left_padding = self.left_padding[batch_indices]
++
++    min_lp = min(self.left_padding.min().item(), self._idx)
++    if min_lp > 0:
++        if self.keys is not None:
++            end = self._idx if self.prealloc_tokens else None
++
++            def _trim(a, ndim):
++                if ndim == 3:
++                    return a[..., min_lp:end]
++                return a[..., min_lp:end, :]
++
++            self.keys = tq._map_state(self.keys, _trim)
++            self.values = tq._map_state(self.values, _trim)
++        self._idx -= min_lp
++        self.left_padding -= min_lp
++    self._reserve_capacity(capacity)
++    self._refresh_fused_attention_eligibility()
++
++
++def released_extend(self, other):
++    self.prealloc_tokens = max(self.prealloc_tokens, other.prealloc_tokens)
++    if self.keys is None and other.keys is None:
++        self.left_padding = mx.concatenate([self.left_padding, other.left_padding])
++        self.offset = mx.concatenate([self.offset, other.offset])
++        self._reserve_capacity()
++        self._refresh_fused_attention_eligibility()
++        return
++
++    max_idx = max(self._idx, other._idx)
++
++    def _pad_side(cache_obj):
++        if cache_obj.keys is None:
++            return None
++        left = max_idx - cache_obj._idx
++        k = tq._pad_state_tokens(
++            tq._slice_state(cache_obj.keys, cache_obj._idx), left, 0
++        )
++        v = tq._pad_state_tokens(
++            tq._slice_state(cache_obj.values, cache_obj._idx), left, 0
++        )
++        return k, v, cache_obj.offset, cache_obj.left_padding + left
++
++    r_self = _pad_side(self)
++    r_other = _pad_side(other)
++
++    if r_self is None and r_other is None:
++        self.left_padding = mx.concatenate([self.left_padding, other.left_padding])
++        self.offset = mx.concatenate([self.offset, other.offset])
++        self._reserve_capacity()
++        self._refresh_fused_attention_eligibility()
++        return
++    if r_self is None:
++        self.keys, self.values, so, slp = r_other
++        self.offset = mx.concatenate([self.offset, so])
++        self.left_padding = mx.concatenate([self.left_padding + max_idx, slp])
++        self._idx = max_idx
++        self._reserve_capacity()
++        self._refresh_fused_attention_eligibility()
++        return
++    if r_other is None:
++        self.keys, self.values, so, slp = r_self
++        self.offset = mx.concatenate([so, other.offset])
++        self.left_padding = mx.concatenate([slp, other.left_padding + max_idx])
++        self._idx = max_idx
++        self._reserve_capacity()
++        self._refresh_fused_attention_eligibility()
++        return
++
++    sk, sv, so, slp = r_self
++    ok, ov, oo, olp = r_other
++    self.keys = tq._concat_state_batch(sk, ok)
++    self.values = tq._concat_state_batch(sv, ov)
++    self.offset = mx.concatenate([so, oo])
++    self.left_padding = mx.concatenate([slp, olp])
++    self._idx = max_idx
++    self._reserve_capacity()
++    self._refresh_fused_attention_eligibility()
++
++
++def as_released(patch):
++    """Today's engine: lazy joins and leaves through the released methods."""
++    patch.setattr(tq.BatchTurboQuantKVCache, "filter", released_filter)
++    patch.setattr(tq.BatchTurboQuantKVCache, "extend", released_extend)
++    patch.setattr(ar, "_layer_by_layer", lambda *caches: False)
+diff --git a/mlx_vlm/tests/test_m87s3_join.py b/mlx_vlm/tests/test_m87s3_join.py
+new file mode 100644
+index 00000000..c81db611
+--- /dev/null
++++ b/mlx_vlm/tests/test_m87s3_join.py
+@@ -0,0 +1,531 @@
++"""M87 stage 3 (fork-only): joining and leaving a TurboQuant batch.
++
++Three layers, each the cheapest that shows its behaviour:
++
++* the engine (``BatchGenerator``) on a tiny hybrid model, run by the A2
++  driver ``dev/m87s3_join_check.py`` against the released commit's join and
++  leave (``_m87s3_tiny.as_released``): the success trace;
++* ``BatchTurboQuantKVCache.extend`` / ``filter`` on every state type against
++  the released methods: the traps;
++* the real worker loop (``ResponseGenerator``) on the tiny model, a layer's
++  evaluation failing in the middle of a join or a leave: the failure traces.
++"""
++
++import gc
++import json
++import os
++import subprocess
++import sys
++import time
++import weakref
++from types import SimpleNamespace as NS
++
++import mlx.core as mx
++import pytest
++
++from mlx_vlm import turboquant as tq
++from mlx_vlm.generate import ar
++from mlx_vlm.server import generation
++from mlx_vlm.tests import _m87s3_tiny as tiny
++from mlx_vlm.tests import test_m87s1_config as s1_config
++from mlx_vlm.tests.test_m87s1_config import env, fake_floor  # noqa: F401
++
++ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
++
++# ===========================================================================
++# The success trace (A1, A2, A3 on the engine)
++# ===========================================================================
++
++# Three rows of different length (1200, 400, 1900 tokens) join one after the
++# other; the longest leaves first and a nearly full row (1990 of the 2048-token
++# floor) joins in its place.  The model's KV layers are large beside its
++# weights and step workspace (8 heads of 128), so a whole-cache copy is
++# hundreds of MB and one layer of three rows 24 MB.
++_TRACE = {
++    "model": {"layers": 32, "head_dim": 128, "kv_heads": 8},
++    "lengths": [1200, 400, 1900, 1990],
++    "inserts": [0, 1, 2, 22],
++    "maxes": [90, 70, 6, 30],
++    "kv": {"kv_bits": 4, "kv_quant_scheme": "turboquant", "quantized_kv_start": 0},
++}
++
++_RUNNER = r"""
++import json, random, sys
++import pytest
++from mlx_vlm.tests import _m87s3_tiny as tiny
++from mlx_vlm.tests.test_native_retention_capacity import tokenizer
++
++spec = json.loads(sys.argv[1])
++drv = tiny.driver()
++rnd = random.Random(3)
++prompts = [[rnd.randrange(6, 256) for _ in range(n)] for n in spec["lengths"]]
++out = {}
++for mode in ("released", "repair"):
++    for digests in (False, True):
++        with pytest.MonkeyPatch.context() as patch:
++            if mode == "released":
++                tiny.as_released(patch)
++            model = tiny.tiny_model(**spec["model"])
++            out[mode + ("_digests" if digests else "")] = drv.run(
++                model, tokenizer(), prompts, spec["inserts"], spec["maxes"],
++                kv_options=spec["kv"], floor=tiny.FLOOR, prefill_step_size=512,
++                digests=digests,
++            )
++print("M87S3 " + json.dumps(out))
++"""
++
++
++@pytest.mark.skipif(not mx.metal.is_available(), reason="the peak is the GPU's")
++def test_the_success_trace():
++    """Two joins, the longest row leaving first, a nearly full row joining:
++    after every change each row's state and next token equal the released
++    commit's; the memory beside the group stays within twice one layer's rows
++    (A2's bound, the driver's verdict) while the released join and leave break
++    it (the known positive); storage is exactly one floor per row, where the
++    released engine's grew; the charge covers the peak in every window.
++
++    A step of a large model runs in one command buffer, which frees nothing
++    it consumed before it ends; the tiny model's steps would be split and
++    freed early, so the run keeps each step in one buffer as a large model's
++    is (``MLX_MAX_OPS_PER_BUFFER`` / ``MLX_MAX_MB_PER_BUFFER``, read when mlx
++    loads, hence the child process)."""
++    env = dict(os.environ)
++    env.update(MLX_MAX_OPS_PER_BUFFER="100000", MLX_MAX_MB_PER_BUFFER="100000")
++    env["PYTHONPATH"] = ROOT
++    done = subprocess.run(
++        [sys.executable, "-c", _RUNNER, json.dumps(_TRACE)],
++        cwd=ROOT,
++        env=env,
++        capture_output=True,
++        text=True,
++        timeout=150,
++    )
++    assert done.returncode == 0, done.stderr[-2000:]
++    (line,) = [x for x in done.stdout.splitlines() if x.startswith("M87S3 ")]
++    runs = json.loads(line[len("M87S3 ") :])
++    drv = tiny.driver()
++    ok, lines = drv.compare(runs["released"], runs["repair"])
++    assert ok, "\n".join(lines)
++
++    base, repair = runs["released_digests"], runs["repair_digests"]
++    kinds = ["join", "join", "leave", "join", "leave", "leave"]
++    for run in runs.values():
++        assert [w["kinds"] for w in run["windows"]] == [[k] for k in kinds]
++        assert run["tokens"] == runs["released"]["tokens"]
++    for old, new in zip(base["windows"], repair["windows"]):
++        assert new["digests_change"] == old["digests_change"]
++        assert new["digests_step"] == old["digests_step"]
++
++    # Every TurboQuant layer holds rows x exactly the floor after each change.
++    # (The fp16 last layer keeps its released join, padded to the positions.)
++    repaired, released = runs["repair"], runs["released"]
++    for w in repaired["windows"]:
++        assert {length for _, length in w["capacities"]} == {tiny.FLOOR}
++        assert {rows for rows, _ in w["capacities"]} == {w["rows_after"]}
++    grown = [length for w in released["windows"] for _, length in w["capacities"]]
++    assert max(grown) > tiny.FLOOR  # the released join grew past the floor
++
++
++# ===========================================================================
++# The traps, on the cache: every state type against the released methods
++# ===========================================================================
++
++_HEADS, _FLOOR = 2, 512
++
++
++def _state(kind, rows, length, keys):
++    def f(*tail):
++        return mx.random.normal((rows, _HEADS, length, *tail), key=next(keys)).astype(
++            mx.float16
++        )
++
++    def u(width):
++        return mx.random.randint(
++            0, 255, (rows, _HEADS, length, width), key=next(keys)
++        ).astype(mx.uint8)
++
++    if kind == "mse":
++        return tq.TurboQuantMSEState(f(), u(4))
++    if kind == "prod":
++        return tq.TurboQuantProdState(f(), u(4), f(), u(2))
++    if kind == "polar":
++        return tq.TurboQuantPolarState(f(2), (u(2), u(1)))
++    if kind == "polar_prod":
++        polar = _state("polar", rows, length, keys)
++        return tq.TurboQuantPolarProdState(f(), polar, f(), u(2))
++    assert kind == "split"
++    return tq.TurboQuantSplitState(
++        _state("mse", rows, length, keys), _state("prod", rows, length, keys)
++    )
++
++
++def _cache(kinds, paddings, used, *, floor=_FLOOR, seed=0, storage=0):
++    """A batch cache whose rows end at ``used`` (left padded by
++    ``paddings``), its storage ``max(floor, used, storage)`` long."""
++    keys = iter(mx.random.split(mx.random.key(seed), 64))
++    c = tq.BatchTurboQuantKVCache([0] * len(paddings), bits=4, prealloc_tokens=floor)
++    length = max(floor, used, storage)
++    c.keys = _state(kinds[0], len(paddings), length, keys)
++    c.values = _state(kinds[1], len(paddings), length, keys)
++    c._idx = used
++    c.left_padding = mx.array(paddings)
++    c.offset = mx.array([used - p for p in paddings])
++    c._refresh_fused_attention_eligibility()
++    return c
++
++
++def _leaves(state):
++    out = []
++    tq._map_state(state, lambda a, ndim: out.append(a) or a)
++    return out
++
++
++def _contents(c):
++    """What a row reads: its used positions, offsets, padding, eligibility."""
++    state = [
++        _leaves(tq._slice_state(getattr(c, name), c._idx))
++        for name in ("keys", "values")
++    ]
++    return (
++        c._idx,
++        c.offset.tolist(),
++        c.left_padding.tolist(),
++        c._fused_attention_eligible,
++        state,
++    )
++
++
++def _assert_same(new, old):
++    a, b = _contents(new), _contents(old)
++    assert a[:4] == b[:4]
++    for xs, ys in zip(a[4], b[4]):
++        assert len(xs) == len(ys)
++        for x, y in zip(xs, ys):
++            assert x.shape == y.shape and mx.array_equal(x, y).item()
++
++
++_KINDS = [
++    ("mse", "mse"),
++    ("prod", "mse"),
++    ("polar", "polar"),
++    ("polar_prod", "mse"),
++    ("split", "split"),
++    ("split", "mse"),  # mixed: split keys beside whole-bit values
++]
++
++# name: (the group's paddings and end, the joiner's, the floor)
++_JOINS_ON_THE_CACHE = {
++    "the incoming row longer": (([0], 100), ([0], 300), _FLOOR),
++    "the incoming row shorter": (([0], 300), ([0], 100), _FLOOR),
++    # The released join reserved 1.25 x the used part here: 600 > 512.
++    "the group nearly full": (([0], 480), ([0], 100), _FLOOR),
++    "a padded group": (([0, 40], 200), ([0], 120), _FLOOR),
++    "past the floor": (([0], 300), ([0], 100), 256),
++    "no floor": (([0, 30], 200), ([0], 120), 0),
++}
++
++
++@pytest.mark.parametrize("kinds", _KINDS, ids="-".join)
++@pytest.mark.parametrize("case", list(_JOINS_ON_THE_CACHE))
++def test_a_join_reads_as_the_released_one_in_exactly_the_floor(kinds, case):
++    (pad_a, end_a), (pad_b, end_b), floor = _JOINS_ON_THE_CACHE[case]
++    new, old = (_cache(kinds, pad_a, end_a, floor=floor) for _ in range(2))
++    joiner = [_cache(kinds, pad_b, end_b, floor=floor, seed=1) for _ in range(2)]
++    new.extend(joiner[0])
++    tiny.released_extend(old, joiner[1])
++    _assert_same(new, old)
++    if floor and max(end_a, end_b) <= floor:  # one floor per row
++        assert tq._state_length(new.keys) == tq._state_length(new.values) == floor
++    else:  # past the floor or without one: as today
++        assert tq._state_length(new.keys) == tq._state_length(old.keys)
++
++
++# name: (paddings, end, kept rows, floor, storage)
++_LEAVES_ON_THE_CACHE = {
++    "the longest leaves (trimmed)": ([0, 50, 80], 300, [1, 2], _FLOOR, 0),
++    "without a left trim (a gather only)": ([0, 50, 80], 300, [0, 2], _FLOOR, 0),
++    "a padded survivor": ([0, 50, 80], 300, [2], _FLOOR, 0),
++    # Storage a released join left past the floor (the released leave kept it).
++    "from storage past the floor": ([0, 50, 80], 300, [1, 2], _FLOOR, 600),
++    "untrimmed from storage past the floor": ([0, 50, 80], 300, [0, 2], _FLOOR, 600),
++    "past the floor": ([0, 10, 20], 300, [1, 2], 256, 0),
++    "no floor": ([0, 50, 80], 300, [1, 2], 0, 0),
++}
++
++
++@pytest.mark.parametrize("kinds", _KINDS, ids="-".join)
++@pytest.mark.parametrize("case", list(_LEAVES_ON_THE_CACHE))
++def test_a_leave_reads_as_the_released_one_in_exactly_the_floor(kinds, case):
++    paddings, end, keep, floor, storage = _LEAVES_ON_THE_CACHE[case]
++    new, old = (
++        _cache(kinds, paddings, end, floor=floor, storage=storage) for _ in range(2)
++    )
++    kept = mx.array(keep, mx.int32)
++    new.filter(kept)
++    tiny.released_filter(old, kept)
++    _assert_same(new, old)
++    if floor and new._idx <= floor:
++        assert tq._state_length(new.keys) == tq._state_length(new.values) == floor
++    else:
++        assert tq._state_length(new.keys) == tq._state_length(old.keys)
++
++
++@pytest.mark.parametrize(
++    "bits", [(4, None, None), (3.5, None, None), (4, 4, 3)], ids=["4", "3.5", "k4v3"]
++)
++def test_real_codecs_join_grow_by_decoding_and_leave_as_released(bits):
++    """The codecs' own states (whole, split and mixed key/value bits): a
++    prefilled row joins a decoding one, the group decodes past the floor and
++    grows as today, and a leave past the floor keeps today's storage."""
++    total, key_bits, value_bits = bits
++    engines = []
++    for released in (False, True):
++        mx.random.seed(7)
++        caches = [
++            tq.BatchTurboQuantKVCache(
++                [0], total, prealloc_tokens=64, key_bits=key_bits, value_bits=value_bits
++            )
++            for _ in range(2)
++        ]
++        for c, n in zip(caches, (40, 25)):
++            kv = mx.random.normal((1, _HEADS, n, 64)).astype(mx.float16)
++            c.update_and_fetch(kv, kv)
++        group, joiner = caches
++        (tiny.released_extend if released else tq.BatchTurboQuantKVCache.extend)(
++            group, joiner
++        )
++        lengths = [tq._state_length(group.keys)]
++        for _ in range(30):  # 40 + 30 positions: past the 64-token floor
++            kv = mx.random.normal((2, _HEADS, 1, 64)).astype(mx.float16)
++            group.update_and_fetch(kv, kv)
++        lengths.append(tq._state_length(group.keys))
++        kept = mx.array([0], mx.int32)  # unpadded: still 70 positions
++        (tiny.released_filter if released else tq.BatchTurboQuantKVCache.filter)(
++            group, kept
++        )
++        lengths.append(tq._state_length(group.keys))
++        engines.append((group, lengths))
++    (new, new_lengths), (old, old_lengths) = engines
++    _assert_same(new, old)
++    assert new_lengths[0] == 64  # the join: exactly the floor
++    assert new_lengths[1:] == old_lengths[1:]  # growth and the leave past it
++
++
++def test_a_side_with_rows_but_no_storage_is_refused_before_anything_changes():
++    group = _cache(("mse", "mse"), [0], 100)
++    bare = tq.BatchTurboQuantKVCache([0], bits=4, prealloc_tokens=_FLOOR)
++    def held(c):
++        return [id(c.keys), id(c.values), id(c.offset), id(c.left_padding), c._idx]
++
++    before = held(group)
++    for left, right in ((group, bare), (bare, group)):
++        with pytest.raises(ValueError, match="rows but no storage"):
++            left.extend(right)
++    assert held(group) == before
++    assert bare.keys is None and bare.batch_size == 1
++
++    # The engine refuses it before its row lists change, and stays usable.
++    batch = NS(prompt_cache=[group], uids=[1])
++    with pytest.raises(ValueError, match="rows but no storage"):
++        ar.GenerationBatch.extend(batch, NS(prompt_cache=[bare], uids=[2]))
++    assert batch.uids == [1] and batch.prompt_cache == [group]
++    assert getattr(batch, "_broken", None) is None
++
++    # A side with neither rows nor storage joins as before.
++    empty = tq.BatchTurboQuantKVCache([], bits=4, prealloc_tokens=_FLOOR)
++    group.extend(empty)
++    assert group.batch_size == 1 and tq._state_length(group.keys) == _FLOOR
++
++
++# ===========================================================================
++# The failure traces (A5, on the real worker loop)
++# ===========================================================================
++
++_SECONDS = 60
++
++
++@pytest.mark.parametrize(
++    "kind, plain",
++    [(None, True), ("mtp", True), ("suffix", True), ("dflash", False)],
++)
++def test_the_new_price_holds_wherever_joined_requests_decode_plainly(
++    env, fake_floor, kind, plain
++):
++    """A served MTP predictor never speculates in a batch (``mtp_batched``) and a
++    suffix one never reaches the batch engine: their joins are the repaired
++    ones, so they are priced as such.  DFlash batches keep stage 2's price."""
++    manager = s1_config.apc.from_env()
++    s1_config._serving(env)
++    env.setattr(s1_config.serial, "measure_pinned_floor_bytes", lambda *a, **k: 100)
++    env.setattr(s1_config.serial, "measure_layer_floor_bytes", lambda *a, **k: 7)
++    host = s1_config._host(manager)
++    host.kv_bits, host.kv_quant_scheme = 4, "turboquant"
++    host.draft_kind = kind
++    if kind is not None:
++        host.draft_model = s1_config._drafter(
++            **s1_config.TEXT_DIMS, num_key_value_heads=2, head_dim=16
++        )
++    pool = generation.ResponseGenerator._build_serial_pool(host)
++    assert pool.pinned_floor_bytes == 100
++    assert pool.layer_floor_bytes == (7 if plain else 0)
++
++
++@pytest.fixture
++def device():
++    saved = mx.default_device()
++    yield
++    mx.set_default_device(saved)
++
++
++def _worker(monkeypatch, serial, capacity=4096):
++    """The tiny real worker on the TurboQuant layout (six layers: three
++    recurrent, two TurboQuant, the last fp16), with or without APC and its
++    serial pool."""
++    from mlx_vlm.tests import test_native_retention_capacity as retention
++
++    monkeypatch.setenv("MLX_VLM_APC_MAX_HOT", "3")
++    monkeypatch.setattr(retention, "LIMIT", capacity)
++    return retention.worker(
++        retention.tokenizer(),
++        lambda: tiny.tiny_model(layers=6, head_dim=32, kv_heads=1),
++        serial,
++        True,
++        capacity,
++    )
++
++
++class _Fault:
++    """Layer ``k``'s evaluation fails in the first join or leave (``where``)
++    after ``arm()``; records what touches the batch from then until the
++    worker has dropped the group."""
++
++    def __init__(self, patch, where, k=2):
++        self.where, self.k, self.calls = where, k, 0
++        self.armed = self.raised = self.dropped = False
++        self.after, self.inside, self.batch, self.engine_left = [], False, None, None
++        settle, ev, aev = ar._settle_layer, mx.eval, mx.async_eval
++        method = getattr(ar.GenerationBatch, where)
++        remove = ar.BatchGenerator.remove
++        fail = generation.ResponseGenerator._fail_group
++
++        def note(name):
++            if self.raised and not self.dropped:
++                self.after.append(name)
++
++        def settled(entry):
++            note("settle")
++            if self.armed and self.inside and not self.raised:
++                self.calls += 1
++                if self.calls == self.k:
++                    self.raised = True
++                    raise RuntimeError("injected: a layer's evaluation failed")
++            return settle(entry)
++
++        def changing(batch, *args, **kwargs):
++            note(where)
++            self.inside = True
++            try:
++                return method(batch, *args, **kwargs)
++            finally:
++                self.inside = False
++
++        def other(name, original):
++            def call(*args, **kwargs):
++                note(name)
++                return original(*args, **kwargs)
++
++            return call
++
++        def failed(worker, groups, key, error, *args, **kwargs):
++            engine = groups[key][0]
++            if self.raised and engine is not None and self.batch is None:
++                self.batch = weakref.ref(engine._generation_batch)
++            out = fail(worker, groups, key, error, *args, **kwargs)
++            if self.raised:
++                self.engine_left = groups[key][0]
++                self.dropped = True
++            return out
++
++        patch.setattr(ar, "_settle_layer", settled)
++        patch.setattr(ar.GenerationBatch, where, changing)
++        other_name = "filter" if where == "extend" else "extend"
++        patch.setattr(
++            ar.GenerationBatch,
++            other_name,
++            other(other_name, getattr(ar.GenerationBatch, other_name)),
++        )
++        patch.setattr(ar.BatchGenerator, "remove", other("remove", remove))
++        patch.setattr(mx, "eval", other("eval", ev))
++        patch.setattr(mx, "async_eval", other("async_eval", aev))
++        patch.setattr(generation.ResponseGenerator, "_fail_group", failed)
++
++    def arm(self):
++        self.armed = True
++
++
++@pytest.mark.parametrize(
++    "where,serial",
++    [("extend", True), ("filter", True), ("extend", False)],
++    ids=["mid-join", "mid-leave", "mid-join-apc-off"],
++)
++def test_the_failure_trace(monkeypatch, device, where, serial):
++    """Layer 2's evaluation fails in the middle of a join (or a leave) while
++    the worker loop runs: every client of the batch gets the error; the group
++    is dropped with no further filter, removal or evaluation of it; its
++    arrays and charges are released; an idle chat of the pool is untouched;
++    the next request on the same worker is answered.  With APC off the same
++    holds (there is no pool and no ledger there)."""
++    from mlx_vlm.tests.test_m87s2_admission import _Client, _post, _state, _until
++
++    deadline = time.monotonic() + _SECONDS
++    with _worker(monkeypatch, serial) as (worker, patch):
++        pool = worker.serial_pool if serial else None
++        admission = worker.__dict__.get("worker_admission")
++        if pool is not None:
++            pool.limit_bytes = 1 << 40
++            idle = _post(
++                "/v1/chat/completions",
++                dict(
++                    model="oracle-qwen",
++                    messages=[{"role": "user", "content": "word20 word21 word22"}],
++                    max_tokens=3,
++                    temperature=0,
++                ),
++                headers={"x-apc-tenant": "oracle-owner", "x-mlx-vlm-chat-id": "idle"},
++            )
++            assert idle.status_code == 200, idle.text
++            before = _state(pool)
++            assert [r.chat_id for r in pool.records] == ["idle"]
++        fault = _Fault(patch, where)
++        finished = []
++        first = _Client(worker, "A", 400, finished)
++        _until(lambda: first.tokens >= 5, deadline)
++        if where == "extend":
++            fault.arm()
++            second = _Client(worker, "B", 400, finished)
++        else:
++            second = _Client(worker, "B", 12, finished)
++            _until(lambda: second.tokens >= 2, deadline)
++            fault.arm()  # B's end is the next leave
++        for client in (first, second):
++            client.thread.join(max(0.1, deadline - time.monotonic()))
++            assert not client.thread.is_alive(), f"{client.name} did not end"
++        assert fault.raised and finished == []
++        for client in (first, second):
++            assert "injected" in str(client.error), client.error
++        _until(lambda: fault.dropped, deadline)
++        assert fault.engine_left is None  # the engine was dropped
++        assert fault.after == [], fault.after  # nothing touched it after
++        # Its arrays go with it: the loop's last name for the engine is
++        # rebound on its next pass, with no request needed.
++        assert fault.batch is not None
++        while gc.collect() is not None and fault.batch() is not None:
++            assert time.monotonic() < deadline, "the dropped batch is still held"
++            time.sleep(0.01)
++        if admission is not None:
++            _until(lambda: not admission.charges, deadline)
++        if pool is not None:
++            assert _state(pool) == before  # the idle chat is untouched
++        third = _Client(worker, "C", 5, finished)
++        third.thread.join(max(0.1, deadline - time.monotonic()))
++        assert third.error is None and third.tokens == 5 and finished == ["C"]
+diff --git a/mlx_vlm/turboquant.py b/mlx_vlm/turboquant.py
+index 9707c763..49ee3637 100644
+--- a/mlx_vlm/turboquant.py
++++ b/mlx_vlm/turboquant.py
+@@ -4404,6 +4404,26 @@ def _concat_state_batch(s1, s2):
+     return _map_state_pair(s1, s2, lambda a1, a2, ndim: mx.concatenate([a1, a2]))
+ 
+ 
++def _allocate_state_rows(state, rows: int, length: int):
++    """Zeros shaped like ``state`` with ``rows`` rows and ``length`` tokens."""
++    # Fork (M87 s3): a join or leave on a floor writes into exact storage.
++    return _map_state(
++        state,
++        lambda a, ndim: mx.zeros((rows, a.shape[1], length, *a.shape[3:]), a.dtype),
++    )
++
++
++def _write_state_rows(dst, src, row: int, start: int):
++    """Write ``src`` into ``dst`` from batch row ``row`` and token ``start``."""
++
++    # Fork (M87 s3): the rows of one side of a join, or a leave's survivors.
++    def write(a, b, ndim):
++        a[row : row + b.shape[0], :, start : start + b.shape[2]] = b
++        return a
++
++    return _map_state_pair(dst, src, write)
++
++
+ def _reserve_state_capacity(state, used: int, needed: int, step: int, *, exact=False):
+     if state is None:
+         return None
+@@ -7151,6 +7171,9 @@ class BatchTurboQuantKVCache(_TurboQuantAttentionMixin, _BaseCache):
+ 
+     # Fork: preallocation and shared attention opt-in flags. Retain only the
+     # live upstream zero_row_tail definition; its earlier copy is shadowed.
++    # Fork (M87 s3): with a floor, a join or a leave writes each row once into
++    # exactly the floor (``_extend_into_floor``, ``_filter_into_floor``), and a
++    # side with rows but no storage is refused (``check_extend``).
+     memory_profile = _turboquant_memory_profile
+     cache_step = 256
+ 
+@@ -7271,6 +7294,8 @@ class BatchTurboQuantKVCache(_TurboQuantAttentionMixin, _BaseCache):
+     # ------------------------------------------------------------------
+ 
+     def filter(self, batch_indices: mx.array):
++        if self._filter_into_floor(batch_indices):  # Fork (M87 s3)
++            return
+         capacity = _state_length(self.keys) if self.prealloc_tokens else 0
+         if self.keys is not None:
+             self.keys = _filter_state(self.keys, batch_indices)
+@@ -7298,7 +7323,11 @@ class BatchTurboQuantKVCache(_TurboQuantAttentionMixin, _BaseCache):
+         self._refresh_fused_attention_eligibility()
+ 
+     def extend(self, other: "BatchTurboQuantKVCache"):
++        self.check_extend(other)  # Fork (M87 s3)
+         self.prealloc_tokens = max(self.prealloc_tokens, other.prealloc_tokens)
++        if self.prealloc_tokens and (self.keys is not None or other.keys is not None):
++            self._extend_into_floor(other)  # Fork (M87 s3)
++            return
+         if self.keys is None and other.keys is None:
+             self.left_padding = mx.concatenate([self.left_padding, other.left_padding])
+             self.offset = mx.concatenate([self.offset, other.offset])
+@@ -7359,6 +7388,82 @@ class BatchTurboQuantKVCache(_TurboQuantAttentionMixin, _BaseCache):
+         self._reserve_capacity()
+         self._refresh_fused_attention_eligibility()
+ 
++    # Fork (M87 s3): fork-only helpers of a join or a leave on a floor.
++    def check_extend(self, other) -> None:
++        """Refuse, before anything changes, a join in which one side holds
++        rows but no storage beside a side that holds storage (the rows would
++        be read as padding)."""
++        if not isinstance(other, BatchTurboQuantKVCache):
++            return
++        if (self.keys is None) == (other.keys is None):
++            return
++        bare = self if self.keys is None else other
++        if bare.batch_size:
++            raise ValueError(
++                "a TurboQuant batch cache with rows but no storage cannot be joined"
++            )
++
++    def _extend_into_floor(self, other: "BatchTurboQuantKVCache") -> None:
++        """``extend`` with a floor: each side's used part is written once into
++        storage of exactly ``max(floor, positions)`` (the padding, offsets and
++        rows are upstream's; the old geometric reserve could give 1.25
++        floors).  Lazy like ``extend``; the engine evaluates it per layer."""
++        max_idx = max(self._idx, other._idx)
++        rows = self.batch_size + other.batch_size
++        capacity = max(max_idx, self.prealloc_tokens)
++        ref = self if self.keys is not None else other
++        keys = _allocate_state_rows(ref.keys, rows, capacity)
++        values = _allocate_state_rows(ref.values, rows, capacity)
++        row, paddings = 0, []
++        for side in (self, other):
++            left = max_idx - side._idx
++            if side.keys is not None:
++                used = _slice_state(side.keys, side._idx)
++                keys = _write_state_rows(keys, used, row, left)
++                used = _slice_state(side.values, side._idx)
++                values = _write_state_rows(values, used, row, left)
++            else:  # no rows (``check_extend``)
++                left = max_idx
++            paddings.append(side.left_padding + left)
++            row += side.batch_size
++        self.keys, self.values = keys, values
++        self.offset = mx.concatenate([self.offset, other.offset])
++        self.left_padding = mx.concatenate(paddings)
++        self._idx = max_idx
++        self._refresh_fused_attention_eligibility()
++
++    def _filter_into_floor(self, batch_indices: mx.array) -> bool:
++        """``filter`` with a floor while the survivors' positions fit in it:
++        exactly the floor is kept, the survivors' used part trimmed of their
++        common left padding as upstream does.  Without a trim and in the
++        floor already, the gather is the only copy.  False (``filter`` goes on
++        as before): no floor, no storage, no rows kept, or the positions left
++        are past the floor (the group grew by decoding)."""
++        if not self.prealloc_tokens or self.keys is None or batch_indices.size == 0:
++            return False
++        left_padding = self.left_padding[batch_indices]
++        trim = max(0, min(left_padding.min().item(), self._idx))
++        used = self._idx - trim
++        if used > self.prealloc_tokens:
++            return False
++        rows = int(batch_indices.size)
++        for name in ("keys", "values"):
++            state = getattr(self, name)
++            if trim == 0 and _state_length(state) == self.prealloc_tokens:
++                state = _filter_state(state, batch_indices)
++            else:
++                kept = _map_state(
++                    state, lambda a, n: a[batch_indices, :, trim : used + trim]
++                )
++                floor = _allocate_state_rows(state, rows, self.prealloc_tokens)
++                state = _write_state_rows(floor, kept, 0, 0)
++            setattr(self, name, state)
++        self.offset = self.offset[batch_indices]
++        self.left_padding = left_padding - trim
++        self._idx = used
++        self._refresh_fused_attention_eligibility()
++        return True
++
+     # ------------------------------------------------------------------
+     # Dequantize (for attention fallback)
+     # ------------------------------------------------------------------

@@ -1,0 +1,41 @@
+package bookstore
+
+import "sort"
+
+// Cost returns the total price (in cents) of the basket of books,
+// grouped to give the biggest possible discount.
+func Cost(books []int) int {
+	// Count copies of each book (titles 1-5); the trailing zero
+	// sentinel makes the group-size loop below uniform.
+	counts := make([]int, 6)
+	for _, book := range books {
+		counts[book-1]++
+	}
+
+	// Sort counts in descending order.
+	sort.Sort(sort.Reverse(sort.IntSlice(counts)))
+
+	// Price (in cents) of a group of a given size.
+	price := []int{800, 1520, 2160, 2560, 3000}
+
+	// Greedily form groups: the i-th group (0-indexed) takes one copy
+	// of each of the i+1 titles with the most remaining copies.
+	total := 0
+	for i := 0; i < 5; i++ {
+		extra := counts[i] - counts[i+1]
+		total += extra * price[i]
+	}
+
+	// A group of five plus a group of three costs 5160, while two
+	// groups of four cost 5120, so convert every such pair.
+	total -= min(counts[2]-counts[3], counts[4]) * 40
+
+	return total
+}
+
+func min(a, b int) int {
+	if a < b {
+		return a
+	}
+	return b
+}

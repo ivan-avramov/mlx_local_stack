@@ -1,0 +1,36 @@
+def can_chain(dominoes):
+    """Return a chain of dominoes that forms a closed loop, or None.
+
+    A chain is valid when each domino's right half matches the next
+    domino's left half, and the first domino's left half matches the
+    last domino's right half. Each input domino may be used exactly
+    once and may be flipped.
+    """
+    if not dominoes:
+        return []
+
+    def backtrack(chain, remaining, end):
+        if not remaining:
+            return chain if chain[0][0] == end else None
+        for i, (a, b) in enumerate(remaining):
+            rest = remaining[:i] + remaining[i + 1:]
+            if a == end:
+                result = backtrack(chain + [(a, b)], rest, b)
+                if result is not None:
+                    return result
+            if b == end and b != a:
+                result = backtrack(chain + [(b, a)], rest, a)
+                if result is not None:
+                    return result
+        return None
+
+    for i, (a, b) in enumerate(dominoes):
+        rest = dominoes[:i] + dominoes[i + 1:]
+        result = backtrack([(a, b)], rest, b)
+        if result is not None:
+            return result
+        if b != a:
+            result = backtrack([(b, a)], rest, a)
+            if result is not None:
+                return result
+    return None

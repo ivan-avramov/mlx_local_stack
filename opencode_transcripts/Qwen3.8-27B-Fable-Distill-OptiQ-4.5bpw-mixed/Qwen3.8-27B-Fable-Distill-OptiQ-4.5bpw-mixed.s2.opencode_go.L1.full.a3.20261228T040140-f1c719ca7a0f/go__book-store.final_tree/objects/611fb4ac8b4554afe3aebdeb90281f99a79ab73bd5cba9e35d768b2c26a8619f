@@ -1,0 +1,44 @@
+package bookstore
+
+import "sort"
+
+// groupCost holds the total price (in cents) of a group of the given size
+// after applying the discount for that group size. Index 0 is unused.
+//
+//	1 book: 800, 2: 1520, 3: 2160, 4: 2560, 5: 3000
+var groupCost = [6]int{0, 800, 1520, 2160, 2560, 3000}
+
+// Cost returns the cheapest total price (in cents) for the given basket.
+// Each book is identified by an integer from 1 to 5.
+func Cost(books []int) int {
+	var counts [5]int
+	for _, book := range books {
+		if book >= 1 && book <= 5 {
+			counts[book-1]++
+		}
+	}
+
+	// Sort the per-title counts from rarest to most common.
+	sort.Ints(counts[:])
+	a, b, c, d, e := counts[0], counts[1], counts[2], counts[3], counts[4]
+
+	// Group greedily: the rarest titles fill the largest groups first, so the
+	// number of groups of each size is given by the successive differences.
+	g5 := a
+	g4 := b - a
+	g3 := c - b
+	g2 := d - c
+	g1 := e - d
+
+	// A 5-group plus a 3-group costs 3000+2160 = 5160, but two 4-groups cost
+	// 2560+2560 = 5120. Swap as many (5,3) pairs as possible for (4,4) pairs.
+	p := g5
+	if g3 < p {
+		p = g3
+	}
+	g5 -= p
+	g3 -= p
+	g4 += 2 * p
+
+	return groupCost[1]*g1 + groupCost[2]*g2 + groupCost[3]*g3 + groupCost[4]*g4 + groupCost[5]*g5
+}

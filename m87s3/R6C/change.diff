@@ -1,0 +1,54 @@
+commit 229a6ea99c0ad04f92e77bc4b93ceca3440eaf75
+Author: iavramov <304549410+ivan-avramov-n@users.noreply.github.com>
+Date:   Sun Dec 27 01:50:03 2026 -0800
+
+    perf(apc): the allocator may keep 2 GiB during a request, not 1 (M87 stage 3 part B)
+    
+    At 1 GiB a cold 16K prompt of the first pick was read about 6 % slower than
+    with the shipped cache; the shipped cache with the same limit was slower too,
+    and at 2, 4 and 8 GiB the difference was gone. Every admission charges the
+    allowance, so a limit holds 1 GiB less than before.
+    
+    Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+
+diff --git a/mlx_vlm/apc_serial.py b/mlx_vlm/apc_serial.py
+index 1c515433..ca8408bd 100644
+--- a/mlx_vlm/apc_serial.py
++++ b/mlx_vlm/apc_serial.py
+@@ -51,7 +51,10 @@ SERIAL_CAPTURE_BUDGET = RECORD_POINTS
+ #: allocator cache may hold up to this many bytes at any point of any window.
+ #: Every admission charges it as resident (C462); it is not slack for a step's
+ #: workspace, which each admission charges separately (``SerialStepWorkspace``).
+-SERIAL_WORKING_SET_RESERVE_BYTES = 1 << 30
++#: It must hold what one prefill chunk frees and the next takes again: at 1 GiB
++#: a cold 16K prompt of a 27B model was read about 6 % slower than with MLX's
++#: own limit, at 2 GiB (and at 4 and 8) as fast (M87 stage 3 part B).
++SERIAL_WORKING_SET_RESERVE_BYTES = 2 << 30
+ 
+ DEFAULT_MAX_HOT = 2
+ MAX_HOT_ENV = "MLX_VLM_APC_MAX_HOT"
+diff --git a/mlx_vlm/tests/test_m87s1_config.py b/mlx_vlm/tests/test_m87s1_config.py
+index 204155a2..3a4a9efc 100644
+--- a/mlx_vlm/tests/test_m87s1_config.py
++++ b/mlx_vlm/tests/test_m87s1_config.py
+@@ -247,7 +247,8 @@ def test_feasible_threshold_builds_the_pool_and_replaces_capacity(env, fake_floo
+     assert pool.floor_bytes == FAKE_FLOOR
+     assert pool.load_workspace_bytes > 0  # derived from the text config (C462)
+     # C464: the warm budget reserves no step workspace (load feasibility does).
+-    assert pool.warm_budget == ((45 << 30) - (20 << 30) - pool.floor_bytes - (1 << 30))
++    reserve = serial.SERIAL_WORKING_SET_RESERVE_BYTES
++    assert pool.warm_budget == ((45 << 30) - (20 << 30) - pool.floor_bytes - reserve)
+     assert manager._exact_cache_max > 2  # the count cap no longer bounds residency
+     health = manager.stats_snapshot()["serial"]
+     assert health["max_hot"] == 3 and health["memory_limit_bytes"] == 45 << 30
+@@ -624,3 +625,10 @@ def test_cache_reset_endpoint_routes_to_the_worker(env):
+     response = asyncio.run(send())
+     assert response.status_code == 200 and response.json()["status"] == "cleared"
+     assert calls == [1]
++
++
++def test_the_allocator_allowance_holds_what_one_prefill_chunk_frees():
++    """M87 stage 3 part B: at 1 GiB a cold 16K prompt of the first pick was
++    read about 6 % slower than under MLX's own limit; 2 GiB is the smallest
++    measured value that was not.  Lowering it again needs that measurement."""
++    assert serial.SERIAL_WORKING_SET_RESERVE_BYTES >= 2 << 30

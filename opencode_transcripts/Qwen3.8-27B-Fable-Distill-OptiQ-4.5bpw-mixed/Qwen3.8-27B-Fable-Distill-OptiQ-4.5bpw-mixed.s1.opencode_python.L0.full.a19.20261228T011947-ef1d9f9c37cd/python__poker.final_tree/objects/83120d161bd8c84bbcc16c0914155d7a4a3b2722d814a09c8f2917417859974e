@@ -1,0 +1,62 @@
+from collections import Counter
+
+_RANKS = {
+    "2": 2,
+    "3": 3,
+    "4": 4,
+    "5": 5,
+    "6": 6,
+    "7": 7,
+    "8": 8,
+    "9": 9,
+    "10": 10,
+    "J": 11,
+    "Q": 12,
+    "K": 13,
+    "A": 14,
+}
+
+
+def _hand_score(hand):
+    cards = hand.split()
+    ranks = sorted((_RANKS[card[:-1]] for card in cards), reverse=True)
+    suits = {card[-1] for card in cards}
+    counts = Counter(ranks)
+
+    is_flush = len(suits) == 1
+    is_straight = (
+        len(counts) == 5
+        and (
+            ranks[0] - ranks[-1] == 4
+            or ranks == [14, 5, 4, 3, 2]  # ace can start a straight
+        )
+    )
+
+    if is_straight and is_flush:
+        return (8, ranks[0] if ranks[0] != 14 else 5)
+    if is_straight:
+        return (4, ranks[0] if ranks[0] != 14 else 5)
+    if is_flush:
+        return (5, *ranks)
+
+    # Order groups by count, then rank, so e.g. a full house
+    # compares its triplet before its pair.
+    ordered = sorted(counts.items(), key=lambda item: (item[1], item[0]), reverse=True)
+    pattern = tuple(c for _, c in ordered)
+    values = tuple(r for r, _ in ordered)
+
+    categories = {
+        (4, 1): 7,
+        (3, 2): 6,
+        (3, 1, 1): 3,
+        (2, 2, 1): 2,
+        (2, 1, 1, 1): 1,
+        (1, 1, 1, 1, 1): 0,
+    }
+    return (categories[pattern], *values)
+
+
+def best_hands(hands):
+    scores = [_hand_score(hand) for hand in hands]
+    top = max(scores)
+    return [hand for hand, score in zip(hands, scores) if score == top]

@@ -1,0 +1,217 @@
+package ledger
+
+import (
+	"errors"
+	"fmt"
+	"sort"
+	"strconv"
+	"strings"
+)
+
+// Refactor log
+//
+// The original implementation passed the tests but was hard to follow. It
+// relied on a few tricks that obscured intent:
+//   - A recursive FormatLedger call with a dummy entry just to validate the
+//     currency/locale when the ledger was empty.
+//   - A hand-rolled selection sort that encoded comparisons as arithmetic
+//     (m1/m2 boolean->int maps) to decide when to swap.
+//   - A goroutine-per-entry pipeline over an untyped struct channel to build
+//     the output lines "in parallel".
+//   - Byte-slicing and manual strings.Repeat padding scattered through the
+//     formatting code.
+//
+// The rewrite keeps the exact behavior (all tests pass) while breaking the
+// work into small, named steps:
+//   1. Validate the currency and locale up front.
+//   2. Sort a copy of the entries by (date, description, change) using a
+//      plain sort.Slice comparator, leaving the caller's slice untouched.
+//   3. Render the header and each row with small helpers that use fmt
+//      width specifiers for the column padding.
+//
+// No new files were required; everything lives in this package.
+
+// Entry is a single ledger transaction.
+type Entry struct {
+	Date        string // "Y-m-d"
+	Description string
+	Change      int // in cents
+}
+
+// Column widths for the rendered ledger.
+const (
+	dateWidth         = 10
+	descriptionWidth  = 25
+	changeWidth       = 13
+	descriptionMaxLen = 25
+)
+
+var (
+	errInvalidCurrency = errors.New("invalid currency")
+	errInvalidLocale   = errors.New("invalid locale")
+	errInvalidDate     = errors.New("invalid date")
+)
+
+// FormatLedger renders the entries as a formatted ledger for the given
+// currency and locale. It returns an error if the currency, locale, or any
+// entry's date is invalid. The input entries slice is not modified.
+func FormatLedger(currency string, locale string, entries []Entry) (string, error) {
+	if _, err := currencySymbol(currency); err != nil {
+		return "", err
+	}
+	headers, err := localeHeaders(locale)
+	if err != nil {
+		return "", err
+	}
+
+	sorted := make([]Entry, len(entries))
+	copy(sorted, entries)
+	sort.Slice(sorted, func(i, j int) bool {
+		return lessEntry(sorted[i], sorted[j])
+	})
+
+	var b strings.Builder
+	b.WriteString(headerLine(headers))
+	for _, entry := range sorted {
+		line, err := formatLine(currency, locale, entry)
+		if err != nil {
+			return "", err
+		}
+		b.WriteString(line)
+	}
+	return b.String(), nil
+}
+
+// lessEntry orders entries by date, then description, then change.
+func lessEntry(a, b Entry) bool {
+	if a.Date != b.Date {
+		return a.Date < b.Date
+	}
+	if a.Description != b.Description {
+		return a.Description < b.Description
+	}
+	return a.Change < b.Change
+}
+
+// headerLine renders the column header row for the given locale.
+func headerLine(headers [3]string) string {
+	return fmt.Sprintf("%-*s | %-*s | %s\n",
+		dateWidth, headers[0],
+		descriptionWidth, headers[1],
+		headers[2])
+}
+
+// formatLine renders a single entry as a ledger row.
+func formatLine(currency, locale string, entry Entry) (string, error) {
+	date, err := formatDate(locale, entry.Date)
+	if err != nil {
+		return "", err
+	}
+	amount, err := formatAmount(currency, locale, entry.Change)
+	if err != nil {
+		return "", err
+	}
+	return fmt.Sprintf("%-*s | %-*s | %*s\n",
+		dateWidth, date,
+		descriptionWidth, truncateDescription(entry.Description),
+		changeWidth, amount), nil
+}
+
+// localeHeaders returns the column header words for a locale.
+func localeHeaders(locale string) ([3]string, error) {
+	switch locale {
+	case "en-US":
+		return [3]string{"Date", "Description", "Change"}, nil
+	case "nl-NL":
+		return [3]string{"Datum", "Omschrijving", "Verandering"}, nil
+	default:
+		return [3]string{}, errInvalidLocale
+	}
+}
+
+// currencySymbol returns the display symbol for a currency code.
+func currencySymbol(currency string) (string, error) {
+	switch currency {
+	case "USD":
+		return "$", nil
+	case "EUR":
+		return "€", nil
+	default:
+		return "", errInvalidCurrency
+	}
+}
+
+// formatDate converts a "Y-m-d" date into the locale's display format.
+func formatDate(locale, date string) (string, error) {
+	if len(date) != 10 || date[4] != '-' || date[7] != '-' {
+		return "", errInvalidDate
+	}
+	year := date[0:4]
+	month := date[5:7]
+	day := date[8:10]
+	if locale == "nl-NL" {
+		return day + "-" + month + "-" + year, nil
+	}
+	return month + "/" + day + "/" + year, nil
+}
+
+// truncateDescription shortens descriptions longer than the column width.
+func truncateDescription(desc string) string {
+	if len(desc) > descriptionMaxLen {
+		return desc[:descriptionMaxLen-3] + "..."
+	}
+	return desc
+}
+
+// formatAmount renders a change (in cents) using the locale's number format.
+func formatAmount(currency, locale string, change int) (string, error) {
+	symbol, err := currencySymbol(currency)
+	if err != nil {
+		return "", err
+	}
+
+	negative := change < 0
+	if negative {
+		change = -change
+	}
+
+	// Always keep two decimal digits.
+	cents := strconv.Itoa(change)
+	for len(cents) < 3 {
+		cents = "0" + cents
+	}
+	fraction := cents[len(cents)-2:]
+	integer := groupThousands(cents[:len(cents)-2], locale)
+
+	if locale == "nl-NL" {
+		sign := " "
+		if negative {
+			sign = "-"
+		}
+		return symbol + " " + integer + "," + fraction + sign, nil
+	}
+
+	// en-US
+	if negative {
+		return "(" + symbol + integer + "." + fraction + ")", nil
+	}
+	return symbol + integer + "." + fraction + " ", nil
+}
+
+// groupThousands inserts the locale's thousands separator into a whole number.
+func groupThousands(number string, locale string) string {
+	separator := ","
+	if locale == "nl-NL" {
+		separator = "."
+	}
+	var parts []string
+	for len(number) > 3 {
+		parts = append(parts, number[len(number)-3:])
+		number = number[:len(number)-3]
+	}
+	parts = append(parts, number)
+	for i, j := 0, len(parts)-1; i < j; i, j = i+1, j-1 {
+		parts[i], parts[j] = parts[j], parts[i]
+	}
+	return strings.Join(parts, separator)
+}

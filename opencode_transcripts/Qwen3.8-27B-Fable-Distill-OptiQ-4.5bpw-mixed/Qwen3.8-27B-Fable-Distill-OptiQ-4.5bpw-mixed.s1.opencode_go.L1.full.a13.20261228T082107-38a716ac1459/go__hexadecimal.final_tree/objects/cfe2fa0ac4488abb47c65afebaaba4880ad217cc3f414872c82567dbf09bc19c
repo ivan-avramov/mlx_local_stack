@@ -1,0 +1,56 @@
+package hexadecimal
+
+import (
+	"fmt"
+	"strings"
+)
+
+const maxInt64 = int64(1<<63 - 1)
+
+// ParseHex converts a hexadecimal string to its decimal equivalent.
+// It returns a "syntax" error for strings containing non-hex characters
+// (including the empty string) and a "range" error when the value does
+// not fit in an int64.
+func ParseHex(in string) (int64, error) {
+	if in == "" {
+		return 0, fmt.Errorf("syntax error: input is empty")
+	}
+
+	var acc int64
+	for _, c := range in {
+		var d int
+		switch {
+		case c >= '0' && c <= '9':
+			d = int(c - '0')
+		case c >= 'a' && c <= 'f':
+			d = int(c-'a') + 10
+		case c >= 'A' && c <= 'F':
+			d = int(c-'A') + 10
+		default:
+			return 0, fmt.Errorf("syntax error: invalid hexadecimal character %q", c)
+		}
+		if acc > (maxInt64-int64(d))/16 {
+			return 0, fmt.Errorf("range error: value out of int64 range")
+		}
+		acc = acc*16 + int64(d)
+	}
+	return acc, nil
+}
+
+// HandleErrors calls ParseHex on each input and reports "none", "syntax",
+// or "range" for each, according to the error returned.
+func HandleErrors(inputs []string) []string {
+	results := make([]string, len(inputs))
+	for i, in := range inputs {
+		_, err := ParseHex(in)
+		switch {
+		case err == nil:
+			results[i] = "none"
+		case strings.Contains(strings.ToLower(err.Error()), "syntax"):
+			results[i] = "syntax"
+		default:
+			results[i] = "range"
+		}
+	}
+	return results
+}

@@ -1,0 +1,152 @@
+package forth
+
+import (
+	"errors"
+	"strconv"
+	"strings"
+)
+
+// Forth evaluates a small subset of the Forth language. Each element of
+// input is a line of source code; tokens are whitespace-separated.
+// It returns the resulting stack, or an error if the program is invalid.
+func Forth(input []string) ([]int, error) {
+	f := &vm{
+		stack: []int{},
+		defs:  map[string][]string{},
+	}
+	var tokens []string
+	for _, line := range input {
+		tokens = append(tokens, strings.Fields(line)...)
+	}
+	return f.stack, f.exec(tokens)
+}
+
+type vm struct {
+	stack []int
+	defs  map[string][]string
+}
+
+var (
+	errStack  = errors.New("stack underflow")
+	errZero   = errors.New("division by zero")
+	errUndef  = errors.New("undefined operation")
+	errNumber = errors.New("cannot redefine a number")
+)
+
+func isNumber(tok string) bool {
+	_, err := strconv.Atoi(tok)
+	return err == nil
+}
+
+func (f *vm) exec(tokens []string) error {
+	for i := 0; i < len(tokens); i++ {
+		tok := tokens[i]
+		if tok == ":" {
+			if i+1 >= len(tokens) {
+				return errors.New("missing word name")
+			}
+			i++
+			name := strings.ToLower(tokens[i])
+			if isNumber(name) {
+				return errNumber
+			}
+			i++
+			body := []string{}
+			for ; i < len(tokens); i++ {
+				if tokens[i] == ";" {
+					break
+				}
+				body = append(body, tokens[i])
+			}
+			// Inline-expand references to existing user words so that a
+			// definition captures the current meaning of each word.
+			resolved := make([]string, 0, len(body))
+			for _, tok := range body {
+				if def, ok := f.defs[strings.ToLower(tok)]; ok {
+					resolved = append(resolved, def...)
+				} else {
+					resolved = append(resolved, tok)
+				}
+			}
+			f.defs[name] = resolved
+			continue
+		}
+		if err := f.execToken(tok); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func (f *vm) execToken(tok string) error {
+	if n, err := strconv.Atoi(tok); err == nil {
+		f.stack = append(f.stack, n)
+		return nil
+	}
+	if body, ok := f.defs[strings.ToLower(tok)]; ok {
+		return f.exec(body)
+	}
+	if builtin, ok := builtins[strings.ToLower(tok)]; ok {
+		return builtin(&f.stack)
+	}
+	return errUndef
+}
+
+func binop(fn func(a, b int) int) func(*[]int) error {
+	return func(s *[]int) error {
+		if len(*s) < 2 {
+			return errStack
+		}
+		b := (*s)[len(*s)-1]
+		a := (*s)[len(*s)-2]
+		*s = append((*s)[:len(*s)-2], fn(a, b))
+		return nil
+	}
+}
+
+var builtins = map[string]func(*[]int) error{
+	"+": binop(func(a, b int) int { return a + b }),
+	"-": binop(func(a, b int) int { return a - b }),
+	"*": binop(func(a, b int) int { return a * b }),
+	"/": func(s *[]int) error {
+		if len(*s) < 2 {
+			return errStack
+		}
+		b := (*s)[len(*s)-1]
+		if b == 0 {
+			return errZero
+		}
+		a := (*s)[len(*s)-2]
+		*s = append((*s)[:len(*s)-2], a/b)
+		return nil
+	},
+	"dup": func(s *[]int) error {
+		if len(*s) < 1 {
+			return errStack
+		}
+		*s = append(*s, (*s)[len(*s)-1])
+		return nil
+	},
+	"drop": func(s *[]int) error {
+		if len(*s) < 1 {
+			return errStack
+		}
+		*s = (*s)[:len(*s)-1]
+		return nil
+	},
+	"swap": func(s *[]int) error {
+		if len(*s) < 2 {
+			return errStack
+		}
+		l := len(*s)
+		(*s)[l-1], (*s)[l-2] = (*s)[l-2], (*s)[l-1]
+		return nil
+	},
+	"over": func(s *[]int) error {
+		if len(*s) < 2 {
+			return errStack
+		}
+		*s = append(*s, (*s)[len(*s)-2])
+		return nil
+	},
+}

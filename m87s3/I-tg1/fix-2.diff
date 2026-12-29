@@ -1,0 +1,978 @@
+diff --git a/benchmark/bench/chain_core.py b/benchmark/bench/chain_core.py
+index 930bacb57..f0d13cf7d 100644
+--- a/benchmark/bench/chain_core.py
++++ b/benchmark/bench/chain_core.py
+@@ -415,6 +415,14 @@ class Chain:
+         params = schedule.get("params") if isinstance(schedule, dict) else None
+         return (params or {}).get("cache", "shipped")
+ 
++    @property
++    def one_item(self):
++        """M87 stage 3: one item per probe invocation (`schedule.params.one_item_per_invocation`, always on an APC chain), so
++        both arms of the comparison run in the same shape."""
++        schedule = getattr(self.config, "schedule", None)
++        params = schedule.get("params") if isinstance(schedule, dict) else None
++        return self.cache == "apc" or (params or {}).get("one_item_per_invocation") is True
++
+     def arm_arg(self, name, arm):
+         """An entry argument that is per-arm in the per-arm layout (a dict ARM -> value) and one value in the flat one."""
+         value = getattr(self.a, name, None)
+@@ -1357,7 +1365,7 @@ class Chain:
+                     slot_base=f"{self.config.config_id}|{self.arm.arm}|{leg['model']}|{leg['session']}|{leg['lang']}",
+                     invocations=[dict(kind=i["phase"], phase=i["phase"], names=list(i["names"]), limit=i["limit"],
+                                       expect=list(i["expect"])) for i in leg["invocations"]]))
+-                if self.cache == "apc":          # M87 stage 3: one item per invocation, the APC pool emptied before each
++                if self.one_item:                # M87 stage 3: one item per invocation (APC: the pool emptied before each)
+                     legs[-1]["invocations"] = [dict(inv, names=[n], limit=1 if inv["limit"] else None,
+                                                     expect=[f"{leg['lang']}/{n}"])
+                                                for inv in legs[-1]["invocations"] for n in inv["names"]]
+@@ -2137,6 +2145,8 @@ class Chain:
+         self.write_json("running")
+         sup = self.supervise(att, proc, view, step, load, rec=rec, inv=inv, base=base)
+         att["rc"] = proc.returncode
++        if reset is not None:                           # M87 stage 3: the item's APC bracket closes when its probe is gone
++            rec["apc_served"] = self.ops.apc_after_item(leg["model"], reset)
+         self.hydrate_from_manifest(att, view, out, rec)
+         att["outcome"] = sup["state"]
+         co.atomic_json(ajson, self.p426_persist(att))
+diff --git a/benchmark/bench/chain_ops.py b/benchmark/bench/chain_ops.py
+index 5123af31e..ed7c29a14 100644
+--- a/benchmark/bench/chain_ops.py
++++ b/benchmark/bench/chain_ops.py
+@@ -35,6 +35,13 @@ APC_ENV = {"APC_ENABLED": "1", "MLX_VLM_SERIAL_TEXT_APC": "1", "APC_DEFAULT_TENA
+ APC_KEYS = ("apc_max_hot", "apc_memory_limit_gb")
+ APC_FLAGS = {"apc_max_hot": "--apc-max-hot", "apc_memory_limit_gb": "--apc-memory-limit-gb"}
+ ENV_PAIR = re.compile(r"(?:^|\s)([A-Za-z_][A-Za-z0-9_]*)=(\S*)")
++# The item's APC bracket (read in the fork, mlx-vlm `apc_serial.py` / `generate/dispatch.py`): `exact_hits` and
++# `restored_tokens` move on the serial routes `apc` (a parked chat restored, `move`) and `copy` (another record's prefix);
++# route `live` (the chat continued in place, the usual turn of one agent) moves no counter and is seen only in the route line.
++APC_COUNTERS = ("exact_hits", "restored_tokens")
++APC_RESTORING_ROUTES = ("live", "apc", "copy")
++ROUTE_LINE = re.compile(r"SABLE_APC request=\S+ route=(\S+) restored_tokens=(\d+)")
++APC_IDLE_POLLS, APC_POLL_S, APC_METRICS_TRIES = 60, 2.0, 12       # in_flight == 0 within 120 s; counters within 22 s
+ 
+ 
+ def is_apc_var(name):
+@@ -989,15 +996,54 @@ class ChainOps:
+         with urllib.request.urlopen(req, timeout=timeout) as r:
+             return r.read()
+ 
++    def apc_counters(self, what):
++        """M87 stage 3: the worker's APC service counters (`/metrics` `server.apc`: `exact_hits`, `restored_tokens`, moved by
++        the serial pool's `move` (route apc) and `copy` routes; a chat continued in place, route `live`, moves neither).
++        Unreadable after a bounded wait aborts the chain."""
++        for n in range(APC_METRICS_TRIES):
++            blk = ((self.worker_metrics() or {}).get("server") or {}).get("apc")
++            got = {k: blk.get(k) for k in APC_COUNTERS} if isinstance(blk, dict) else {}
++            if all(type(v) is int and v >= 0 for v in got.values()) and len(got) == len(APC_COUNTERS):
++                return got
++            if n + 1 < APC_METRICS_TRIES:
++                self.sleep(APC_POLL_S)
++        raise ChainAbort(f"APC counters {what}: the worker's /metrics show no server.apc {list(APC_COUNTERS)}; the chain aborts")
++
++    def apc_log_path(self, model):
++        """The worker's stderr log, where its `SABLE_APC` route lines go: mlx-serve writes each worker attempt's stderr to
++        `$SABLE_MODEL_LOG_DIR` (else `$TMPDIR/mlx-manager-logs`) / `<model>.log`, from the router's environment (the rule of
++        `m87_s1_served.worker_log_path`)."""
++        env = self.env_base()
++        d = env.get("SABLE_MODEL_LOG_DIR") or os.path.join(env.get("TMPDIR") or str(self.tmpdir), "mlx-manager-logs")
++        return Path(d) / f"{model}.log"
++
++    def _log_size(self, model, what):
++        try:
++            return Path(self.apc_log_path(model)).stat().st_size
++        except OSError:
++            raise ChainAbort(f"APC bracket {what}: the worker log is unreadable; the chain aborts") from None
++
+     def apc_reset(self, model):
+         """M87 stage 3: empty the worker's APC pool before an invocation (one item), so no item starts from another item's (or
+-        the A4 gate's) stored state, as on the shipped cache, where a new session never reuses another's (C102(b)). The worker
+-        must answer `{"enabled": true, "status": "cleared"}`; anything else, or a transport error, aborts the chain."""
++        the A4 gate's) stored state, as on the shipped cache, where a new session never reuses another's (C102(b)). First the
++        worker must report no request in flight (`/metrics` `summary.in_flight == 0`, a bounded wait, else abort). The worker
++        must answer `{"enabled": true, "status": "cleared"}`; anything else, or a transport error, aborts the chain. The record
++        opens the item's APC bracket: the counters and the worker log's size right after the reset (`apc_after_item`)."""
+         if self.cache != "apc":
+             raise ChainAbort("apc_reset on a --cache shipped arm (the shipped arm resets nothing between items)")
+         why = self._require_own_router()
+         if why:
+             raise ChainAbort(f"APC pool reset refused (no HTTP sent): {why}")
++        polls, fl = 0, None
++        for polls in range(1, APC_IDLE_POLLS + 1):
++            fl = in_flight(self.worker_metrics() or {})
++            if fl == 0:
++                break
++            if polls < APC_IDLE_POLLS:
++                self.sleep(APC_POLL_S)
++        if fl != 0:
++            raise ChainAbort(f"APC pool reset refused (no HTTP sent): the worker still reports in_flight={fl} after "
++                             f"{APC_IDLE_POLLS * APC_POLL_S:.0f} s")
+         try:
+             raw = self.worker_post("/v1/cache/reset", {}, timeout=120)
+         except Exception as e:  # noqa: BLE001
+@@ -1008,10 +1054,38 @@ class ChainOps:
+             doc = None
+         if not (isinstance(doc, dict) and doc.get("enabled") is True and doc.get("status") == "cleared"):
+             raise ChainAbort(f"APC pool reset: the worker's answer is not cleared ({str(raw)[:200]})")
+-        rec = {"enabled": True, "status": "cleared", "at": utc_stamp()}
++        rec = {"enabled": True, "status": "cleared", "at": utc_stamp(), "in_flight_polls": polls,
++               "counters_after_reset": self.apc_counters("after the reset"), "log_offset": self._log_size(model, "after the reset")}
+         self.log(f"APC pool reset ({model}): cleared")
+         return rec
+ 
++    def apc_after_item(self, model, reset):
++        """M87 stage 3: close the item's APC bracket. The counters again, and the worker's `SABLE_APC request=<id> route=<r>
++        restored_tokens=<n>` lines in the log bytes [the reset's offset, now): only this item's requests (one item per
++        invocation, after the A4 gate and the reset). Route `live` (a chat continued in place) moves no counter, so the route
++        lines are the evidence for it. Unreadable counters or log abort the chain."""
++        after = self.apc_counters("after the item")
++        start = reset["log_offset"]
++        end = self._log_size(model, "after the item")
++        try:
++            data = self.read_log(self.apc_log_path(model), start, end) if end >= start else None
++        except OSError:
++            data = None
++        if data is None:
++            raise ChainAbort(f"APC bracket after the item: the worker log window [{start}, {end}) is unreadable (the log "
++                             "shrank or vanished); the chain aborts")
++        routes, restored = {}, 0
++        for m in ROUTE_LINE.finditer(data.decode("utf-8", "replace")):
++            routes[m.group(1)] = routes.get(m.group(1), 0) + 1
++            if m.group(1) in APC_RESTORING_ROUTES:
++                restored += int(m.group(2))
++        before = reset["counters_after_reset"]
++        rec = {"counters_after_item": after, "delta": {k: after[k] - before[k] for k in APC_COUNTERS},
++               "log_window": {"start": start, "end": end, "sha256": hashlib.sha256(data).hexdigest()},
++               "routes": dict(sorted(routes.items())), "route_restored_tokens": restored}
++        self.log(f"APC bracket ({model}): routes {rec['routes']} counters delta {rec['delta']}")
++        return rec
++
+     def _require_own_router(self):
+         """None when the sole :8000 listener IS the recorded router (pid + create_time); else the refusal reason."""
+         if self.router is None or not self.router.get("pid"):
+diff --git a/benchmark/bench/m87_s3_tg1.py b/benchmark/bench/m87_s3_tg1.py
+index c8d816a37..9c99e6a20 100644
+--- a/benchmark/bench/m87_s3_tg1.py
++++ b/benchmark/bench/m87_s3_tg1.py
+@@ -5,12 +5,17 @@
+       [--workdir <dir>]
+   python -m bench.m87_s3_tg1 check --root <out-root> --cache shipped|apc [--workdir <dir>]
+ 
+-`compare` refuses two arms whose identity differs in anything but the cache and the commits named on the command line, then
+-writes per session: the strict pass rate per arm, the paired difference (APC - shipped) with its interval
+-(`stats.paired_session_delta`, clustered by item), the C173 rule (`m76_rule.verdict`: PASS when the point is at least -5 pp and
+-the loss bound at most 10 pp; LOSS; else UNDECIDED), the runaway flags, tokens read and reused, wall time, the same-seed reload
+-control, and the messages whose whole visible input is equal in both arms, compared byte by byte. `check` is the dry check of
+-one arm (a smoke): what must hold in its records for a leg to count. Both read rows only through `bench.chain_rows`.
++`compare` refuses two arms of different shape (both run one item per probe invocation), an arm with any `check` problem, and
++arms whose identity differs in anything but the cache and the commits named on the command line, then writes per session: the
++strict pass rate per arm, the paired difference (APC - shipped) with its interval (`stats.paired_session_delta`, clustered by
++item), the C173 rule (`m76_rule.verdict`: PASS when the point is at least -5 pp and the loss bound at most 10 pp; LOSS; else
++UNDECIDED), the runaway flags, tokens read and reused, wall time, the same-seed reload control, and the requests whose whole
++visible input is equal in both arms, compared byte by byte. The verdict (`decide`) is the rule on s1 + s2 jointly with each
++session beside it (PASS only without a LOSS session; a smoke or a missing session / control is `diagnostic`); beside it the
++`certification` state is always `pending`, with what is open. `check` is the dry check of one arm (a smoke): what must hold in
++its records for a leg to count; on APC every item of two or more requests must show a restore from the pool in its bracket
++(the counters and the worker's route lines between the pool reset and the item's end). Both read rows only through
++`bench.chain_rows`; the registry diff of the two arms is recorded as not checked here.
+ rc 0 = written / passed; rc 2 + one stderr line `REFUSED: <reason>` (compare writes nothing; check lists every problem).
+ No absolute path, user or host name enters the record: out-roots are written relative to `$STACK_WORKDIR` or by name.
+ """
+@@ -35,12 +40,17 @@ TAX = ("budget_hit", "turn_cap", "exec_timeout")
+ EXACT_ALPHA = 0.05                           # the zero-discordance exact bound (C173), beside the 95 % two-sided interval
+ SUBMODULES = ("src/mlx-vlm", "src/mlx-serve")
+ MESSAGE_METHOD = (
+-    "per item, the `text` / `tool_use` events of the opencode events file grouped by part.messageID in first-appearance order "
+-    "(one assistant message = one request); output = the ordered parts (text, and tool name + JSON input), environment = the "
+-    "tool outputs. Message k's whole visible input is equal in both arms when every earlier message is equal in output and "
+-    "environment (the system prompt, task and frozen date are equal by the identity check) and, where the row's request_usage "
+-    "names the message, its prompt token count after rendering is equal. Reasoning is not exported, so it is not compared; the "
+-    "shipped template drops it from the history. Share = equal-input messages / sum over items of the larger message count.")
++    "per item, the requests are the verified export's assistant messages in order (one per request; recorded requests of "
++    "the row's request_usage the export lacks are appended with no output). Output = the ordered parts: reasoning text "
++    "(the export holds it), text, tool name + JSON input, and the finish; environment = per tool call its input and result "
++    "(status and output, or the error text of a failed call). Request k's whole visible input is equal in both arms when "
++    "every earlier request is equal in output and environment (the system prompt, task and frozen date are equal by the "
++    "identity check) and, where both rows' request_usage name it, its prompt token count after rendering is equal. Every "
++    "request stands in the denominator (per item the larger count; an item without a transcript in one arm counts the "
++    "other's); requests whose input could not be shown equal, or with no visible output, are listed with their reason. "
++    "Share = equal-input requests / all requests.")
++REGISTRY_DIFF = ("not checked by this tool: the two registry_sha256 are recorded; the designer keeps the diff of the two "
++                 "registries (it must be the two APC keys alone)")
+ TOKEN_METHOD = ("read = row traffic.input_tokens_incremental (the prompt tokens the server prefilled); prompt = the sum of the row's "
+                 "request_usage prompt tokens; reused = prompt - read")
+ PANEL = ("not computed here: no existing panel command takes chain out-roots; `bench.p426_panel` / `bench.m76_aa_panel` bind "
+@@ -73,8 +83,17 @@ def portable(path, workdir):
+     return p.name
+ 
+ 
++def _params(doc):
++    return ((doc.get("chain_config") or {}).get("schedule") or {}).get("params") or {}
++
++
+ def cache_of(doc):
+-    return (((doc.get("chain_config") or {}).get("schedule") or {}).get("params") or {}).get("cache", "shipped")
++    return _params(doc).get("cache", "shipped")
++
++
++def shape_of(doc):
++    """`one_item` when the chain ran one item per probe invocation (always on APC; on shipped by option), else `many`."""
++    return "one_item" if _params(doc).get("one_item_per_invocation") is True else "many"
+ 
+ 
+ def load_arm(root, role, workdir=None):
+@@ -136,43 +155,98 @@ def _evidence(row, kind, workdir, where):
+     return data
+ 
+ 
+-def first_request_reuse(row, workdir, where):
+-    """cache.read of the item's first assistant message (its first request), from the verified export; None when absent."""
++def _canon(x):
++    return json.dumps(x, sort_keys=True, ensure_ascii=False, separators=(",", ":"))
++
++
++def assistant_messages(doc, where):
++    """The export's assistant messages, one per request (`arm_opencode.request_classes`), in order, normalized to
++    dict(id, tokens, finish, parts): the opencode v2 shape the tg1 probe writes (`messages[]` with `type: assistant`,
++    `tokens`, `content[]` of `reasoning` / `text` / `tool` parts) and the older `info.role` / `parts[]` shape."""
++    if not isinstance(doc, dict) or not isinstance(doc.get("messages"), list):
++        raise Refused(f"{where}: the export has no messages list")
++    out = []
++    for m in doc["messages"]:
++        if not isinstance(m, dict):
++            continue
++        info = m.get("info") if isinstance(m.get("info"), dict) else None
++        if (info or {}).get("role") == "assistant":
++            out.append(dict(id=info.get("id"), tokens=info.get("tokens"), finish=info.get("finish"), parts=m.get("parts") or []))
++        elif m.get("type") == "assistant":
++            out.append(dict(id=m.get("id"), tokens=m.get("tokens"), finish=m.get("finish"), parts=m.get("content") or []))
++    return out
++
++
++def export_doc(row, workdir, where):
+     try:
+-        doc = json.loads(_evidence(row, "export", workdir, where))
++        return json.loads(_evidence(row, "export", workdir, where))
+     except ValueError:
+         raise Refused(f"{where}: the export is not JSON") from None
+-    for m in doc.get("messages") or []:
+-        info = m.get("info") or {}
+-        if info.get("role") == "assistant":
+-            read = ((info.get("tokens") or {}).get("cache") or {}).get("read")
+-            return read if isinstance(read, int) else None
+-    return None
++
++
++def first_request_reuse(row, workdir, where):
++    """cache.read of the item's first assistant message (its first request), from the verified export; None when absent."""
++    msgs = assistant_messages(export_doc(row, workdir, where), where)
++    if not msgs:
++        return None
++    read = ((msgs[0]["tokens"] or {}).get("cache") or {}).get("read") if isinstance(msgs[0]["tokens"], dict) else None
++    return read if isinstance(read, int) else None
++
++
++def request_count(row, workdir, where):
++    """The item's recorded requests: the export's assistant messages, or the row's request_usage when it names more."""
++    usage = row.get("request_usage") if isinstance(row.get("request_usage"), list) else []
++    return max(len(assistant_messages(export_doc(row, workdir, where), where)), len(usage))
++
++
++def _served(rec):
++    """(restored anything, what the bracket shows) of an APC invocation record's `apc_served` bracket."""
++    br = rec.get("apc_served")
++    if not isinstance(br, dict):
++        return False, "no APC bracket recorded (counters after the reset and after the item)"
++    delta, routes = br.get("delta") or {}, br.get("routes") or {}
++    restored = (any(isinstance(v, int) and v > 0 for v in delta.values())
++                or (isinstance(br.get("route_restored_tokens"), int) and br["route_restored_tokens"] > 0))
++    return restored, f"counters delta {delta}, routes {routes}, route restored_tokens {br.get('route_restored_tokens')}"
+ 
+ 
+ # ---------------------------------------------------------------- the arm's own facts (`check`, and both sides of `compare`)
+ def arm_problems(arm):
+     """What must hold in one arm's records for its leg to count (strict: a missing fact is a problem)."""
+     role, p = arm["role"], []
++    one = role == "apc" or shape_of(arm.get("doc") or {}) == "one_item"
+     for rec, man in arm["manifests"]:
+         rt = man.get("runtime") or {}
+         fp = rt.get("arm_identity") if isinstance(rt.get("arm_identity"), dict) else {}
+         p += [f"{Path(rec['file']).name}: {x}" for x in co.cache_fact_problems(role, rt.get("apc_enabled"), fp, strict=True)]
+         reset = rec.get("apc_pool_reset")
++        if one and len(rec["expected_slots"]) != 1:
++            p.append(f"{Path(rec['file']).name}: {len(rec['expected_slots'])} items in one invocation (the arm's shape is one "
++                     "item per invocation)")
+         if role == "apc":
+-            if len(rec["expected_slots"]) != 1:
+-                p.append(f"{Path(rec['file']).name}: {len(rec['expected_slots'])} items in one invocation (the APC arm runs "
+-                         "one item per invocation, the pool emptied before it)")
+             if not (isinstance(reset, dict) and reset.get("enabled") is True and reset.get("status") == "cleared"):
+                 p.append(f"{Path(rec['file']).name}: no recorded pool reset (cleared) before the invocation")
+-        elif reset is not None:
+-            p.append(f"{Path(rec['file']).name}: a shipped invocation records an APC pool reset")
++        elif reset is not None or rec.get("apc_served") is not None:
++            p.append(f"{Path(rec['file']).name}: a shipped invocation records an APC pool reset or bracket")
++    recs = {}
++    for rec, _ in arm["manifests"]:
++        recs.setdefault(rec.get("file"), rec)
+     for slot, scored in sorted(arm["table"].scored.items()):
+         if scored.source != "row":
+             continue
+-        read = first_request_reuse(scored.row, arm["workdir"], f"{role} {slot}")
++        where = f"{role} {slot}"
++        read = first_request_reuse(scored.row, arm["workdir"], where)
+         if read != 0:
+             p.append(f"{slot}: the item's first request reused {read!r} cached tokens (an item starts from no other state)")
++        if role != "apc":
++            continue
++        n = request_count(scored.row, arm["workdir"], where)
++        if n < 2:
++            continue                       # a single request starts cold on either cache: nothing to restore
++        rec = recs.get(getattr(scored, "file", None))
++        restored, shown = _served(rec) if rec is not None else (False, "no counted invocation record holds the row")
++        if not restored:
++            p.append(f"{slot}: not an APC item: {n} requests and nothing restored from the pool ({shown})")
+     return p
+ 
+ 
+@@ -263,8 +337,19 @@ def _verdict(result):
+     return dict(v.as_dict(), loss_bound_pp=round(100 * v.loss_bound, 3))
+ 
+ 
++def combine(joint, per_session):
++    """The tg1 verdict (spec D 3; designer, round 2): the C173 rule on the certifying sessions jointly (as in M76), and each
++    session by itself beside it. PASS only when the joint result is PASS and no session is LOSS; a joint PASS with a LOSS
++    session is UNDECIDED (and says why); a joint LOSS is LOSS; else the joint result."""
++    losing = sorted(s for s, v in per_session.items() if v == "LOSS")
++    if joint == "PASS" and losing:
++        return dict(verdict="UNDECIDED", why=f"the joint result is PASS but session(s) {losing} by itself is LOSS")
++    return dict(verdict=joint, why=f"the joint result is {joint}" + (f"; session(s) {losing} LOSS" if losing else ""))
++
++
+ def paired(b_map, a_map, sessions):
+-    """APC - shipped over items x sessions (`paired_session_delta`, items resampled with their session vectors)."""
++    """APC - shipped over items x sessions (`paired_session_delta`, items resampled with their session vectors). `c173` is
++    the rule on these sessions jointly; over two or more sessions `verdict` is `combine` of it with each session's own."""
+     from bench import stats
+     items = sorted(set.intersection(*[set(b_map[s]) for s in sessions] + [set(a_map[s]) for s in sessions]))
+     if not items:
+@@ -274,10 +359,58 @@ def paired(b_map, a_map, sessions):
+     res = stats.paired_session_delta(a, b, iters=10000, seed=426)       # a - b = APC - shipped
+     out = {k: res[k] for k in ("delta", "lo", "hi", "n_items", "n_sessions", "degenerate", "discordant_items",
+                                "discordance_upper")}
+-    out["verdict"] = _verdict(res)
++    out["c173"] = _verdict(res)
++    if len(sessions) == 1:
++        out["verdict"] = out["c173"]
++        return out
++    per = {s: paired(b_map, a_map, [s]) for s in sessions}
++    out["per_session"] = {s: None if r is None else {k: r[k] for k in ("delta", "lo", "hi", "n_items")} | dict(
++        verdict=r["c173"]["verdict"], loss_bound_pp=r["c173"]["loss_bound_pp"]) for s, r in per.items()}
++    out["verdict"] = dict(combine(out["c173"]["verdict"], {s: (r or {}).get("verdict") for s, r in out["per_session"].items()}),
++                          joint=out["c173"]["verdict"])
+     return out
+ 
+ 
++def decide(bm, am, *, smoke, sessions):
++    """The record's verdict: `paired` on the two certifying sessions jointly (each beside it), and `diagnostic`, never
++    PASS, for a smoke, a missing certifying session or a missing reload control."""
++    cert = [s for s in CERTIFYING if s in sessions]
++    diag = []
++    if smoke:
++        diag.append("a smoke")
++    missing = [s for s in CERTIFYING if s not in sessions]
++    if missing:
++        diag.append(f"certifying session(s) {missing} missing")
++    if "reload" not in sessions:
++        diag.append("the same-seed reload control is missing")
++    numbers = paired(bm, am, cert) if cert else None
++    if diag:
++        result, why = "diagnostic", "; ".join(diag)
++    elif numbers is None:
++        result, why = "diagnostic", "no item is paired in every certifying session"
++    else:
++        result, why = numbers["verdict"]["verdict"], numbers["verdict"]["why"]
++    return dict(result=result, why=why, certifying_sessions=cert, paired=numbers,
++                rule="C173 on s1 + s2 jointly (APC - shipped, items resampled with their session vectors, as in M76): PASS "
++                     "when point >= -5 pp and loss bound <= 10 pp; LOSS when the interval is below 0 and the point below "
++                     "-5 pp; else UNDECIDED. PASS only if no session by itself is LOSS (else UNDECIDED); a smoke, a missing "
++                     "certifying session or reload control is diagnostic")
++
++
++def certification(sessions):
++    """Beside the number: the state is always `pending` here; `open` lists every message that differs on equal input (by
++    session and item) and the two-judge panel. This tool never closes it."""
++    open_ = []
++    for s, rec in sorted(sessions.items()):
++        for it in rec["messages"]["items"]:
++            first = it.get("first_difference") or {}
++            if first.get("kind") == "generation":
++                open_.append(dict(kind="message_differs_on_equal_input", session=s, item=it["id"], k=first.get("k"),
++                                  byte=first.get("byte")))
++    open_.append(dict(kind="two_judge_panel", what=PANEL))
++    return dict(state="pending", open=open_)
++
++
+ def _flags(row):
+     flags = set(row.get("nonconv_flags") or [])
+     if row.get("nonconv_kind"):
+@@ -313,13 +446,52 @@ def describe(slots):
+ 
+ 
+ # ---------------------------------------------------------------- messages
++def _tool_result(state):
++    """What the agent saw of a finished tool call: its status and its output, or its error text (a failed call's error
++    is part of the next request's input)."""
++    return _canon({k: state[k] for k in ("status", "output", "content", "error") if k in state})
++
++
++def export_messages(doc, where):
++    """[(messageID, output parts, environment)] per request (assistant message) of an export. Output = the ordered parts:
++    reasoning text, text, tool name + JSON input (any other part by its type and text) and the message's finish; environment
++    = per tool call its name, input and result (`_tool_result`). Part ids and times are not compared (they differ per run)."""
++    out = []
++    for m in assistant_messages(doc, where):
++        gen, env = [], []
++        for part in m["parts"]:
++            if not isinstance(part, dict):
++                continue
++            kind = part.get("type")
++            if kind in ("reasoning", "text"):
++                gen.append([kind, part.get("text")])
++            elif kind == "tool":
++                state = part.get("state") if isinstance(part.get("state"), dict) else {}
++                name = part.get("name", part.get("tool"))
++                gen.append(["tool", name, _canon(state.get("input"))])
++                env.append([name, _canon(state.get("input")), _tool_result(state)])
++            else:
++                gen.append([str(kind), part.get("text")])
++        gen.append(["finish", m.get("finish")])
++        out.append((m["id"], gen, env))
++    return out
++
++
+ def ordered_messages(data, where):
+-    """[(messageID, output parts, environment)] of one events file, in first-appearance order (parts in file order)."""
++    """[(messageID, output parts, environment)] of one item: from an export (a JSON object with `messages`,
++    `export_messages`), else from an opencode events file (its `text` / `tool_use` events grouped by part.messageID in
++    first-appearance order; reasoning is not in the events)."""
+     from bench import p426_signals_divergence as D
+     try:
+         text = data.decode("utf-8")
+     except UnicodeDecodeError:
+-        raise Refused(f"{where}: events file is not UTF-8") from None
++        raise Refused(f"{where}: the file is not UTF-8") from None
++    try:
++        doc = json.loads(text)
++    except ValueError:
++        doc = None
++    if isinstance(doc, dict) and "messages" in doc:
++        return export_messages(doc, where)
+     order, msgs = [], {}
+     for n, line in enumerate(text.split("\n"), 1):
+         if not line.strip():
+@@ -348,7 +520,7 @@ def ordered_messages(data, where):
+             except Exception as exc:  # noqa: BLE001 -- the p426 helper raises its own refusal type
+                 raise Refused(str(exc)) from None
+             gen.append(["tool", part.get("tool"), D._input_json(state)])
+-            env.append([part.get("tool"), D._input_json(state), str(state.get("output"))])
++            env.append([part.get("tool"), D._input_json(state), _tool_result(state)])
+     return [(m, msgs[m][0], msgs[m][1]) for m in order]
+ 
+ 
+@@ -386,21 +558,60 @@ def compare_item(b_msgs, a_msgs, b_prompts, a_prompts):
+     return equal, identical, dict(k=min(len(b_msgs), len(a_msgs)), kind="cutoff", shipped=len(b_msgs), apc=len(a_msgs))
+ 
+ 
++WHY_AFTER = {"generation": "after a message whose output differs", "environment": "after a tool result that differs",
++             "prompt_tokens": "its rendered prompt token count differs", "cutoff": "the other arm made no such request"}
++
++
++def _unproven(first, total):
++    """[{from, to, why}] of the requests whose input could not be shown equal, from the item's first difference."""
++    kind, k = first["kind"], first["k"]
++    if kind == "identical":
++        return []
++    start = k if kind in ("prompt_tokens", "cutoff") else k + 1
++    return [dict(k_from=start, k_to=total - 1, why=WHY_AFTER[kind])] if start < total else []
++
++
++def _requests(row, workdir, where):
++    """The item's requests from its verified export; recorded requests (`request_usage`) the export lacks are appended
++    as requests with no visible output."""
++    msgs = export_messages(export_doc(row, workdir, where), where)
++    seen = {m[0] for m in msgs}
++    extra = [u[0] for u in row.get("request_usage") or [] if isinstance(u, list) and u and u[0] not in seen]
++    return msgs + [(rid, [], []) for rid in extra], len(extra)
++
++
+ def compare_messages(b_slots, a_slots, workdir, session):
+-    items, totals = [], dict(messages=0, equal_input=0, identical=0)
+-    for key in sorted(set(b_slots) & set(a_slots)):
+-        sb, sa = b_slots[key], a_slots[key]
+-        if sb.source != "row" or sa.source != "row":
+-            items.append(dict(id=key, kind="not_compared", why="a DNF has no transcript"))
++    """Per item: the requests (the export's assistant messages, every recorded request) of both arms compared in order.
++    Every request stands in the denominator (sum over items of the larger request count; an item without a transcript in
++    one arm counts the other arm's). Requests whose input could not be shown equal, and requests with no visible output,
++    are listed with their reason."""
++    items, totals = [], dict(messages=0, equal_input=0, identical=0, not_equal_input=0)
++    for key in sorted(set(b_slots) | set(a_slots)):
++        sb, sa = b_slots.get(key), a_slots.get(key)
++        have = {r: s for r, s in (("shipped", sb), ("apc", sa)) if s is not None and s.source == "row"}
++        if len(have) < 2:
++            got = {r: _requests(s.row, workdir, f"{r} {session} {key}")[0] for r, s in have.items()}
++            n = max((len(v) for v in got.values()), default=0)
++            missing = [r for r in ROLES if r not in have]
++            listed = [dict(k_from=0, k_to=n - 1, why=f"no transcript in the {' and '.join(missing)} arm (DNF)")] if n else []
++            totals["messages"] += n
++            totals["not_equal_input"] += n
++            items.append(dict(id=key, kind="not_compared", why=f"a DNF in the {' and '.join(missing)} arm", requests=n,
++                              listed=listed))
+             continue
+-        mb = ordered_messages(_evidence(sb.row, "events", workdir, f"shipped {session} {key}"), f"shipped {session} {key}")
+-        ma = ordered_messages(_evidence(sa.row, "events", workdir, f"apc {session} {key}"), f"apc {session} {key}")
++        (mb, xb), (ma, xa) = (_requests(sb.row, workdir, f"shipped {session} {key}"),
++                              _requests(sa.row, workdir, f"apc {session} {key}"))
+         eq, ident, first = compare_item(mb, ma, prompts_of(sb.row), prompts_of(sa.row))
+-        totals["messages"] += max(len(mb), len(ma))
++        n = max(len(mb), len(ma))
++        listed = _unproven(first, n)
++        silent = [k for k in range(n) if all(k >= len(m) or not [g for g in m[k][1] if g[0] != "finish"] for m in (mb, ma))]
++        listed += [dict(k_from=k, k_to=k, why="no visible output in either arm") for k in silent]
++        totals["messages"] += n
+         totals["equal_input"] += eq
+         totals["identical"] += ident
++        totals["not_equal_input"] += n - eq
+         items.append(dict(id=key, messages_shipped=len(mb), messages_apc=len(ma), equal_input=eq, identical=ident,
+-                          first_difference=first))
++                          first_difference=first, listed=listed, recorded_not_in_export=dict(shipped=xb, apc=xa)))
+     t = totals
+     return dict(t, share_equal_input=(t["equal_input"] / t["messages"]) if t["messages"] else None,
+                 equal_input_not_identical=t["equal_input"] - t["identical"],
+@@ -414,10 +625,14 @@ def compare(shipped_root, apc_root, *, stack=None, forks=None, workdir=None):
+     if Path(shipped_root).resolve() == Path(apc_root).resolve():
+         raise Refused("--shipped and --apc name the same out-root")
+     b, a = load_arm(shipped_root, "shipped", workdir), load_arm(apc_root, "apc", workdir)
++    shapes = {arm["role"]: shape_of(arm["doc"]) for arm in (b, a)}
++    if shapes["shipped"] != shapes["apc"]:
++        raise Refused(f"the arms ran in different shapes (shipped {shapes['shipped']}, apc {shapes['apc']}): run the shipped "
++                      "arm with --one-item-per-invocation")
+     for arm in (b, a):
+         bad = arm_problems(arm)
+         if bad:
+-            raise Refused(f"{arm['role']}: {bad[0]}" + (f" (+{len(bad) - 1} more)" if len(bad) > 1 else ""))
++            raise Refused(f"{arm['role']}: {len(bad)} problem(s): " + "; ".join(bad))
+     problems, allowed = identity_problems(identity(b), identity(a), stack=stack, forks=forks)
+     if problems:
+         raise Refused("the arms differ in more than the cache and the named commits: " + "; ".join(problems))
+@@ -436,7 +651,6 @@ def compare(shipped_root, apc_root, *, stack=None, forks=None, workdir=None):
+         sessions[s] = dict(role="control" if s == "reload" else "certifying" if s in CERTIFYING else "other",
+                            shipped=describe(bs[s]), apc=describe(as_[s]), paired=paired(bm, am, [s]),
+                            messages=compare_messages(bs[s], as_[s], workdir, s))
+-    cert = [s for s in CERTIFYING if s in bs]
+     control = {}
+     for role, m in (("shipped", bm), ("apc", am)):
+         if all(s in m for s in CONTROL):
+@@ -452,12 +666,13 @@ def compare(shipped_root, apc_root, *, stack=None, forks=None, workdir=None):
+         schema=SCHEMA, spec="docs/specs/s46-m87-s3-certify.md D 3",
+         shipped=dict(out_root=portable(shipped_root, wd), cache="shipped"), apc=dict(out_root=portable(apc_root, wd), cache="apc"),
+         models=sorted({k.split("::")[0] for s in bs for k in bs[s]}),
++        shape=shapes["apc"],
+         identity=dict(equal="every recorded identity field but the cache facts", allowed_differences=allowed,
+-                      registry_sha256=[(b["doc"].get("pinned") or {}).get("registry_sha256"),
+-                                       (a["doc"].get("pinned") or {}).get("registry_sha256")]),
+-        verdict=dict(sessions=cert, paired=paired(bm, am, cert) if cert else None,
+-                     rule="C173: PASS when point >= -5 pp and loss bound <= 10 pp; LOSS when the interval is below 0 and the "
+-                          "point below -5 pp; else UNDECIDED (APC - shipped, clustered by item)"),
++                      registry_sha256={r: (arm["doc"].get("pinned") or {}).get("registry_sha256")
++                                       for r, arm in (("shipped", b), ("apc", a))},
++                      registry_diff=REGISTRY_DIFF),
++        verdict=decide(bm, am, smoke=bool(b["doc"].get("smoke")), sessions=sorted(bs)),
++        certification=certification(sessions),
+         sessions=sessions, reload_control=control, message_method=MESSAGE_METHOD, panel=PANEL)
+ 
+ 
+@@ -511,7 +726,8 @@ def main(argv=None):
+         out.parent.mkdir(parents=True, exist_ok=True)
+         with open(out, "x") as f:
+             f.write(json.dumps(doc, indent=1, sort_keys=True) + "\n")
+-        print(f"written {out.name}: verdict {((doc['verdict']['paired'] or {}).get('verdict') or {}).get('verdict')}")
++        print(f"written {out.name}: verdict {doc['verdict']['result']} ({doc['verdict']['why']}); certification "
++              f"{doc['certification']['state']}, {len(doc['certification']['open'])} open")
+         return 0
+     except Refused as exc:
+         print(f"REFUSED: {exc}", file=sys.stderr)
+diff --git a/benchmark/bench/tests/test_m87_s3_tg1_cache.py b/benchmark/bench/tests/test_m87_s3_tg1_cache.py
+index 2c0b4c1fd..a6ba09f03 100644
+--- a/benchmark/bench/tests/test_m87_s3_tg1_cache.py
++++ b/benchmark/bench/tests/test_m87_s3_tg1_cache.py
+@@ -32,11 +32,24 @@ def _ops(tmp_path, cache, keys=None, env_source=None):
+                     create_time=lambda pid: 1234.5, killpg=lambda *a: None, registry=reg, cache=cache,
+                     env_source={"HOME": "/h", "APC_ENABLED": "0", "APC_BLOCK_SIZE": "64"} if env_source is None else env_source)
+     o._sh = sh
++    o.worker_metrics = lambda: _metrics()           # never the real worker port: every test sets its own metrics
+     return o
+ 
+ 
+-def _metrics(max_hot=2, gb=45, enabled=True):
+-    return {"server": {"apc": {"enabled": enabled, "serial": {"max_hot": max_hot, "memory_limit_bytes": int(gb * (1 << 30))}}}}
++def _metrics(max_hot=2, gb=45, enabled=True, in_flight=0, hits=0, restored=0):
++    return {"summary": {"in_flight": in_flight},
++            "server": {"apc": {"enabled": enabled, "exact_hits": hits, "restored_tokens": restored,
++                               "serial": {"max_hot": max_hot, "memory_limit_bytes": int(gb * (1 << 30))}}}}
++
++
++def _apc_ops_with_log(tmp_path):
++    o = _ops(tmp_path, "apc", KEYS)
++    _own_router_ops(o, tmp_path)
++    o.start_router()
++    log = o.apc_log_path(PICK1)
++    log.parent.mkdir(parents=True, exist_ok=True)
++    log.write_bytes(b"SABLE_APC request=gate1 route=live restored_tokens=900 prefill_tokens=10\n")   # the A4 gate's
++    return o, log
+ 
+ 
+ def test_the_apc_environment_is_the_stage_2_one_and_env_base_carries_exactly_it(tmp_path):
+@@ -105,9 +118,7 @@ def test_a_shipped_worker_with_an_apc_flag_is_refused(tmp_path):
+     (OSError("connection refused"), "transport"),
+ ])
+ def test_the_pool_reset_must_answer_cleared_and_a_transport_error_aborts(tmp_path, answer, frag):
+-    o = _ops(tmp_path, "apc", KEYS)
+-    _own_router_ops(o, tmp_path)
+-    o.start_router()
++    o, _ = _apc_ops_with_log(tmp_path)
+     sent = []
+ 
+     def post(path, body, timeout):
+@@ -160,3 +171,55 @@ def test_the_cli_keeps_the_caches_in_their_own_out_roots_and_refuses_apc_with_p4
+     with pytest.raises(SystemExit):
+         R.parse_args(base + ["--cache", "apc", "--p426"])
+     assert "--cache apc is for the plain tg1 chain" in capsys.readouterr().err
++
++
++def test_the_pool_is_emptied_only_after_the_worker_reports_nothing_in_flight(tmp_path):
++    """F3: a request of the previous item still queued would store into the emptied pool. Bounded wait, then abort."""
++    o, _ = _apc_ops_with_log(tmp_path)
++    sent, seen = [], iter([None, _metrics(in_flight=1), _metrics(in_flight=0), _metrics(hits=3, restored=500)])
++    o.worker_post = lambda path, body, timeout: sent.append(path) or b'{"enabled": true, "status": "cleared"}'
++    o.worker_metrics = lambda: next(seen)
++    r = o.apc_reset(PICK1)
++    assert sent == ["/v1/cache/reset"] and r["in_flight_polls"] == 3
++    assert r["counters_after_reset"] == {"exact_hits": 3, "restored_tokens": 500}
++    o.worker_metrics = lambda: _metrics(in_flight=1)                 # never idle: no reset is sent
++    sent.clear()
++    with pytest.raises(co.ChainAbort, match="in_flight=1"):
++        o.apc_reset(PICK1)
++    assert sent == []
++    o.worker_metrics = iter([_metrics()] + [None] * co.APC_METRICS_TRIES).__next__    # idle, then no counters
++    with pytest.raises(co.ChainAbort, match="exact_hits"):
++        o.apc_reset(PICK1)
++
++
++def test_the_item_bracket_reads_the_counters_and_only_the_route_lines_after_the_reset(tmp_path):
++    """F2 / Sol 13: the A4 gate's route line lies before the bracket; `live` moves no counter, so its line is the evidence."""
++    o, log = _apc_ops_with_log(tmp_path)
++    o.worker_post = lambda path, body, timeout: b'{"enabled": true, "status": "cleared"}'
++    o.worker_metrics = lambda: _metrics(hits=3, restored=500)
++    reset = o.apc_reset(PICK1)
++    with open(log, "ab") as f:
++        f.write(b"SABLE_APC request=r1 route=cold restored_tokens=0 prefill_tokens=4000\n"
++                b"INFO unrelated\nSABLE_APC request=r2 route=live restored_tokens=4100 prefill_tokens=300\n")
++    got = o.apc_after_item(PICK1, reset)
++    assert got["routes"] == {"cold": 1, "live": 1} and got["route_restored_tokens"] == 4100
++    assert got["delta"] == {"exact_hits": 0, "restored_tokens": 0} and got["log_window"]["start"] == reset["log_offset"]
++    log.write_bytes(b"")                                               # the log shrank (a new worker): never a short window
++    with pytest.raises(co.ChainAbort, match="unreadable"):
++        o.apc_after_item(PICK1, reset)
++    log.unlink()
++    with pytest.raises(co.ChainAbort, match="worker log"):
++        o.apc_reset(PICK1)
++
++
++def test_the_shipped_arm_can_run_in_the_apc_arms_shape_and_is_unchanged_without_the_option(tmp_path, capsys):
++    from bench.tests.test_c147_chain_runner import R
++    base = ["chain", "s1", "--probe-code-sha", "9" * 64, "--models", PICK1, "--predictor", "mtp"]
++    plain, one = R.parse_args(base), R.parse_args(base + ["--one-item-per-invocation"])
++    assert not hasattr(plain, "one_item_per_invocation")
++    assert "one_item_per_invocation" not in R.tg1_config(plain).schedule["params"]
++    assert R.tg1_config(one).schedule["params"]["one_item_per_invocation"] is True
++    assert R.tg1_config(R.parse_args(base + ["--cache", "apc"])).schedule["params"]["one_item_per_invocation"] is True
++    with pytest.raises(SystemExit):
++        R.parse_args(base + ["--one-item-per-invocation", "--p426"])
++    assert "--one-item-per-invocation is for the plain tg1 chain" in capsys.readouterr().err
+diff --git a/benchmark/bench/tests/test_m87_s3_tg1_compare.py b/benchmark/bench/tests/test_m87_s3_tg1_compare.py
+index d723fa228..a5a146d67 100644
+--- a/benchmark/bench/tests/test_m87_s3_tg1_compare.py
++++ b/benchmark/bench/tests/test_m87_s3_tg1_compare.py
+@@ -1,8 +1,12 @@
+ """M87 stage 3 D 3, end to end on the fake probe: a shipped and an APC tg1 smoke chain (`--cache`), then `bench.m87_s3_tg1`
+ `check` and `compare` on their out-roots; plus the message comparison and the identity refusal on synthetic inputs."""
++import hashlib
+ import json
++import shutil
+ import sys
+ import time
++from pathlib import Path
++import types
+ 
+ import pytest
+ import yaml
+@@ -13,13 +17,29 @@ from bench.tests import test_c147_chain_runner as H
+ PICK1 = H.PICK1
+ KEYS = {"apc_max_hot": 2, "apc_memory_limit_gb": 45}
+ FLAGS = {"--apc-max-hot": "2", "--apc-memory-limit-gb": "45"}
+-EXPORT = json.dumps({"messages": [{"info": {"role": "assistant", "tokens": {"input": 7, "cache": {"read": 0}}}}]})
++# the opencode v2 export shape the tg1 probe writes (tests/fixtures/p586/export.json): two requests, the first cold
++EXPORT = json.dumps({"messages": [
++    {"type": "user", "id": "u1", "text": "task"},
++    {"type": "assistant", "id": "m1", "finish": "tool-calls", "tokens": {"input": 7, "cache": {"read": 0}},
++     "content": [{"type": "reasoning", "text": "read it first"},
++                 {"type": "tool", "id": "c1", "name": "read", "state": {"status": "completed", "input": {"path": "a.py"},
++                                                                         "content": [{"type": "text", "text": "x = 1"}]}}]},
++    {"type": "assistant", "id": "m2", "finish": "stop", "tokens": {"input": 3, "cache": {"read": 7}},
++     "content": [{"type": "text", "text": "done."}]}]})
++LIVE = {"routes": {"cold": 1, "live": 1}, "delta": {"exact_hits": 0, "restored_tokens": 0}, "route_restored_tokens": 7}
+ 
+ 
+ class ApcFakeOps(H.FakeOps):
++    served = LIVE
++
+     def apc_reset(self, model):
+         self._c("apc_reset", model)
+-        return {"enabled": True, "status": "cleared", "at": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())}
++        return {"enabled": True, "status": "cleared", "at": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
++                "in_flight_polls": 1, "counters_after_reset": {"exact_hits": 0, "restored_tokens": 0}, "log_offset": 0}
++
++    def apc_after_item(self, model, reset):
++        self._c("apc_after_item", model)
++        return dict(self.served, counters_after_item={"exact_hits": 0, "restored_tokens": 0})
+ 
+ 
+ def _facts(cache, stack):
+@@ -29,7 +49,7 @@ def _facts(cache, stack):
+     return {"runtime.apc_enabled": "1" if on else "0", "runtime.arm_identity": fp, "git.stack_head": stack}
+ 
+ 
+-def _arm(tmp_path, cache, out, *, facts=True, stack="a" * 40):
++def _arm(tmp_path, cache, out, *, facts=True, stack="a" * 40, one_item=True):
+     ops = (ApcFakeOps if cache == "apc" else H.FakeOps)(tmp_path)
+     reg = tmp_path / f"registry-{cache}.yaml"
+     doc = yaml.safe_load(H.pinned_off_registry().read_text())
+@@ -40,11 +60,21 @@ def _arm(tmp_path, cache, out, *, facts=True, stack="a" * 40):
+     env = dict(wd=tmp_path, ops=ops, uni=tmp_path / "universe.json", lines=[], out=tmp_path / out)
+     extra = {"FAKE_EXPORT_DOC": EXPORT, "FAKE_MANIFEST_OVERRIDE": json.dumps(_facts(cache, stack) if facts else {})}
+     argv = ["chain", "s1", "reload", "--smoke", "--probe-code-sha", "9" * 64, "--models", PICK1, "--cache", cache]
++    if one_item and cache == "shipped":
++        argv.append("--one-item-per-invocation")
+     rc = H.run(env, argv, extra_env=extra, registry=reg, timeout=50)
+     return rc, env
+ 
+ 
+-def test_two_smoke_arms_check_and_compare_and_the_tool_says_no(tmp_path, monkeypatch):
++def _edited_copy(src, dst, edit):
++    shutil.copytree(src, dst)
++    doc = json.loads((dst / "chain.json").read_text())
++    edit(doc)
++    (dst / "chain.json").write_text(json.dumps(doc))
++    return dst
++
++
++def test_two_smoke_arms_check_and_compare_and_the_tool_says_no(tmp_path, monkeypatch, capsys):
+     monkeypatch.setenv("STACK_WORKDIR", str(tmp_path))
+     (tmp_path / "universe.json").write_text(json.dumps({"items": {**{f"python/p{i}": {} for i in range(1, 4)},
+                                                                   **{f"go/g{i}": {} for i in range(1, 4)}}}))
+@@ -54,14 +84,20 @@ def test_two_smoke_arms_check_and_compare_and_the_tool_says_no(tmp_path, monkeyp
+     assert rc == 0, apc["lines"][-5:]
+     chain = json.loads((apc["out"] / "chain.json").read_text())
+     assert chain["chain_config"]["schedule"]["params"]["cache"] == "apc"
+-    assert "cache" not in json.loads((ship["out"] / "chain.json").read_text())["chain_config"]["schedule"]["params"]
++    sdoc = json.loads((ship["out"] / "chain.json").read_text())
++    assert "cache" not in sdoc["chain_config"]["schedule"]["params"]
+     invs = chain["progress"]["invocations"]
+-    # one item per invocation, the pool emptied before each (and so after the A4 gate)
+-    assert len(invs) == 5 and all(len(r["expected_slots"]) == 1 and r["apc_pool_reset"]["status"] == "cleared" for r in invs)
+-    calls = [c[0] for c in apc["ops"].calls if c[0] in ("a4_gate", "apc_reset")]
+-    assert calls.count("apc_reset") == 5 and calls.index("a4_gate") < calls.index("apc_reset")
+-    assert not [c for c in ship["ops"].calls if c[0] == "apc_reset"]
+-    assert all("apc_pool_reset" not in r for r in json.loads((ship["out"] / "chain.json").read_text())["progress"]["invocations"])
++    # one item per invocation, the pool emptied before each (and so after the A4 gate), the bracket closed after each
++    assert len(invs) == 5 and all(len(r["expected_slots"]) == 1 and r["apc_pool_reset"]["status"] == "cleared"
++                                  and r["apc_served"]["routes"] == LIVE["routes"] for r in invs)
++    calls = [c[0] for c in apc["ops"].calls if c[0] in ("a4_gate", "apc_reset", "apc_after_item")]
++    assert calls.count("apc_reset") == calls.count("apc_after_item") == 5 and calls.index("a4_gate") < calls.index("apc_reset")
++    assert calls[calls.index("apc_reset"):][:2] == ["apc_reset", "apc_after_item"]
++    assert not [c for c in ship["ops"].calls if c[0] in ("apc_reset", "apc_after_item")]
++    # the shipped arm in the same shape: one item per invocation, nothing of APC recorded
++    assert len(sdoc["progress"]["invocations"]) == 5 and all(
++        len(r["expected_slots"]) == 1 and "apc_pool_reset" not in r and "apc_served" not in r
++        for r in sdoc["progress"]["invocations"])
+ 
+     assert M.main(["check", "--root", str(ship["out"]), "--cache", "shipped", "--workdir", str(tmp_path)]) == 0
+     assert M.main(["check", "--root", str(apc["out"]), "--cache", "apc", "--workdir", str(tmp_path)]) == 0
+@@ -72,16 +108,42 @@ def test_two_smoke_arms_check_and_compare_and_the_tool_says_no(tmp_path, monkeyp
+         M.compare(ship["out"], apc["out"], workdir=tmp_path)
+     assert M.main(["compare", "--shipped", str(ship["out"]), "--apc", str(apc["out"]), "--out", str(out),
+                    "--stack-commit", "aaaaaaa:bbbbbbb", "--workdir", str(tmp_path)]) == 0
+-    doc = json.loads(out.read_text())
+-    assert str(tmp_path) not in out.read_text()
+-    assert doc["shipped"]["out_root"] == "$STACK_WORKDIR/tg1-shipped"
+-    assert doc["verdict"]["sessions"] == ["s1"] and doc["verdict"]["paired"]["delta"] == 0
+-    assert doc["verdict"]["paired"]["verdict"]["verdict"] == "UNDECIDED"     # 4 items: loss not ruled out above 10 pp
++    text = out.read_text()
++    doc = json.loads(text)
++    assert str(tmp_path) not in text and "certified" not in text.lower()
++    assert doc["shipped"]["out_root"] == "$STACK_WORKDIR/tg1-shipped" and doc["shape"] == "one_item"
++    v = doc["verdict"]
++    assert v["result"] == "diagnostic" and "a smoke" in v["why"] and "['s2']" in v["why"]      # never PASS on a smoke
++    assert v["certifying_sessions"] == ["s1"] and v["paired"]["delta"] == 0
++    assert doc["certification"]["state"] == "pending" and doc["certification"]["open"][-1]["kind"] == "two_judge_panel"
++    assert set(doc["identity"]["registry_sha256"]) == {"shipped", "apc"}
++    assert doc["identity"]["registry_diff"].startswith("not checked by this tool")
+     assert doc["sessions"]["reload"]["role"] == "control" and doc["reload_control"]["apc"]["n_items"] == 1
+     assert doc["sessions"]["s1"]["shipped"]["strict_rate"] == doc["sessions"]["s1"]["apc"]["strict_rate"] == 1.0
++    msgs = doc["sessions"]["s1"]["messages"]
++    assert (msgs["messages"], msgs["equal_input"], msgs["identical"], msgs["share_equal_input"]) == (8, 8, 8, 1.0)
+     assert M.main(["compare", "--shipped", str(ship["out"]), "--apc", str(apc["out"]), "--out", str(out),
+                    "--stack-commit", "aaaaaaa:bbbbbbb"]) == 2                 # never overwritten
+ 
++    # Sol 12: arms of different shape are refused (a shipped chain as today: many items per invocation)
++    many = _edited_copy(ship["out"], tmp_path / "tg1-shipped-many",
++                        lambda d: d["chain_config"]["schedule"]["params"].pop("one_item_per_invocation"))
++    with pytest.raises(M.Refused, match="different shapes"):
++        M.compare(many, apc["out"], stack=("aaaaaaa", "bbbbbbb"), workdir=tmp_path)
++
++    # F2 / Sol 13: an APC item of two requests that restored nothing from the pool is not an APC item; both tools name it
++    def cold(d):
++        rec = d["progress"]["invocations"][0]
++        rec["apc_served"].update(routes={"cold": 2}, route_restored_tokens=0)
++        return rec
++    bypass = _edited_copy(apc["out"], tmp_path / "tg1-apc-cold", cold)
++    slot = json.loads((bypass / "chain.json").read_text())["progress"]["invocations"][0]["expected_slots"][0]
++    capsys.readouterr()
++    assert M.main(["check", "--root", str(bypass), "--cache", "apc", "--workdir", str(tmp_path)]) == 2
++    assert f"PROBLEM {slot}: not an APC item: 2 requests" in capsys.readouterr().out
++    with pytest.raises(M.Refused, match=f"{slot}: not an APC item"):
++        M.compare(ship["out"], bypass, stack=("aaaaaaa", "bbbbbbb"), workdir=tmp_path)
++
+     # two caches never share an out-root: the APC chain refuses the shipped arm's record
+     rc, _ = _arm(tmp_path, "apc", "tg1-shipped", stack="b" * 40)
+     assert rc == 2
+@@ -129,6 +191,81 @@ def test_the_paired_difference_is_apc_minus_shipped_under_the_c173_rule():
+     assert same["delta"] == 0 and same["verdict"]["verdict"] == "PASS"                  # 40 concordant items: bound < 10 pp
+ 
+ 
++def test_the_verdict_is_pass_only_on_a_full_run_without_a_losing_session():
++    """F1 / GLM T6 / Sol 15: joint C173 with each session beside it; a joint PASS beside a LOSS session is UNDECIDED; a
++    smoke, a missing certifying session or reload control is diagnostic."""
++    items = [f"m::python/p{i}" for i in range(80)]
++    ship = {"s1": {i: 1 for i in items}, "s2": {i: int(n >= 8) for n, i in enumerate(items)}, "reload": {i: 1 for i in items}}
++    apc = {"s1": {i: int(n >= 8) for n, i in enumerate(items)}, "s2": {i: 1 for i in items}, "reload": {i: 1 for i in items}}
++    full = ["reload", "s1", "s2"]
++    v = M.decide(ship, apc, smoke=False, sessions=full)
++    assert v["paired"]["c173"]["verdict"] == "PASS" and v["paired"]["per_session"]["s1"]["verdict"] == "LOSS"
++    assert v["result"] == "UNDECIDED" and "['s1']" in v["why"]
++    assert M.decide(ship, ship, smoke=False, sessions=full)["result"] == "PASS"
++    for kw, why in ((dict(smoke=True, sessions=full), "a smoke"), (dict(smoke=False, sessions=["reload", "s1"]), "['s2']"),
++                    (dict(smoke=False, sessions=["s1", "s2"]), "reload control")):
++        got = M.decide(ship, ship, **kw)
++        assert got["result"] == "diagnostic" and why in got["why"]
++    differs = {"messages": {"items": [{"id": "m::python/p1", "first_difference": {"kind": "generation", "k": 3, "byte": 9}},
++                                      {"id": "m::python/p2", "first_difference": {"kind": "identical", "k": None}}]}}
++    c = M.certification({"s1": differs})
++    assert c["state"] == "pending" and [o["kind"] for o in c["open"]] == ["message_differs_on_equal_input", "two_judge_panel"]
++    assert c["open"][0]["item"] == "m::python/p1" and c["open"][0]["k"] == 3
++
++
++def _slot(tmp_path, name, export, usage=None, source="row"):
++    data = json.dumps(export).encode()
++    f = tmp_path / f"{name}.json"
++    f.write_bytes(data)
++    row = {"transcript_path": str(f), "evidence_sha256": {"export": hashlib.sha256(data).hexdigest()},
++           "request_usage": usage or []}
++    return types.SimpleNamespace(source=source, row=row, strict_fail=False)
++
++
++def _asst(mid, *content, finish="tool-calls"):
++    return {"type": "assistant", "id": mid, "finish": finish, "tokens": {"cache": {"read": 0}}, "content": list(content)}
++
++
++def _tool(error=None, output="ok"):
++    state = {"status": "error", "input": {"cmd": "go test"}, "error": error} if error else {
++        "status": "completed", "input": {"cmd": "go test"}, "content": [{"type": "text", "text": output}]}
++    return {"type": "tool", "id": "x", "name": "bash", "state": state}
++
++
++def test_messages_hold_reasoning_and_tool_errors_and_every_request_stands_in_the_denominator(tmp_path):
++    """Sol 14 / F5: the real export (P586 fixture, a tg1 item) holds reasoning; a failed tool's error text is compared;
++    a request with no visible output and the requests of an item missing in one arm stay in the denominator, listed."""
++    real = (Path(H.__file__).parent / "fixtures/p586/export.json").read_bytes()
++    reqs = M.ordered_messages(real, "p586")
++    assert len(reqs) == 3 and reqs[0][1][0][0] == "reasoning" and reqs[0][1][0][1].startswith("Let's start")
++    assert M.first_request_reuse(_slot(tmp_path, "real", json.loads(real)).row, None, "p586") == 0
++    # two equal-length error texts used to compare equal (both `None`)
++    e1 = {"messages": [_asst("m1", _tool(error="exit 1: FAIL a")), _asst("m2", {"type": "text", "text": "fix"})]}
++    e2 = {"messages": [_asst("n1", _tool(error="exit 1: FAIL b")), _asst("n2", {"type": "text", "text": "fix"})]}
++    eq, ident, first = M.compare_item(M.export_messages(e1, "a"), M.export_messages(e2, "b"), {}, {})
++    assert (eq, ident, first["kind"], first["k"]) == (1, 1, "environment", 0)
++    ev = [M.ordered_messages(_error_events(err), "e") for err in ("exit 1: FAIL a", "exit 1: FAIL b")]
++    assert M.compare_item(ev[0], ev[1], {}, {})[2]["kind"] == "environment"
++    # the export lacks a recorded request (killed before it was exported); an item is a DNF in the APC arm
++    silent = {"messages": [_asst("m1", _tool()), _asst("m2", finish="error")]}
++    ship = {"m::go/a": _slot(tmp_path, "sa", silent, usage=[["m1", 5, 100, 1], ["m2", 0, 120, 1], ["m3", 0, 130, 1]]),
++            "m::go/b": _slot(tmp_path, "sb", silent)}
++    apc = {"m::go/a": _slot(tmp_path, "aa", silent, usage=[["m1", 5, 100, 1], ["m2", 0, 120, 1], ["m3", 0, 130, 1]]),
++           "m::go/b": types.SimpleNamespace(source="dnf", row=None, strict_fail=True)}
++    out = M.compare_messages(ship, apc, None, "s1")
++    a, b = out["items"]
++    assert (out["messages"], out["equal_input"], out["not_equal_input"]) == (5, 3, 2)
++    assert {"k_from": 1, "k_to": 1, "why": "no visible output in either arm"} in a["listed"]
++    assert a["recorded_not_in_export"] == {"shipped": 1, "apc": 1}
++    assert b["kind"] == "not_compared" and b["requests"] == 2 and "apc arm" in b["listed"][0]["why"]
++
++
++def _error_events(error):
++    line = {"type": "tool_use", "part": {"messageID": "m1", "tool": "bash", "state": {
++        "status": "error", "input": {"cmd": "go test"}, "error": error}}}
++    return (json.dumps(line) + "\n").encode()
++
++
+ def test_identity_refuses_any_difference_but_the_cache_and_named_commits():
+     base = dict(chain_config={"x": 1}, predictor="mtp", mode="chain", smoke=False, lifecycle={}, campaign_core=None,
+                 frozen_prompt_date="Mon Jan 05 2026", policy_sha256="c" * 64, pinned={}, runtime={"g": 1},
+diff --git a/benchmark/chains/c147/run_tg1_chain.py b/benchmark/chains/c147/run_tg1_chain.py
+index 6072b254d..78845bafa 100644
+--- a/benchmark/chains/c147/run_tg1_chain.py
++++ b/benchmark/chains/c147/run_tg1_chain.py
+@@ -11,6 +11,7 @@
+                                              entries carry `apc_max_hot` / `apc_memory_limit_gb`, one item per invocation
+                                              with the worker's APC pool emptied before it; own out-root family `<base>-apc`
+                                              (default `--cache shipped`: as before; refuses the APC environment and keys)
++  run_tg1_chain.py chain ... --one-item-per-invocation   M87 stage 3 D 3: a shipped arm in the APC arm's shape
+ 
+ C221 (every mode): `--models` is REQUIRED (each a `models:` entry of the served registry; s1 runs them in the given order, s2
+ reversed, reload the first); the worktree's committed `main_models.yaml` is served verbatim (no overlay is generated; a
+@@ -102,6 +103,8 @@ def tg1_config(a):
+     apc = cache_of(a) == "apc"
+     if apc:
+         params["cache"] = "apc"            # M87 stage 3: recorded only on an APC chain (a shipped config's bytes are unchanged)
++    if apc or getattr(a, "one_item_per_invocation", False):
++        params["one_item_per_invocation"] = True     # M87 stage 3: the comparison's shape (always on APC; shipped by option)
+     return rc.ChainConfig(
+         config_id=rc.P426_CONFIG_ID if p426 else "tg1",
+         arms=(rc.ArmBinding(arm="oc", probe=probe_entry(a), label=SCAFFOLD, arm_spec="oc",
+@@ -340,9 +343,14 @@ def parse_args(argv):
+                     help="M87 stage 3 D 3: apc = the APC environment on router and worker, both APC keys on the served entries, "
+                          "one item per invocation after an APC pool reset, out-root family <base>-apc; shipped (the default) = "
+                          "as before. Absent from the parsed arguments unless given, so a shipped chain's facts are unchanged")
++    ap.add_argument("--one-item-per-invocation", action="store_true", default=argparse.SUPPRESS,
++                    help="M87 stage 3 D 3: the shipped arm runs one item per probe invocation, the shape --cache apc always "
++                         "has (recorded in the chain's parameters); absent from the parsed arguments unless given")
+     a = ap.parse_args(argv)
+     if cache_of(a) == "apc" and a.p426:
+         ap.error("--cache apc is for the plain tg1 chain (the P426 receipts and pair gates assume the shipped cache)")
++    if getattr(a, "one_item_per_invocation", False) and a.p426:
++        ap.error("--one-item-per-invocation is for the plain tg1 chain (P426 has its own invocation shapes)")
+     if (a.lever == "kv") != (a.kv_arm is not None):
+         ap.error("--lever kv and --kv-arm go together")
+     if a.kv_arm is not None and not (a.p426 and a.predictor == "mtp"):
