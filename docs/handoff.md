@@ -3,13 +3,13 @@
 THE one handoff. Read this, then `docs/PLAN.md` row **M87**, then `docs/open-questions.md` top entries (newest first, down to
 C506). Model names: FULL registry names. Review rounds: 3 per artifact, then the open findings go to the operator AS A TABLE
 (one row per finding, rec + counterpoint). A finding that relaxes a requirement goes to the operator, never inside a lead call.
-In-session ids never enter records (C445); designer lead calls use `L<n>`. Decisions: next **C512**; lead calls next **L93**.
+In-session ids never enter records (C445); designer lead calls use `L<n>`. Decisions: next **C512**; lead calls next **L96**.
 Standing authority C394 / C398 / C400 / C401 / C403: practical quality, decide within authority as recorded lead calls, every
 push needs its own word (asked in that turn), and so does a stack bump on `main`.
 
 **Before any gate** (session 45 lost two fork gates, session 44 three runs):
 - `git push --dry-run origin <sha>:refs/heads/main` must refuse only for the missing receipt.
-- Fork: run its formatting hooks on every changed file (`uvx pre-commit run --files ...`, twice: the second must pass); session 46 lost a fork gate to two unformatted test files.
+- Fork, at the exact commit and with the library installed in the test environment: `uvx pre-commit run --all-files`; all nine audits of `dev/ci.py`; `pytest --collect-only mlx_vlm/tests` in ONE run. Session 46 lost three fork gates to unformatted files, an outdated pin of `test_server.py` in `.fork-marker-allowlist`, and two test files with the same name.
 - Fork: run the guards the stage's own tests leave out (`test_dropped_upstream_guards.py`), and the stage's tests BEFORE other server tests in one process (a test that replaces a module's class and never restores it shows only so). Every new skip must be in `benchmark/gate/mlx-vlm.skips.txt`, and a removed test must leave it; that file is part of the policy, so the gate runs FROM a checkout that holds the change.
 - Stack: `bench.stack_lanes status` ends `stale=0 shared=current`; run the session's new stack tests and those that read the fork against the new pin; Docker up; do not cross local midnight (`test_p364_datefreeze`). 2 h 18 min; the fork gate 1 h 16 min.
 - A side checkout needs `mlx-vlm` and `mlx-serve` beside it (links do).
@@ -31,13 +31,13 @@ start_new_session=True)`), never `nohup … &` (L63). A resumed session must run
 | 5 | Multi-user: tenants, isolation | |
 | 6 | Retire the legacy cache | |
 
-Side queue: record the macOS version in the provenance and refuse a capacity run on a busy idle GPU (L81), C458 test timers, the L40 naming-parser hardening, instrument hardening (L47 / L49), a snapshot-completeness guard (L56), capture every agentic request body at server ingress in future runs
+Side queue: record the macOS version in the provenance and refuse a capacity run on a busy idle GPU (L81), C458's second half (its modules back to the parallel lane), the power mode in the provenance (L95), the L40 naming-parser hardening, instrument hardening (L47 / L49), a snapshot-completeness guard (L56), capture every agentic request body at server ingress in future runs
 (L64), the criterion-2 driver's `literal_token_index` mislabel (L65 residual), a sorted `run`-time readout (L65 residual), the `mlx-vlm` folder `tests_cpu` (102 of its 137 tests fail on the shipped
 `main` too, mostly names its hand-made modules lack; no gate runs it: repair or retire it).
 
 ## Session 46 so far (M87 stage 3; each result has a README under `benchmark/results/m87/s3/`)
 
-Parts A to D 2 ran on `mlx-vlm` `229a6ea9`; the runs in front of D 3 and tg1 ran on `334da343` (L91: only APC's memory estimate changed), and the library is now `9df0f493` (L94: the estimate once more, for two models; the first pick's charges are the same throughout). Branch `m87/s3-join`, local: fork folder and `$STACK_WORKDIR/m87s3/impl`. Any later change repeats what it can affect.
+Parts A to D 2 ran on `mlx-vlm` `229a6ea9`; the runs in front of D 3 and tg1 ran on `334da343` (L91: only APC's memory estimate changed), and the library is now `edd858cf` (L94: the estimate once more, for two models; the first pick's charges are the same throughout). Branch `m87/s3-join`, local: fork folder and `$STACK_WORKDIR/m87s3/impl`. Any later change repeats what it can affect.
 
 | Step | State |
 |---|---|
@@ -48,11 +48,14 @@ Parts A to D 2 ran on `mlx-vlm` `229a6ea9`; the runs in front of D 3 and tg1 ran
 | D 2: continued chats, five models | DONE: PASS on `Qwen3.8-27B-Fable-Distill-OptiQ-4.5bpw-mixed` (45), `Ornith-1.0-35B-mlx-uniform-4bit` (45 and 42) and `Qwen3.8-27B-mlx-uniform-4bit` (42); the other two had one VOID row each, both filled by supplements (L93; `continued/`) |
 | A 4: APC off, six models answer as before | DONE, all six identical, and one request alone on `/v1/completions` as well (`identity-off/`) |
 | D 3: tg1, shipped cache and APC | DONE, **PASS**: 43 of 43 in both sessions on both caches, all 449 comparable messages identical, the panel a wash (`tg1/`); tg2 is not needed |
-| **L94: the estimate repaired; continued chats and the 255K peak again on two models** | **◀ RUNNING:** `m87s3/L94/run44.sh`, about 3.5 h; log `L94/status`, ends `L94END`; verdicts `parity-*.json`, `restores-*.json`, `peak-*.json` there |
-| Fork gate, stack gate, README, records, the operator's word on the bump | to do |
+| L94: the estimate repaired; two models again | DONE: PASS, and VOID only on the known picture turn; peaks 34.1 and 33.5 GB (`continued/`, `peaks/`) |
+| L95: why long prompts read slower | DONE: the machine's power, not the cache (`power/`); High Power mode is on since 2026-12-28 local |
+| Fork gate | DONE, PASS on `edd858cf` (`9df0f493` plus test and tool files) |
+| **Stack gate** | **◀** FAILED on `f58db9282` on one flaky chain test, fixed (C458); it runs again in the night of 2026-12-29 local, then the weekly serial reference of the same commit: `m87s3/gates/night.sh`, log `gates/status`, ends `NIGHTDONE` |
+| The operator's word: fork push, stack bump on `main`, stack push | to do |
 
 - Raw transcripts of tg1 (`m87s3/tg1-{shipped,apc}-long`) and the stage's raw logs are not on `evidence` yet; after that, `bench.opencode_snapshots --apply`.
-- The slower 240K prompts (735 to 780 s on both caches, 688 s on 26 December) are not explained; the two plain TurboQuant models also read 255K at 116 to 118 tokens/s against 128 to 130 in October and November (`peaks/`).
+- Speeds of this stage were taken in Automatic power mode (L95).
 
 ## State
 
@@ -67,7 +70,7 @@ Parts A to D 2 ran on `mlx-vlm` `229a6ea9`; the runs in front of D 3 and tg1 ran
    baseline (C360) and `bench.stack_lanes status`.
 1. Finish the table above, in its order. The limit holds at the worker's real peak (`peaks/`). Still open: the total of the whole stack against about 48 GB at its peak (C511): the router takes 0.06 GB, the title model peaked at 3.5 GB, the container runtime took 0.9 GB with no container running (highest 2.7); OpenWebUI is not measured. Measure it before the end of the stage. `m87s3/C42/ledger.py` logs every process of the stack to `ledger.jsonl`; stop it at the end.
    Fast parallel decoding: after stage 5 (L85).
-2. The weekly serial reference is due about 2026-12-29: last run 2026-12-22 (L68). About 4.6 h, quiet box, not across local midnight.
+2. The weekly serial reference is due about 2026-12-29 and runs after the stack gate (`gates/night.sh`): last run 2026-12-22 (L68). About 4.6 h, quiet box, not across local midnight.
 3. Upgrade the fork's `.venv` to `transformers` 5.15.0 or later (its tests need it).
 4. The side queue above fills idle GPU and review time.
 
