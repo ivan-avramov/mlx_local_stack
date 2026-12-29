@@ -190,7 +190,7 @@ uv run python -u -m mlx_vlm.server \
   --port $TASK_MODEL_PORT \
   --log-level $TASK_MODEL_LOG_LEVEL \
   --log-file $TASK_MODEL_LOG_FILE \
-  --quantized-kv-start 0 &>$TASK_MODEL_LOG_FILE0 &
+  ${TASK_MODEL_CAPS:-} --quantized-kv-start 0 &>$TASK_MODEL_LOG_FILE0 &
 TASK_MODEL_PID=$!
 
 # --- Start main multi- model server ---
@@ -204,7 +204,7 @@ echo "Starting main model (mlx_vlm, ${MAIN_MODEL_URL})..."
 # 262144), and the default of 8 puts both winners over the 46 GB gate on floors alone —
 # measured 58 GB + heavy swap. MLX's memory-limit backstop cannot reclaim these floors
 # (they are live referenced arrays, not pool buffers). See D6 audit.
-MLX_VLM_CACHE_SESSION_MAX=2 MLX_SERVE_CONFIG=main_models.yaml uv run mlx-serve start &>logs/main_model.log &
+APC_ENABLED=1 MLX_VLM_SERIAL_TEXT_APC=1 APC_DEFAULT_TENANT=m87s3 APC_DISK_ENABLED=0 MLX_VLM_CACHE_SESSION_MAX=2 MLX_SERVE_CONFIG=main_models.yaml uv run mlx-serve start &>logs/main_model.log &
 MAIN_MODEL_PID=$!
 
 echo -n "Waiting for main model to be ready..."
@@ -261,7 +261,6 @@ done
 log_ok "OpenWebUI ready.\n"
 
 echo "Opening OpenWebUI at ${OWUI_URL} ..."
-open "$OWUI_URL"
 printf "\nYou can log in with:\n  Email: ${OWUI_ADMIN_EMAIL}\n  Password: ${OWUI_ADMIN_PASSWORD}\n\n"
 echo "All services started. Press Ctrl+C to stop."
 docker compose logs -f &>logs/compose.log &
