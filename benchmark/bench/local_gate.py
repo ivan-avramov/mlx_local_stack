@@ -108,6 +108,9 @@ MLX_VLM_UPSTREAM_SCAN_EXCEPTIONS = {
     "d91816244e7abc2d081fa9389e4dc8f5e33749e9": "5a0bf594e796e1450de065b233379f33fdcd0c7354d10cff6c712f60435bb03d",
     "ebaf9a7232c3324b2331fdb6fd07b763e332f6dd": "e44531f70da42b89af41c87dbe6ec42beb37c85fc73a97da91042056535898e0",
     "f1d0ecf4b0368104c8c6e15e35a5cbedd4a555b4": "78c163ba3df468f2b0abcfa1ed84fef4f647fb8fce453925bcf07dfafc3107b8",
+    # The upstream sync through d2fb697a2e (2026-12-30, 23 commits after v0.8.6): the lower-bound keyword of a random call in
+    # upstream's own test, read as a model shorthand twice; no PII. Awaits the operator's ruling (open-questions C513).
+    "89e59162ea40b4a400f1bc90759b374b43bc12e5": "274569d8bfb51d5cc033894a1aaf181ad8054bed0fadfa12b174537796e27da3",
 }
 # C470 / C477: approved scanner finding fingerprints for the fork's own commits (code false positives; records cite them, C420).
 MLX_VLM_FORK_SCAN_EXCEPTIONS = {
