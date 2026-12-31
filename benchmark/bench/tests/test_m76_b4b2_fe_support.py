@@ -194,7 +194,7 @@ class World:
     # ------------------------------------------------------------------------------------------------------------- records
     def _v8(self):
         doc = dict(kind="p426_v8_base", lever="kv", arms=["n16", "x"], build="s3", n16_commit=COMMIT["n16"], x_commit=COMMIT["x"],
-                   gitlinks={}, created="2026-11-20T00:00:00Z")
+                   gitlinks={"mlx_vlm": "34a212080d28953406ae446ab86505a964677a8d", "mlx_serve": "3b02e4cbd669b2f4ecb2cb8dabac4ef906e70afc"}, created="2026-11-20T00:00:00Z")
         if self.corpus == "tg2":
             rt = pinned_manifest("n16", "rust")["runtime"]       # B4: the v8 carries the identity the invocation manifests carry
             doc.update(corpus="tg2", tg2_draw_sha256=schedules.TG2_DRAW_SHA256, tg2_universe_sha256=schedules.TG2_UNIVERSE_SHA256,

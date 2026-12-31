@@ -20,10 +20,23 @@ import os
 import signal
 import subprocess
 import sys
+from pathlib import Path
 
 import pytest
 
 import bench.generate as G
+
+
+def pytest_ignore_collect(collection_path, config):
+    """The BFCL modules need the grader of `.venv-bfcl` (`benchmark/requirements-bfcl.lock`), which the general benchmark
+    environment cannot hold beside the serving runtime. Only that environment collects them; the gate runs them there in
+    its own step and fails when one of them has no passing test or skips (`local_gate._bfcl_junit_problems`)."""
+    from bench import bfcl_runtime
+
+    if (collection_path.name in bfcl_runtime.TEST_MODULES and collection_path.resolve().parent == Path(__file__).resolve().parent
+            and not bfcl_runtime.in_bfcl_python()):
+        return True
+    return None
 
 
 def pytest_configure(config):

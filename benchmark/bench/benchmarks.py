@@ -294,6 +294,26 @@ def _load_visionqa(limit, seed):
     return items
 
 
+def load_visionqa_by_ids(ids) -> list:
+    """Additive (R1 served identity, `bench.r1_identity`): the generation-time visionqa items for the named ids only, in
+    the order given, shaped exactly as `_load_visionqa` shapes them -- only those rows' images are resolved. An unknown
+    id raises KeyError."""
+    by_id = {row["id"]: row for row in _read_visionqa_rows()}
+    missing = [i for i in ids if i not in by_id]
+    if missing:
+        raise KeyError(f"visionqa ids not in the corpus: {missing}")
+    rows = [by_id[i] for i in ids]
+    _resolve_visionqa_images(rows)
+    return [{
+        "id": row["id"], "prompt": row["question"], "answer": row["answer"],
+        "options": row.get("choices"),
+        "meta": {"source": row["source"], "source_kind": row["source_kind"],
+                 "source_id": row["source_id"], "answer_numeric": row.get("answer_numeric"),
+                 "image_path": row["meta"]["image_path"],
+                 "image_format": row["meta"]["image_format"]},
+    } for row in rows]
+
+
 def load(name: str, limit: int | None = None, seed: int = 0) -> list:
     if name == "aime":
         return _load_aime(limit, seed)

@@ -29,6 +29,9 @@ STATUS = "PROVISIONAL — A7 only"
 ITERS = 10000
 SEED = 426
 TAX_CATEGORIES = ("budget_hit", "turn_cap", "exec_timeout", "client_inactivity", "looping", "stalled")
+# S30 (C397): a promoted tool-call runaway is a runaway-tax item by its kind; the category is listed only when an item has it
+# (the sheets of legs without one stay byte-identical)
+RUNAWAY_TAX = "tool_call_runaway"
 NOISE_NAMESPACE = "wave2.v8-4104c7fc"
 FAMILY_LABEL = "PROVISIONAL: family incomplete (A1 pending)"
 WASH_LABEL = "WASH — directional (not a shown difference)"
@@ -116,7 +119,22 @@ def _categories(row):
         return []
     flags = row.get("nonconv_flags") or []
     kind = row.get("nonconv_kind")
-    return [c for c in TAX_CATEGORIES if c in flags or kind == c]
+    return [c for c in TAX_CATEGORIES + (RUNAWAY_TAX,) if c in flags or kind == c]
+
+
+def _is_harness_dnf(att, i):
+    rec = att["dnf"].get(i) if isinstance(att["dnf"], dict) else None
+    return isinstance(rec, dict) and rec.get("harness_dnf") is True
+
+
+def _dnf_kind(att, i):
+    """S30: the kind of a DNF slot (no row): a harness DNF's own record kind (`harness_fault_dnf` / `grade_fault`), else
+    `transport_dnf`; None when the slot is no DNF."""
+    if i not in att["dnf"]:
+        return None
+    if _is_harness_dnf(att, i):
+        return str(att["dnf"][i].get("kind") or "harness_fault_dnf")
+    return "transport_dnf"
 
 
 def _arm_quality(att):
@@ -128,10 +146,12 @@ def _arm_quality(att):
     kinds = {}
     for i in ids:
         row = att["rows"].get(i)
-        kind = "transport_dnf" if row is None and i in att["dnf"] else (row or {}).get("nonconv_kind")
+        kind = _dnf_kind(att, i) if row is None else row.get("nonconv_kind")
         if kind is not None:
             kinds[str(kind)] = kinds.get(str(kind), 0) + 1
-    return dict(attempt=att["name"], planned=planned, rows=len(att["rows"]), transport_dnf=sorted(att["dnf"]),
+    hdnf = sorted(i for i in att["dnf"] if _is_harness_dnf(att, i))
+    return dict(attempt=att["name"], planned=planned, rows=len(att["rows"]),
+                transport_dnf=sorted(i for i in att["dnf"] if i not in hdnf),
                 strict=strict, lenient=lenient, converged=conv,
                 acc_strict_at_budget=strict / planned if planned else None, acc=lenient / planned if planned else None,
                 conv_pct=100.0 * conv / planned if planned else None, nonconv_kinds=dict(sorted(kinds.items())))
@@ -153,7 +173,7 @@ def _tax(att):
         row = att["rows"][i]
         hit = _categories(row)
         for c in hit:
-            cats[c].append(i)
+            cats.setdefault(c, []).append(i)
         if hit:
             union.append(i)
         if "client_inactivity" in hit:
@@ -332,10 +352,13 @@ def _plain_attempt(reader, adir, session):
     schedule = reader.read_json(adir / "schedule.json", f"{where} schedule.json")
     if not isinstance(chain, dict) or not isinstance(schedule, dict):
         raise RefusalError(f"{where}: chain.json or schedule.json is not an object")
-    rows = V.session_rows(reader, adir / session, session, where)
+    rows, slots = V.session_slots(reader, adir / session, session, where, chain=chain)
+    V.promoted_records_check(reader, adir, rows, slots, where)       # S30: on the accepted attempt's sealed item record
     dnf = V.load_dnf(chain, rows, session, where)
+    sidecars = V.p426_sidecars(reader, adir, chain, session, rows, dnf, where)   # S30: harness DNFs, validated
+    dnf.update((sidecars or {}).get("harness_dnf") or {})
     _count, ids = V.check_planned(rows, dnf, schedule, where)
-    return dict(name=adir.name, rows=rows, planned_ids=ids)
+    return dict(name=adir.name, rows=rows, dnf=dnf, planned_ids=ids)
 
 
 def _noise_floor(results_root, atts, by_session, v8_sha):
@@ -444,7 +467,7 @@ FLAG_TOL = 1e-9
 def _ending(att, rid):
     row = att["rows"].get(rid)
     if row is None:
-        return dict(passed=False, converged=False, nonconv_kind="transport_dnf" if rid in att["dnf"] else None)
+        return dict(passed=False, converged=False, nonconv_kind=_dnf_kind(att, rid))
     return dict(passed=row.get("passed") is True, converged=row.get("converged") is True,
                 nonconv_kind=row.get("nonconv_kind"))
 
@@ -1479,10 +1502,16 @@ def kv_a5(ref_rows, test_rows, order=None, tiers=None):
                 strict=dict(ref=s_ref, test=s_test), **extra)
 
 
-def kv_a7(test, ref, ref_arm, look=None):
+def kv_a7(test, ref, ref_arm, look=None, stage=None, part=None):
     """A7 (tg1): B7's `axis_verdict("A7", look, test, ref)` (default: the plan's final look) over item → {session: 0/1} maps of
     the planned sessions — its α*, loss bound, verdict, per-session results (descriptive), interaction flag (blocking) and size
-    warnings; `paired_session_delta` beside it (descriptive); the reference arm's within-arm noise floor when it is N16."""
+    warnings; `paired_session_delta` beside it (descriptive); the reference arm's within-arm noise floor when it is N16.
+    S31-P13 `stage=4`: the reference (X) within-arm noise floor under the role key `reference_within` (+ `reference_arm`),
+    never an N16-labelled field."""
+    stage = _with_part(stage, part)                    # S32-P5: `stage=4, part=2` = part 2
+    stage = V.kv_stage(stage)                        # an explicit stage 3 is the default (no stage-4 noise floor)
+    if stage is not None and ref_arm != stage.pair[0]:   # S32-P5: the identity's reference arm only
+        raise RefusalError(f"{stage.label}: the A7 reference arm is {stage.pair[0]}, not {ref_arm!r}")
     _, stats = kv_b7()
     plan = kv_plan("A7")
     lk = plan["looks"][-1] if look is None else plan["looks"][look - 1]
@@ -1493,16 +1522,19 @@ def kv_a7(test, ref, ref_arm, look=None):
     except ValueError as exc:
         raise RefusalError(f"bench.stats.paired_session_delta: {exc}") from None
     sessions = sorted({s for i in ref for s in ref[i]})
-    if ref_arm == "n16":
+    if ref_arm == "n16" or stage is not None:
         within = {}
         for x, s in enumerate(sessions):
             for t in sessions[x + 1:]:
                 both = [i for i in ref if s in ref[i] and t in ref[i]]
                 within[f"{s}-{t}"] = dict(n=len(both), discordant=sum(1 for i in both if ref[i][s] != ref[i][t]))
-        v["noise_floor"] = dict(n16_within=within,
-                                test_vs_ref=dict(n=sum(len(test[i]) for i in test),
-                                                 discordant=sum(1 for i in test for s in test[i] if test[i][s] != ref[i][s])),
-                                note="diagnostic only (S22-P9)")
+        tvr = dict(n=sum(len(test[i]) for i in test),
+                   discordant=sum(1 for i in test for s in test[i] if test[i][s] != ref[i][s]))
+        if stage is None:                            # stage 3 keeps `n16_within` (its committed bytes depend on it)
+            v["noise_floor"] = dict(n16_within=within, test_vs_ref=tvr, note="diagnostic only (S22-P9)")
+        else:                                        # S31-P13 / S32-P5: every stage-4 identity, the reference arm's role key
+            v["noise_floor"] = dict(reference_arm=ref_arm, reference_within=within, test_vs_ref=tvr,
+                                    note="diagnostic only (S22-P9; the reference arm's within-arm discordance)")
     return v
 
 
@@ -1542,12 +1574,27 @@ def kv_panel_flags(panel):
     return flags
 
 
-def kv_sheet_skeleton(pair):
+def _kv_identity_pair(stage, ref, test):
+    """S32-P5 constraint 5: under a stage-4 identity (`V.kv_stage` output) exactly its pair, else a refusal; stage 3 (None)
+    unchanged (`check_kv_pair` at its callers)."""
+    if stage is None:
+        return
+    from bench.p426_plan import check_stage_pair
+
+    try:
+        check_stage_pair(stage, ref, test)
+    except (TypeError, ValueError) as exc:
+        raise RefusalError(str(exc)) from None
+
+
+def kv_sheet_skeleton(pair, stage=None, part=None):
     from bench.p426_plan import pair_label
 
     ref, test = pair
+    stage = V.kv_stage(stage, part)                  # an explicit stage 3 is the default (no `header.stage`)
+    _kv_identity_pair(stage, ref, test)              # S32-P5: never another identity's pair
     return dict(header=dict(generator=GENERATOR, generator_version=KV_VERSION, status=KV_STATUS, lever="kv", pair=[ref, test],
-                            label=pair_label(ref, test)),
+                            label=pair_label(ref, test), **V.kv_fields(stage)),
                 axes={}, flags=[], coverage={}, inputs={})
 
 
@@ -1591,15 +1638,19 @@ def _kv_decode_wave1(kind, recs, leg, ref, test):
 KV_PANEL_PARTIAL = "PARTIAL — operator-requested ingestion of an incomplete panel (--partial)"
 
 
-def kv_panel_section(panel, b8, ref, test, b8_sha256, partial=False, b8_a8=None, b8_a8_sha256=None):
+def kv_panel_section(panel, b8, ref, test, b8_sha256, partial=False, b8_a8=None, b8_a8_sha256=None, stage=None, part=None):
     """The `panel` record (erratum v1.3): the frozen members (`kv_panel_members`) checked for completeness against B8
     (`kv_expected_members`: every expected member, every frozen judge x order slot admitted). An incomplete panel is not
     ingested — `status` incomplete + its completeness record (→ the blocking `panel_incomplete` flag) — unless `partial`, which
-    ingests it under the PARTIAL label (the flag stays). B4b-2 §6: with `b8_a8` the A8 members (frozen against B8-A8's sha)."""
+    ingests it under the PARTIAL label (the flag stays). B4b-2 §6: with `b8_a8` the A8 members (frozen against B8-A8's sha).
+    S31-P13 `stage=4`: the stage-4 panel root (`panel.st4/`) and members only."""
+    stage = _with_part(stage, part)                    # S32-P5: `stage=4, part=2` = part 2
     from bench import p426_panel as P
 
+    _kv_identity_pair(V.kv_stage(stage), ref, test)  # S32-P5: never another identity's pair
     a8_sessions = P.kv_a8_member_sessions(b8_a8) if b8_a8 is not None else None
-    members = P.kv_panel_members(panel, ref, test, b8_sha256, a8_sessions=a8_sessions, b8_a8_sha256=b8_a8_sha256)
+    st = {"stage": V.kv_stage(stage)} if V.kv_stage(stage) else {}
+    members = P.kv_panel_members(panel, ref, test, b8_sha256, a8_sessions=a8_sessions, b8_a8_sha256=b8_a8_sha256, **st)
     comp = P.kv_panel_completeness(members, P.kv_expected_members(b8, b8_a8=b8_a8))
     if comp["complete"]:
         return dict(kv_panel_family(members, a8_sessions=a8_sessions), status="complete", completeness=comp)
@@ -1608,18 +1659,39 @@ def kv_panel_section(panel, b8, ref, test, b8_sha256, partial=False, b8_a8=None,
     return dict(status="incomplete (not ingested; --partial ingests it, labelled)", completeness=comp)
 
 
-def compute_kv(rows_root, b8, b8_sha256=None, panel=None, partial=False, b8_a8=None, b8_a8_sha256=None):
+def compute_kv(rows_root, b8, b8_sha256=None, panel=None, partial=False, b8_a8=None, b8_a8_sha256=None, stage=None, part=None,
+               part1_repo=None):
     """The KV signals record (`benchmark/results/m76/SIGNALS.json`) from a lever-kv B8 record; every input re-verified.
     `partial` (erratum v1.3): ingest an incomplete panel, labelled (its `panel_incomplete` flag stays blocking). B4b-2 §4.4:
     `b8_a8` (the `B8-A8.json` record) adds the A8 section and flags — verified first (`base_b8_sha256` is this B8.json, every
-    input re-hashed); without it the record is unchanged."""
+    input re-hashed); without it the record is unchanged. S31-P13 `stage=4`: a stage-4 B8 (V − X; `m76/st4/`), the stage
+    rule and looks unchanged; a B8 of the other stage or a pair other than (x, v) refuses; S32-P5 (C404): part 1's B8-A8 (x, v)
+    adds the A8 V − X section. S32-P5 part 2 (`part=2`): a part-2 B8 (V − N16; `m76/st4p2/`) under the same rule, no B8-A8,
+    plus `part1` / `axes.<AX>.part1` / `c396` / `v_eligible` from part 1's committed readout (`part1_repo`, default the
+    checkout holding `rows_root`)."""
     from bench import p426_signals_wave1 as W
-    from bench.p426_plan import check_kv_pair
+    from bench.p426_plan import check_kv_pair, check_stage_pair
 
     kv_b7()
+    stage = V.kv_stage(stage, part)
     if not isinstance(b8, dict) or b8.get("lever") != "kv" or not isinstance(b8.get("axes"), dict):
         raise RefusalError("B8.json is not a lever-kv verifier record")
-    ref, test = check_kv_pair(*b8.get("pair") or ())
+    V.kv_record_stage_refusal(b8, stage, "B8.json")            # S31-P13 (constraint 8): never the other stage's B8
+    try:
+        ref, test = check_stage_pair(stage, *b8.get("pair") or ()) if stage else check_kv_pair(*b8.get("pair") or ())
+    except (TypeError, ValueError) as exc:
+        if not stage:
+            raise
+        raise RefusalError(str(exc)) from None
+    if not stage:
+        try:
+            check_stage_pair(stage, ref, test)                 # S32-P5 P1: stage 3 exactly (n16, x), never V
+        except ValueError as exc:
+            raise RefusalError(str(exc)) from None
+    if stage and b8_a8 is not None and stage.tg2_pair != (ref, test):
+        raise RefusalError(f"{stage.label} has no B8-A8 (C404: A8 is V − X only, under stage 4 part 1)")
+    if stage and b8_a8 is not None:              # S32-P5 (constraint 7): the B8-A8 is the identity's
+        V.kv_record_stage_refusal(b8_a8, stage, "B8-A8.json")
     V.kv_check_roots(rows_root)
     _kv_check_b8_inputs(rows_root, b8)
     b8_sha256 = b8_sha256 or _sha_doc(b8)
@@ -1629,16 +1701,19 @@ def compute_kv(rows_root, b8, b8_sha256=None, panel=None, partial=False, b8_a8=N
             raise RefusalError(f"B8-A8.json is the pair {b8_a8.get('pair')}, not B8's {[ref, test]}")
         if not (isinstance(b8_a8_sha256, str) and re.fullmatch(r"[0-9a-f]{64}", b8_a8_sha256)):
             raise RefusalError("B8-A8.json needs its file sha256 (b8_a8_sha256): the sheet and the panel bind the file's bytes")
-    sig = kv_sheet_skeleton((ref, test))
+    sig = kv_sheet_skeleton((ref, test), stage)
     reader = V.Reader(rows_root, confine=True)
     ids = V.load_kv_ids(reader)
     w1 = b8["axes"].get("wave1") or {}
+    for what, rec in (("wave1", w1), ("A7", b8["axes"].get("A7"))):      # S31-P13: every axis record of the B8 is the stage's
+        if isinstance(rec, dict):
+            V.kv_record_stage_refusal(rec, stage, f"B8.json axes.{what}")
     recs = {(p["kind"], p["block"]): p for p in w1.get("pairs") or []}
     legs = {}
 
     def leg(kind, arm, label):
         if (kind, arm, label) not in legs:
-            legs[(kind, arm, label)] = V.load_kv_leg(reader, kind, arm, label, ids)
+            legs[(kind, arm, label)] = V.load_kv_leg(reader, kind, arm, label, ids, stage)
         return legs[(kind, arm, label)]
 
     def accepted(kind, label):
@@ -1649,7 +1724,7 @@ def compute_kv(rows_root, b8, b8_sha256=None, panel=None, partial=False, b8_a8=N
     coverage = dict(accepted=sorted(f"{k}/{b}" for (k, b), r in recs.items() if r.get("accepted")),
                     rejected={f"{k}/{b}": r["reasons"] for (k, b), r in sorted(recs.items()) if not r.get("accepted")},
                     not_run=list(w1.get("not_run") or []), dropped=dropped,
-                    incomplete=_kv_incomplete(_kv_build_of(w1), recs))
+                    incomplete=_kv_incomplete(_kv_build_of(w1, stage), recs, stage))
     decode = {}
     for kind in ("math500", "cjudge", "vision", "reasoning", "longctx"):
         d = _kv_decode_wave1(kind, recs, leg, ref, test)
@@ -1712,15 +1787,17 @@ def compute_kv(rows_root, b8, b8_sha256=None, panel=None, partial=False, b8_a8=N
     sig["axes"]["M1"] = dict(role="memory (descriptive)", blocks=m1)
     # A7
     if "A7" in b8["axes"]:
-        sig["axes"]["A7"], decode["A7"] = _kv_a7_section(rows_root, b8["axes"]["A7"], ref, test)
+        sig["axes"]["A7"], decode["A7"] = _kv_a7_section(rows_root, b8["axes"]["A7"], ref, test, stage)
     else:
         sig["axes"]["A7"] = dict(status="pending (no Wave 2 record)")
     if b8_a8 is not None:                         # B4b-2 §4: the A8 section (absent → the record is unchanged, never "pending")
-        sig["axes"]["A8"], a8_decode = _kv_a8_section(rows_root, b8_a8, ref, test)
+        with V.a8_identity(stage):                # S32-P5 (C404): part 1's A8 reads `wave2.tg2.st4`
+            sig["axes"]["A8"], a8_decode = _kv_a8_section(rows_root, b8_a8, ref, test)
         if a8_decode is not None:
             decode["A8"] = a8_decode
     if panel is not None:
-        sig["panel"] = kv_panel_section(panel, b8, ref, test, b8_sha256, partial=partial, b8_a8=b8_a8, b8_a8_sha256=b8_a8_sha256)
+        sig["panel"] = kv_panel_section(panel, b8, ref, test, b8_sha256, partial=partial, b8_a8=b8_a8, b8_a8_sha256=b8_a8_sha256,
+                                        **({"stage": stage} if stage else {}))
     else:
         sig["panel"] = dict(status="pending (panel not run)")
     sig["decode"], sig["coverage"] = decode, coverage
@@ -1735,29 +1812,96 @@ def compute_kv(rows_root, b8, b8_sha256=None, panel=None, partial=False, b8_a8=N
         sig["inputs_a8"] = dict(sorted(b8_a8["inputs"].items()))
         sig["header"].update(b8_a8_sha256=b8_a8_sha256, a8_inputs_sha256=_sha_doc(sig["inputs_a8"]),
                              n_a8_inputs=len(sig["inputs_a8"]))
+    if stage is not None and stage.foreign.get("part1_signals"):     # S32-P5 constraints 8 / 11: beside, never over, part 1
+        kv_part1_section(sig, Path(rows_root).resolve().parents[1] if part1_repo is None else part1_repo)
+    return sig
+
+
+C396_AXES = ("A1", "A5", "A7")                    # the mechanical axes V must PASS against both X and N16 (C396 (2))
+C396_PANEL_AXES = ("A2", "A3", "A4")
+
+
+def _part1_a8_state(doc):
+    """Part 1's A8 V − X state in its committed readout: the B7 verdict, `incomplete`, `pending` (no A8 section: no B8-A8 yet)
+    or `not run (A7 V − X not PASS)`."""
+    from bench.p426_plan import readout_axis
+
+    got = readout_axis(doc, "A8")["verdict"] if isinstance(doc, dict) else "absent"
+    if got != "absent":
+        return got
+    return "pending" if readout_axis(doc, "A7")["verdict"] == "PASS" else "not run (A7 V − X not PASS)"
+
+
+def kv_part1_section(sig, repo):
+    """S32-P5 constraint 8 / 11 (in place): `part1 = {path, sha256, label[, reasons]}` of part 1's committed readout (tracked and
+    unmodified in `repo`, else a reason — never silent), per axis `part1 = {verdict, loss_bound_pp, look}` beside the V − N16
+    verdict and `c396` (A1 / A5 / A7: PASS only when both verdicts are exactly PASS, else `BLOCKED: <reasons>`; A2–A4 panel only,
+    no c396; M1 not_run; A8 `V − X only (C404)`), and `v_eligible` (PASS only when A1 / A5 / A7 are c396 PASS and part 1's A8 V − X
+    is PASS; else `BLOCKED: <every reason>`). Part 1 is read, never recomputed or altered."""
+    from bench.p426_plan import part1_signals, readout_axis
+
+    got = part1_signals(repo)
+    doc, file_reasons = got["doc"], list(got["problems"])
+    header = doc.get("header") if isinstance(doc, dict) and isinstance(doc.get("header"), dict) else {}
+    sig["part1"] = dict(path=got["path"], sha256=got["sha256"], label=header.get("label"),
+                        **({"reasons": file_reasons} if file_reasons else {}))
+    eligible = []
+    for axis in C396_AXES:
+        mine, theirs = readout_axis(sig, axis), readout_axis(doc, axis)
+        rec = sig["axes"].setdefault(axis, {})
+        rec["part1"] = theirs
+        reasons = [] if mine["verdict"] == "PASS" else [f"V − N16 {mine['verdict']}"]
+        reasons += [] if theirs["verdict"] == "PASS" else [f"V − X {theirs['verdict']} (part 1)"]
+        reasons += [f"part 1's readout: {r}" for r in file_reasons]
+        rec["c396"] = "PASS" if not reasons else "BLOCKED: " + "; ".join(reasons)
+        eligible += [f"{axis}: {r}" for r in reasons]
+    for axis in C396_PANEL_AXES:
+        sig["axes"].setdefault(axis, {})["part1"] = dict(verdict="panel only")
+    sig["axes"].setdefault("M1", {}).update(part1=dict(verdict="not_run"), c396="not_run")
+    a8 = _part1_a8_state(doc)
+    sig["axes"]["A8"] = dict(part1=dict(readout_axis(doc, "A8"), verdict=a8), c396="V − X only (C404)",
+                             status="V − X only (C404: no A8 V − N16)")
+    if a8 != "PASS":
+        eligible.append(f"A8: V − X {a8} (part 1)")
+    sig["v_eligible"] = "PASS" if not eligible else "BLOCKED: " + "; ".join(eligible)
     return sig
 
 
 KV_FROZEN_REL_RE = re.compile(r"^m76/wave1/run/frozen\.([^./]+)\.json$")
+def kv_frozen_rel_re(stage=None, part=None):
+    """The rows-root-relative path of an identity's Wave 1 frozen record: `m76/wave1/run/frozen.<build>.json` (stage 3) |
+    `m76/<the identity's wave1 namespace>/run/frozen.<build>.json` (the descriptor, `p426_plan.stage_ns`)."""
+    stage = _with_part(stage, part)                    # S32-P5: `stage=4, part=2` = part 2
+    from bench.p426_plan import stage_ns
+
+    idn = V.kv_stage(stage)
+    if idn is None:
+        return KV_FROZEN_REL_RE
+    return re.compile(rf"^m76/{re.escape(stage_ns(idn, 'wave1'))}/run/frozen\.([^./]+)\.json$")
 
 
-def _kv_build_of(w1):
-    """The build B8 verified: the recorded frozen record's path (`m76/wave1/run/frozen.<build>.json`), else a refusal."""
-    from bench.p426_plan import check_kv_build
+def _kv_build_of(w1, stage=None, part=None):
+    """The build B8 verified: the recorded frozen record's path (`m76/wave1/run/frozen.<build>.json`; S31-P13 stage 4:
+    `m76/wave1.st4/run/frozen.s4.json`; S32-P5 part 2 `m76/wave1.st4p2/…`), else a refusal."""
+    stage = _with_part(stage, part)                    # S32-P5: `stage=4, part=2` = part 2
+    from bench.p426_plan import check_kv_build, check_stage_build
 
-    m = KV_FROZEN_REL_RE.match(str((w1.get("frozen") or {}).get("path") or ""))
+    rx = kv_frozen_rel_re(stage)
+    m = rx.match(str((w1.get("frozen") or {}).get("path") or ""))
     try:
-        return check_kv_build(m.group(1) if m else None)
+        build = check_kv_build(m.group(1) if m else None)
+        return check_stage_build(stage, build) if stage else build
     except ValueError as exc:
         raise RefusalError(f"B8 wave1 names no KV build (frozen.path {(w1.get('frozen') or {}).get('path')!r}): {exc}") from None
 
 
-def _kv_incomplete(build, recs):
+def _kv_incomplete(build, recs, stage=None, part=None):
     """v1.1 F2: {"<kind>/<label>": text} of every planned pair (`kv_w1_kinds(build)` × b1, b2) rejected by or absent from B8."""
+    stage = _with_part(stage, part)                    # S32-P5: `stage=4, part=2` = part 2
     from bench.p426_plan import kv_w1_kinds
 
     out = {}
-    for kind in kv_w1_kinds(build):
+    for kind in kv_w1_kinds(build, stage):
         for label in ("b1", "b2"):
             rec = recs.get((kind, label))
             if not rec:
@@ -1830,10 +1974,12 @@ def kv_flags(sig):
     return flags
 
 
-def _kv_a7_section(rows_root, a7, ref, test):
+def _kv_a7_section(rows_root, a7, ref, test, stage=None, part=None):
     """(A7 record, decode): every PLANNED session (`p426_plan.kv_a7_sessions`, B7's plan) must be a B8-accepted pair (a pair with
     a rejected key is rejected by B8) — otherwise the axis is refused ("incomplete"), never verdicted; strict per (item,
-    session) over the planned slots (a DNF slot is a strict fail); T2 decode per session (`_speed`, descriptive)."""
+    session) over the planned slots (a DNF slot is a strict fail); T2 decode per session (`_speed`, descriptive). S31-P13
+    `stage=4`: the attempts under `wave2.st4/`, the reference (X) noise floor under its role key."""
+    stage = _with_part(stage, part)                    # S32-P5: `stage=4, part=2` = part 2
     from bench.p426_plan import kv_a7_sessions
 
     try:
@@ -1851,7 +1997,8 @@ def _kv_a7_section(rows_root, a7, ref, test):
     for s in planned:
         p = pairs[s]
         keysets.append({k["key"][1] for k in p["keys"]})
-        atts = {arm: V._kv_load_attempt(reader, p["attempts"][arm], s, f"A7 {s} {arm}") for arm in (ref, test)}
+        atts = {arm: V._kv_load_attempt(reader, p["attempts"][arm], s, f"A7 {s} {arm}",
+                                        **({"namespace": V.kv_a7_axis(stage)["namespace"]} if stage else {})) for arm in (ref, test)}
         for arm in (ref, test):
             for k in p["keys"]:
                 maps[arm].setdefault(k["key"][1], {})[s] = _strict(atts[arm]["rows"].get(k["key"][1]))
@@ -1860,7 +2007,8 @@ def _kv_a7_section(rows_root, a7, ref, test):
     if any(ks != keysets[0] for ks in keysets):
         return dict(status="incomplete: the planned sessions hold different item sets"), decode
     common = sorted(keysets[0])
-    rec = kv_a7({i: maps[test][i] for i in common}, {i: maps[ref][i] for i in common}, ref_arm=ref)
+    rec = kv_a7({i: maps[test][i] for i in common}, {i: maps[ref][i] for i in common}, ref_arm=ref,
+                **({"stage": stage} if stage else {}))
     return dict(rec, items=len(common), sessions=planned), decode
 
 
@@ -2043,8 +2191,12 @@ def _kv_a8_section(rows_root, a8, ref, test):
     for x, s in enumerate(sessions):
         for t in sessions[x + 1:]:
             within[f"{s}-{t}"] = dict(n=len(common), discordant=sum(1 for i in common if ref_map[i][s] != ref_map[i][t]))
-    noise = dict(n16_within=within, test_vs_ref=dict(n=len(common) * len(sessions), discordant=sum(
-        1 for i in common for s in sessions if test_map[i][s] != ref_map[i][s])), note="diagnostic only (S22-P9)")
+    tvr = dict(n=len(common) * len(sessions), discordant=sum(1 for i in common for s in sessions if test_map[i][s] != ref_map[i][s]))
+    if ref == "n16":                              # stage 3 (N16, X): its committed bytes keep `n16_within`
+        noise = dict(n16_within=within, test_vs_ref=tvr, note="diagnostic only (S22-P9)")
+    else:                                         # S32-P5 (C404): part 1 (X, V) — the reference arm's role key
+        noise = dict(reference_arm=ref, reference_within=within, test_vs_ref=tvr,
+                     note="diagnostic only (S22-P9; the reference arm's within-arm discordance)")
     faulted = sorted(_a8_faulted(atts, sessions, (ref, test)) & set(common))
     if not faulted:
         sens = dict(label=KV_A8_SENSITIVITY, status="no faulted items", removed=[])
@@ -2094,6 +2246,21 @@ def _kv_fmt_verdict(v):
             f"({v.get('label')}){warn}{d}")
 
 
+def _render_c396(sig):
+    """The part-2 C396 lines: part 1's readout (path, sha256, label, reasons), per axis both verdicts and `c396`, `v_eligible`."""
+    js = lambda x: json.dumps(x, sort_keys=True, default=str)  # noqa: E731
+    p1 = sig["part1"]
+    lines = [f"- part 1's readout `{p1.get('path')}` sha256 `{p1.get('sha256')}` ({p1.get('label')})"
+             + (f"; reasons: {'; '.join(p1['reasons'])}" if p1.get("reasons") else "")]
+    for axis in (*C396_AXES, *C396_PANEL_AXES, "M1", "A8"):
+        rec = sig["axes"].get(axis) or {}
+        part1 = rec.get("part1") or {}
+        lines.append(f"- {axis}: part 1 (V − X) {js(part1)}" + (f"; c396 {rec['c396']}" if "c396" in rec else ""))
+    lines.append(f"- v_eligible: {sig.get('v_eligible')} (the designer's input to the operator's V call; no panel or flag "
+                 "is overridden)")
+    return lines
+
+
 def _render_a8(a8, lab):
     """The `## A8 tg2` lines (B4b-2 §4): the verdict or the incomplete status, then the descriptive lines, the S27 counts, the
     sensitivity line and the runner's re-check labels."""
@@ -2110,7 +2277,9 @@ def _render_a8(a8, lab):
         lines.append(f"- session × arm interaction: flag {a8.get('interaction_flag')}, p {inter.get('pvalue')}")
         lines.append(f"- per session (descriptive, α {a8.get('per_session_alpha')}): {js(a8.get('per_session'))}")
         nf = a8.get("noise_floor") or {}
-        lines.append(f"- noise floor (diagnostic): N16 within-arm {js(nf.get('n16_within'))}; {lab} discordant "
+        lines.append((f"- noise floor (diagnostic): N16 within-arm {js(nf.get('n16_within'))}; " if "reference_within" not in nf
+                      else f"- noise floor (diagnostic): reference ({str(nf.get('reference_arm')).upper()}) within-arm "
+                           f"{js(nf.get('reference_within'))}; ") + f"{lab} discordant "
                      f"{(nf.get('test_vs_ref') or {}).get('discordant')} / {(nf.get('test_vs_ref') or {}).get('n')}")
         lines.append(f"- reload control (diagnostic): {js(a8.get('reload_control'))}")
         sens = a8.get("sensitivity") or {}
@@ -2197,12 +2366,19 @@ def render_kv(sig):
                      f"{json.dumps(a7.get('per_session'), sort_keys=True, default=str)}")
         if a7.get("noise_floor"):
             nf = a7["noise_floor"]
-            lines.append(f"- noise floor (diagnostic): N16 within-arm {json.dumps(nf['n16_within'], sort_keys=True)}; {lab} "
-                         f"discordant {nf['test_vs_ref']['discordant']} / {nf['test_vs_ref']['n']}")
+            if "n16_within" in nf:
+                lines.append(f"- noise floor (diagnostic): N16 within-arm {json.dumps(nf['n16_within'], sort_keys=True)}; {lab} "
+                             f"discordant {nf['test_vs_ref']['discordant']} / {nf['test_vs_ref']['n']}")
+            else:                                   # S31-P13: the reference arm's role key (stage 4: X)
+                lines.append(f"- noise floor (diagnostic): reference ({str(nf.get('reference_arm')).upper()}) within-arm "
+                             f"{json.dumps(nf.get('reference_within'), sort_keys=True)}; {lab} "
+                             f"discordant {nf['test_vs_ref']['discordant']} / {nf['test_vs_ref']['n']}")
     else:
         lines.append(f"- {a7.get('status', 'pending')}")
-    if "A8" in ax:                                  # B4b-2 §4.3: after A7; absent → the sheet is unchanged
+    if "A8" in ax and "c396" not in ax["A8"]:       # B4b-2 §4.3: after A7; absent → the sheet is unchanged
         lines += ["", f"## A8 tg2 ({lab}; `axes.A8`)", ""] + _render_a8(ax["A8"], lab)
+    if "part1" in sig:                              # S32-P5: beside, never over, part 1's readout
+        lines += ["", f"## C396 (2): {lab} beside part 1's V − X (`part1`, `axes.<AX>.c396`, `v_eligible`)", ""] + _render_c396(sig)
     lines += ["", "## A2 / A3 / A4 / M1 (panel / descriptive)", ""]
     for axis in ("A2", "A3", "A4", "M1"):
         lines.append(f"- {axis}: {json.dumps(ax.get(axis), sort_keys=True, default=str)}")
@@ -2277,6 +2453,10 @@ def main(argv=None):
                     help="lever kv: ingest an incomplete panel, labelled PARTIAL (its panel_incomplete flag stays blocking)")
     al.add_argument("--b8-a8", type=Path, default=None,
                     help="lever kv: the B8-A8.json beside --b8 (M76 B4b-2): adds the A8 section and flags; absent → unchanged")
+    al.add_argument("--stage", type=int, default=None, choices=(3, 4),
+                    help="lever kv, S31-P13: the M76 stage (default 3); 4 = the V − X sheet of a stage-4 B8 (outputs under m76/st4/)")
+    al.add_argument("--part", type=int, default=None, choices=(1, 2),
+                    help="lever kv, S32-P5: with --stage 4, the part (default 1 = V − X; 2 = V − N16 beside part 1, m76/st4p2/)")
     args = ap.parse_args(argv)
     try:
         V.check_out_dirs([args.out_md, args.out_json])
@@ -2285,7 +2465,24 @@ def main(argv=None):
             b8 = json.loads(b8_bytes.decode("utf-8"))
         except (OSError, UnicodeDecodeError, ValueError):
             raise RefusalError("B8.json is missing or unreadable") from None
+        if (getattr(args, "stage", None) is not None or getattr(args, "part", None) is not None) and not (
+                args.axis == "all" and args.lever == "kv"):
+            raise RefusalError("--stage / --part are the lever-kv sheet's (M76)")   # S31-P13: any explicit value, before normalising
+        stage = V.kv_stage(getattr(args, "stage", None), getattr(args, "part", None))
+        if stage is not None and not (args.axis == "all" and args.lever == "kv"):
+            raise RefusalError("--stage is the lever-kv sheet's (M76)")
         if args.axis == "all" and args.lever == "kv":
+            from bench.p426_plan import ST3, identity_path_problems
+
+            wrong = []                              # S31-P13 (constraint 8): every path the sheet reads or writes is the identity's
+            for what, p in (("--out-json", args.out_json), ("--out-md", args.out_md), ("--b8", args.b8),
+                            ("--panel", args.panel), ("--b8-a8", args.b8_a8)):
+                if p is not None:
+                    wrong += identity_path_problems(stage or ST3, p, what)
+            if wrong:
+                raise RefusalError(wrong[0])
+            if stage and args.b8_a8 is not None and stage.tg2_pair is None:
+                raise RefusalError(f"{stage.label} has no B8-A8 (C404: A8 is V − X only, under stage 4 part 1)")
             if Path(args.results_root).resolve() != (Path(args.rows_root) / V.KV_ROOT).resolve():
                 raise RefusalError("results_root does not resolve to rows_root/m76 (lever kv)")
             if args.evidence_ref is not None:
@@ -2301,7 +2498,8 @@ def main(argv=None):
                     raise RefusalError("B8-A8.json is missing or unreadable") from None
                 b8_a8_sha = hashlib.sha256(a8_bytes).hexdigest()
             signals = compute_kv(args.rows_root, b8, b8_sha256=hashlib.sha256(b8_bytes).hexdigest(), panel=args.panel,
-                                 partial=args.partial, b8_a8=b8_a8, b8_a8_sha256=b8_a8_sha)
+                                 partial=args.partial, b8_a8=b8_a8, b8_a8_sha256=b8_a8_sha,
+                                 **({"stage": stage} if stage else {}))
             md = render_kv(signals)
         elif getattr(args, "partial", False):
             raise RefusalError("--partial is the lever-kv sheet's")
@@ -2320,6 +2518,15 @@ def main(argv=None):
         print(f"REFUSED: {V._one_line(exc)}", file=sys.stderr)
         return 2
     return 0
+
+
+def _with_part(stage, part):
+    """S32-P5: (`stage`, `part`) as the one identity argument the stage-aware helpers take (`part` absent: `stage` unchanged)."""
+    if part is None:
+        return stage
+    from bench.p426_plan import identity
+
+    return identity(stage, part)
 
 
 if __name__ == "__main__":

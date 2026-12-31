@@ -170,8 +170,14 @@ def _expected_stack(s, wd):
         G.Step("bfcl-pytest", [bfcl, *pytest, f"--junitxml={s / '.gate-bfcl-junit.xml'}", *bfcl_tests],
                s / "benchmark", env={**env, "BFCL_PROJECT_ROOT": str(s / ".gate-bfcl-unit")}),
         G.Step("bfcl-smoke", [bfcl, "benchmark/bfcl_http_smoke.py"], s),
-        G.Step("pytest", [py, *pytest, f"--junitxml={s / '.gate-junit.xml'}", "bench/tests/",
-                          *(f"--ignore={path}" for path in bfcl_tests)], s / "benchmark", env=env),
+        # The general suite: the lane runner's exact argv; it leaves the BFCL modules out by itself (conftest).
+        G.Step("pytest", [py, "-m", "bench.stack_suite", "-q", "-p", "no:cacheprovider", f"--junitxml={s / '.gate-junit.xml'}",
+                          "bench/tests/"], s / "benchmark",
+               env=dict(env, MLX_STACK_GATE_PARALLEL_LOCK=str(s / "benchmark/requirements-stack-gate.lock"),
+                        # C432 Designs 5 / 7 / 9: the declared worker count (`run` sets the target clone's own after
+                        # checkout), the run token the survivor sweep finds descendants by, the Docker start rule
+                        MLX_STACK_GATE_WORKERS=str(G._stack_workers()), MLX_STACK_GATE_RUN_TOKEN=G.run_token(s),
+                        MLX_STACK_GATE_DOCKER="required")),  # S25-P10
     ]
 
 
@@ -188,7 +194,7 @@ def _today_serve(s):
 
 
 @pytest.mark.parametrize("name", ["s", "mlx-vlm"])   # even a scratch named like the fork clone changes nothing
-def test_stack_has_split_suite_steps_and_mlx_serve_step_list_is_unchanged(tmp_path, monkeypatch, name):
+def test_exact_stack_coordinator_with_split_suite_steps_and_mlx_serve_step_lists(tmp_path, monkeypatch, name):
     monkeypatch.setenv("STACK_WORKDIR", str(tmp_path / "wd"))
     s = tmp_path / name
     assert G.steps_for("stack", s, None) == _expected_stack(s, str(tmp_path / "wd"))

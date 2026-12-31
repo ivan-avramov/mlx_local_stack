@@ -14,6 +14,7 @@ from __future__ import annotations
 
 import os
 import re
+import shutil
 import uuid
 from contextlib import nullcontext
 from pathlib import Path
@@ -39,9 +40,10 @@ VARIANTS = {
 }
 
 
-def _scratch(factory, name):
-    """A work root the grader may mount (never under TMPDIR, P361): the pytest tree when it qualifies, else `$STACK_WORKDIR`."""
-    candidate = factory.mktemp(name)
+def _scratch(ctx, name):
+    """A work root the grader may mount (never under TMPDIR, P361): the pytest tree when it qualifies, else `$STACK_WORKDIR`
+    (then `ctx` removes it at the end: each holds a whole build tree, L83)."""
+    candidate = ctx["factory"].mktemp(name)
     try:
         tg.refuse_tmp_source(candidate)
         return candidate
@@ -52,13 +54,17 @@ def _scratch(factory, name):
         pytest.skip("no work root outside TMPDIR (set STACK_WORKDIR)")
     path = Path(root) / "s29c-test" / (name + "-" + uuid.uuid4().hex[:8])
     path.mkdir(parents=True)
+    ctx["made"].append(path)
     return path
 
 
 @pytest.fixture(scope="module")
 def ctx(tmp_path_factory):
     S.docker_env()
-    return dict(corpus=S.make_corpus(), factory=tmp_path_factory, done={})
+    made = []
+    yield dict(corpus=S.make_corpus(), factory=tmp_path_factory, done={}, made=made)
+    for path in made:
+        shutil.rmtree(path)
 
 
 def _snapshot_and_grade(corpus, prepared, run, *, grade=True):
@@ -82,7 +88,7 @@ def reference(ctx, lang):
         return ctx["done"][lang]
     corpus, item = ctx["corpus"], ITEMS[lang]
     slug = item.split("/", 1)[1]
-    root = _scratch(ctx["factory"], f"ref-{lang}")
+    root = _scratch(ctx, f"ref-{lang}")
     prepared = S.prepare(corpus, item, root / "work")
     prompt = S.prompt_of(corpus, prepared)
     command = S.stated_or_canonical(lang, slug, prompt)
@@ -174,7 +180,7 @@ def _negative(ctx, lang):
         attempts = [None]                               # the untouched stub: compiles, every test fails
     last = None
     for k in attempts:
-        root = _scratch(ctx["factory"], f"neg-{lang}-{k}")
+        root = _scratch(ctx, f"neg-{lang}-{k}")
         prepared = S.prepare(corpus, item, root / "work")
         prompt = S.prompt_of(corpus, prepared)
         command = S.stated_or_canonical(lang, slug, prompt)

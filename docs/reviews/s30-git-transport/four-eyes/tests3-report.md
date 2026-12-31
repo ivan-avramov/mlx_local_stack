@@ -1,0 +1,1 @@
+That notification is only the waiter for the run I've already reported, so nothing changes. The third-delivery report stands: candidate 2 passes all 227 tests in `s30a_frozen`, the suite shows the same single pre-existing failure, and the verdict is merge.

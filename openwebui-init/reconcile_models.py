@@ -21,7 +21,10 @@ class API:
             method, self.url + route, headers=self.headers, json=payload, timeout=30
         )
         if not response.ok:
-            raise RuntimeError(f"{method} {route}: HTTP {response.status_code}")
+            detail = ""
+            if route == SYSTEM_MODEL_UPDATE_ROUTE and 400 <= response.status_code < 500:
+                detail = rejected_form_fields(response)
+            raise RuntimeError(f"{method} {route}: HTTP {response.status_code}{detail}")
         try:
             return response.json()
         except ValueError as exc:
@@ -34,6 +37,102 @@ class API:
 
     def post(self, route, payload):
         return self.request("POST", route, payload)
+
+
+# OpenWebUI >= 0.14 task-model ("system model") configuration. 0.14 moved it off
+# /api/v1/tasks/config (now an unrelated to-do feature) and renamed TASK_MODEL /
+# TASK_MODEL_EXTERNAL to SYSTEM_MODEL / SYSTEM_MODEL_EXTERNAL, adding per-task
+# *_GENERATION_MODEL overrides (routers/system_model.py, utils/task.py:
+# get_system_model_id). Every field below is one this stack relies on; a release
+# that drops any of them refuses bring-up with the route and field named.
+SYSTEM_MODEL_CONFIG_ROUTE = "/api/v1/system_model/config"
+SYSTEM_MODEL_UPDATE_ROUTE = "/api/v1/system_model/config/update"
+SYSTEM_MODEL_FIELDS = ("SYSTEM_MODEL", "SYSTEM_MODEL_EXTERNAL")
+PER_TASK_MODEL_FIELDS = (
+    "TITLE_GENERATION_MODEL",
+    "FOLLOW_UP_GENERATION_MODEL",
+    "TAGS_GENERATION_MODEL",
+    "QUERY_GENERATION_MODEL",
+    "AUTOCOMPLETE_GENERATION_MODEL",
+)
+PER_TASK_MODEL_SUFFIX = "_GENERATION_MODEL"
+
+
+def per_task_model_fields(config):
+    """The known per-task overrides plus any other `*_GENERATION_MODEL` key the
+    live config carries, so a task a future release adds is covered too."""
+    extra = sorted(
+        k for k in config if k.endswith(PER_TASK_MODEL_SUFFIX) and k not in PER_TASK_MODEL_FIELDS
+    )
+    return PER_TASK_MODEL_FIELDS + tuple(extra)
+
+
+def require_system_model_fields(config, route, extra=()):
+    """Refuse unless `config` (read from `route`) is a dict carrying every
+    system-model field this stack relies on (plus `extra`)."""
+    if not isinstance(config, dict):
+        raise RuntimeError(f"{route}: expected a JSON object; API route may have changed")
+    missing = [
+        k for k in SYSTEM_MODEL_FIELDS + PER_TASK_MODEL_FIELDS + tuple(extra) if k not in config
+    ]
+    if missing:
+        raise RuntimeError(
+            f"{route}: missing field(s) {', '.join(missing)}; OpenWebUI's system-model "
+            f"API may have changed (re-read routers/system_model.py from the image)"
+        )
+
+
+def desired_system_model_config(current, task_model):
+    """The managed system-model fields: both system-model fields on the task
+    model; a per-task override is kept only if it is '' or the task model,
+    anything else is reconciled to ''.
+
+    A per-task override PRESENT as null (0.14's config import can store one;
+    GET returns it and routing falls back to the system model) is normalized
+    to '' too: SystemModelConfigForm types the per-task models as `str`, so a
+    null left in the merged POST body fails the whole write with HTTP 422. A
+    key MISSING from `current` is left out (the form defaults it to '')."""
+    desired = {k: task_model for k in SYSTEM_MODEL_FIELDS}
+    for k in per_task_model_fields(current):
+        if k in current and current[k] not in ("", task_model):
+            desired[k] = ""
+    return desired
+
+
+def rejected_form_fields(response):
+    """For a 4xx refusal, the form fields the response body names (FastAPI's
+    validation `detail` list: `loc` and `msg` only, never the echoed input), or
+    the body's `detail` string; '' when the body names nothing."""
+    try:
+        detail = response.json().get("detail")
+    except (ValueError, AttributeError):
+        return ""
+    if isinstance(detail, str):
+        return f"; detail: {detail[:200]}"
+    if not isinstance(detail, list):
+        return ""
+    fields = []
+    for err in detail:
+        if not isinstance(err, dict):
+            continue
+        loc = [str(p) for p in err.get("loc") or () if p != "body"]
+        name = ".".join(loc) or "<form>"
+        fields.append(f"{name} ({err.get('msg', 'rejected')})" if err.get("msg") else name)
+    return f"; rejected field(s): {', '.join(fields)}" if fields else ""
+
+
+def system_model_problems(config, task_model):
+    """Every field that would route a background task anywhere but the task
+    model, as `FIELD=value` strings (empty list = correct)."""
+    problems = [
+        f"{k}={config.get(k)!r}" for k in SYSTEM_MODEL_FIELDS if config.get(k) != task_model
+    ]
+    problems += [
+        f"{k}={config.get(k)!r}"
+        for k in per_task_model_fields(config)
+        if (config.get(k) or "") not in ("", task_model)
+    ]
+    return problems
 
 
 def authenticate(url, email, password):
@@ -147,11 +246,13 @@ def read_state(api):
         models.extend(entries)
     if len({m["id"] for m in models}) != len(models):
         raise RuntimeError("Duplicate saved-model IDs; reconciliation aborted")
+    system_model = api.get(SYSTEM_MODEL_CONFIG_ROUTE)
+    require_system_model_fields(system_model, SYSTEM_MODEL_CONFIG_ROUTE)
     return {
         "models": models,
         "connections": api.get("/openai/config"),
         "defaults": api.get("/api/v1/configs/models"),
-        "tasks": api.get("/api/v1/tasks/config"),
+        "system_model": system_model,
     }
 
 
@@ -198,17 +299,17 @@ def reconcile(
     ]
     connections = connection_config(state["connections"], settings, main_url, task_url)
     defaults = {**state["defaults"], **settings["defaults"], "DEFAULT_MODEL_PARAMS": {}}
-    tasks = {
-        **state["tasks"],
-        "TASK_MODEL": settings["task_model_id"],
-        "TASK_MODEL_EXTERNAL": settings["task_model_id"],
+    task_model = settings["task_model_id"]
+    system_model = {
+        **state["system_model"],
+        **desired_system_model_config(state["system_model"], task_model),
     }
     changed = {
         "models": [m["id"] for m in updates],
         "stale": stale,
         "connections": connections != state["connections"],
         "defaults": defaults != state["defaults"],
-        "tasks": tasks != state["tasks"],
+        "system_model": system_model != state["system_model"],
     }
     print(json.dumps(changed, indent=2))
     if not apply:
@@ -232,8 +333,8 @@ def reconcile(
         api.post("/openai/config/update", connections)
     if changed["defaults"]:
         api.post("/api/v1/configs/models", defaults)
-    if changed["tasks"]:
-        api.post("/api/v1/tasks/config/update", tasks)
+    if changed["system_model"]:
+        api.post(SYSTEM_MODEL_UPDATE_ROUTE, system_model)
 
     after = read_state(api)
     by_id = {m["id"]: m for m in after["models"]}
@@ -246,12 +347,15 @@ def reconcile(
         or normalize(after["connections"]) != normalize(connections)
         or any(after["defaults"].get(k) != v for k, v in settings["defaults"].items())
         or after["defaults"].get("DEFAULT_MODEL_PARAMS") not in ({}, None)
-        or any(
-            after["tasks"].get(k) != settings["task_model_id"]
-            for k in ("TASK_MODEL", "TASK_MODEL_EXTERNAL")
-        )
     ):
         raise RuntimeError("OpenWebUI configuration verification failed")
+    problems = system_model_problems(after["system_model"], task_model)
+    if problems:
+        raise RuntimeError(
+            f"OpenWebUI system-model verification failed ({SYSTEM_MODEL_CONFIG_ROUTE}): "
+            + ", ".join(problems)
+            + f"; expected {task_model!r} or '' per task"
+        )
     visible = api.get("/api/models?refresh=true")
     entries = visible.get("data", []) if isinstance(visible, dict) else visible
     ids = {m["id"] for m in entries}

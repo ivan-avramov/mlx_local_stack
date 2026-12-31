@@ -27,7 +27,26 @@ F45_ARMS = ("N16", "X", "V", "XO")
 F45_MODE = {"N16": "off", "X": "m72_exact", "V": "m72_v1", "XO": "m72_exact"}
 F45_ON = {"N16": True, "X": True, "V": True, "XO": False}                  # predictor (MTP) ON
 REPO_ROOT = Path(__file__).resolve().parents[3]
-REAL_REGISTRY = REPO_ROOT / "main_models.yaml"
+SHIPPED_REGISTRY = REPO_ROOT / "main_models.yaml"
+# The f45 base: the native16 registry the M76 ship change (C396) replaced, read from git at a pinned `main` commit (the last one
+# before the ship change) — not vendored, so its historical prose stays covered by the registry's own naming / PII exemptions.
+# Today's shipped entry IS the f45 X arm of this base (test_the_shipped_entry_is_the_f45_x_arm_of_the_base).
+F45_BASE_COMMIT = "9076bcfce"
+F45_BASE_SHA256 = "4470cf132d52a57953175fdb942906543125e985efd75e2856ce7f06fb13fa6a"
+
+
+def _f45_base_path():
+    import subprocess
+    import tempfile
+    blob = subprocess.run(["git", "-C", str(REPO_ROOT), "show", f"{F45_BASE_COMMIT}:main_models.yaml"],
+                          capture_output=True, check=True).stdout
+    out = Path(tempfile.gettempdir()) / f"m76_f45_base_{hashlib.sha256(blob).hexdigest()[:16]}.yaml"
+    if not out.exists():
+        out.write_bytes(blob)
+    return out
+
+
+REAL_REGISTRY = _f45_base_path()
 GRID = (8192, 131072, 196608, 260096)
 LEG_F45 = re.compile(r"f45-(n16|x|v|xo)-(b[1-9][0-9]*|smoke)\.a([1-9][0-9]*)")
 
@@ -467,10 +486,40 @@ def deep(obj):
 
 # ------------------------------------------------------------------------------------------------ self-check of the fake box
 def test_the_real_entry_is_the_one_the_specification_edits():
-    """(b) The committed entry carries what the f45 edits touch: kv_bits 0 with a trailing comment, no tq4_attention, the MTP lines."""
+    """(b) The f45 base entry (the native16 registry C396 replaced) carries what the f45 edits touch: kv_bits 0 with a trailing
+    comment, no tq4_attention, the MTP lines."""
+    assert hashlib.sha256(REAL_REGISTRY.read_bytes()).hexdigest() == F45_BASE_SHA256
     text = real_text()
     e = entry_of(text)
     assert e["kv_bits"] == 0 and "tq4_attention" not in e
     assert e["draft_kind"] == "mtp" and e["draft_model"] and e["mtp_verify_scan"] == "joint_v1"
     lines, start, end = entry_lines(text)
     assert any(re.match(r"^    kv_bits: 0\s+#", ln) for ln in lines[start:end])
+
+
+def test_the_shipped_entry_is_the_f45_v_arm_of_the_base():
+    """(b, C396 → C412) The committed registry ships the certified V (M76 stage 4, C412; X before it, C396): its entry equals (as
+    data) the f45 V arm built from the base — kv_bits 4, tq4_attention m72_v1, MTP kept — and every other entry and top-level
+    key equals the base's."""
+    shipped = SHIPPED_REGISTRY.read_text()
+    e = entry_of(shipped)
+    assert e["kv_bits"] == 4 and e["tq4_attention"] == "m72_v1" and e["kv_quant_scheme"] == "turboquant"
+    assert e["draft_kind"] == "mtp" and e["draft_model"] and e["mtp_verify_scan"] == "joint_v1"
+    arm_text = K.arm_registry_text(real_text(), "V", campaign="f45")
+    for t in (shipped, arm_text, real_text()):  # exactly one pick entry each, so entry_of cannot pick a stray duplicate
+        assert sum(m["name"] == F45_PICK for m in yaml.safe_load(t)["models"]) == 1
+    arm = entry_of(arm_text)
+    # C424 (2026-12-09) turned V's cache_session_shrink off on `main` after certification; the one admitted difference.
+    assert e.pop("cache_session_shrink") is False and arm.pop("cache_session_shrink") is True
+    # C452 (2026-12-15) adopted M86 W4 on V: exact verify below 65 536 (CERTIFIED M86 W4 C1); the second admitted difference.
+    assert e.pop("tq4_exact_verify_below") == 65536 and "tq4_exact_verify_below" not in arm
+    assert e == arm
+    base_doc, doc = yaml.safe_load(real_text()), yaml.safe_load(shipped)
+    assert [m for m in doc["models"] if m["name"] != F45_PICK] == [m for m in base_doc["models"] if m["name"] != F45_PICK]
+    assert {k: v for k, v in doc.items() if k != "models"} == {k: v for k, v in base_doc.items() if k != "models"}
+
+
+def test_the_f45_arms_refuse_the_shipped_registry_as_their_base():
+    """(b, C396) Today's registry is no f45 base: its entry already carries tq4_attention, so an arm edit refuses."""
+    with pytest.raises(ValueError, match="already has"):
+        K.arm_registry_text(SHIPPED_REGISTRY.read_text(), "X", campaign="f45")

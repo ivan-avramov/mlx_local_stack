@@ -158,7 +158,8 @@ def test_the_remaining_mlx_vlm_steps_keep_their_relative_order_and_count_of_audi
     assert rest == ["clone", "upstream", "sync", "extras", "pre-commit", *[f"audit:{i}" for i in range(8)], "pytest"]
 
 
-# (c) The stack runs both suites from its cloned scratch directory.
+# (c) The stack runs both suites from its cloned scratch directory: the BFCL modules in their own environment, the
+# general suite through the lane runner (exact argv).
 def test_stack_steps_route_each_suite_to_its_environment(tmp_path, monkeypatch):
     monkeypatch.setenv("STACK_WORKDIR", "/wd")
     monkeypatch.setenv("NLTK_DATA", "/nl")
@@ -175,15 +176,18 @@ def test_stack_steps_route_each_suite_to_its_environment(tmp_path, monkeypatch):
                   "bench/tests/test_bfcl_handler.py", "bench/tests/test_run_bfcl_guard.py"]
     bfcl_step, smoke, general = steps[-3:]
     assert bfcl_step.argv[0] == smoke.argv[0] == bfcl
-    assert general.argv[0] == py
     assert bfcl_step.argv[-4:] == bfcl_tests
-    assert general.argv[-5:] == ["bench/tests/", *(f"--ignore={path}" for path in bfcl_tests)]
+    assert general.argv == [py, "-m", "bench.stack_suite", "-q", "-p", "no:cacheprovider", f"--junitxml={s / '.gate-junit.xml'}",
+                            "bench/tests/"]
+    shared = dict(STACK_WORKDIR="/wd", NLTK_DATA="/nl", GATE_PUSHED_BASE=None, PYTEST_ADDOPTS=None, PYTEST_PLUGINS=None)  # S25-P10
+    assert bfcl_step.env == dict(shared, BFCL_PROJECT_ROOT=str(s / ".gate-bfcl-unit"))
+    # C432 Designs 5 / 7 / 9: the declared worker count (`run` sets the target clone's own after checkout), the run token
+    # the survivor sweep finds descendants by, the Docker start rule
+    assert general.env == dict(shared, MLX_STACK_GATE_PARALLEL_LOCK=str(s / "benchmark/requirements-stack-gate.lock"),
+                               MLX_STACK_GATE_WORKERS=str(G._stack_workers()), MLX_STACK_GATE_RUN_TOKEN=G.run_token(s),
+                               MLX_STACK_GATE_DOCKER="required")
     for step in (general, bfcl_step):
         assert step.cwd == s / "benchmark"
-        assert step.env["STACK_WORKDIR"] == "/wd"
-        assert step.env["NLTK_DATA"] == "/nl"
-        assert step.env["GATE_PUSHED_BASE"] is None
-        assert step.env["PYTEST_ADDOPTS"] is step.env["PYTEST_PLUGINS"] is None
 
 
 # (c)

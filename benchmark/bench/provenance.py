@@ -72,19 +72,41 @@ def registry_kv(model: str, registry_path: str | None = None):
     return None
 
 
-def _worker_cmdline() -> str | None:
-    """Best-effort cmdline of the live `mlx_vlm.server` worker — the SERVING truth for draft
-    flags (AGENTS.md: verify at the worker cmdline, never the yaml alone). None when no worker
-    is observable or the platform/permissions refuse."""
+def _live_worker(registry_path: str | None = None, doc=None) -> dict | None:
+    """Facts ({pid, argv, env, ...}) of THE live worker (C448): the sole `mlx_vlm.server` process
+    listening on the registry's `mlx_port` that descends from the router M50 verified in this process.
+    Never the first process whose argv mentions `mlx_vlm.server`; a worker without a verified router (an
+    orphan, a standalone server) is not the stack's. None when unresolved."""
     try:
-        import psutil
-        for p in psutil.process_iter(["pid", "cmdline"]):
-            cmd = " ".join(p.info.get("cmdline") or [])
-            if "mlx_vlm.server" in cmd:
-                return cmd
-    except Exception:  # noqa: BLE001 — best-effort; absent psutil / AccessDenied / gone
+        if doc is None:
+            path = str(paths.registry_path()) if registry_path is None else registry_path
+            with open(path) as f:
+                doc = yaml.safe_load(f)
+        doc = doc if isinstance(doc, dict) else {}
+        router_pid = (_LAST_VERIFIED.get(int(doc.get("manager_port", 8000))) or {}).get("pid")
+        if not router_pid or doc.get("mlx_port") is None:
+            return None
+        pids = _port_listener_pids(int(doc["mlx_port"]))
+        if len(pids) != 1:
+            return None
+        facts = _process_facts(pids[0])
+        if not facts.get("argv") or not _is_mlx_vlm_server(facts["argv"]):
+            return None
+        return facts if _descends_from(pids[0], {router_pid}) else None
+    except Exception:  # noqa: BLE001 — best-effort provenance: unresolved reads "unknown"
         return None
-    return None
+
+
+def _worker_cmdline(registry_path: str | None = None, doc=None) -> str | None:
+    """Cmdline of THE live worker (`_live_worker`), the SERVING truth for its flags; None when unresolved."""
+    facts = _live_worker(registry_path, doc)
+    return (facts or {}).get("cmdline") or None
+
+
+def _worker_env(registry_path: str | None = None, doc=None) -> dict | None:
+    """Environment of THE live worker (`_live_worker`); None when unresolved or unreadable."""
+    env = (_live_worker(registry_path, doc) or {}).get("env")
+    return env if isinstance(env, dict) else None
 
 
 _DEFAULT_LOOKUP = object()   # sentinel: identify the worker by the mlx_port listener (_worker_argvs)
@@ -342,7 +364,11 @@ _FINGERPRINT_KV_EXTRA = ("hf_path", "kv_quant_scheme", "quantized_kv_start", "pr
 # describe the run, they do not configure it): `manifest["tq4_route_counts_at_creation"]` (gather) and
 # `tq4_route_counts_at_exit` in the C106 exit block (`assert_served_config_unchanged`; drivers store it as
 # `manifest["router_exit"]`). Both only under a mode.
-FINGERPRINT_VERSION = 9
+# v10 (M86 W4 adoption, C452 / C453, 2026-12-15): the exact-verify threshold (`--tq4-exact-verify-below`, registry
+# `tq4_exact_verify_below`) joins the runtime slice: "off" (absent) or T as its canonical int string. Below T a verify
+# block routes as `m72_exact`, so V and V_T rows on the same forks serve different bytes and never pool / compare. A
+# pre-v10 manifest reads `off` / "default-pre-v10" (every earlier row ran without the key).
+FINGERPRINT_VERSION = 10
 
 
 def config_fingerprint(manifest, version: int | None = None):
@@ -510,19 +536,13 @@ def _runtime_compatible(a: dict, b: dict) -> bool:
 
 
 # --------------------------------------------------------------- APC state (recorded, not measured)
-def _router_env() -> dict | None:
-    """Best-effort read of the live router process's environment. APC is a serving-layer knob
-    set on the ROUTER, not in the harness process, so it cannot be read from our own env.
-    Returns None when no router is found or the platform/permissions refuse."""
-    try:
-        import psutil
-        for p in psutil.process_iter(["pid", "cmdline"]):
-            cmd = " ".join(p.info.get("cmdline") or [])
-            if "mlx-serve" in cmd or "mlx_vlm.server" in cmd:
-                return p.environ()
-    except Exception:  # noqa: BLE001 — best-effort; absent psutil / AccessDenied / gone
-        return None
-    return None
+def _router_env(port: int = 8000) -> dict | None:
+    """The APC-relevant environment of THE router M50 verified for `port` in this process (C448): the
+    router reads its environment once at start, so the value captured at verification is exact. Never
+    the first process whose argv merely mentions `mlx-serve` (a `git` on src/mlx-serve, an editor), and
+    no second process lookup. None when this process verified no router (unresolved -> "unknown")."""
+    env = (_LAST_VERIFIED.get(port) or {}).get("_apc_env")
+    return dict(env) if isinstance(env, dict) else None
 
 
 def apc_state(process_env_lookup=_router_env) -> dict:
@@ -549,7 +569,7 @@ def apc_state(process_env_lookup=_router_env) -> dict:
     return {"apc_enabled": "unknown", "source": "unknown"}
 
 
-def session_retention_state(worker_lookup=_worker_cmdline) -> dict:
+def session_retention_state(worker_lookup=_worker_cmdline, worker_env_lookup=_worker_env) -> dict:
     """M48 served state: {"session_retain_prompt_end": "on"|"off"|"unknown", "session_retain_source"}.
 
     Precedence: the live worker's `--cache-session-retain-prompt-end` flag (the SERVING truth),
@@ -566,6 +586,16 @@ def session_retention_state(worker_lookup=_worker_cmdline) -> dict:
     if m:
         return {"session_retain_prompt_end": m.group(1).lower(), "session_retain_source": "worker"}
     try:
+        wenv = worker_env_lookup() if worker_env_lookup else None
+    except Exception:  # noqa: BLE001 — never block a run on provenance
+        wenv = None
+    if isinstance(wenv, dict) and wenv.get("MLX_VLM_SESSION_RETAIN_PROMPT_END") is not None:
+        # C448 / cold read R3: the fork reads its default in the WORKER's process; its environment decides
+        # the served worker's rule (mlx_vlm/server: `_env_choice(..., "on", ["on", "off"])`, then `!= "off"`):
+        # off only for "off" (any case); any other value falls back to on
+        off = str(wenv["MLX_VLM_SESSION_RETAIN_PROMPT_END"]).lower() == "off"
+        return {"session_retain_prompt_end": "off" if off else "on", "session_retain_source": "worker-env"}
+    try:
         from mlx_vlm.generate.common import session_retain_prompt_end
     except Exception:  # noqa: BLE001 — a fork without the feature serves the old path
         return {"session_retain_prompt_end": "off", "session_retain_source": "fork-without-feature"}
@@ -576,7 +606,8 @@ def session_retention_state(worker_lookup=_worker_cmdline) -> dict:
 # name -> (introduction fingerprint version, default value). A manifest older than the control's
 # introduction version predates the key and every such row ran the default.
 _SERVING_CONTROLS = {"attention_policy": (7, "auto"), "lazy_prompt_embeddings": (7, False),
-                     "mtp_verify_scan": (8, "per_query"), "tq4_attention": (9, "off")}
+                     "mtp_verify_scan": (8, "per_query"), "tq4_attention": (9, "off"),
+                     "tq4_exact_verify_below": (10, "off")}
 
 # Closed value sets (M58): a recorded value outside the set is unrecognised and reads "unknown".
 _CONTROL_VALUES = {"mtp_verify_scan": ("per_query", "joint_v1", "joint_v1+ab"),
@@ -917,6 +948,13 @@ def assert_serving_state(model: str, registry_path: str | None = None, expect: d
     out.update(registry_lazy_prompt_embeddings(model, registry_path))
     out.update(registry_mtp_verify_scan(model, registry_path))
     out.update(registry_tq4_attention(model, registry_path))
+    out.update(registry_tq4_exact_verify_below(model, registry_path))
+    if expect is not None and "tq4_exact_verify_below" in expect \
+            and expect["tq4_exact_verify_below"] != out["tq4_exact_verify_below"]:
+        raise ServingStateError(
+            f"C453: tq4_exact_verify_below changed for {model!r} between entry "
+            f"({expect['tq4_exact_verify_below']!r}) and the loaded worker ({out['tq4_exact_verify_below']!r}); "
+            f"refusing — the manifest would stamp the wrong exact-verify threshold.")
     if expect is not None and "tq4_attention" in expect \
             and expect["tq4_attention"] != out["tq4_attention"]:
         raise ServingStateError(
@@ -1019,6 +1057,41 @@ def registry_tq4_attention(model: str, registry_path: str | None = None,
             f"M72: tq4_attention {value!r} ({out['tq4_attention_source']}) is not one of "
             f"{_CONTROL_VALUES['tq4_attention']}; refusing.")
     return out
+
+
+def _exact_verify_below_of_registry(value) -> str:
+    """The registry's `tq4_exact_verify_below` as the control's value: absent -> "off"; a positive int (not bool) ->
+    its canonical string; anything else refuses (mlx-serve refuses it too, so no served registry holds one)."""
+    if value is None:
+        return "off"
+    if isinstance(value, bool) or not isinstance(value, int) or value <= 0:
+        raise ServingStateError(f"C453: tq4_exact_verify_below {value!r} in the registry is not a positive integer; "
+                                f"refusing.")
+    return str(value)
+
+
+def _exact_verify_below_of_worker(argv) -> str:
+    """The worker's `--tq4-exact-verify-below` flag as the control's value: absent / empty / "off" -> "off" (mlx-serve
+    writes the flag only when the registry key is set); a positive decimal int -> its canonical string; anything else
+    refuses."""
+    v = _flag_value(argv, "--tq4-exact-verify-below")
+    if v in (None, "", "off"):
+        return "off"
+    if not (v.isascii() and v.isdigit()) or int(v) <= 0:
+        raise ServingStateError(f"C453: the worker's --tq4-exact-verify-below {v!r} is not a positive integer; "
+                                f"refusing.")
+    return str(int(v))
+
+
+def registry_tq4_exact_verify_below(model: str, registry_path: str | None = None,
+                                    worker_lookup=_DEFAULT_LOOKUP) -> dict:
+    """M86 W4 exact-verify threshold: {"tq4_exact_verify_below", "tq4_exact_verify_below_source"}.
+
+    The live worker's `--tq4-exact-verify-below` flag is the SERVING truth (absent = "off"), source "worker";
+    otherwise the registry entry's key (absent = "off"), source "registry". Same attribution, C35 tripwire and
+    "unknown" rules as registry_tq4_attention; a malformed value refuses."""
+    return _resolve_control(model, registry_path, worker_lookup, "tq4_exact_verify_below",
+                            _exact_verify_below_of_worker, _exact_verify_below_of_registry)
 
 
 def _health_json(port: int, timeout: float = 5.0) -> dict:
@@ -1511,7 +1584,10 @@ def assert_served_config(base_url: str | None = None, *, port: int | None = None
              # router reads its registry ONCE at start; a path comparison cannot see an in-place
              # edit or a symlink retarget afterwards. Compared again at exit (assert_served_config_unchanged).
              "config_sha256": _file_sha256(served)}
-    _LAST_VERIFIED[port] = dict(block)
+    env = owner.get("env")
+    # C448: the verified router's APC setting, for apc_state; a private key, stripped from every published block
+    apc_env = ({k: env[k] for k in ("APC_ENABLED",) if k in env} if isinstance(env, dict) else None)
+    _LAST_VERIFIED[port] = {**block, "_apc_env": apc_env}
     return block
 
 
@@ -1675,7 +1751,7 @@ def router_block(base_url: str | None = None) -> dict:
         return {"pid": None, "config": None, "port": None,
                 "error": _scrub(f"{type(e).__name__}: {str(e)[:300]}")}
     if port in _LAST_VERIFIED:
-        return dict(_LAST_VERIFIED[port])
+        return {k: v for k, v in _LAST_VERIFIED[port].items() if not k.startswith("_")}
     try:
         return assert_served_config(base_url)
     except Exception as e:  # noqa: BLE001 — never block a run on provenance; entry points refuse
@@ -1752,7 +1828,8 @@ def _runtime_block(runtime: dict = None, model: str = None,
     for key, fn in (("attention_policy", registry_attention_policy),
                     ("lazy_prompt_embeddings", registry_lazy_prompt_embeddings),
                     ("mtp_verify_scan", registry_mtp_verify_scan),
-                    ("tq4_attention", registry_tq4_attention)):
+                    ("tq4_attention", registry_tq4_attention),
+                    ("tq4_exact_verify_below", registry_tq4_exact_verify_below)):
         block.update(fn(model, registry_path) if model
                      else {key: "unknown", key + "_source": "no-model-given"})
     if runtime:

@@ -4,6 +4,13 @@ Reasoning + coding benchmarks for the local models served by **mlx-serve** (`:80
 Everything runs over HTTP against the router — no in-process MLX. Grading is mechanical
 (no LLM judge), so you can run it unsupervised.
 
+## Launching from an agent shell (S37-P25)
+
+Start legs, sequencers and lean routers through `scripts/clean_agent_env.sh <command> …` when the shell is an agent session (Claude
+Code exports `CLAUDE_CODE_*` and similar variables). The router's environment is recorded in each leg's receipt; one of those
+variables holds a dash-flattened home path that the harvest's PII scan refuses. The wrapper removes exactly the agent-session
+names (listed on stderr, values never) and preserves the command's exit code. Forgetting it is fail-closed: the harvest refuses.
+
 ## How it works
 
 Two phases, deliberately separated:
@@ -812,14 +819,16 @@ environment in `.venv`. Bootstrap and the gate also prepare a small `.venv-p371`
 CPython 3.12.15 used to reproduce the frozen differential. Its subprocesses report the actual
 running interpreter. The general benchmark and BFCL environments accept managed Python 3.12.
 
-The stack gate runs both suites and a two-item BFCL loopback HTTP smoke check. To run the
-suites directly after bootstrap:
+The stack gate runs both suites and a two-item BFCL loopback HTTP smoke check: the four BFCL
+modules in `.venv-bfcl`, the general suite through the lane runner (`bench.stack_suite`) in
+`.venv-bench`. Outside `.venv-bfcl` the four BFCL modules are left out of collection
+(`bench/tests/conftest.py`). To run the suites directly after bootstrap:
 
 ```bash
 . "${XDG_CONFIG_HOME:-$HOME/.config}/mlx_local_stack/config.sh"
 cd benchmark
 bfcl_tests=(bench/tests/test_bfcl{,_failure_robustness,_handler}.py bench/tests/test_run_bfcl_guard.py)
-NLTK_DATA="$NLTK_DATA" ../.venv-bench/bin/python -m pytest -q -p no:cacheprovider bench/tests/ "${bfcl_tests[@]/#/--ignore=}"
+NLTK_DATA="$NLTK_DATA" ../.venv-bench/bin/python -m pytest -q -p no:cacheprovider bench/tests/
 NLTK_DATA="$NLTK_DATA" ../.venv-bfcl/bin/python -m pytest -q -p no:cacheprovider "${bfcl_tests[@]}"
 ```
 

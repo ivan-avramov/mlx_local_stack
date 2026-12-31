@@ -241,6 +241,23 @@ def test_stack_steps_build_the_scratch_venv_and_assert_imports_inside_it(tmp_pat
         assert step.env.get("STACK_WORKDIR")  # P445: kept set
 
 
+def test_the_bfcl_modules_are_one_list_and_only_the_bfcl_environment_collects_them(tmp_path, monkeypatch):
+    from bench import bfcl_runtime
+    from bench.tests import conftest
+
+    assert G.BFCL_TESTS == tuple(f"bench/tests/{name}" for name in bfcl_runtime.TEST_MODULES)
+    tests = Path(conftest.__file__).resolve().parent
+    assert all((tests / name).is_file() for name in bfcl_runtime.TEST_MODULES)
+    assert not bfcl_runtime.in_bfcl_python()                                        # the general suite's interpreter
+    for name in bfcl_runtime.TEST_MODULES:
+        assert conftest.pytest_ignore_collect(tests / name, None) is True
+    assert conftest.pytest_ignore_collect(tests / "test_local_gate.py", None) is None
+    assert conftest.pytest_ignore_collect(tmp_path / "test_bfcl.py", None) is None  # only the suite's own directory
+    monkeypatch.setattr(bfcl_runtime.sys, "prefix", str(bfcl_runtime.BFCL_BIN.parent))
+    for name in bfcl_runtime.TEST_MODULES:
+        assert conftest.pytest_ignore_collect(tests / name, None) is None
+
+
 def test_fork_steps_order_and_audits(tmp_path):
     steps = G.steps_for("mlx-vlm", tmp_path / "s", parity="952d4f6b")
     names = [s.name for s in steps]

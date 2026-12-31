@@ -487,3 +487,192 @@ def test_verbatim_review_outputs_are_DATA_not_prose_P650(path):
 def test_the_review_output_exemption_is_narrow_P650(path):
     diff = f"+++ b/{path}\n@@ -0,0 +1 @@\n+a static helper\n"
     assert [v.path for v in MN.diff_violations(diff)] == [path]
+
+
+@pytest.mark.parametrize("path", [
+    "benchmark/results/m76/carry-over-s34/requests.json",
+    "benchmark/results/m76/carry-over-s34/old.json",
+    "benchmark/results/m76/carry-over-s34/new.json",
+    "benchmark/results/m76/carry-over-s34/compare.txt",
+    "benchmark/results/m76/carry-over-s34/smoke.json",
+])
+def test_the_s34_carry_over_records_are_DATA_not_prose_S34_P18(path):
+    """S34-P18: the carry-over's frozen requests quote source code verbatim (mlx-vlm blobs: `opus`, `low`, `static`, `Gemma`
+    blocked the first commit) and its arm records / comparison hold model output — data, as the other verbatim records.
+    The README beside them stays checked; this rule adds no other exemption."""
+    diff = (f"+++ b/{path}\n@@ -0,0 +1 @@\n+\"content\": \"Here is some code: x = low; static int opus\"\n"
+            "+++ b/benchmark/results/m76/carry-over-s34/README.md\n@@ -0,0 +1 @@\n+optiq regressed\n"
+            "+++ b/benchmark/results/m76/carry-over-s34/notes.json\n@@ -0,0 +1 @@\n+\"optiq regressed\"\n")
+    found = MN.diff_violations(diff)
+    assert sorted({v.path for v in found}) == ["benchmark/results/m76/carry-over-s34/README.md",
+                                               "benchmark/results/m76/carry-over-s34/notes.json"]
+
+
+@pytest.mark.parametrize("path", [
+    "benchmark/results/m87/s1/s40/i2-schedule.json",
+    "benchmark/results/m87/s1/s40/i3-capacity.json",
+    "benchmark/results/m87/s1/s40/i3b-new2.json",
+    "benchmark/results/m87/s1/preview-s41/i3p-new2.json",
+    "benchmark/bench/tests/fixtures/m87_s1_s40_capacity_two_B_t1.json",
+])
+def test_the_m87_s1_served_records_are_DATA_not_prose_L39(path):
+    """L39: the M87 stage 1 I2 schedule and I3 capacity roster quote mlx-vlm source verbatim (the corpus), and the I3 records
+    hold model output; the fixture is one I3 row copied verbatim. Data, as the other verbatim records. Prose and any other
+    file beside them stay checked; this rule adds no other exemption."""
+    diff = (f"+++ b/{path}\n@@ -0,0 +1 @@\n+\"content\": \"the 6bit variant\"\n"
+            "+++ b/benchmark/results/m87/s1/s40/README.md\n@@ -0,0 +1 @@\n+the 6bit variant\n"
+            "+++ b/benchmark/results/m87/s1/s40/notes.json\n@@ -0,0 +1 @@\n+\"the 6bit variant\"\n")
+    found = MN.diff_violations(diff)
+    assert sorted({v.path for v in found}) == ["benchmark/results/m87/s1/s40/README.md",
+                                               "benchmark/results/m87/s1/s40/notes.json"]
+
+
+@pytest.mark.parametrize("path", [
+    "benchmark/results/m87/s1/s41/i2-schedule.json",
+    "benchmark/results/m87/s1/s41/i3-capacity.json",
+    "benchmark/results/m87/s1/s41/i3-new1.json",
+    "benchmark/results/m87/s1/s41/i3-new2.json",
+    "benchmark/results/m87/s1/s41/i2-old.json",
+    "benchmark/results/m87/s1/s41/i2-new1.json",
+    "benchmark/results/m87/s1/s41/i2-new2.json",
+    "benchmark/results/m87/s1/s41/i2-new4.json",
+])
+def test_the_m87_s1_s41_certified_records_are_DATA_not_prose_L48(path):
+    """L48: the certified S41 run's schedule / roster (the corpus) and its I2 / I3 records (model output) are data, as L40's
+    S40 records. Prose and any other file beside them stay checked."""
+    diff = (f"+++ b/{path}\n@@ -0,0 +1 @@\n+\"content\": \"the 6bit variant\"\n"
+            "+++ b/benchmark/results/m87/s1/s41/S41.md\n@@ -0,0 +1 @@\n+the 6bit variant\n"
+            "+++ b/benchmark/results/m87/s1/s41/i2-verdict.json\n@@ -0,0 +1 @@\n+\"the 6bit variant\"\n")
+    found = MN.diff_violations(diff)
+    assert sorted({v.path for v in found}) == ["benchmark/results/m87/s1/s41/S41.md",
+                                               "benchmark/results/m87/s1/s41/i2-verdict.json"]
+
+
+# ---- S35-P9 (Sol P28 of W1's verify): the A/A panel (`m76/panel.aa/<AA member>/…`, S34-P5) holds the same verbatim packets,
+# verdicts and generated records as the V − X panel; only the six pre-registered member ids, the writer's layout only.
+_AA = "benchmark/results/m76/panel.aa"
+
+
+@pytest.mark.parametrize("path", [
+    f"{_AA}/AA-A7-x-s1s2/claude-opus-5-5/batch00/p0000.md",
+    f"{_AA}/AA-A7-v-s2s3/cursor:gpt-5.6-sol-high/batch02/p0041.md",
+    f"{_AA}/AA-A8-x-s1s2/claude-opus-5-5/batch01/p0012.verdict.json",
+    f"{_AA}/AA-A8-v-s1s2/cursor:gpt-5.6-sol-high/batch00/p0003.failed.txt",
+    f"{_AA}/AA-A7-x-s2s3/FROZEN.json",
+    f"{_AA}/AA-A7-v-s1s2/manifest.jsonl",
+])
+def test_the_aa_panels_packets_verdicts_and_frozen_records_are_DATA_S35_P9(path):
+    """S35-P9: a packet quotes model answers verbatim (`low` in python/poker, `static` in cpp refused the A/A layout in Sol's
+    reproduction); verdicts and the generated FROZEN.json / manifest.jsonl are data too. README_JUDGE.md stays checked."""
+    diff = (f"+++ b/{path}\n@@ -0,0 +1 @@\n+x = low; static int opus; the quantized model\n"
+            f"+++ b/{_AA}/AA-A7-x-s1s2/README_JUDGE.md\n@@ -0,0 +1 @@\n+optiq regressed\n")  # allow-shorthand: the test names the banned forms
+    assert sorted({v.path for v in MN.diff_violations(diff)}) == [f"{_AA}/AA-A7-x-s1s2/README_JUDGE.md"]
+
+
+@pytest.mark.parametrize("path", [
+    f"{_AA}/AA-A7-x-s1s2/README_JUDGE.md",
+    f"{_AA}/AA-A7-x-s1s2/divergence.json",
+    f"{_AA}/AA-A9-x-s1s2/claude-opus-5-5/batch00/p0000.md",
+    f"{_AA}/AA-A7-n16-s1s2/claude-opus-5-5/batch00/p0000.md",
+    f"{_AA}/A7-s1/claude-opus-5-5/batch00/p0000.md",
+    f"{_AA}/AA-A7-x-s1s2/notes/extra/batch0/p0.md",
+    f"{_AA}/AA-A7-x-s1s2/claude-opus-5-5/batch00/summary.md",
+    "benchmark/results/m76/aa/AA.md",
+])
+def test_aa_panel_lookalikes_and_prose_stay_checked_S35_P9(path):
+    """S35-P9: only the six member ids' writer layout is data; the readout, README, divergence features and lookalikes stay checked."""
+    diff = f"+++ b/{path}\n@@ -0,0 +1 @@\n+average over the uniform distribution\n"
+    assert {v.path for v in MN.diff_violations(diff)} == {path}
+
+
+def test_the_aa_manifest_and_frozen_record_match_the_panel_matcher_itself_S35_P9():
+    """S35-P9 (Sol P3): `.jsonl` under results is exempt anyway; the panel matcher itself must take both generated records."""
+    frozen, packet = MN._panel_res()
+    for name in ("FROZEN.json", "manifest.jsonl"):
+        assert frozen.match(f"{_AA}/AA-A7-x-s1s2/{name}")
+    assert not frozen.match(f"{_AA}/AA-A7-x-s1s2/divergence.json")
+    assert packet.match(f"{_AA}/AA-A8-v-s1s2/claude-opus-5-5/batch00/p0000.md")
+
+
+def test_a_packet_name_with_non_ascii_digits_stays_checked_S35_P9():
+    """S35-P9 (Sol P2): the writer names batches and packets with ASCII digits only."""
+    path = f"{_AA}/AA-A7-x-s1s2/claude-opus-5-5/batch00/p٠٠٠٠.md"
+    diff = f"+++ b/{path}\n@@ -0,0 +1 @@\n+average over the uniform distribution\n"
+    assert {v.path for v in MN.diff_violations(diff)} == {path}
+
+
+# ---- S35-P14: the shrink-off carry-over record (S35-P2) holds the same generated data as S34's (frozen requests quoting source
+# code verbatim, arm records / comparison / capacity results holding model output); the README and the runner stay checked.
+@pytest.mark.parametrize("path", [
+    "benchmark/results/m76/shrink-off-s35/capacity.json",
+    "benchmark/results/m76/shrink-off-s35/old.json",
+    "benchmark/results/m76/shrink-off-s35/new.json",
+    "benchmark/results/m76/shrink-off-s35/proof.json",
+    "benchmark/results/m76/shrink-off-s35/compare.txt",
+    "benchmark/results/m76/shrink-off-s35/capacity-result.json",
+    "benchmark/results/m76/shrink-off-s35/smoke.json",
+])
+def test_the_s35_shrink_off_records_are_DATA_not_prose_S35_P14(path):
+    diff = (f"+++ b/{path}\n@@ -0,0 +1 @@\n+\"content\": \"Here is some code: x = low; static int opus; the 9B gemma\"\n"
+            "+++ b/benchmark/results/m76/shrink-off-s35/README.md\n@@ -0,0 +1 @@\n+optiq regressed\n"
+            "+++ b/benchmark/results/m76/shrink-off-s35/notes.json\n@@ -0,0 +1 @@\n+\"optiq regressed\"\n")  # allow-shorthand: the test names the banned forms
+    assert sorted({v.path for v in MN.diff_violations(diff)}) == ["benchmark/results/m76/shrink-off-s35/README.md",
+                                                                  "benchmark/results/m76/shrink-off-s35/notes.json"]
+
+
+def test_the_s35_runner_script_stays_checked_S35_P14():
+    path = "benchmark/results/m76/shrink-off-s35/run_shrink_off_s35.sh"
+    diff = f"+++ b/{path}\n@@ -0,0 +1 @@\n+# optiq regressed\n"  # allow-shorthand: the test names the banned form
+    assert {v.path for v in MN.diff_violations(diff)} == {path}
+
+
+@pytest.mark.parametrize("path", [
+    "benchmark/results/m76/shrink-off-s35-notes/compare.txt",
+    "benchmark/results/m76/shrink-off-s35-notes/capacity.json",
+    "benchmark/results/m76/other/shrink-off-s35/compare.txt",
+    "benchmark/results/m76/shrink-off-s35/sub/capacity.json",
+])
+def test_the_s35_record_names_stay_checked_outside_their_directory_S35_P14(path):
+    """S35-P14 (Sol P1 cold read): the exemption is the exact directory + file names, never the names anywhere."""
+    diff = f"+++ b/{path}\n@@ -0,0 +1 @@\n+optiq regressed\n"  # allow-shorthand: the test names the banned form
+    assert {v.path for v in MN.diff_violations(diff)} == {path}
+
+
+def test_the_r1_identity_s42_fixtures_are_DATA_not_prose_L59():
+    """L59: the certifying R1 identity run's frozen fixtures quote the certified corpora and mlx-vlm source verbatim (the
+    long fixture's code slice); exactly that file is data. The generated readout and the verdict beside it stay checked."""
+    d = "benchmark/results/r1/identity/s42"
+    diff = (f"+++ b/{d}/fixtures.json\n@@ -0,0 +1 @@\n+\"content\": \"the 6bit variant\"\n"
+            f"+++ b/{d}/README.md\n@@ -0,0 +1 @@\n+the 6bit variant\n"
+            f"+++ b/{d}/verdict.json\n@@ -0,0 +1 @@\n+\"the 6bit variant\"\n"
+            f"+++ b/{d}/full-r1-x.json\n@@ -0,0 +1 @@\n+\"the 6bit variant\"\n")
+    found = MN.diff_violations(diff)
+    assert sorted({v.path for v in found}) == [f"{d}/README.md", f"{d}/full-r1-x.json", f"{d}/verdict.json"]
+
+
+def test_the_r1_identity_s43_fixtures_are_DATA_not_prose_L66():
+    """L66 (as L59 for s42): the release-head identity run's frozen fixtures (the same corpus + source slice) are data;
+    exactly that file -- the readout, verdict and arm records beside it stay checked, and no other run directory."""
+    d = "benchmark/results/r1/identity/s43"
+    diff = (f"+++ b/{d}/fixtures.json\n@@ -0,0 +1 @@\n+\"content\": \"the 6bit variant\"\n"
+            f"+++ b/{d}/README.md\n@@ -0,0 +1 @@\n+the 6bit variant\n"
+            f"+++ b/{d}/verdict.json\n@@ -0,0 +1 @@\n+\"the 6bit variant\"\n"
+            f"+++ b/{d}/full-r1-x.json\n@@ -0,0 +1 @@\n+\"the 6bit variant\"\n"
+            f"+++ b/benchmark/results/r1/identity/s99/fixtures.json\n@@ -0,0 +1 @@\n+\"the 6bit variant\"\n")
+    found = MN.diff_violations(diff)
+    assert sorted({v.path for v in found}) == [f"{d}/README.md", f"{d}/full-r1-x.json", f"{d}/verdict.json",
+                                                "benchmark/results/r1/identity/s99/fixtures.json"]
+
+
+def test_the_r1_identity_s44_fixtures_are_DATA_not_prose_L72():
+    """L72 (as L59, L66): the upstream sync's identity fixtures (the same corpus + source slice) are data; exactly that
+    file -- the readout, verdict and arm records beside it stay checked, and no other run directory."""
+    d = "benchmark/results/r1/identity/s44"
+    diff = (f"+++ b/{d}/fixtures.json\n@@ -0,0 +1 @@\n+\"content\": \"the 6bit variant\"\n"
+            f"+++ b/{d}/README.md\n@@ -0,0 +1 @@\n+the 6bit variant\n"
+            f"+++ b/{d}/verdict.json\n@@ -0,0 +1 @@\n+\"the 6bit variant\"\n"
+            f"+++ b/{d}/full-r1-x.json\n@@ -0,0 +1 @@\n+\"the 6bit variant\"\n"
+            f"+++ b/benchmark/results/r1/identity/s45/fixtures.json\n@@ -0,0 +1 @@\n+\"the 6bit variant\"\n")
+    found = MN.diff_violations(diff)
+    assert sorted({v.path for v in found}) == [f"{d}/README.md", f"{d}/full-r1-x.json", f"{d}/verdict.json",
+                                                "benchmark/results/r1/identity/s45/fixtures.json"]

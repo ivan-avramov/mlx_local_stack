@@ -111,7 +111,7 @@ class A8World:
         draw.parent.mkdir(parents=True)
         draw.write_bytes((BENCH / "m65" / "tg2_draw.json").read_bytes())
         self.v8 = sealed(dict(kind="p426_v8_base", lever="kv", corpus="tg2", arms=["n16", "x"], build="s3",
-                                    n16_commit=COMMIT["n16"], x_commit=COMMIT["x"], gitlinks={}, created="2026-11-19T22:06:52Z",
+                                    n16_commit=COMMIT["n16"], x_commit=COMMIT["x"], gitlinks={"mlx_vlm": "34a212080d28953406ae446ab86505a964677a8d", "mlx_serve": "3b02e4cbd669b2f4ecb2cb8dabac4ef906e70afc"}, created="2026-11-19T22:06:52Z",
                                     **IDENTITY))
         (self.ns / "run" / "v8_base.json").write_text(dumps(self.v8))
         self.sessions = tuple(sessions)

@@ -27,6 +27,72 @@ BUSY = ("mlx_vlm.server", "mlx_vlm/server", "mlx-serve start", "session_cache_pr
 SELF_MARKERS = ("run_tg1_chain.py", "run_m64_chain.py", "run_inject.py", "drive_chain.sh", "drive_inject.sh")
 GRADER_TIMEOUT_S = {"python": 300, "go": 180}
 HEX64 = re.compile(r"^[0-9a-f]{64}$")
+# M87 stage 3 D 3 (`--cache apc`): the APC arm's environment is exactly `bench.m87_s2_served.APC_ENV` (tested equal; not
+# imported, so the chain's lifecycle closure stays free of the served instrument); the tenant is only a label. The two registry
+# keys an APC entry carries, and the worker flags mlx-serve emits for them.
+CACHES = ("shipped", "apc")
+APC_ENV = {"APC_ENABLED": "1", "MLX_VLM_SERIAL_TEXT_APC": "1", "APC_DEFAULT_TENANT": "m87s2", "APC_DISK_ENABLED": "0"}
+APC_KEYS = ("apc_max_hot", "apc_memory_limit_gb")
+APC_FLAGS = {"apc_max_hot": "--apc-max-hot", "apc_memory_limit_gb": "--apc-memory-limit-gb"}
+ENV_PAIR = re.compile(r"(?:^|\s)([A-Za-z_][A-Za-z0-9_]*)=(\S*)")
+# The item's APC bracket (read in the fork, mlx-vlm `apc_serial.py` / `generate/dispatch.py`): `exact_hits` and
+# `restored_tokens` move on the serial routes `apc` (a parked chat restored, `move`) and `copy` (another record's prefix);
+# route `live` (the chat continued in place, the usual turn of one agent) moves no counter and is seen only in the route line.
+APC_COUNTERS = ("exact_hits", "restored_tokens")
+APC_RESTORING_ROUTES = ("live", "apc", "copy")
+ROUTE_LINE = re.compile(r"SABLE_APC request=\S+ route=(\S+) restored_tokens=(\d+)")
+APC_IDLE_POLLS, APC_POLL_S, APC_METRICS_TRIES = 60, 2.0, 12       # in_flight == 0 within 120 s; counters within 22 s
+
+
+def is_apc_var(name):
+    """The APC variable rule of `s34_carry_over.apc_vars`: any `APC_*`, any name containing `SERIAL_TEXT_APC`."""
+    return name.startswith("APC_") or "SERIAL_TEXT_APC" in name
+
+
+def _num_eq(a, b):
+    try:
+        return a is not None and b is not None and not isinstance(b, bool) and float(a) == float(b)
+    except (TypeError, ValueError):
+        return False
+
+
+def apc_key_problems(entry):
+    """The two APC keys of a served entry: `apc_max_hot` an int >= 1, `apc_memory_limit_gb` a number > 0."""
+    hot, gb = entry.get("apc_max_hot"), entry.get("apc_memory_limit_gb")
+    bad = []
+    if not (isinstance(hot, int) and not isinstance(hot, bool) and hot >= 1):
+        bad.append("apc_max_hot")
+    if not (isinstance(gb, (int, float)) and not isinstance(gb, bool) and gb > 0):
+        bad.append("apc_memory_limit_gb")
+    return bad
+
+
+def cache_fact_problems(cache, apc_enabled, fingerprint, *, strict):
+    """M87 stage 3: a manifest's recorded cache facts (`runtime.apc_enabled`, the router's; `runtime.arm_identity`, the effective
+    worker fingerprint: `apc` from the verified router / worker environments, the served `entry`, the output `flags`) against the
+    arm's cache. APC: every fact must say APC with the entry's two keys. Shipped: no fact may say APC; `strict` (compare / check)
+    also requires the facts to be recorded."""
+    fp = fingerprint if isinstance(fingerprint, dict) else {}
+    apc, entry, flags = fp.get("apc"), fp.get("entry") or {}, fp.get("flags") or {}
+    p = []
+    if cache == "apc":
+        if apc != {"router": "1", "worker": "1"} or str(apc_enabled) != "1":
+            p.append(f"the recorded facts say APC off (router/worker APC_ENABLED {apc!r}, runtime.apc_enabled {apc_enabled!r})")
+        missing = apc_key_problems(entry)
+        if missing:
+            p.append(f"the fingerprint's served entry lacks {missing}")
+        for key, flag in APC_FLAGS.items():
+            if not _num_eq(flags.get(flag), entry.get(key)):
+                p.append(f"the fingerprint's worker {flag} {flags.get(flag)!r} != entry {key} {entry.get(key)!r}")
+        return p
+    on = ((isinstance(apc, dict) and any(v not in ("0",) for v in apc.values()))
+          or apc_enabled not in (None, "0", "unknown")
+          or any(entry.get(k) is not None for k in APC_KEYS) or any(f in flags for f in APC_FLAGS.values()))
+    if on:
+        p.append(f"a shipped arm ran with APC (router/worker APC_ENABLED {apc!r}, runtime.apc_enabled {apc_enabled!r})")
+    elif strict and (apc != {"router": "0", "worker": "0"} or str(apc_enabled) != "0"):
+        p.append(f"the APC facts are not recorded as off (router/worker {apc!r}, runtime.apc_enabled {apc_enabled!r})")
+    return p
 
 
 class ChainAbort(Exception):
@@ -97,10 +163,11 @@ def require_mtp(registry, names):
 C177_KEYS = ("draft_kind", "draft_model", "mtp_verify_scan")      # the three registry keys an MTP-ON entry carries (B2 spec 6.2)
 
 
-def require_served_entries(registry, models, predictor):
+def require_served_entries(registry, models, predictor, cache="shipped"):
     """C221 (B2 spec 6.1 / 6.2): every model in `models` is a `models:` entry of the served committed registry, and
     `--predictor` is an ASSERTION of that entry's committed state: `mtp` = all three C177 keys (draft_kind mtp, a draft_model,
-    an mtp_verify_scan), `off` = none of them. Nothing is generated or rewritten; a mismatch raises ChainAbort."""
+    an mtp_verify_scan), `off` = none of them. M87 stage 3: `--cache` likewise: `apc` = both APC keys, `shipped` = neither.
+    Nothing is generated or rewritten; a mismatch raises ChainAbort."""
     import yaml
     try:
         doc = yaml.safe_load(Path(registry).read_text()) or {}
@@ -123,6 +190,15 @@ def require_served_entries(registry, models, predictor):
     if problems:
         raise ChainAbort(f"--predictor {predictor} asserts the committed entry state ("
                          f"{'all three C177 keys' if predictor == 'mtp' else 'none of the C177 keys'}): " + "; ".join(problems))
+    for model in models:
+        entry = by_name[model]
+        if cache == "apc" and apc_key_problems(entry):
+            problems.append(f"{model}: lacks a valid {apc_key_problems(entry)}")
+        elif cache != "apc" and any(entry.get(k) is not None for k in APC_KEYS):
+            problems.append(f"{model}: carries {[k for k in APC_KEYS if entry.get(k) is not None]}")
+    if problems:
+        raise ChainAbort(f"--cache {cache} asserts the committed entry state ("
+                         f"{'both APC keys' if cache == 'apc' else 'no APC key'}): " + "; ".join(problems))
 
 
 def make_overlay(src, dst, predictor="off", require=()):
@@ -218,14 +294,20 @@ def default_parents(pid):
     return chain
 
 
-def env_tripwires(env_text, overlay):
-    """Router/worker environment tripwires over `ps -E` output (spec 3, M59)."""
+def env_tripwires(env_text, overlay, cache="shipped"):
+    """Router/worker environment tripwires over `ps -E` output (spec 3, M59). M87 stage 3 `cache="apc"`: the APC variables
+    (by `is_apc_var`) are exactly `APC_ENV` (names only in the message); shipped: no `APC_ENABLED` at all (as before)."""
     probs = []
     if not re.search(rf"(^|\s)MLX_SERVE_CONFIG={re.escape(str(overlay))}(\s|$)", env_text):
         probs.append("MLX_SERVE_CONFIG")
     if not re.search(r"(^|\s)MLX_VLM_CACHE_SESSION_MAX=1(\s|$)", env_text):
         probs.append("SESSION_MAX")
-    if "APC_ENABLED" in env_text:
+    if cache == "apc":
+        got = {k: v for k, v in ENV_PAIR.findall(env_text or "") if is_apc_var(k)}
+        if got != APC_ENV:
+            wrong = sorted(k for k in set(got) | set(APC_ENV) if got.get(k) != APC_ENV.get(k))
+            probs.append(f"APC environment is not exactly the APC arm's (differs in {wrong})")
+    elif "APC_ENABLED" in env_text:
         probs.append("APC_ENABLED present")
     return probs
 
@@ -256,9 +338,12 @@ class ChainOps:
 
     def __init__(self, repo, workdir, overlay, log, *, sh=None, http=None, popen=None, sleep=time.sleep,
                  create_time=None, base="http://localhost:8000", registry=None, env_source=None, kill=None, parents=None, killpg=None,
-                 predictor="off", out_root=None):
+                 predictor="off", out_root=None, cache="shipped"):
         self.repo, self.wd, self.overlay = Path(repo), Path(workdir), str(overlay)
         self.predictor = predictor
+        if cache not in CACHES:
+            raise ValueError(f"cache must be one of {CACHES}")
+        self.cache = cache          # M87 stage 3: `apc` = the router runs with exactly APC_ENV, the worker must show the pool
         # M63: an ON arm keeps its router TMPDIR and A4 logs under its own out-root; P340: so does an OFF arm with a
         # non-default out-root (run_tg1_chain.make_ops); only the default OFF chain (out_root=None) keeps the C147 paths
         self.a4_log_dir = Path(out_root) if out_root else self.wd / "c147"
@@ -292,6 +377,10 @@ class ChainOps:
                     k, v = line.split("=", 1)
                     env[k.replace("export ", "").strip()] = v.strip().strip('"').strip("'")
         env.pop("APC_ENABLED", None)
+        if self.cache == "apc":                    # exactly the APC arm's variables: none inherited from the shell or .env
+            for k in [k for k in env if is_apc_var(k)]:
+                env.pop(k)
+            env.update(APC_ENV)
         env["STACK_WORKDIR"] = str(self.wd)
         env["MLX_SERVE_CONFIG"] = self.overlay
         env["MLX_VLM_CACHE_SESSION_MAX"] = "1"
@@ -399,7 +488,8 @@ class ChainOps:
             raise ChainAbort("REFUSED: busy processes present: " + "; ".join(busy)[:600])
         env = self.env_base()
         cmd = ["uv", "run", "--frozen", "--no-sync", "mlx-serve", "start"]
-        self.log(f"RUN router: MLX_VLM_CACHE_SESSION_MAX=1 MLX_SERVE_CONFIG={self.overlay} {' '.join(cmd)} "
+        apc = "".join(f"{k}={v} " for k, v in APC_ENV.items()) if self.cache == "apc" else ""
+        self.log(f"RUN router: MLX_VLM_CACHE_SESSION_MAX=1 {apc}MLX_SERVE_CONFIG={self.overlay} {' '.join(cmd)} "
                  f"(cwd={self.repo})")
         (self.repo / "logs").mkdir(exist_ok=True)
         with open(self.repo / "logs/main_model.log", "a") as lf:
@@ -432,7 +522,7 @@ class ChainOps:
             self.router = {"pid": pid, "create_time": self.create_time(pid), "spawned": spawned}    # ours from here on
             self.router_config_sha = file_sha(self.overlay)
             e = self.proc_env(pid)
-            probs = (["not mlx-serve"] if "mlx-serve" not in e else []) + env_tripwires(e, self.overlay)
+            probs = (["not mlx-serve"] if "mlx-serve" not in e else []) + env_tripwires(e, self.overlay, self.cache)
             cwd = self.sh(["lsof", "-a", "-p", str(pid), "-d", "cwd", "-Fn"]).stdout
             if str(self.repo) not in cwd:
                 probs.append("cwd not the stack repo")
@@ -777,7 +867,7 @@ class ChainOps:
             return None
 
     def worker_env_check(self, pid):
-        probs = env_tripwires(self.proc_env(pid), self.overlay)
+        probs = env_tripwires(self.proc_env(pid), self.overlay, self.cache)
         if probs:
             raise ChainAbort("TRIPWIRE: worker environment: " + "; ".join(probs))
 
@@ -809,6 +899,7 @@ class ChainOps:
             raise ChainAbort(f"TRIPWIRE: worker carries a predictor: {w[0][:300]}")
         pid = int(w[0].split()[0])
         self.worker_env_check(pid)
+        self.require_cache_state(model, toks, w[0])
         ident = {"pid": pid, "create_time": self.create_time(pid), "cmdline": w[0]}  # P449: full — the receipts re-check it
         self.log(f"worker pid={pid} cmdline: {w[0][:400]}")
         self.loaded = model
@@ -847,6 +938,153 @@ class ChainOps:
             got = argv_flag(toks, flag)
             if got != expect:
                 raise ChainAbort(f"TRIPWIRE: worker {flag} {got} != registry {key}={v!r}")
+
+    def _served_entry(self, model):
+        import yaml
+        try:
+            served = yaml.safe_load(Path(self.overlay).read_text()) or {}
+        except (OSError, yaml.YAMLError) as e:
+            raise ChainAbort(f"TRIPWIRE: served registry unreadable: {type(e).__name__}") from None
+        entry = next((m for m in served.get("models") or [] if isinstance(m, dict) and m.get("name") == model), None)
+        if entry is None:
+            raise ChainAbort(f"TRIPWIRE: {model} is not an entry of the served registry")
+        return served, entry
+
+    def require_cache_state(self, model, toks, cmdline):
+        """M87 stage 3: the loaded worker serves the arm's cache. Shipped: no APC flag in its argv. APC: its argv carries
+        exactly the entry's `--apc-max-hot` / `--apc-memory-limit-gb`, and its own /metrics report the serial APC pool with
+        that setting (so an arm cannot silently run without APC). Unreadable metrics after a bounded wait refuse."""
+        flags = {k: argv_flag(toks, f) for k, f in APC_FLAGS.items()}
+        if self.cache != "apc":
+            carried = [APC_FLAGS[k] for k, v in flags.items() if v]
+            if carried:
+                raise ChainAbort(f"TRIPWIRE: --cache shipped: the worker carries {carried}: {cmdline[:300]}")
+            return
+        _, entry = self._served_entry(model)
+        for key, flag in APC_FLAGS.items():
+            if len(flags[key]) != 1 or not _num_eq(flags[key][0], entry.get(key)):
+                raise ChainAbort(f"TRIPWIRE: worker {flag} {flags[key]} != registry {key}={entry.get(key)!r}")
+        metrics = None
+        for _ in range(12):
+            metrics = self.worker_metrics()
+            if metrics is not None:
+                break
+            self.sleep(5)
+        if metrics is None:
+            raise ChainAbort("TRIPWIRE: --cache apc: the worker's /metrics are unreadable (the APC pool is not shown)")
+        srv = metrics.get("server") if isinstance(metrics, dict) else None
+        blk = srv.get("apc") if isinstance(srv, dict) else None
+        serial = blk.get("serial") if isinstance(blk, dict) else None
+        if not (isinstance(blk, dict) and blk.get("enabled") is True and isinstance(serial, dict)):
+            raise ChainAbort("TRIPWIRE: --cache apc: the worker reports no serial APC pool (server.apc.enabled / serial)")
+        want = int(float(entry["apc_memory_limit_gb"]) * (1 << 30))
+        if serial.get("max_hot") != entry["apc_max_hot"] or serial.get("memory_limit_bytes") != want:
+            raise ChainAbort(f"TRIPWIRE: --cache apc: the worker's pool max_hot {serial.get('max_hot')!r} / memory_limit_bytes "
+                             f"{serial.get('memory_limit_bytes')!r} != registry {entry['apc_max_hot']} / {want}")
+        self.log(f"worker APC pool: max_hot={serial['max_hot']} memory_limit_bytes={serial['memory_limit_bytes']}")
+
+    def worker_post(self, path, body, timeout):
+        """POST to the registry's worker port (the bearer key when one is configured); returns the response bytes."""
+        import yaml
+        served = yaml.safe_load(Path(self.overlay).read_text()) or {}
+        headers = {"content-type": "application/json"}
+        key = self.env_base().get("MLX_VLM_SERVER_API_KEY")
+        if key:
+            headers["Authorization"] = "Bearer " + key
+        req = urllib.request.Request(f"http://127.0.0.1:{int(served['mlx_port'])}{path}", data=json.dumps(body).encode(),
+                                     method="POST", headers=headers)
+        with urllib.request.urlopen(req, timeout=timeout) as r:
+            return r.read()
+
+    def apc_counters(self, what):
+        """M87 stage 3: the worker's APC service counters (`/metrics` `server.apc`: `exact_hits`, `restored_tokens`, moved by
+        the serial pool's `move` (route apc) and `copy` routes; a chat continued in place, route `live`, moves neither).
+        Unreadable after a bounded wait aborts the chain."""
+        for n in range(APC_METRICS_TRIES):
+            blk = ((self.worker_metrics() or {}).get("server") or {}).get("apc")
+            got = {k: blk.get(k) for k in APC_COUNTERS} if isinstance(blk, dict) else {}
+            if all(type(v) is int and v >= 0 for v in got.values()) and len(got) == len(APC_COUNTERS):
+                return got
+            if n + 1 < APC_METRICS_TRIES:
+                self.sleep(APC_POLL_S)
+        raise ChainAbort(f"APC counters {what}: the worker's /metrics show no server.apc {list(APC_COUNTERS)}; the chain aborts")
+
+    def apc_log_path(self, model):
+        """The worker's stderr log, where its `SABLE_APC` route lines go: mlx-serve writes each worker attempt's stderr to
+        `$SABLE_MODEL_LOG_DIR` (else `$TMPDIR/mlx-manager-logs`) / `<model>.log`, from the router's environment (the rule of
+        `m87_s1_served.worker_log_path`)."""
+        env = self.env_base()
+        d = env.get("SABLE_MODEL_LOG_DIR") or os.path.join(env.get("TMPDIR") or str(self.tmpdir), "mlx-manager-logs")
+        return Path(d) / f"{model}.log"
+
+    def _log_size(self, model, what):
+        try:
+            return Path(self.apc_log_path(model)).stat().st_size
+        except OSError:
+            raise ChainAbort(f"APC bracket {what}: the worker log is unreadable; the chain aborts") from None
+
+    def apc_reset(self, model):
+        """M87 stage 3: empty the worker's APC pool before an invocation (one item), so no item starts from another item's (or
+        the A4 gate's) stored state, as on the shipped cache, where a new session never reuses another's (C102(b)). First the
+        worker must report no request in flight (`/metrics` `summary.in_flight == 0`, a bounded wait, else abort). The worker
+        must answer `{"enabled": true, "status": "cleared"}`; anything else, or a transport error, aborts the chain. The record
+        opens the item's APC bracket: the counters and the worker log's size right after the reset (`apc_after_item`)."""
+        if self.cache != "apc":
+            raise ChainAbort("apc_reset on a --cache shipped arm (the shipped arm resets nothing between items)")
+        why = self._require_own_router()
+        if why:
+            raise ChainAbort(f"APC pool reset refused (no HTTP sent): {why}")
+        polls, fl = 0, None
+        for polls in range(1, APC_IDLE_POLLS + 1):
+            fl = in_flight(self.worker_metrics() or {})
+            if fl == 0:
+                break
+            if polls < APC_IDLE_POLLS:
+                self.sleep(APC_POLL_S)
+        if fl != 0:
+            raise ChainAbort(f"APC pool reset refused (no HTTP sent): the worker still reports in_flight={fl} after "
+                             f"{APC_IDLE_POLLS * APC_POLL_S:.0f} s")
+        try:
+            raw = self.worker_post("/v1/cache/reset", {}, timeout=120)
+        except Exception as e:  # noqa: BLE001
+            raise ChainAbort(f"APC pool reset: transport error ({type(e).__name__}); the chain aborts, nothing is graded") from None
+        try:
+            doc = json.loads(raw)
+        except (TypeError, ValueError):
+            doc = None
+        if not (isinstance(doc, dict) and doc.get("enabled") is True and doc.get("status") == "cleared"):
+            raise ChainAbort(f"APC pool reset: the worker's answer is not cleared ({str(raw)[:200]})")
+        rec = {"enabled": True, "status": "cleared", "at": utc_stamp(), "in_flight_polls": polls,
+               "counters_after_reset": self.apc_counters("after the reset"), "log_offset": self._log_size(model, "after the reset")}
+        self.log(f"APC pool reset ({model}): cleared")
+        return rec
+
+    def apc_after_item(self, model, reset):
+        """M87 stage 3: close the item's APC bracket. The counters again, and the worker's `SABLE_APC request=<id> route=<r>
+        restored_tokens=<n>` lines in the log bytes [the reset's offset, now): only this item's requests (one item per
+        invocation, after the A4 gate and the reset). Route `live` (a chat continued in place) moves no counter, so the route
+        lines are the evidence for it. Unreadable counters or log abort the chain."""
+        after = self.apc_counters("after the item")
+        start = reset["log_offset"]
+        end = self._log_size(model, "after the item")
+        try:
+            data = self.read_log(self.apc_log_path(model), start, end) if end >= start else None
+        except OSError:
+            data = None
+        if data is None:
+            raise ChainAbort(f"APC bracket after the item: the worker log window [{start}, {end}) is unreadable (the log "
+                             "shrank or vanished); the chain aborts")
+        routes, restored = {}, 0
+        for m in ROUTE_LINE.finditer(data.decode("utf-8", "replace")):
+            routes[m.group(1)] = routes.get(m.group(1), 0) + 1
+            if m.group(1) in APC_RESTORING_ROUTES:
+                restored += int(m.group(2))
+        before = reset["counters_after_reset"]
+        rec = {"counters_after_item": after, "delta": {k: after[k] - before[k] for k in APC_COUNTERS},
+               "log_window": {"start": start, "end": end, "sha256": hashlib.sha256(data).hexdigest()},
+               "routes": dict(sorted(routes.items())), "route_restored_tokens": restored}
+        self.log(f"APC bracket ({model}): routes {rec['routes']} counters delta {rec['delta']}")
+        return rec
 
     def _require_own_router(self):
         """None when the sole :8000 listener IS the recorded router (pid + create_time); else the refusal reason."""
@@ -1299,8 +1537,12 @@ def malformed_identity(man, spec=None):
     return bad
 
 
-def seed_overlay_sha(model, seed):
-    overlay = {"providers": {"mlx-local": {"models": {model: {"body": {"seed": int(seed)}}}}}}
+def seed_overlay_sha(model, seed, max_tokens=None):
+    """sha256 of the per-item seed overlay; `max_tokens` (S30 R4 rehearsal: the one injected item) adds its lowered budget."""
+    body = {"seed": int(seed)}
+    if max_tokens is not None:
+        body["max_tokens"] = int(max_tokens)
+    overlay = {"providers": {"mlx-local": {"models": {model: {"body": body}}}}}
     return hashlib.sha256(json.dumps(overlay, sort_keys=True).encode()).hexdigest()
 
 
@@ -1396,7 +1638,7 @@ def validate_leg(leg, pinned, workdir=None, policy_sha=None, frozen_prompt_date=
         exp = rowschema.sample_seed(rid, 0, leg["seed_base"])
         if r.get(ROW_SEED_FIELD) != exp:
             why.append(f"row_sample_seed: {rid} {r.get(ROW_SEED_FIELD)} != {exp}")
-        want = seed_overlay_sha(leg["model"], exp)
+        want = seed_overlay_sha(leg["model"], exp, (leg.get("inject_overlay") or {}).get(rid))      # S30 R4: the injected item
         if r.get("generation_identity_sha256") != rt.get("generation_identity_sha256"):
             why.append(f"row_generation_identity: {rid} differs from the manifest")
         if r.get("arm_identity_sha256") != rt.get("arm_identity_sha256") or not _hex(r.get("arm_identity_sha256"), 64):

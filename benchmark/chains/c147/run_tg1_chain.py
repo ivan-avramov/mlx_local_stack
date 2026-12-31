@@ -7,6 +7,11 @@
   run_tg1_chain.py chain ... --predictor mtp  M63 ON arm (spec docs/specs/m63-mtp-on-tg1-arm.md): out-root m63/
   run_tg1_chain.py chain ... --campaign-core <tag>   C179: refuse unless the core closures equal the closures at <tag>
   run_tg1_chain.py {pilot|chain <session>} --p426 ...   B2 (docs/specs/p426-b2-tg1-wave2.md): one model, one leg, a fresh out-root
+  run_tg1_chain.py chain ... --cache apc      M87 stage 3 D 3: the router runs with exactly the APC environment, the served
+                                             entries carry `apc_max_hot` / `apc_memory_limit_gb`, one item per invocation
+                                             with the worker's APC pool emptied before it; own out-root family `<base>-apc`
+                                             (default `--cache shipped`: as before; refuses the APC environment and keys)
+  run_tg1_chain.py chain ... --one-item-per-invocation   M87 stage 3 D 3: a shipped arm in the APC arm's shape
 
 C221 (every mode): `--models` is REQUIRED (each a `models:` entry of the served registry; s1 runs them in the given order, s2
 reversed, reload the first); the worktree's committed `main_models.yaml` is served verbatim (no overlay is generated; a
@@ -95,12 +100,17 @@ def tg1_config(a):
         params["p426"] = True
     if m76:
         params["m76_s3"] = True
+    apc = cache_of(a) == "apc"
+    if apc:
+        params["cache"] = "apc"            # M87 stage 3: recorded only on an APC chain (a shipped config's bytes are unchanged)
+    if apc or getattr(a, "one_item_per_invocation", False):
+        params["one_item_per_invocation"] = True     # M87 stage 3: the comparison's shape (always on APC; shipped by option)
     return rc.ChainConfig(
         config_id=rc.P426_CONFIG_ID if p426 else "tg1",
         arms=(rc.ArmBinding(arm="oc", probe=probe_entry(a), label=SCAFFOLD, arm_spec="oc",
                             probe_data=CORE_SPECS["probe_data"]),),
         schedule={"builder": "tg1", "params": params},
-        out_root_family="m63" if predictor == "mtp" else "c147", predictor=predictor, arm_switch_ops=(),
+        out_root_family=out_family(predictor == "mtp", apc), predictor=predictor, arm_switch_ops=(),
         transport_policy="p426_continue" if p426 else "abort_restart", resume_policy="restart_load", snapshot_complete_required=False,
         contract_artifacts=())
 
@@ -329,7 +339,18 @@ def parse_args(argv):
     ap.add_argument("--lever", default="mtp", choices=["mtp", "kv"],
                     help="M76 B3 (--p426 only): kv = an M76 KV arm (--kv-arm), MTP ON, a lever-kv frozen record, the KV pair gate")
     ap.add_argument("--kv-arm", default=None, choices=["n16", "x", "v"], help="--lever kv: the leg's KV arm")
+    ap.add_argument("--cache", default=argparse.SUPPRESS, choices=list(co.CACHES),
+                    help="M87 stage 3 D 3: apc = the APC environment on router and worker, both APC keys on the served entries, "
+                         "one item per invocation after an APC pool reset, out-root family <base>-apc; shipped (the default) = "
+                         "as before. Absent from the parsed arguments unless given, so a shipped chain's facts are unchanged")
+    ap.add_argument("--one-item-per-invocation", action="store_true", default=argparse.SUPPRESS,
+                    help="M87 stage 3 D 3: the shipped arm runs one item per probe invocation, the shape --cache apc always "
+                         "has (recorded in the chain's parameters); absent from the parsed arguments unless given")
     a = ap.parse_args(argv)
+    if cache_of(a) == "apc" and a.p426:
+        ap.error("--cache apc is for the plain tg1 chain (the P426 receipts and pair gates assume the shipped cache)")
+    if getattr(a, "one_item_per_invocation", False) and a.p426:
+        ap.error("--one-item-per-invocation is for the plain tg1 chain (P426 has its own invocation shapes)")
     if (a.lever == "kv") != (a.kv_arm is not None):
         ap.error("--lever kv and --kv-arm go together")
     if a.kv_arm is not None and not (a.p426 and a.predictor == "mtp"):
@@ -372,40 +393,58 @@ def parse_args(argv):
     return a
 
 
+def cache_of(a):
+    """`--cache` of parsed arguments (`shipped` when not given: the option is suppressed from the namespace by default)."""
+    return getattr(a, "cache", "shipped")
+
+
+def out_family(on, apc=False):
+    """The default out-root family of an arm: `c147` (predictor off) / `m63` (mtp), `-apc` appended for `--cache apc`."""
+    return ("m63" if on else "c147") + ("-apc" if apc else "")
+
+
 def resolve_out_root(a, wd):
     """`$STACK_WORKDIR/c147` for the real chain, `$STACK_WORKDIR/c147-smoke` for a smoke rehearsal; a smoke run is
     refused inside the real chain directory. M63 `--predictor mtp`: `m63` / `m63-smoke`; ON and OFF never share
-    a directory."""
-    on = getattr(a, "predictor", "off") == "mtp"
-    base = "m63" if on else "c147"
+    a directory. M87 stage 3 `--cache apc`: `c147-apc` / `m63-apc` (+ `-smoke`); shipped and APC never share one either (a
+    custom `--out-root` is kept apart by the chain record: its chain_config names the cache)."""
+    on, apc = getattr(a, "predictor", "off") == "mtp", cache_of(a) == "apc"
+    base = out_family(on, apc)
     root = Path(a.out_root) if a.out_root else Path(wd) / (base + "-smoke" if a.smoke else base)
     root = root.expanduser().absolute()       # P340 review: subprocesses run with cwd=REPO; never a relative root
     if a.smoke and root.resolve() == (Path(wd) / base).resolve():
         raise Refused("REFUSED: --smoke must not write into the real chain directory")
-    if inside_other_arm(root, wd, on):
-        raise Refused(f"REFUSED: predictor {'mtp' if on else 'off'} must not write into {root}")
+    if inside_other_arm(root, wd, on, apc):
+        raise Refused(f"REFUSED: predictor {'mtp' if on else 'off'} cache {'apc' if apc else 'shipped'} must not write into {root}")
     return root
 
 
-def inside_other_arm(path, wd, on):
-    """M63: True when `path` (symlinks resolved) is, or lies under, a directory of the other predictor arm."""
+def inside_other_arm(path, wd, on, apc=False):
+    """M63: True when `path` (symlinks resolved) is, or lies under, a directory of another arm (the other predictor, M63;
+    the other cache, M87 stage 3)."""
     p = Path(path).resolve()
-    for d in (("c147", "c147-smoke") if on else ("m63", "m63-smoke")):
-        other = (Path(wd) / d).resolve()
-        if p == other or other in p.parents:
-            return True
+    own = out_family(on, apc)
+    for base in (out_family(o, c) for o in (False, True) for c in (False, True)):
+        if base == own:
+            continue
+        for d in (base, base + "-smoke"):
+            other = (Path(wd) / d).resolve()
+            if p == other or other in p.parents:
+                return True
     return False
 
 
-def make_ops(predictor, wd, out_root, served, log):
+def make_ops(predictor, wd, out_root, served, log, cache="shipped"):
     """M63: the ON arm keeps its router TMPDIR and A4 logs under its out-root. P340: so does an OFF arm whose out-root
     is not the default `$STACK_WORKDIR/c147` (it used to write into P223's c147/ dir); the default OFF chain is unchanged.
-    C221: `served` is the committed registry the router serves verbatim (`MLX_SERVE_CONFIG`); nothing is generated."""
+    C221: `served` is the committed registry the router serves verbatim (`MLX_SERVE_CONFIG`); nothing is generated.
+    M87 stage 3: `cache="apc"` is passed through (its out-root is never the default c147/)."""
     wd, out_root = Path(wd), Path(out_root)
+    kw = {"cache": "apc"} if cache == "apc" else {}
     if predictor == "mtp":
-        return co.ChainOps(REPO, wd, served, log, predictor="mtp", out_root=out_root, registry=served)
+        return co.ChainOps(REPO, wd, served, log, predictor="mtp", out_root=out_root, registry=served, **kw)
     if out_root.resolve() != (wd / "c147").resolve():
-        return co.ChainOps(REPO, wd, served, log, out_root=out_root, registry=served)
+        return co.ChainOps(REPO, wd, served, log, out_root=out_root, registry=served, **kw)
     return co.ChainOps(REPO, wd, served, log, registry=served)
 
 
@@ -447,7 +486,7 @@ def main(argv=None, ops=None, timers=None, log_out=None, lifecycle_files=None, c
         check_pair_receipt(a.pair_receipt)
     served = served_registry(registry, ops)
     try:
-        co.require_served_entries(served, a.models, a.predictor)
+        co.require_served_entries(served, a.models, a.predictor, cache=cache_of(a))
     except co.ChainAbort as e:
         raise Refused(f"REFUSED: {e}") from None
     lock = take_leg_lock(wd) if a.p426 else None                   # B2 spec 9: `p426/LEG.lock`, held for the leg's lifetime
@@ -455,7 +494,7 @@ def main(argv=None, ops=None, timers=None, log_out=None, lifecycle_files=None, c
         out_root.mkdir(parents=True, exist_ok=not a.p426)
         log = co.RunLog(out_root / "RUNLOG.md", out=log_out)
         if ops is None:
-            ops = make_ops(a.predictor, wd, out_root, served, log)
+            ops = make_ops(a.predictor, wd, out_root, served, log, cache=cache_of(a))
         chain = Chain(a, ops, timers or Timers(), log, load_universe(a.universe), out_root, lifecycle_files, campaign)
         if a.p426:
             try:

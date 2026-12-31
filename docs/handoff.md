@@ -1,86 +1,95 @@
-# Handoff — 2026-11-22 (session 28 → 29: all code gated and pushed (`main` @ `14eca7b44`); the A8 tg2 decider is LIVE at X s1 a3)
+# Handoff — 2026-12-29 UTC (session 46: M87 stage 3 — DONE, landed and pushed; the evidence push and stage 4 need the operator)
 
-THE one handoff. Read this, then `docs/PLAN.md` rows M76, M83, then `docs/open-questions.md` top entries (newest first: C382 … C374,
-S28-P32 … S28-P1). Model names: FULL registry names only. Review rounds: 3 per artifact. Operator stance:
-guardrails prevent wrong data or wasted time, not ceremony; GPU time is the binding resource; run-time calls are the designer's
-(C353); all work on this box (C350); **intent over mechanism (S28-P5)**. Run-time autonomy (C374) was session 28's only — ask again. Label points
-`S29-P<n>`.
+THE one handoff. Read this, then `docs/PLAN.md` row **M87**, then `docs/open-questions.md` top entries (newest first, down to
+C506). Model names: FULL registry names. Review rounds: 3 per artifact, then the open findings go to the operator AS A TABLE
+(one row per finding, rec + counterpoint). A finding that relaxes a requirement goes to the operator, never inside a lead call.
+In-session ids never enter records (C445); designer lead calls use `L<n>`. Decisions: next **C513**; lead calls next **L97**.
+Standing authority C394 / C398 / C400 / C401 / C403: practical quality, decide within authority as recorded lead calls, every
+push needs its own word (asked in that turn), and so does a stack bump on `main`.
 
-Decisions: session 28 ruled C374–C382; session 29 C383–C393 (next **C394**).
+**Before any gate** (session 45 lost two fork gates, session 44 three runs):
+- `git push --dry-run origin <sha>:refs/heads/main`, in the FORK and in the stack, must refuse only for the missing receipt (session 46 found a naming refusal in the fork only after both gates had passed; an exception rolls the gate policy, and both gates repeat).
+- Fork, at the exact commit and with the library installed in the test environment: `uvx pre-commit run --all-files`; all nine audits of `dev/ci.py`; `pytest --collect-only mlx_vlm/tests` in ONE run. Session 46 lost three fork gates to unformatted files, an outdated pin of `test_server.py` in `.fork-marker-allowlist`, and two test files with the same name.
+- Fork: run the guards the stage's own tests leave out (`test_dropped_upstream_guards.py`), and the stage's tests BEFORE other server tests in one process (a test that replaces a module's class and never restores it shows only so). Every new skip must be in `benchmark/gate/mlx-vlm.skips.txt`, and a removed test must leave it; that file is part of the policy, so the gate runs FROM a checkout that holds the change.
+- Stack: `bench.stack_lanes status` ends `stale=0 shared=current`; run the session's new stack tests and those that read the fork against the new pin; Docker up; do not cross local midnight (`test_p364_datefreeze`). 2 h 18 min; the fork gate 1 h 16 min.
+- A side checkout needs `mlx-vlm` and `mlx-serve` beside it (links do), and it must have its own local branch `main`: the gate clones it, and the v8 / s32 verifiers resolve `refs/heads/main`. Session 46 lost one stack gate (4 of 24,801 tests) to a launch from a linked worktree on another branch; a standalone clone with `main` at the candidate passed.
 
-## Goal
+Reply format: the global `~/.config/AGENTS.md` (status block as three separate paragraphs). Four-eyes cast on this box:
+implementer Claude Opus 5.5 (fresh `claude -p` per round), checker Claude Sonnet 5.5 (resumed per delivery), panel GPT-6.2 Sol
+High + GLM 5.2 High (cursor-agent read-only; the brief is argv and must hold no `chain_ops.BUSY` string: beside a gate it refuses the gate, and `scripts/stack_stop.sh` KILLS every process whose command line has the server's path; write "`generation.py` in the `server` directory". Scrub usernames,
+including dash-encoded scratch paths). Launch every long chain, gate or helper in its OWN session (`subprocess.Popen(...,
+start_new_session=True)`), never `nohup … &` (L63). A resumed session must run from the cwd it was created in. Pushes: source the machine config first (the pre-push hook needs `STACK_WORKDIR`).
 
-Certify `Qwen3.8-27B-Fable-Distill-OptiQ-4.5bpw-mixed` on TQ4 KV + `tq4_attention: m72_exact` + MTP ON as the shipped default (−13 GB at
-256K). Stage 1 ✔, stage 2 ✔, stage 3a ✔. Remaining: stage 3b A8 (tg2) decider — COMPLETE — then B8-A8, signals, the A8 panel and the ship
-recommendation (an UNDECIDED A8 reads by C379 (2), pre-registered).
+## Plan map (rewrite each session; shown on request for the roadmap)
 
-## FIRST
+| # | Phase / step | |
+|---|---|---|
+| 1 | Release R1, the upstream sync, the idle-watcher fix, batches by sampling settings, images / video / audio in chats | DONE — landed and pushed (C482, C489, C486, C485, C492, C493, C495) |
+| 2 | M87 stage 2 — APC matches the shipped cache for one user with several chats | DONE — landed and pushed (C500 to C505, L74 to L80) |
+| **3** | **M87 stage 3 — certify `Qwen3.8-27B-Fable-Distill-OptiQ-4.5bpw-mixed` on APC; capacity and memory settings revisited (the 64 GB target included)** | DONE — landed and pushed (C506 to C512, L81 to L96) |
+| **4** | **Switch the daily driver, the benchmark routers, the harness readers and AGENTS to APC (operator's word)** | **◀ specification `docs/specs/s46-m87-s4-switch.md` v0.3 after two panel rounds; waits for the operator's go to build** |
+| 5 | Multi-user: tenants, isolation | |
+| 6 | Retire the legacy cache | |
 
-1. **Stage 3b readout PROVISIONAL (S29-P23): A8 tg2 PASS** (−0.6 pp [−7.5, +6.2], loss bound 7.5 pp). Decider complete (8 legs VALID);
-   evidence pushed (`evidence` `162f5a584`); `main` holds the data (`acaca05cc`), the rule 3.6 fix (`58625569a`, S29-P21, four-eyes
-   record `docs/reviews/s29-a8-frozen-record/`), the goldens fix (`0cf54ef00`) and the readout (`3dcd2ba34`). Gate PASS on `7ec91f97c`
-   (receipt `…-18038ff7e402`); PUSHED `main` `14eca7b44..7ec91f97c` (C387, used). Next: the subjective panel
-   (C161: A2 completion + A8-s1 / A8-s2, two families, both orders), then the ship recommendation to the operator.
-2. **Run-time autonomy granted for session 29 (C383, widened by C388: the designer decides for the rest of session 29)**; ask again next session: reruns of a leg INVALID before any item, holds,
-   continue / pause calls under C353.
-3. Check processes by pid / port / pid file only — never a pattern your own command carries (S28-P28). Power 140 W / 28 V;
-   `env -u CLAUDE_CODE_CHILD_NOTES_DIR` for legs / gates. If a leg dies before any item on the vmmap census again, check
-   `vmmap -w <small pid>` (< 30 s) and look for a root filesystem scan; a further rerun uses `--rerun-attempt N` (C381).
-4. Pushed: `main` = `14eca7b44` (gate PASS `d9ec9ec8b`, receipt `…-18038ff7e402`). Local `evidence` = `b909ceb72` (pilot pair + s1 N16
-   + X s1 a1 / a2 evidence), NOT pushed: one data-only push of all A8 evidence after the decider (C382 — the designer's timing).
+Side queue: record the macOS version in the provenance and refuse a capacity run on a busy idle GPU (L81), C458's second half (its modules back to the parallel lane), the power mode in the provenance (L95), the L40 naming-parser hardening, instrument hardening (L47 / L49), a snapshot-completeness guard (L56), capture every agentic request body at server ingress in future runs
+(L64), the criterion-2 driver's `literal_token_index` mislabel (L65 residual), a sorted `run`-time readout (L65 residual), the `mlx-vlm` folder `tests_cpu` (102 of its 137 tests fail on the shipped
+`main` too, mostly names its hand-made modules lack; no gate runs it: repair or retire it).
 
-## Next, in order
+## Session 46 so far (M87 stage 3; each result has a README under `benchmark/results/m87/s3/`)
 
-1. After the decider: harvest; publish `run/exec_latency.json` (sealed, from
-   `$STACK_WORKDIR/m76/p426/exec-latency/exec_latency.jsonl`, rows now carry `t_epoch` / `t_utc`); commit its evidence (as `b909ceb72`).
-2. B8 (`bench.p426_verify --lever kv all --pair n16,x`) → B8-A8 → signals (A8 verdict by `axis_verdict`; the pre-registered UNDECIDED
-   reading C379 (2)) → the A8 panel (two families, both orders, a judge context never holds both orders) → the ship recommendation.
-3. With the next gated change: the `RE-CHECK … acknowledged by the operator` log wording + an actor in the ack (S29-P13), Y10 / S29-P9.
-4. S26-P19 KV vision rubric fix before the next KV panel; C357 PII hook; Y10 conftest LIFO (S28-P18, with the next gated change); the
-   vmmap-census bound as a measured precondition (S28-P24 follow-up).
+Parts A to D 2 ran on `mlx-vlm` `229a6ea9`; the runs in front of D 3 and tg1 ran on `334da343` (L91: only APC's memory estimate changed), and the library is now `edd858cf` (L94: the estimate once more, for two models; the first pick's charges are the same throughout), the fork's `main`. Any later change repeats what it can affect.
 
-## State (session 28)
+| Step | State |
+|---|---|
+| A: the memory of requests decoded together (A1 to A3) | DONE, PASS (L86 to L88, C508; `joint-peaks/`) |
+| B: speed against the shipped cache | DONE, PASS after the allocator allowance went from 1 to 2 GiB (L89; `speed/`) |
+| C: switching, capacity, subagents, defaults | DONE at 45; the limit is now 42 (C511) and both repeats at 42 are done (L92) (C509; `switch/`, `capacity/`, `subagents/`) |
+| D 1: cold requests | DONE, all 26 answers identical (L90; `identity-on/`) |
+| D 2: continued chats, five models | DONE: PASS on `Qwen3.8-27B-Fable-Distill-OptiQ-4.5bpw-mixed` (45), `Ornith-1.0-35B-mlx-uniform-4bit` (45 and 42) and `Qwen3.8-27B-mlx-uniform-4bit` (42); the other two had one VOID row each, both filled by supplements (L93; `continued/`) |
+| A 4: APC off, six models answer as before | DONE, all six identical, and one request alone on `/v1/completions` as well (`identity-off/`) |
+| D 3: tg1, shipped cache and APC | DONE, **PASS**: 43 of 43 in both sessions on both caches, all 449 comparable messages identical, the panel a wash (`tg1/`); tg2 is not needed |
+| L94: the estimate repaired; two models again | DONE: PASS, and VOID only on the known picture turn; peaks 34.1 and 33.5 GB (`continued/`, `peaks/`) |
+| L95: why long prompts read slower | DONE: the machine's power, not the cache (`power/`); High Power mode is on since 2026-12-28 local |
+| Gates, first round | PASS: fork `edd858cf`, stack `9aa266dc2` (2026-12-29 02:12 local); before that one chain test failed and was fixed (C458) |
+| Gates, second round (with C512's exception) | PASS: fork `edd858cf` (03:30 local), stack `19d571e04` (08:03 local; the run before it failed on its launch place, see the gate checklist) |
+| The operator's word: fork push, stack bump on `main`, stack push | DONE 2026-12-29 (C512) |
+| Weekly serial reference on `19d571e04` | DONE, PASS, 0 differences (4 h 19 min) |
+| Whole stack at its peak, APC on | DONE: 46.2 GB together, 47.5 if every part peaked at once (L96; `whole-stack/`) |
+| Raw records | `evidence` `d16214e0c`, pushed (stage 3 and all 192 tg1 transcripts; index `tg1/runs.jsonl`); agent undo snapshots deleted |
+| Registry comment of the first pick | goes in with stage 4's registry change (L96) |
 
-- S27 bundle accepted (C378), gated twice (the second with its own gate code, S28-P17); B4b-2 built four-eyes strict (r1–r3 + fix
-  rounds 1–4; the last two real-record findings T1 / T2 only visible on the new-identity pilot).
-- New-identity A8 chain: positives PASS `486ebbfa` (interrupt in flight), rehearsal `20261121a`, v8 `ba4d6b27`, pilot pair VALID,
-  sizing `docs/reviews/m76-s3b-sizing/SIZING-s28.md` (decider 8.5 / 11.9 / 12.0 h per arm). Old-identity records moved to
-  `benchmark/results/m76/wave2.tg2-old-identity/`.
+- Speeds of this stage were taken in Automatic power mode (L95).
+- Every stack commit the stage's records cite stands under `refs/archive/s46/` (26 references, pushed). The three diagnostic `mlx-vlm` commits behind `reserve-2gib`, `reserve-4gib` and `reserve-8gib` (`36add116`, `066286bf`, `3dab6b65`: one constant each) are lost with their clone; the reserve's size is in the name. Archive an arm before its worktree goes.
+- A push that mixes documents and `benchmark/results/` needs the full gate; push the results commit first, then the documents commit.
+
+## State
+
+- The upstream project moved to `Neywa-Labs/mlx-vlm`: point the fork's `upstream` remote there at the next sync (last synced `aaa362c0`).
+- **Four upstream bugs offered (C499):** pull requests #3054 to #3057 there. They stay open and unsigned by the operator's decision: not tracked, never raise it again. Take upstream's version at the next sync if they are merged.
+- Stage 2's raw records: `evidence` `81252c196`; its arm commits under `refs/archive/s45/`.
+- `origin/main` is `ed66c268b` (code as `19d571e04`); it pins the fork mains `mlx-vlm` `edd858cf` and `mlx-serve` `370edb48`.
+
+## NEXT (in order)
+
+0. Session start: show the operator the plan overview first (the map above, the current phase expanded into steps) and wait for the go. Homebrew is usually upgraded between sessions: check the tg2 Gradle
+   baseline (C360) and `bench.stack_lanes status`.
+1. Stage 4 after the go, in the specification's order: the `mlx-serve` change with its tests and gate, then the harness inventory and changes, `runserver.sh`, the registry and the documents on one branch; the acceptance runs; the gates; the operator's word. Fast parallel decoding: after stage 5 (L85).
+2. Next serial reference about 2027-01-05.
+3. Upgrade the fork's `.venv` to `transformers` 5.15.0 or later (its tests need it).
+4. The side queue above fills idle GPU and review time.
+
+## Open for the operator
+
+- The go to build stage 4 (its Q4 leaves the tg2 chain on legacy arms for now). Keep a still wallpaper (never an animated one: L82).
 
 ## Worktrees and scratch (each: resolution)
 
-- `$STACK_WORKDIR/worktrees/m76-g2-{n16,x}`: the NEW tg2 arms (@ `72e5626a5` / `026ef4557`) — keep until the A8 readout. Old arms are
-  branches `archive/m76-g2-{n16,x}-old-identity`.
-- `$STACK_WORKDIR/fe-s29c/`: the PLAN M85 phase 1 four-eyes build (harness fix) — harvest to `docs/reviews/s29-tg2-testable/`, then remove.
-- `$STACK_WORKDIR/fe-s27/`, `fe-b4b2/`: four-eyes build copies — records harvested to `docs/reviews/s27-robustness/` and
-  `docs/reviews/m76-b4b2/four-eyes/`; remove.
-- `m76-w2-{n16,x}`, `m76-q-{n16,x}`, `m76-f45-*`: keep until the stage 4 decision.
-- Scratch keep until the A8 readout: `m76/p426/{wave2.tg2,wave2.tg2-old-identity,tg2-s28,rehearsal.tg2}/`, `m76/p426/exec-latency/`.
-- Branch `archive/main-pre-s27-rebuild`: the pre-rebuild main (C378) — delete after the push.
-
-## Rules learned (session 28)
-
-- A pass rule widened after seeing data goes to the operator even when the designer check was pre-registered (S28-P4 → C375).
-- Intent over mechanism (S28-P5): specs = goal + must-never invariants + scenarios; tests assert outcomes; exact only where data
-  validity depends on it (S28-P6).
-- Four-eyes copies need the submodules and `.venv-bench` (else hundreds of tests mask); `claude -p` JSON `result` holds only the
-  last message — have helpers write their report to a file.
-- The gate is the suite check; no separate candidate full run (S28-P8).
-- Four-eyes copies: link the polyglot corpus into the redirected `STACK_WORKDIR` and put OrbStack's docker on the helpers' PATH; compare the copy's skip count with the gate's before gating (S28-P11).
-- Results-first sequencing: nothing that can block a leg runs while legs remain; quality first when they conflict (C381).
-- Real-record acceptance on the CURRENT records before a gate: synthetic worlds cannot show record facts (S28-P30, T1 / T2).
-- When verifying a reviewer's claim by grep, search every write form (`ctx[...] =` and `ctx.update(...)`) before adopting (X5).
-
-## Rules learned (sessions 18–27, condensed; full text in git history of this file)
-
-- A guard checks what the harness owns; noise is measured, enforced only when it can change the outcome; a harness fault reruns
-  the item, never the leg; rerun only before the outcome (C370, C372). No pytest while a sequencer / positives run is live
-  (S27-P8). Unset `CLAUDE_CODE_CHILD_NOTES_DIR` for gates and legs. A borrowed proof is bound to the code it relies on. Test every
-  language's own tooling path on the real box before a long leg. Inject positives measure compliance. A judge context never holds
-  both orders. Check arms with the gate's inventory digest. Four-eyes implementers run named tests only. After a reboot start
-  OrbStack before any gate.
-
-## Archives (local, no push)
-
-- `$STACK_WORKDIR/archive/tg2-universe-ff76573b/`, `archive/s26-dot-gradle-20261117/`, `m72/superseded-instrument-v{1,2}/`,
-  `archive/p475-base-*`, `archive/session18-worktrees/`; branches `archive/*`.
+- `$STACK_WORKDIR/m87s2/`: briefs, reports, run queues and logs of stage 2, harvested; its code copies are removed. Keep `runs/forkgate.sh`, `runs/stackgate.sh`, `runs/stackdep.sh` (gates in turn, and the fork-dependent stack tests; `dep.par` / `dep.ser` list them, split `dep.ser` to go faster), `watchf.sh`, `runs/harvest_list.py`; the rest goes when stage 3 starts.
+- `$STACK_WORKDIR/m87s3/`: stage 3. `impl/` (fork clone), `arms/` (five stack worktrees; `b2ship` and `b2apc` serve D 3), `A4/arms/`, `D1/arms/` (two each): archive the commits that records cite, then remove when stage 3 lands. `helper.py` starts a helper; the other folders hold briefs, reports, queues and logs.
+- `$STACK_WORKDIR/upstream-pr/`: the checkout behind #3054 to #3057; remove when they close.
+- `$STACK_WORKDIR/l81/`: the prefill launcher (`leg.sh`), and the scripts and logs of the clean-up (L83). Keep `leg.sh` for stage 3's timings; the rest goes when stage 3 starts.
+- `$STACK_WORKDIR/fe-*`: only briefs, reports, reviews and `saved/` (patches, untracked files and unpublished commits of the removed checkouts) are left.
+- `$STACK_WORKDIR/m76/` (about 1 million files) and `opencode_transcripts/` (0.7 million; `bench.stl_recert` reads it): run records, not yet checked against `evidence`; keep until they are.
+- `$STACK_WORKDIR/r1id/arms3/{today,r1}` (archived): `bench.stl_recert` reads them by default. Keep until the next release.
+- Older, due: `c485/`, `c493/` (reviews and logs of shipped work), `sync-s44/`, `gate-s43/` (their launch scripts are superseded by the three above), the four-eyes dirs `fe-*` up to session 43. Look inside before removing.
+- `mlx-vlm` branch `s37/main-merge-unload-fix`: keep (S37-P20 cites `0cce75c2`; a fork has no pushable archive refs).

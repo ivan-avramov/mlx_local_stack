@@ -107,6 +107,23 @@ def _bin_dir(directory, home):
     return out
 
 
+def _under(path, prefix) -> bool:
+    try:
+        p, q = Path(path), Path(prefix)
+        return p == q or q in p.parents
+    except (TypeError, ValueError):
+        return False
+
+
+def _bin_digest(rows):
+    """C406: a bin directory outside Homebrew's prefix as `{count, sha256}` of its sorted `name -> target` lines (never a name);
+    an absent / unreadable directory keeps its value (None / `error: …`)."""
+    if not isinstance(rows, list):
+        return rows
+    lines = sorted(rows)
+    return {"count": len(lines), "sha256": hashlib.sha256("".join(f"{ln}\n" for ln in lines).encode("utf-8")).hexdigest()}
+
+
 def _package_version(directory):
     try:
         doc = json.loads((Path(directory) / "package.json").read_text())
@@ -156,13 +173,17 @@ def _file(path):
 
 def fingerprint(*, path=AGENT_PATH, cellar=CELLAR, bin_dirs=BIN_DIRS, npm_global=NPM_GLOBAL, home=None, files=()) -> dict:
     """{path, tools, cellar, bin_dirs, npm_global, home_toolchains, files}: JSON-native, deterministic for an unchanged host, no
-    subprocess. An unreadable entry records `error: <ExceptionName>`; nothing raises. The real home is written as `~`."""
+    subprocess. An unreadable entry records `error: <ExceptionName>`; nothing raises. The real home is written as `~`.
+    C406: a bin directory under Homebrew's prefix (the Cellar's parent, `/opt/homebrew`) is listed entry by entry; any other
+    (`/usr/local/bin`) is `{count, sha256}` of its sorted `name -> target` lines — never the names (`_bin_digest`)."""
     home = Path(home) if home is not None else real_home()
+    brew = Path(cellar).parent
     out = {"path": path}
     for key, build in (
             ("tools", lambda: {name: _tool(name, path, home) for name in TOOLS}),
             ("cellar", lambda: _cellar(cellar)),
-            ("bin_dirs", lambda: {portable(d, home): _bin_dir(d, home) for d in bin_dirs}),
+            ("bin_dirs", lambda: {portable(d, home): (_bin_dir(d, home) if _under(d, brew) else _bin_digest(_bin_dir(d, home)))
+                                  for d in bin_dirs}),
             ("npm_global", lambda: _npm_global(npm_global)),
             ("home_toolchains", lambda: {rel: _present(home / rel) for rel in HOME_TOOLCHAINS}),
             ("files", lambda: {str(label): _file(p) for label, p in files})):
@@ -207,7 +228,20 @@ def _entry_map(entries):
     return out
 
 
+def _is_digest(value):
+    return isinstance(value, dict) and set(value) == {"count", "sha256"}
+
+
 def _bin_rows(label, a, b):
+    if _is_digest(a) or _is_digest(b):           # C406: a digested directory names the directory and the counts, never an entry
+        if a == b:
+            return []
+        if _is_digest(a) and _is_digest(b):
+            return [f"{label}: entries changed ({a['count']} -> {b['count']} entries; names not recorded, C406)"]
+        if isinstance(a, list) or isinstance(b, list):
+            return [f"{label}: recorded shape changed (entry list -> count + sha256, C406) — a shape change, not host drift"]
+        return [f"{label}: {a.get('count') if _is_digest(a) else _short(a)} entries -> "
+                f"{b.get('count') if _is_digest(b) else _short(b)} entries"]
     if not (isinstance(a, list) and isinstance(b, list)):
         return [] if a == b else [f"{label}: {_short(a)} -> {_short(b)}"]
     ma, mb = _entry_map(a), _entry_map(b)

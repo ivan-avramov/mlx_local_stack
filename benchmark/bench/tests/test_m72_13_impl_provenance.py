@@ -47,7 +47,7 @@ def _man(v, mode=None, **rt):
 
 # --------------------------------------------------------------------------- the version table
 def test_fingerprint_version_is_9_and_the_control_is_introduced_at_9():
-    assert P.FINGERPRINT_VERSION == 9
+    assert P.FINGERPRINT_VERSION >= 9   # C453: v10 adds tq4_exact_verify_below
     assert P._SERVING_CONTROLS[KEY] == (9, "off")
     assert P._CONTROL_VALUES[KEY] == ("off", "m72_v1", "m72_exact")
 

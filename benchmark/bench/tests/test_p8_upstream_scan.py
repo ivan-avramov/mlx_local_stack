@@ -5,6 +5,7 @@ import inspect
 import io
 import json
 import subprocess
+from pathlib import Path
 
 import pytest
 
@@ -127,9 +128,7 @@ def test_exact_findings_pass_from_arbitrarily_named_local_copy_with_current_rece
     {"remote": "other"},
     {"repo": "mlx-serve"},
     {"repo": "stack"},
-    {"ref": "refs/heads/topic"},
-    {"ref": "refs/tags/upstream"},
-])
+])  # C470: refs/heads/topic and refs/tags/* are in scope now (test_c470_fork_scan.py)
 def test_exception_scope_mismatch_preserves_every_original_finding(case, overrides):
     _receipt(case, repo=overrides.get("repo", "mlx-vlm"))
     assert _check(case, **overrides) == case["findings"]
@@ -232,3 +231,74 @@ def test_hook_facing_cli_forwards_the_supplied_push_url(tmp_path, monkeypatch):
     assert G.main(["check", "--repo-dir", str(tmp_path), "origin", SSH_ORIGIN]) == 0
     assert captured["args"] == ("mlx-vlm", str(tmp_path), "origin", ["push input"])
     assert captured["kwargs"].get("remote_url") == SSH_ORIGIN
+
+
+# C484: the upstream sync through v0.8.6, exactly these commits (42 naming findings, no PII).
+SYNC_086_COMMITS = {
+    "0461fe4c22d45c222b0cab956ad358cb55e04ce2",
+    "06f2e5c58aac23989f971854bdb700ac733e9dfc",
+    "0b074ab8cd56fa225feccf091392448561081edd",
+    "1f3c3454488b1a6c00ebc1e2d83bdb92497282c5",
+    "20801f90804b2d63eac53e685504a9badf924d38",
+    "38a6d811d28a00681bf021d21252c2e77e260833",
+    "4a59281a189a9c01ca8c4570436bbb8881829ff7",
+    "4e44426e9265cc0fd0eda516a8abf97393e9e681",
+    "68b45bb3143b187566697586c571caa54a0a52c5",
+    "7073a62e8aef0905e583c79ced56c70bb18ebf75",
+    "7ff7aa923531d96a40e059ca5c120e2d59dc8b07",
+    "860cad5cb5ca9986cb0032fc50c805d223e1cf9b",
+    "86a43824160c2871c5cffa1c5586760dfa6fd729",
+    "8f41a4fc42acb55e4f6eb9251cdd3ade69661cd6",
+    "a2301acb35e488bb565178b3715c849bf7aa8b98",
+    "b4accdb49b2887a091768151e5ee1d230ac29a2a",
+    "c5d28325547428fd7c202af0d65c2e61c8d386ea",
+    "c8f608d13a37ce60ede55361431c615815c04fac",
+    "d91816244e7abc2d081fa9389e4dc8f5e33749e9",
+    "ebaf9a7232c3324b2331fdb6fd07b763e332f6dd",
+    "f1d0ecf4b0368104c8c6e15e35a5cbedd4a555b4",
+}
+
+
+def test_the_086_sync_exceptions_are_shipped():
+    assert len(SYNC_086_COMMITS) == 21
+    assert not SYNC_086_COMMITS - set(G.MLX_VLM_UPSTREAM_SCAN_EXCEPTIONS)
+
+
+def test_the_086_sync_fingerprints_match_the_real_commits_and_cover_no_pii():
+    """Recorded fact: a scanner change, or a fingerprint for other findings, shows here."""
+    root = Path(G.__file__).resolve().parents[2]
+    fork = next((c for c in (root.parent / "mlx-vlm", root / "src" / "mlx-vlm") if c.exists() and all(
+        subprocess.run(["git", "-C", str(c), "cat-file", "-e", f"{s}^{{commit}}"], capture_output=True).returncode == 0
+        for s in SYNC_086_COMMITS)), None)
+    if fork is None:
+        pytest.skip("the upstream sync's commits are not present in ../mlx-vlm or src/mlx-vlm")
+    total = 0
+    for sha in sorted(SYNC_086_COMMITS):
+        findings = _findings(fork, sha)
+        assert findings and not [f for f in findings if " PII: " in f], sha
+        assert G.MLX_VLM_UPSTREAM_SCAN_EXCEPTIONS[sha] == _fingerprint(findings), sha
+        total += len(findings)
+    assert total == 42
+
+
+# The upstream sync through d2fb697a (2026-12-30): exactly this commit (2 naming findings, no PII).
+SYNC_D2FB697A_COMMITS = {"89e59162ea40b4a400f1bc90759b374b43bc12e5"}
+
+
+def test_the_d2fb697a_sync_exception_is_shipped():
+    assert not SYNC_D2FB697A_COMMITS - set(G.MLX_VLM_UPSTREAM_SCAN_EXCEPTIONS)
+
+
+def test_the_d2fb697a_sync_fingerprint_matches_the_real_commit_and_covers_no_pii():
+    """Recorded fact: a scanner change, or a fingerprint for other findings, shows here."""
+    root = Path(G.__file__).resolve().parents[2]
+    fork = next((c for c in (root.parent / "mlx-vlm", root / "src" / "mlx-vlm") if c.exists() and all(
+        subprocess.run(["git", "-C", str(c), "cat-file", "-e", f"{s}^{{commit}}"], capture_output=True).returncode == 0
+        for s in SYNC_D2FB697A_COMMITS)), None)
+    if fork is None:
+        pytest.skip("the upstream sync's commit is not present in ../mlx-vlm or src/mlx-vlm")
+    for sha in sorted(SYNC_D2FB697A_COMMITS):
+        findings = _findings(fork, sha)
+        assert len(findings) == 2 and not [f for f in findings if " PII: " in f], sha
+        assert all(" naming: " in f and "model shorthand" in f for f in findings), sha
+        assert G.MLX_VLM_UPSTREAM_SCAN_EXCEPTIONS[sha] == _fingerprint(findings), sha

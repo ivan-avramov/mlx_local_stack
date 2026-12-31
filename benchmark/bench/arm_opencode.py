@@ -410,8 +410,11 @@ class OpencodeArm(aa.ArmAdapter):
         return self.p._a4_receipt(path, router, limit, model, exe_sha,
                                   selection["fields"]["opencode_bench_config_sha256"])
 
-    def seed_overlay(self, model, seed, *, attempt=None):
+    def seed_overlay(self, model, seed, *, attempt=None, max_tokens=None):
         overlay = self.p._seed_overlay(model, seed)
+        if max_tokens is not None:
+            # S30 R4 rehearsal only (`--inject-runaway-item`): the one injected item's requests carry a lowered max_tokens
+            overlay["providers"]["mlx-local"]["models"][model]["body"]["max_tokens"] = int(max_tokens)
         if attempt is not None:
             # R3 / R31: the correlation header for the worker receipts, on EVERY request of the model (task and compaction).
             # Model level, not `settings`: the destination proof refuses any non-file document that declares settings.
@@ -619,7 +622,9 @@ class OpencodeArm(aa.ArmAdapter):
     def reconcile(self, stream, transcript, receipts, rc, outcome):
         doc = transcript.doc
         try:
-            summary = tg.reconcile(stream, doc, rc, outcome, compaction_failed="compaction_failed" in self.scaffold_outcomes)
+            # S30: only a `p426_continue` probe (its chain promotes) ends the registered runaway shape as a candidate
+            summary = tg.reconcile(stream, doc, rc, outcome, compaction_failed="compaction_failed" in self.scaffold_outcomes,
+                                   runaway_candidate=self.p426)
         except tg.TransportAbort as exc:
             causes = [classify_error(e) for e in stream.errors]
             if stream.errors and all(causes):
@@ -644,8 +649,10 @@ class OpencodeArm(aa.ArmAdapter):
                 extra["compaction_receipts"] = dated["compaction_receipts"]
                 extra["compaction_accounting_complete"] = dated["compaction_receipts"] == len(compaction)
         # `tg.reconcile` derives these outcomes itself (from the client's error event and exit code)
-        derived = outcome or next((f for f in ("client_inactivity", "context_overflow", "compaction_failed")
-                                  if f in stream.gate.flags), None)
+        derived = outcome or next((f for f in ("client_inactivity", "context_overflow", "compaction_failed",
+                                               tg.RUNAWAY_CANDIDATE) if f in stream.gate.flags), None)
+        if getattr(stream, "runaway_candidate", None) is not None:
+            extra["runaway_candidate"] = dict(stream.runaway_candidate)       # S30: the client evidence the chain promotes
         stream.terminal_shape = self._terminal_shape(doc, rc, derived)
         return aa.Reconciliation(
             outcome=derived,
@@ -673,7 +680,7 @@ class OpencodeArm(aa.ArmAdapter):
     def _terminal_shape(self, doc, rc, outcome):
         if outcome == "client_inactivity":
             return "client_cut"
-        if outcome == "compaction_failed":
+        if outcome in ("compaction_failed", tg.RUNAWAY_CANDIDATE):
             return "error"
         if outcome in tg.KILL_OUTCOMES:
             return "cancel"

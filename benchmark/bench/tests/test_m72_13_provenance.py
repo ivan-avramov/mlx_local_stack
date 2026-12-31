@@ -49,6 +49,8 @@ def _man(v, tq4=None, scan="per_query", **rt_extra):
         rt.update({"lazy_prompt_embeddings": False, "attention_policy": "auto"})
     if v >= 8:
         rt["mtp_verify_scan"] = scan
+    if v >= 10:
+        rt["tq4_exact_verify_below"] = "off"   # C453: the v10 control at its default
     if tq4 is not None:
         rt[KEY] = tq4
     return {"sampling_profile": "deployed", "fingerprint_version": v, "sampling": {}, "kv": {}, "runtime": rt}

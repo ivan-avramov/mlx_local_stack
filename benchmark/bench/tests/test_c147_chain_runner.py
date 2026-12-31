@@ -208,8 +208,37 @@ class FakeOps:
         return [c for c in self.calls if c[0] == prefix]
 
 
-TIMERS = dict(poll_s=0.02, watch_s=0.15, idle_sample_s=0.05, hb_age_s=0.3, idle_needed=3, manifest_alarm_s=0.4,
-              term_wait_s=0.6, kill_wait_s=3.0, barrier_exit_wait_s=3.0, t_coop_scale=1e-4)
+# C458: nothing that can stop a HEALTHY fake probe fires before 30 s, so a stall of the box cannot fail a test. `poll_s`,
+# `watch_s` and `idle_sample_s` only sample or log. The short values below reach only the probes a test plans to hang.
+TIMERS = dict(poll_s=0.02, watch_s=0.15, idle_sample_s=0.05, hb_age_s=30.0, idle_needed=3, manifest_alarm_s=30.0,
+              term_wait_s=30.0, kill_wait_s=30.0, barrier_exit_wait_s=30.0, t_coop_scale=0.02)
+HANGING = {"hang_in_item", "hang_after_manifest", "ignore_cancel", "stale_heartbeat_growing_events"}
+
+
+class PlannedTimers(R.Timers):
+    """`R.Timers` that knows the plan: the idle limit is 0.3 s for a probe planned to hang, the escalation is short for one
+    planned to ignore its cancel, and every other probe keeps the generous values. `supervise` reads `hb_age_s` once per probe."""
+
+    def __init__(self, ops, **kw):
+        super().__init__(**kw)
+        env = ops.extra_env
+        self.plan = json.loads(env["FAKE_PROBE_PLAN"]) if env.get("FAKE_PROBE_PLAN") else [env.get("FAKE_PROBE_BEHAVIOUR", "normal")]
+        self.no_term, self.behaviour = env.get("FAKE_IGNORE_TERM") == "1", None
+        calls = ops.state / "invocations.jsonl"
+        self.launched = len(calls.read_text().splitlines()) if calls.exists() else 0
+
+    def __getattribute__(self, name):
+        get = super().__getattribute__
+        if name == "hb_age_s" and "launched" in get("__dict__"):
+            plan, n = get("plan"), get("launched")
+            self.behaviour, self.launched = plan[min(n, len(plan) - 1)], n + 1
+            if self.behaviour in HANGING:
+                return 0.3
+        elif name == "t_coop_scale" and get("__dict__").get("behaviour") == "ignore_cancel":
+            return 1e-4
+        elif name == "term_wait_s" and get("__dict__").get("behaviour") == "ignore_cancel" and get("no_term"):
+            return 0.6
+        return get(name)
 
 
 @pytest.fixture
@@ -243,7 +272,7 @@ def run(env, argv, timers=None, plan=None, behaviour=None, extra_env=None, timeo
         full += ["--universe", str(env["uni"])]
     if frozen and not any(x in argv for x in ("--frozen-prompt-date", "--frozen-date-from")):
         full += ["--frozen-prompt-date", frozen]
-    tm = R.Timers(**{**TIMERS, **(timers or {})})
+    tm = PlannedTimers(ops, **{**TIMERS, **(timers or {})})
     res = {}
 
     def target():
@@ -471,7 +500,7 @@ def test_missing_manifest_is_alarm_only_until_stop(env):
         _until(lambda: log_has(env, "ALARM manifest missing"))
         cancel_seen.append(bool(list((env["out"] / "pilot").glob("*.CANCEL"))))
         stop.write_text("")
-    rc = run(env, PILOT, behaviour="no_manifest", helper=helper)
+    rc = run(env, PILOT, behaviour="no_manifest", timers=dict(manifest_alarm_s=0.4), helper=helper)
     assert cancel_seen == [False]
     assert log_has(env, "ALARM manifest missing")
     assert rc == 3
@@ -487,7 +516,8 @@ def test_p308_stop_before_the_first_manifest_is_a_stop_not_a_barrier_abort(env, 
     def helper():
         _until(lambda: log_has(env, "ALARM manifest missing"))
         stop.write_text("")
-    rc = run(env, PILOT, behaviour="no_manifest", helper=helper, extra_env={"FAKE_ABORT_LINGER_S": linger})
+    rc = run(env, PILOT, behaviour="no_manifest", timers=dict(manifest_alarm_s=0.4), helper=helper,
+             extra_env={"FAKE_ABORT_LINGER_S": linger})
     assert not log_has(env, "BARRIER MISMATCH")
     assert rc == 3
 

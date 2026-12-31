@@ -191,7 +191,7 @@ fi
 # --- 8. summary -----------------------------------------------------------------------------------
 say "done. config=$CONFIG"
 say "  STACK_WORKDIR=$STACK_WORKDIR  MLX_BOX=$(sed -n 's/^export MLX_BOX="\{0,1\}\([^"]*\)"\{0,1\}.*/\1/p' "$CONFIG" | head -1)"
-say "  general tests: cd benchmark && NLTK_DATA=$NLTK_DATA ../.venv-bench/bin/python -m pytest -q -p no:cacheprovider bench/tests/ --ignore-glob='bench/tests/test_bfcl*.py' --ignore=bench/tests/test_run_bfcl_guard.py"
+say "  general tests: cd benchmark && NLTK_DATA=$NLTK_DATA ../.venv-bench/bin/python -m pytest -q -p no:cacheprovider bench/tests/   (leaves the BFCL modules out)"
 say "  BFCL tests: cd benchmark && NLTK_DATA=$NLTK_DATA ../.venv-bfcl/bin/python -m pytest -q -p no:cacheprovider bench/tests/test_bfcl*.py bench/tests/test_run_bfcl_guard.py"
 say "  serving venv is separate: uv sync (uv.lock; pyproject pins uv-managed Python); model weights download from the hub on first load"
 # P201 web auditor is per box and never installed here (C158): codex gpt-6-astra where codex exists, else Cursor

@@ -14,6 +14,7 @@ from pathlib import Path
 import pytest
 
 from bench import p426_harvest as H
+from bench import piicheck
 from bench import p426_secrets as S
 from bench import schedules
 
@@ -1038,9 +1039,15 @@ def topo_scrub(t, emails=()):
 
 
 def test_a_real_p426_leg_harvests_without_a_scrub_refusal(topo, monkeypatch):
+    # S37-P24: an agent shell exports a dash-flattened home path (`-Users-<name>-…`), which the literal `$HOME` filter kept; the
+    # planted value makes that shape present on every host, whatever shell runs the suite.
+    planted = "/tmp/claude-0/-Users-s37canary-ws-stack/notes"     # fixed parts, the flagged shape on every host (Sol P1); allow-pii-pattern
+    assert piicheck.violations(planted)
+    monkeypatch.setenv("S37_P24_FLATTENED_HOME", planted)
     for key, value in list(os.environ.items()):                  # the receipt records the launch environment: keep this host's home
-        if str(Path.home()) in value:                            # paths (PATH, shell state) out of the fixture's receipt
-            monkeypatch.delenv(key)
+        if str(Path.home()) in value or piicheck.violations(value):   # paths (PATH, shell state) and every other PII form the
+            monkeypatch.delenv(key)                              # harvest's scan would refuse out of the fixture's receipt
+    assert "S37_P24_FLATTENED_HOME" not in os.environ
     assert go_topology(topo, "run", "--through", "tg1-p426-off-pilot") == 0
     root = topo.out / "tg1-p426-off-pilot.a1"
     # Fixture step, not product behaviour: `receipt.json` is the s5 receipt, which canonicalizes `$HOME` from the router's HOME. The

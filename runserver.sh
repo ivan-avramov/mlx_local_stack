@@ -157,6 +157,8 @@ cleanup() {
   { [ -n "$LOGS_PID" ] && kill "$LOGS_PID" && wait "$LOGS_PID"; } 2>/dev/null || true
   kill_tree "$MAIN_MODEL_PID"
   kill_tree "$TASK_MODEL_PID"
+  # A signal between `cmd &` and `X_PID=$!` leaves X_PID empty: stop every job still running, or the `wait` hangs (L68).
+  for p in $(jobs -p); do kill_tree "$p"; done
   wait 2>/dev/null || true
   docker compose down || true
   for _ in $(seq 1 "$RUNSERVER_PORT_WAIT_S"); do
@@ -171,6 +173,14 @@ trap cleanup EXIT
 trap 'exit 143' TERM
 trap 'exit 130' INT
 
+# --- APC-off launch boundary ---
+# Both servers below inherit this shell's environment. APC (and the serial text APC opt-in) is
+# enabled only by these two variables (other APC_* settings cannot enable the manager without
+# them), so an inherited value would silently turn it on and break served == measured.
+# Unrelated settings are preserved.
+unset APC_ENABLED
+unset MLX_VLM_SERIAL_TEXT_APC
+
 # --- Start task model server ---
 echo "Starting task model (mlx_vlm, ${TASK_MODEL_URL})..."
 uv run python -u -m mlx_vlm.server \
@@ -184,11 +194,10 @@ uv run python -u -m mlx_vlm.server \
 TASK_MODEL_PID=$!
 
 # --- Start main multi- model server ---
-# This network-bound router uses the legacy session cache by default. Its benchmark
-# launch profiles require APC to be unset in both the router and worker environments.
-# A dedicated worker serving one principal can explicitly enable serial text APC.
-# Sable's app launcher supplies that policy with two RAM-only checkpoints. See
-# docs/serving-path.md for the isolation requirement and the historical measurements.
+# The shared router serves multiple principals and uses the legacy session cache; APC stays OFF
+# here and in the worker it spawns (the APC_* unset guard above the task model). A dedicated
+# single-principal worker is started by hand, never through this script: docs/serving-path.md.
+# Guarded by benchmark/bench/tests/test_provenance_fingerprint.py::test_runserver_does_NOT_enable_apc.
 echo "Starting main model (mlx_vlm, ${MAIN_MODEL_URL})..."
 # Cap retained per-conversation KV caches (operator-approved 2026-08-18): with
 # kv_prealloc_tokens = cap, each retained session floors at the FULL cap (~4 GB TQ4 at

@@ -217,7 +217,8 @@ def test_s2_pins_unchanged_and_s_has_none():
 
 # (c) the labels with an expected build are exactly s2 and s3
 def test_expected_build_labels_are_s2_and_s3():
-    assert set(p426_plan.EXPECTED_BUILDS) == {"s2", "s3"}
+    # S29 (C393): s4 = the stack after the 2026-11-20 fork sync (the new-identity A8 rerun); s2 / s3 unchanged
+    assert set(p426_plan.EXPECTED_BUILDS) == {"s2", "s3", "s4"}
 
 
 # (c) the label grammar admits s3

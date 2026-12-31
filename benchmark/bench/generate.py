@@ -555,6 +555,26 @@ def build_queue(models, benches, limits, seed, order="roundrobin", samples: int 
     return queue, counts
 
 
+def item_request(model: str, bench: str, item: dict, sample: int = 0, *, params: dict, seed_base: int = 0,
+                 seed: int | None = None, tools=None) -> tuple[list, dict, dict]:
+    """The request `run` sends for one (model, bench, item, sample) draw, built by the same steps — additive (R1 served
+    identity, `bench.r1_identity`); `run` itself is unchanged.
+
+    `params` is what `run` resolves before the draw (`model_params.params_for(model, profile=...)` with the run's
+    overrides applied). As in `run`: `depth_tokens` is popped (prompt-side), the explicit per-draw seed is
+    `rowschema.sample_seed(item id, sample, base=seed_base)` (`seed` replaces it: a deliberate re-draw), the messages are
+    `benchmarks.build_messages` wrapped by `_wrap_for_generation`, and the body is `client.probe`'s
+    `{"model", "messages", "stream": False, **params}` (+ `tools` when given). Returns (messages, params sent, body)."""
+    params = dict(params)
+    depth_tokens = params.pop("depth_tokens", None)
+    params["seed"] = rowschema.sample_seed(item["id"], sample, base=seed_base) if seed is None else int(seed)
+    msgs = _wrap_for_generation(bench, benchmarks.build_messages(bench, item), depth_tokens, item["id"])
+    body = {"model": model, "messages": msgs, "stream": False, **params}
+    if tools:
+        body["tools"] = tools
+    return msgs, params, body
+
+
 def _fmt_eta(seconds: float) -> str:
     if seconds < 0 or seconds != seconds:  # nan guard
         return "?"

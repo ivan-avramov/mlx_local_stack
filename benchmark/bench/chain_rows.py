@@ -59,6 +59,58 @@ SLOT_DISPOSITIONS = ("accepted", "cheat", "unclear", "exhausted", "harness_fault
 MAX_RERUNS = 2                                               # P202
 MAX_P426_RERUN_INDEX = 1                                     # S27 §5.7: P426 has no cheat rerun; one harness-fault rerun
 HARNESS_DNF_KINDS = ("harness_fault_dnf", "grade_fault")     # S27 §5.7: `chain.p426_harness_dnf`, scored strict 0
+# S30 (C397): the probe ends the registered tool-call runaway shape as a CANDIDATE row (its client evidence in the row field
+# `tool_call_runaway_candidate`); only the `p426_continue` chain promotes it, recording the server-record facts on the accepted
+# slot attempt (`tool_call_runaway`). The slot inventory scores the PROMOTED view (`promoted_row`); an unpromoted candidate,
+# or a probe row that names the promoted kind itself, is never scored. (= `token_turn_gate.RUNAWAY_CANDIDATE` /
+# `TOOL_CALL_RUNAWAY`; the chain side never imports the probe classifier.)
+RUNAWAY_CANDIDATE = "tool_call_runaway_candidate"
+TOOL_CALL_RUNAWAY = "tool_call_runaway"
+RUNAWAY_CANDIDATE_FIELD = "tool_call_runaway_candidate"
+RUNAWAY_FACT_KEYS = ("request_id", "tokens_at_last_telemetry", "max_tokens", "telemetry_interval")
+RUNAWAY_STAGE = "runaway_candidate"          # the stage of a candidate's harness-fault attempt (the probe stopped after it)
+
+
+def is_runaway_candidate(row):
+    """S30: the row is a tool_call_runaway candidate (its kind, or its client evidence field)."""
+    return isinstance(row, dict) and (row.get("nonconv_kind") == RUNAWAY_CANDIDATE
+                                      or row.get(RUNAWAY_CANDIDATE_FIELD) is not None
+                                      or RUNAWAY_CANDIDATE in (row.get("nonconv_flags") or []))
+
+
+def runaway_fact_problems(facts) -> list:
+    """S30: the promotion facts (as the done hook's item record holds them) prove `T >= M - I` with integer `T`, `M` > 0,
+    `I` > 0, a hex request id and its decimal `request_uid` (the telemetry correlation). -> [] | problems."""
+    if not isinstance(facts, dict):
+        return ["no tool_call_runaway facts"]
+    missing = [k for k in RUNAWAY_FACT_KEYS if k not in facts]
+    if missing:
+        return [f"the tool_call_runaway facts lack {missing}"]
+    t, m, i, req = (facts[k] for k in ("tokens_at_last_telemetry", "max_tokens", "telemetry_interval", "request_id"))
+    if not (isinstance(req, str) and re.fullmatch(r"[0-9a-fA-F]+", req)):
+        return [f"the tool_call_runaway request id {req!r} is not a hex id"]
+    if not (_is_int(t) and _is_int(m, 1) and _is_int(i, 1)):
+        return [f"the tool_call_runaway facts T={t!r} M={m!r} I={i!r} are not non-negative / positive integers"]
+    uid = facts.get("request_uid")
+    if not (_is_int(uid) and uid == int(req, 16)):
+        return [f"the tool_call_runaway request uid {uid!r} is not the decimal of request id {req!r}"]
+    if t < m - i:
+        return [f"the tool_call_runaway facts do not prove the budget spent (T {t} < M {m} - I {i})"]
+    return []
+
+
+def promoted_row(row, facts):
+    """S30: the scored view of a promoted candidate: kind `tool_call_runaway` (unless an earlier kind keeps precedence), never
+    converged, the candidate flag renamed, and the facts the chain proved it on (`tool_call_runaway`). The final-tree grade
+    (`passed`) is the row's own."""
+    out = dict(row)
+    flags = [TOOL_CALL_RUNAWAY if f == RUNAWAY_CANDIDATE else f for f in (row.get("nonconv_flags") or [])]
+    if TOOL_CALL_RUNAWAY not in flags:
+        flags.append(TOOL_CALL_RUNAWAY)
+    if row.get("nonconv_kind") in (None, RUNAWAY_CANDIDATE):
+        out["nonconv_kind"] = TOOL_CALL_RUNAWAY
+    out.update(converged=False, nonconv_flags=flags, tool_call_runaway=dict(facts))
+    return out
 FILE_RE = re.compile(r"\.L\d+\.(?:pilot|full|block|rerun|retry)\.a\d+\.jsonl$")
 INV_KEYS = ("leg_key", "phase", "attempt", "worker_n", "file", "manifest", "status", "expected_slots",
             "accepted_slots", "sha256", "load_gen", "slot_base")
@@ -249,6 +301,7 @@ class AttemptRow:
     output_tokens: int | None = None
     accounting_fault: bool = False           # S27 §5.3: the outcome is kept; tokens / latency / runaway tax descriptive only
     reason: str | None = None
+    runaway: dict | None = None              # S30: the promotion facts the chain recorded on the accepted attempt
 
 
 @dataclass
@@ -426,6 +479,7 @@ def load_slots(chain_doc, root, *, check_unregistered=True):
         att.disposition = rec["disposition"]
         att.accounting_fault = rec.get("accounting_fault") is True
         att.reason = rec.get("reason")
+        att.runaway = rec.get(TOOL_CALL_RUNAWAY) if TOOL_CALL_RUNAWAY in rec else None
         if _is_int(rec.get("output_tokens")):
             att.output_tokens = rec["output_tokens"]
         if rec["disposition"] == "harness_fault" and not (isinstance(rec.get("reason"), str) and rec["reason"]):
@@ -444,7 +498,17 @@ def load_slots(chain_doc, root, *, check_unregistered=True):
                 _fail(f"duplicate slot {slot}: both a row and a DNF record")
             if any(a.disposition != "harness_fault" for a in atts if a is not last) and is_p426(doc):
                 _fail(f"slot {slot}: an earlier attempt of an accepted P426 slot is not a harness_fault")
-            table.scored[slot] = ScoredSlot(slot=slot, row=last.row, source="row", file=last.file,
+            row = last.row
+            if row.get("nonconv_kind") == TOOL_CALL_RUNAWAY or TOOL_CALL_RUNAWAY in (row.get("nonconv_flags") or []):
+                _fail(f"slot {slot}: the probe row names {TOOL_CALL_RUNAWAY} (only the p426 chain promotes a candidate)")
+            if is_runaway_candidate(row):
+                bad = runaway_fact_problems(last.runaway) if is_p426(doc) else ["the chain is not a p426_continue chain"]
+                if bad:                    # an accounting fault on proven facts is the §5.3 marking (outcome kept)
+                    _fail(f"slot {slot}: an unpromoted tool_call_runaway candidate is never scored ({'; '.join(bad)})")
+                row = promoted_row(row, last.runaway)
+            elif last.runaway is not None:
+                _fail(f"slot {slot}: tool_call_runaway facts on an attempt whose row is no candidate")
+            table.scored[slot] = ScoredSlot(slot=slot, row=row, source="row", file=last.file,
                                             rerun_index=last.rerun_index, disposition=last.disposition,
                                             strict_fail=last.disposition == "exhausted",
                                             accounting_fault=last.accounting_fault, harness_faults=faults)

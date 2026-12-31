@@ -2,13 +2,17 @@ services:
   # --- Open WebUI: The Dashboard ---
   open-webui:
     # Stock upstream image, deliberately UNPINNED and re-pulled every run so the
-    # stack always tracks the latest :main. Never build a patched image here: the
+    # stack always tracks the latest OFFICIAL release (:latest; never the dev
+    # :main build -- operator ruling 2026-12-10, S35-P20). init.py's assertions
+    # turn an upstream API change into a loud bring-up failure, not a silent
+    # misroute (OWUI 0.14 moved the task model to /api/v1/system_model/config).
+    # Never build a patched image here: the
     # one attempt (62adf79, deleted) layered an anchored byte-exact substitution
     # onto middleware.py and exited nonzero on mismatch, which broke bring-up for
     # days -- and a moving base image can never satisfy such an anchor anyway.
     # Post-response task-model latency is fixed on interfaces we own instead
     # (openwebui-init/init.py task-model routing), not in OWUI's source.
-    image: ghcr.io/open-webui/open-webui:main
+    image: ghcr.io/open-webui/open-webui:latest
     pull_policy: always
     restart: unless-stopped
     ports:
@@ -98,7 +102,8 @@ services:
       # `docker compose up`, where init.py leaves OWUI's default alone.
       - EMBEDDING_MODEL
       # Needed so init.py can mark the main router's connection 'local' --
-      # OWUI's get_task_model_id routes task calls to the CHAT model unless it is.
+      # OWUI's get_system_model_id routes task calls to the CHAT model unless it
+      # is (or SYSTEM_MODEL_EXTERNAL is set; init.py sets both).
       - MAIN_MODEL_PORT
       # Web-search provider (see init.py apply_web_search_config). Unset = the
       # qualified SearXNG sidecar. OWUI_WEB_SEARCH_ENGINE=duckduckgo switches to

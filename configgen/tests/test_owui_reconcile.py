@@ -63,9 +63,17 @@ class API:
             "DEFAULT_MODEL_PARAMS": {"temperature": 1.7},
             "DEFAULT_MODEL_METADATA": {"keep": "yes"},
         }
+        # OWUI 0.14: routers/system_model.py (GET /config, POST /config/update).
         self.tasks = {
-            "TASK_MODEL": "Old",
-            "TASK_MODEL_EXTERNAL": "Old",
+            "SYSTEM_MODEL": "Old",
+            "SYSTEM_MODEL_EXTERNAL": "Old",
+            "TITLE_GENERATION_MODEL": "",
+            "FOLLOW_UP_GENERATION_MODEL": "",
+            "TAGS_GENERATION_MODEL": "",
+            "QUERY_GENERATION_MODEL": "",
+            "AUTOCOMPLETE_GENERATION_MODEL": "",
+            "ENABLE_TITLE_GENERATION": True,
+            "ENABLE_AUTOCOMPLETE_GENERATION": True,
             "OTHER": "keep",
         }
         self.writes = []
@@ -81,7 +89,7 @@ class API:
             return copy.deepcopy(self.connection)
         if route == "/api/v1/configs/models":
             return copy.deepcopy(self.defaults)
-        if route == "/api/v1/tasks/config":
+        if route == "/api/v1/system_model/config":
             return copy.deepcopy(self.tasks)
         if route == "/api/models?refresh=true":
             ids = ["Main-A", "Task-A", "Personal"] + (["Bench-A"] if self.leak else [])
@@ -103,7 +111,8 @@ class API:
             self.connection = copy.deepcopy(payload)
         elif route == "/api/v1/configs/models":
             self.defaults = copy.deepcopy(payload)
-        elif route == "/api/v1/tasks/config/update":
+        elif route == "/api/v1/system_model/config/update":
+            assert "ENABLE_TITLE_GENERATION" in payload, "form requires the enable flags"
             self.tasks = copy.deepcopy(payload)
         else:
             raise AssertionError(route)
@@ -123,7 +132,7 @@ def test_reconcile_filters_router_and_verifies_idempotently():
     assert api.defaults["DEFAULT_MODELS"] == "Main-A"
     assert api.defaults["DEFAULT_MODEL_PARAMS"] == {}
     assert api.defaults["DEFAULT_MODEL_METADATA"] == {"keep": "yes"}
-    assert api.tasks["TASK_MODEL_EXTERNAL"] == "Task-A" and api.tasks["OTHER"] == "keep"
+    assert api.tasks["SYSTEM_MODEL_EXTERNAL"] == "Task-A" and api.tasks["SYSTEM_MODEL"] == "Task-A" and api.tasks["OTHER"] == "keep"
     api.writes.clear()
     m.reconcile(api, models, settings, "http://main/v1", "http://task/v1", apply=True)
     assert api.writes == []

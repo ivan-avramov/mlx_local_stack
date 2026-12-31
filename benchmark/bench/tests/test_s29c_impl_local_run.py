@@ -88,7 +88,9 @@ def _local_leaves(lang, slug, work, root):
     if lang == "java":
         done = _sh(command + " --console=plain 2>&1", work, env)
         results = sorted((work / "build/test-results/test").glob("*.xml"))
-        if not results and ("Could not" in done.stdout or "UnknownHost" in done.stdout):
+        # S34-P23: every network-failure shape of the wrapper's download is "unavailable" (a timeout blocked the gate on d2cdae8bb)
+        net = ("Could not", "UnknownHost", "SocketTimeoutException", "Read timed out", "failed: timeout")
+        if not results and any(m in done.stdout for m in net):
             pytest.skip("gradle could not fetch its distribution / dependencies (no network and no prefilled home)")
         return done.returncode, tg.merge_leaves(*(tg.parse_junit(p.read_text()) for p in results)), done.stdout
     install = _sh("npm install 2>&1", work, env)

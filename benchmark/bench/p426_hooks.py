@@ -21,6 +21,27 @@ LOG_BOUNDS = "log_bounds.json"
 DONE_CHECKS = ("preconditions", "ready_checks", "cleanup", "metrics", "settle", "reconciliation", "engagement", "item_record")
 DECODE_RATE_SOURCE = "completed requests (spec 8)"        # P593: the worker counts no tokens / decode time for a failed request
 CLIENT_STEP_CAP_SOURCE = pr.CLIENT_STEP_CAP_SOURCE
+TELEMETRY_INTERVAL_ENV = "MLX_VLM_STREAM_TELEMETRY_INTERVAL"   # S30: the worker's telemetry interval I (receipt env, else 500)
+RECEIPT = "receipt.json"
+
+
+def telemetry_interval(out_root):
+    """S30: `(I, source)` — the worker's recorded `MLX_VLM_STREAM_TELEMETRY_INTERVAL` from the leg's arm receipt
+    (`<out_root>/receipt.json`, `env.worker`), else the fork default `p426_reconcile.TELEMETRY_INTERVAL_TOKENS`; `(None, why)`
+    when the receipt is unreadable or the recorded value is not a positive integer (I unknown)."""
+    try:
+        doc = json.loads((Path(out_root) / RECEIPT).read_text())
+        env = doc["env"]["worker"]
+    except (OSError, ValueError, KeyError, TypeError):
+        return None, f"{RECEIPT} or its env.worker is unreadable"
+    if not isinstance(env, dict):
+        return None, f"{RECEIPT} env.worker is not an object"
+    if TELEMETRY_INTERVAL_ENV not in env:
+        return pr.TELEMETRY_INTERVAL_TOKENS, f"fork default ({TELEMETRY_INTERVAL_ENV} absent from the receipt's worker env)"
+    value = env[TELEMETRY_INTERVAL_ENV]
+    if isinstance(value, str) and value.strip().isdigit() and int(value) > 0:
+        return int(value), f"{RECEIPT} env.worker.{TELEMETRY_INTERVAL_ENV}"
+    return None, f"{RECEIPT} env.worker.{TELEMETRY_INTERVAL_ENV} = {value!r} is not a positive integer"
 
 
 def is_lang(slot, done, lang) -> bool:
@@ -225,6 +246,7 @@ class P426Hooks(ch.ChainHooks):
         self._first_done = True                             # the next `done` is the leg's first item
         self.router = None                                  # {pid, start}: bound by the chain once it owns a router
         self.ready_checks = None                            # () -> [problem]: bound by the chain (spec 3, Item `ready` row)
+        self._interval_source = None                        # S30: where the last candidate's telemetry interval I came from
 
     def bind_router(self, pid, start):
         """The chain's owned router identity `(pid, ChainOps.create_time(pid))`, compared at every barrier (spec 3)."""
@@ -349,6 +371,8 @@ class P426Hooks(ch.ChainHooks):
                 rec["late_record"] = report.late_record
         elif report is not None and report.late_record is not None:              # S27 X2: the open-step-at-signal facts
             rec["late_record"] = report.late_record
+        if report is not None and report.runaway is not None:                   # S30: the server-record promotion facts
+            rec[cr.TOOL_CALL_RUNAWAY] = dict(report.runaway, interval_source=self._interval_source)
         if problems:
             rec["fault_class"] = pr.fault_class(checks)                           # S27 §5.9: accounting | integrity
         return rec
@@ -421,10 +445,27 @@ class P426Hooks(ch.ChainHooks):
             except pr.LogParseError as exc:
                 extra["parse"] = dict(ok=False, detail=str(exc))
             else:
-                report = pr.reconcile_item(context.get("row") or {}, lines, before, after, client=client)
-                eng = pr.engagement_problems(report.requests, self.arm, item=True)
-                extra["engagement"] = dict(ok=not eng, detail="; ".join(eng) or
-                                           f"arm {self.arm}; <=1-token requests listed: {pr.short_requests(report.requests)}")
+                row = context.get("row") or {}
+                runaway = None
+                if cr.is_runaway_candidate(row):                 # S30: the candidate's promotion proof on this window
+                    interval, self._interval_source = telemetry_interval(self.out_root)
+                    runaway = dict(data=data, interval=interval)
+                report = pr.reconcile_item(row, lines, before, after, client=client, runaway=runaway)
+                if runaway is not None and pr.RUNAWAY_CHECK in report.checks and lines \
+                        and not any(not r.get("error") for r in report.requests):
+                    # S30 (Sol P10): a candidate whose window holds request lines but no completed request (its runaway was
+                    # the item's first request), proven or not: the worker counts no draft counters for a failed request, so
+                    # engagement is not observable; the runaway proof alone decides (an unproven candidate reruns as a harness
+                    # fault). An empty window (no request line at all) keeps the engagement check: systemic on the ON arm
+                    proven = "proven" if report.runaway is not None else "unproven"
+                    extra["engagement"] = dict(ok=True, observable=False,
+                                               detail=f"arm {self.arm}; not observable: the window has no completed request "
+                                                      f"(the item's only request is the {proven} tool_call_runaway candidate)")
+                else:
+                    eng = pr.engagement_problems(report.requests, self.arm, item=True)
+                    extra["engagement"] = dict(ok=not eng, detail="; ".join(eng) or
+                                               f"arm {self.arm}; <=1-token requests listed: "
+                                               f"{pr.short_requests(report.requests)}")
         elif res is not None and not res.settled:
             extra["settle"]["detail"] += " (not settled within the bound)"
         injected = self.inject == "reconcile-mismatch" and self._first_done and is_lang(slot, done, self.inject_lang)
@@ -442,6 +483,14 @@ class P426Hooks(ch.ChainHooks):
                                              not_evaluated=("item_record",)) from None
         if injected:
             return ch.Disposition.invalidate(INJECTED_MISMATCH)
+        if record["verdict"] != "reconciled" and cr.is_runaway_candidate(context.get("row") or {}) \
+                and (record.get("fault_class") == "unproven"
+                     or (record.get("fault_class") == "accounting" and cr.TOOL_CALL_RUNAWAY not in record)):
+            # S30: the candidate's proof is absent / ambiguous: it is discarded and the item reruns once as a pre-outcome
+            # harness fault (the chain records it). A PROVEN candidate whose only failed checks are accounting checks takes
+            # the §5.3 accounting-fault path below (outcome kept, fault recorded); an integrity fault stays `invalidate`
+            return ch.Disposition.harness_fault("tool_call_runaway candidate not proven: "
+                                                + "; ".join(record["problems"])[:560])
         if record["verdict"] != "reconciled":
             reason = "; ".join(record["problems"])[:600]
             if record.get("fault_class") == "accounting":

@@ -27,9 +27,10 @@ TG2 = M76 / "wave2.tg2"
 RUN = TG2 / "run"
 PILOT_DOSSIER = TG2 / "pairs" / "pilot__n16-a1__x-a1.json"
 DECIDER = ("s1", "s2", "reload")
+# the C397-identity run (every leg a1); the S28 run's records (x-s1.a3, n16-s2.a2) live in wave2.tg2-s28-cpp-untestable/
 ATTEMPTS = {("n16", "pilot"): "tg2-m76-n16-pilot.a1", ("x", "pilot"): "tg2-m76-x-pilot.a1",
-            ("n16", "s1"): "tg2-m76-n16-s1.a1", ("x", "s1"): "tg2-m76-x-s1.a3",
-            ("n16", "s2"): "tg2-m76-n16-s2.a2", ("x", "s2"): "tg2-m76-x-s2.a1",
+            ("n16", "s1"): "tg2-m76-n16-s1.a1", ("x", "s1"): "tg2-m76-x-s1.a1",
+            ("n16", "s2"): "tg2-m76-n16-s2.a1", ("x", "s2"): "tg2-m76-x-s2.a1",
             ("n16", "reload"): "tg2-m76-n16-reload.a1", ("x", "reload"): "tg2-m76-x-reload.a1"}
 
 
