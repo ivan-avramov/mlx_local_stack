@@ -253,7 +253,7 @@ def test_the_bfcl_modules_are_one_list_and_only_the_bfcl_environment_collects_th
         assert conftest.pytest_ignore_collect(tests / name, None) is True
     assert conftest.pytest_ignore_collect(tests / "test_local_gate.py", None) is None
     assert conftest.pytest_ignore_collect(tmp_path / "test_bfcl.py", None) is None  # only the suite's own directory
-    monkeypatch.setattr(bfcl_runtime.sys, "prefix", str(bfcl_runtime.BFCL_BIN.parent))
+    monkeypatch.setattr(bfcl_runtime, "BFCL_BIN", Path(sys.prefix) / "bin")        # as if this interpreter were `.venv-bfcl`
     for name in bfcl_runtime.TEST_MODULES:
         assert conftest.pytest_ignore_collect(tests / name, None) is None
 
